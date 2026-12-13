@@ -11,7 +11,7 @@ import json
 import logging
 import time
 
-from flask import Response, current_app, make_response, request
+from flask import Response, current_app, request
 from jinja2.utils import htmlsafe_json_dumps
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -51,25 +51,6 @@ def _browser_origin_refused():
     return request.headers.get("Sec-Fetch-Site") == "cross-site" or (origin is not None and origin != expected)
 
 
-def _body():
-    """The parsed JSON body, or the response that refuses it."""
-    if request.mimetype != "application/json":
-        return None, json_error("Send application/json.", 415)
-    accept = request.headers.get("Accept", "*/*").lower()
-    if "application/json" not in accept and "*/*" not in accept and "application/*" not in accept:
-        return None, json_error("This endpoint answers application/json.", 406)
-    if request.content_length is not None and request.content_length > MAX_BODY:
-        return None, _fail(None, -32600, "Request too large.", 413)
-    request.max_content_length = MAX_BODY + 1
-    data = request.get_data(cache=False)
-    if len(data) > MAX_BODY:
-        return None, _fail(None, -32600, "Request too large.", 413)
-    try:
-        return json.loads(data.decode("utf-8")), None
-    except (ValueError, UnicodeDecodeError, RecursionError):
-        return None, _fail(None, -32700, "Parse error.", 400)
-
-
 def _call(grant, params):
     """Run one tool and return its MCP result, recording the call for the owner."""
     name = params.get("name") if isinstance(params, dict) else None
@@ -105,7 +86,7 @@ def _call(grant, params):
         db.session.commit()
     except AgentAuthError:  # rotated, revoked or ended during the read: nothing is delivered or recorded
         db.session.rollback()
-        return _unauthorized()
+        raise
     except SQLAlchemyError as error:
         db.session.rollback()
         logger.warning("An agent call could not be recorded (%s)", type(error).__name__)
@@ -151,8 +132,6 @@ def _dispatch(message, grant):
         result = _call(grant, params or {})
         if result is None:
             return _fail(id_, -32602, "Unknown tool or invalid params.")
-        if isinstance(result, Response):  # the grant stopped being current during the call
-            return result
         return _rpc(id_, result=result)
     return _fail(id_, -32601, "Method not found.")
 
@@ -162,10 +141,25 @@ def _post(grant):
     version = request.headers.get("MCP-Protocol-Version", ASSUMED_VERSION)
     if version not in SUPPORTED_VERSIONS:
         return json_error("Unsupported MCP protocol version.", 400)
-    message, refusal = _body()
-    if refusal is not None:
-        return refusal
-    return _dispatch(message, grant)
+    if request.mimetype != "application/json":
+        return json_error("Send application/json.", 415)
+    accept = request.headers.get("Accept", "*/*").lower()
+    if "application/json" not in accept and "*/*" not in accept and "application/*" not in accept:
+        return json_error("This endpoint answers application/json.", 406)
+    if request.content_length is not None and request.content_length > MAX_BODY:
+        return _fail(None, -32600, "Request too large.", 413)
+    request.max_content_length = MAX_BODY + 1
+    data = request.get_data(cache=False)
+    if len(data) > MAX_BODY:
+        return _fail(None, -32600, "Request too large.", 413)
+    try:
+        message = json.loads(data.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        return _fail(None, -32700, "Parse error.", 400)
+    try:
+        return _dispatch(message, grant)
+    except AgentAuthError:
+        return _unauthorized()
 
 
 @site_bp.route("/mcp", methods=["GET", "POST", "PUT", "PATCH", "DELETE"], strict_slashes=False)
@@ -178,7 +172,7 @@ def mcp():
         response, _ = json_error("Use POST.", 405)
         response.headers["Allow"] = "POST"
         return response, 405
-    return make_response(_post())
+    return _post()
 
 
 @site_bp.after_request
