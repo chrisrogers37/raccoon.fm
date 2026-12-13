@@ -88,6 +88,12 @@ export interface WorkspaceSetup {
   // How many of the workspace's schedules are enabled: all of them paused while its app can't act.
   enabled_schedule_count: Count;
 }
+/** Optional owner surfaces. Absent from an older API, which means every one is off. */
+export interface SessionFeatures {
+  agent_connections: boolean;
+  /** The public MCP endpoint; null where no public origin is configured. Never holds a credential. */
+  mcp_url: string | null;
+}
 export interface SignedOutSession extends SuccessEnvelope {
   signed_in: false;
   user: null;
@@ -104,6 +110,7 @@ export interface SignedInSession extends SuccessEnvelope {
   user: SessionUser;
   workspace: SessionWorkspace;
   setup: WorkspaceSetup;
+  features?: SessionFeatures;
   /** Present only when signed in; never persisted in fixtures or logs from real sessions. */
   csrf_token: string;
   notice: AuthNotice | null;

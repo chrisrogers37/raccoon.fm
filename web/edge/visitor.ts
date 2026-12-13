@@ -8,6 +8,10 @@ import { next } from "@vercel/functions/middleware";
  */
 export const apiPaths = [
   "api(?:/.*)?",
+  "mcp/?",
+  // Exactly the two OAuth metadata documents, not the rest of .well-known.
+  "\\.well-known/oauth-protected-resource/mcp",
+  "\\.well-known/oauth-authorization-server",
   "(?:login|logout|health|auth/google/callback|spotify/connect|spotify/callback)/?",
 ];
 

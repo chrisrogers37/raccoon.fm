@@ -1,0 +1,152 @@
+import { useState } from "react";
+import { Button, Field, Select } from "../../components/ui/controls";
+import { claudeConnectorSetup, oauthClients, oauthEntry } from "./model";
+import type { OauthClient } from "./model";
+
+export type AgentAccount = { name: string; workspace: string };
+
+export function CopyValue({ label, value }: { label: string; value: string }) {
+  const [copied, setCopied] = useState<"yes" | "blocked" | "">("");
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied("yes");
+    } catch {
+      setCopied("blocked");
+    }
+  }
+  return (
+    <div className="sh-agent-command">
+      <div className="sh-agent-command-row">
+        <pre className="sh-code" aria-label={label}><code>{value}</code></pre>
+        <Button variant="secondary" aria-label={`Copy ${label}`} onClick={() => void copy()}>Copy</Button>
+      </div>
+      <span role="status">
+        {copied === "yes" ? "Copied." : copied === "blocked" ? "Copying was blocked. Select the text and copy it." : ""}
+      </span>
+    </div>
+  );
+}
+
+function ClientSteps({ client, endpoint }: { client: OauthClient; endpoint: string }) {
+  const [direct, setDirect] = useState(false);
+  const setup = client === "claude" || client === "claude-desktop" ? claudeConnectorSetup(endpoint) : null;
+  if (client === "claude-desktop" && !setup) {
+    return <p role="status">Claude Desktop setup requires the public Raccoon endpoint.</p>;
+  }
+  const account = setup !== null && !direct;
+  const name = oauthClients[client].name;
+  return (
+    <>
+      {account && (
+        <>
+          <p>Use the same Claude account and organization as {name}. Revoking this connection disconnects every app using it.</p>
+          {client === "claude" && (
+            <p className="sh-field-help">
+              Check <code>/status</code> for a Claude subscription login. API key users can use direct setup.
+              If <code>/mcp</code> lists a direct server for this URL, keep it or disable it before switching.
+            </p>
+          )}
+        </>
+      )}
+      {setup && (
+        <div className="sh-agent-actions">
+          {account && <a className="sh-button" href={setup.href} target="_blank" rel="noopener noreferrer">Open Claude connector setup</a>}
+          {client === "claude" && (
+            <Button variant="secondary" onClick={() => setDirect((d) => !d)}>
+              {direct ? "Use Claude account connector" : "Use direct setup instead"}
+            </Button>
+          )}
+        </div>
+      )}
+      {account ? (
+        <>
+          <p>Add Raccoon or choose the connector with this exact URL. If it has another name, use that name in the steps below.</p>
+          <CopyValue label="Public MCP endpoint" value={setup.endpoint} />
+          <p>If asked, choose <strong>OAuth</strong> → <strong>Claude’s OAuth client (CIMD)</strong>.</p>
+          <p>Select <strong>Connect</strong> and confirm the workspace in Raccoon.</p>
+          <details>
+            <summary>Can’t add a connector at work?</summary>
+            <p>Ask an admin to add this URL in Organization settings → Connectors. Then connect Raccoon in Customize → Connectors.</p>
+          </details>
+          {client === "claude" && <p>In a new Claude Code session, check that the connector is active under claude.ai in <code>/mcp</code>.</p>}
+        </>
+      ) : client !== "claude-desktop" && <DirectSteps client={client} endpoint={endpoint} />}
+      <CheckAgentRead connector={account ? "Raccoon" : oauthEntry} clientName={name} sharedClaude={account} />
+    </>
+  );
+}
+
+function DirectSteps({ client, endpoint }: { client: Exclude<OauthClient, "claude-desktop">; endpoint: string }) {
+  if (client === "codex-desktop") {
+    return (
+      <>
+        <p>In Codex Desktop, open <strong>Settings → MCP servers</strong>. Codex CLI shares these settings on the same host.</p>
+        <p>If <code>{oauthEntry}</code> is listed, check that its URL matches the one below. Correct a different URL before authenticating.</p>
+        <p>If the entry is missing, select <strong>Add server → Streamable HTTP</strong>. Enter <code>{oauthEntry}</code> and this URL, select <strong>Save</strong>, then <strong>Restart</strong>.</p>
+        <CopyValue label="Codex Desktop MCP endpoint" value={endpoint} />
+        <p>Select <strong>Authenticate</strong> if prompted, then review access in Raccoon.</p>
+      </>
+    );
+  }
+
+  const chosen = oauthClients[client];
+  return (
+    <>
+      <p className="sh-field-help">
+        {client === "claude"
+          ? "This adds one entry for your user on this computer, shared by every Claude Code project."
+          : "Codex CLI and Codex Desktop share MCP settings on the same host."}
+      </p>
+      <h3>Add the server</h3>
+      <p className="sh-field-help">If <code>{oauthEntry}</code> is already listed, go to sign-in only if its URL matches <code>{endpoint}</code>. Correct a different URL before signing in.</p>
+      <CopyValue label={`${chosen.name} add command`} value={chosen.add(endpoint)} />
+      <h3>Sign in</h3>
+      <p className="sh-field-help">Run this if {chosen.name} doesn’t open your browser or asks you to sign in again.</p>
+      <CopyValue label={`${chosen.name} sign-in command`} value={chosen.login} />
+      {client === "claude" && (
+        <p className="sh-field-help">
+          If Claude Code keeps asking you to sign in, revoke the unused connection below and choose “Use a token instead”.
+        </p>
+      )}
+    </>
+  );
+}
+
+export function CheckAgentRead({ connector, clientName = "agent", sharedClaude = false }: {
+  connector: string; clientName?: string; sharedClaude?: boolean;
+}) {
+  return (
+    <>
+      <h3>Check access</h3>
+      <p>In a new {clientName} session, ask “Use {connector} to check whether my Raccoon workspace is set up.”</p>
+      <p className="sh-field-help">
+        {sharedClaude
+          ? "Select Refresh under Connections and look for a new successful setup read from Claude in History."
+          : "Then select Refresh under Connections to check for a first successful read."}
+      </p>
+    </>
+  );
+}
+
+export function AgentSetup({ endpoint, account }: { endpoint: string; account: AgentAccount }) {
+  const [client, setClient] = useState<OauthClient>(() => claudeConnectorSetup(endpoint) ? "claude-desktop" : "claude");
+  return (
+    <section className="sh-settings-section" aria-labelledby="agent-setup-title">
+      <h2 className="sh-heading" id="agent-setup-title">Connect an agent</h2>
+      <p>
+        Signed in as <strong>{account.name}</strong>, workspace <strong>{account.workspace}</strong>. The agent gets
+        read-only access after you approve it in this browser. Only reuse a connection approved for this workspace.
+        If unsure, reconnect to confirm the workspace.
+      </p>
+      <Field id="agent-client" label="Your agent">
+        {(props) => (
+          <Select {...props} value={client} onChange={(event) => setClient(event.target.value as OauthClient)}>
+            {Object.entries(oauthClients).map(([key, item]) => <option key={key} value={key}>{item.name}</option>)}
+          </Select>
+        )}
+      </Field>
+      <ClientSteps key={`${client}:${endpoint}`} client={client} endpoint={endpoint} />
+    </section>
+  );
+}

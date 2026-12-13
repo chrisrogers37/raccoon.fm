@@ -40,6 +40,10 @@ test("a forwarded request continues with the visitor's address and the shared va
     for (const path of [
       "/api",
       "/api/session",
+      "/mcp",
+      "/mcp/",
+      "/.well-known/oauth-protected-resource/mcp",
+      "/.well-known/oauth-authorization-server",
       "/login",
       "/logout/",
       "/health",
@@ -91,7 +95,7 @@ test("a missing or malformed credential or missing address forwards no private a
 
 test("a path the site does not forward is left alone", () => {
   withValue(value, () => {
-    for (const path of ["/", "/library", "/login-help", "/Login-Help", "/apiary", "/APIARY", "/spotify/other", "/visitor"]) {
+    for (const path of ["/", "/library", "/login-help", "/Login-Help", "/apiary", "/APIARY", "/.well-known/security.txt", "/.well-known/oauth-authorization-server/x", "/.well-known/oauth-protected-resource", "/spotify/other", "/visitor"]) {
       const response = visitor(request(path, claimed));
       assert.equal(response.headers.get("x-middleware-next"), "1", path);
       assert.equal(response.headers.get("x-middleware-override-headers"), null, path);

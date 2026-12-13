@@ -39,6 +39,14 @@ test("API and root authentication paths route to the build-time origin before th
     for (const path of [...paths, ...paths.slice(3).map((path) => `${path}/`)]) {
       assert.equal(destination(config, path), `https://api.example.invalid${path}`);
     }
+    assert.equal(destination(config, "/mcp"), "https://api.example.invalid/mcp");
+    assert.equal(destination(config, "/mcp/"), "https://api.example.invalid/mcp/");
+    assert.equal(destination(config, "/mcp/other"), "/index.html");
+    for (const path of ["/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server"])
+      assert.equal(destination(config, path), `https://api.example.invalid${path}`);
+    for (const path of ["/.well-known/security.txt", "/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server/x"])
+      assert.equal(destination(config, path), "/index.html", path);
+    assert.equal(destination(config, "/settings/agent-connections/authorize"), "/index.html");
     assert.equal(destination(config, "/library"), "/index.html");
     assert.equal(destination(config, "/workshop/example"), "/index.html");
     assert.equal(destination(config, "/login-help"), "/index.html");
@@ -70,8 +78,8 @@ test("visitor-keyed API and authentication routes reach the middleware before th
     assert.equal(config.routes[middleware].continue, true);
     assert.equal(config.routes.filter((route) => route.middlewarePath).length, 1);
     const forwarded = ["/api", "/api/session", "/api/waitlist", "/api/workshop/playlist/commit", "/api/workshop/playlist/preview-shuffle/other",
-      "/login", "/logout/", "/health", "/auth/google/callback", "/spotify/connect", "/spotify/callback/"];
-    const other = ["/", "/library", "/login-help", "/apiary", "/callback", "/spotify/other", "/terms", "/assets/app-example.js", "/visitor"];
+      "/mcp", "/mcp/", "/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server", "/login", "/logout/", "/health", "/auth/google/callback", "/spotify/connect", "/spotify/callback/"];
+    const other = ["/", "/library", "/login-help", "/apiary", "/.well-known/security.txt", "/callback", "/spotify/other", "/mcp/other", "/terms", "/assets/app-example.js", "/visitor"];
     for (const path of [...forwarded, ...other]) {
       const firstRewrite = config.routes.findIndex((route) => route.dest && new RegExp(route.src, "i").test(path));
       const runs = middleware < firstRewrite && new RegExp(config.routes[middleware].src, "i").test(path);

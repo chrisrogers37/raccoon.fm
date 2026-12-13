@@ -23,6 +23,9 @@ export default defineConfig(({ mode }) => ({
       "/spotify/callback": "http://127.0.0.1:5000",
       "/logout": "http://127.0.0.1:5000",
       "/health": "http://127.0.0.1:5000",
+      "/mcp": "http://127.0.0.1:5000",
+      "/.well-known/oauth-protected-resource/mcp": "http://127.0.0.1:5000",
+      "/.well-known/oauth-authorization-server": "http://127.0.0.1:5000",
     },
   },
 }));

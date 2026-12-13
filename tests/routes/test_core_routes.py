@@ -257,6 +257,17 @@ class TestGoogleCallback:
         ("waitlist", True, "/ops/waitlist"), ("waitlist", False, "/"), ("https://example.test", True, "/"),
         ("/activity#entry-72", False, "/activity#entry-72"), ("/activity#run-13", False, "/activity#run-13"),
         ("/activity#incident-4", False, "/activity#incident-4"), ("/activity?url=elsewhere", False, "/"),
+        ("/activity/runs/" + "A" * 32, False, "/activity/runs/" + "A" * 32),
+        ("/activity?execution_id=731", False, "/activity?execution_id=731"),
+        ("/activity?execution_id=0", False, "/"),
+        ("/activity?execution_id=2147483648", False, "/"),
+        ("/activity?execution_id=1&execution_id=2", False, "/"),
+        ("/activity/runs/" + "A-_z09" * 5 + "Zz", False, "/activity/runs/" + "A-_z09" * 5 + "Zz"),
+        ("/activity/runs/" + "A" * 31, False, "/"), ("/activity/runs/" + "A" * 33, False, "/"),
+        ("/activity/runs/" + "A" * 22, False, "/"),
+        ("/activity/runs/" + "A" * 31 + "+", False, "/"), ("/activity/runs/" + "A" * 32 + "?x=1", False, "/"),
+        ("/activity/runs/" + "A" * 32 + "#entry-1", False, "/"), ("/activity/runs/../" + "A" * 32, False, "/"),
+        ("//evil.test/activity/runs/" + "A" * 32, False, "/"),
     ])
     def test_sign_in_returns_to_an_allowed_destination(self, db_app, destination, operator, expected):
         db_app.config.update(GOOGLE_SIGNUP_SUBJECTS={"google-sub-1"},

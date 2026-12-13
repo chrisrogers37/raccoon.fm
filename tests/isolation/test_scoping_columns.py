@@ -27,6 +27,10 @@ WORKSPACE_TABLES = {
     "track_locks",
     "pending_raid_tracks",
     "job_executions",
+    "agent_workspace_access",
+    "agent_grants",
+    "agent_history",
+    "agent_oauth_artifacts",
 }
 
 

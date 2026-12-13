@@ -37,6 +37,7 @@ from shuffify.services import (
     UserService,
     UserServiceError,
     account_closure,
+    agent_oauth,
     google_oidc,
 )
 from shuffify.services.auth_notice import (
@@ -288,8 +289,17 @@ def login():
     session["google_state"] = state
     destination = request.args.get("next", "")
     session.pop("google_activity_return", None)
-    if re.fullmatch(r"/activity(?:#(?:entry|incident|run)-[1-9][0-9]{0,9})?", destination):
+    selected_run = re.fullmatch(r"/activity\?execution_id=([1-9][0-9]{0,9})", destination)
+    if (selected_run and int(selected_run[1]) <= 2_147_483_647) or re.fullmatch(
+        r"/activity(?:#(?:entry|incident|run)-[1-9][0-9]{0,9}|/runs/[A-Za-z0-9_-]{32})?", destination
+    ):
         session["google_activity_return"] = {"state": state, "path": destination}
+    session.pop("google_agent_return", None)
+    agent_ref = destination[len("agent-"):] if destination.startswith("agent-") else None
+    pending = (session.get(agent_oauth.PENDING_KEY) or {}).get(agent_ref)
+    if pending and agent_oauth.available():
+        # The pending request crosses the session rotation inside the sign-in state, like the activity return.
+        session["google_agent_return"] = {"state": state, "ref": agent_ref, "pending": pending}
     if destination == "waitlist":
         session["google_waitlist_return"] = state
     else:
@@ -332,6 +342,7 @@ def google_callback():
     activity are best effort, and name the person by internal id only.
     """
     activity_return = session.pop("google_activity_return", None)
+    agent_return = session.pop("google_agent_return", None)
     waitlist_return = session.pop("google_waitlist_return", None)
     stored_state = session.pop("google_state", None)
     invitation = session.pop("google_invitation", None)
@@ -439,6 +450,9 @@ def google_callback():
         return redirect("/ops/waitlist")
     if activity_return and activity_return["state"] == stored_state:
         return redirect(activity_return["path"])
+    if agent_return and agent_return["state"] == stored_state and agent_oauth.available():
+        session[agent_oauth.PENDING_KEY] = {agent_return["ref"]: agent_return["pending"]}
+        return redirect(f"/settings/agent-connections/authorize?request={agent_return['ref']}")
     return redirect("/")
 
 

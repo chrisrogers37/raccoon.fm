@@ -212,6 +212,13 @@ function assertSession(value: unknown): asserts value is SessionContext {
           reasons.has(value.setup.broken_reason)
         : value.setup.broken_reason === null) ||
       !isCount(value.setup.enabled_schedule_count) ||
+      !(
+        value.features === undefined ||
+        (isRecord(value.features) &&
+          typeof value.features.agent_connections === "boolean" &&
+          (value.features.mcp_url === null ||
+            typeof value.features.mcp_url === "string"))
+      ) ||
       typeof value.csrf_token !== "string" ||
       value.csrf_token.length === 0
     ) {

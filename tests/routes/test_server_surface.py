@@ -20,7 +20,26 @@ def test_only_oauth_health_and_assets_exist_outside_the_api(app):
     assert {rule.endpoint for rule in app.url_map.iter_rules() if not rule.rule.startswith("/api/")} == {
         "static", "auth.login", "auth.google_callback", "auth.spotify_connect", "auth.spotify_callback", "auth.logout",
         "site.health",
+        "site.mcp",
+        "site.agent_oauth_resource_metadata",
+        "site.agent_oauth_server_metadata",
     }
+
+
+@pytest.mark.parametrize("path,endpoint", [
+    ("/.well-known/oauth-authorization-server", "site.agent_oauth_server_metadata"),
+    ("/.well-known/oauth-protected-resource/mcp", "site.agent_oauth_resource_metadata"),
+])
+def test_oauth_discovery_is_hidden_when_disabled(app, client, path, endpoint):
+    (rule,) = app.url_map.iter_rules(endpoint)
+    assert rule.rule == path
+    assert rule.methods == {"GET", "HEAD", "OPTIONS"}
+
+    response = client.get(path)
+    assert response.status_code == 404
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.mimetype == "application/json"
+    assert response.json == client.get("/.well-known/missing").json
 
 
 @pytest.mark.parametrize("path", [

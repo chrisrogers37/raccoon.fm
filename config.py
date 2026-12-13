@@ -226,6 +226,14 @@ class Config:
     EDGE_ORIGIN_SECRET = os.getenv("EDGE_ORIGIN_SECRET", "")
     EDGE_ORIGIN_SECRET_NEXT = os.getenv("EDGE_ORIGIN_SECRET_NEXT", "")
 
+    # Workspace agent access (owner-managed bearer grants). Off unless "true".
+    AGENT_ACCESS_ENABLED = os.getenv("AGENT_ACCESS_ENABLED") == "true"
+    # None: every workspace is eligible while the switch is on (development, test).
+    # ProdConfig sets a set of workspace IDs instead.
+    AGENT_ACCESS_WORKSPACE_IDS = None
+    # Opt-in browser sign-in for workspace reads. Requires agent access.
+    AGENT_OAUTH_ENABLED = os.getenv("AGENT_OAUTH_ENABLED") == "true"
+
     WAITLIST_TELEGRAM_BOT_TOKEN = os.getenv("WAITLIST_TELEGRAM_BOT_TOKEN", "")
     WAITLIST_TELEGRAM_WEBHOOK_SECRET = os.getenv("WAITLIST_TELEGRAM_WEBHOOK_SECRET", "")
     WAITLIST_TELEGRAM_OPERATOR_ID = os.getenv("WAITLIST_TELEGRAM_OPERATOR_ID", "")
@@ -299,6 +307,21 @@ class Config:
     SENTRY_RELEASE = os.getenv("GIT_SHA", "")
 
 
+def _agent_workspace_ids(raw):
+    """Workspace IDs allowed agent access: comma-separated positive integers.
+
+    Unset or empty means none. Anything else in the list (a wildcard, a
+    non-number, zero, a negative) makes the whole selection empty, so a typo
+    never widens it. So does a number above the 32-bit ID range.
+    """
+    parts = [part.strip() for part in (raw or "").split(",")]
+    # Length is checked before int(): a huge digit string must not reach the parser, and an ID is a 32-bit key.
+    if not all(part.isascii() and part.isdigit() and len(part) <= 10 and 0 < int(part) <= 2_147_483_647
+               for part in parts):
+        return frozenset()
+    return frozenset(int(part) for part in parts)
+
+
 class ProdConfig(Config):
     """Production configuration."""
 
@@ -308,6 +331,8 @@ class ProdConfig(Config):
         subject.strip() for subject in os.getenv("GOOGLE_SIGNUP_SUBJECTS", "").split(",") if subject.strip()
     )
     SECRET_KEY = os.environ.get("SECRET_KEY")  # No fallback — validated on startup
+    # Production agent access also needs this server-side allowlist; not set means no workspace.
+    AGENT_ACCESS_WORKSPACE_IDS = _agent_workspace_ids(os.getenv("AGENT_ACCESS_WORKSPACE_IDS"))
     DEBUG = False
     TESTING = False
 
@@ -377,6 +402,8 @@ class TestConfig(Config):
     REDIS_URL = "redis://localhost:6379/0"
     SENTRY_DSN = ""
     TESTING = True
+    AGENT_ACCESS_ENABLED = False
+    AGENT_OAUTH_ENABLED = False
     BLOCKING_INCIDENT_OPERATOR_EMAIL = ""
     WAITLIST_OPERATOR_EMAIL = ""
     EMAIL_TRANSPORT_BACKEND = "disabled"

@@ -9,6 +9,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from shuffify.models.db import ActivityLog, JobExecution, db
+from shuffify.services import agent_read
 from shuffify.services.operations.history import HistoryError, HistoryStore, get_history_scope
 from shuffify.services.operations.journal import OperationDeferred
 from shuffify.services.operations.repository import LeaseLost, OperationRepository
@@ -150,6 +151,9 @@ def test_finalizer_runs_after_confirmed_compensation_and_bypasses_abort_forward_
     assert terminal.world.calls == 2
     assert [state for state, _ in handler.finalizations] == ["rolled_back"]
     assert len(terminal.activities()) == 1
+    journal = terminal.repository.get(operation.id).journal
+    assert journal["abort"] and journal["status"] == "rolled_back"
+    assert agent_read._effect("rolled_back", {"success": False}, journal) == "baseline_verified"
 
 
 def test_recovered_abort_finishes_rollback_then_finalizes_without_forward_handler_replay(terminal):
@@ -169,6 +173,8 @@ def test_recovered_abort_finishes_rollback_then_finalizes_without_forward_handle
     assert handler.executions == 1
     assert [state for state, _ in handler.finalizations] == ["rolled_back"]
     assert terminal.world.uris == BEFORE and terminal.world.calls == 2
+    journal = terminal.repository.get(operation.id).journal
+    assert journal["abort"] and agent_read._effect("rolled_back", {"success": False}, journal) == "baseline_verified"
 
 
 @pytest.mark.parametrize("boundary", ["candidate", "receipt", "done"])

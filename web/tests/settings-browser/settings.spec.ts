@@ -3,6 +3,7 @@ import type { Page, Route } from "@playwright/test";
 import initial from "../../fixtures/valid/settings-custom-params.json" with { type: "json" };
 import signedIn from "../../fixtures/valid/session-signed-in.json" with { type: "json" };
 import signedOut from "../../fixtures/valid/session-signed-out.json" with { type: "json" };
+import { deferred } from "../proof-visibility";
 const activeAccount = {
   state: "active",
   paused: false,
@@ -1095,3 +1096,339 @@ test("Activity email lets a signed-out owner sign in and paste the verification 
   await page.getByRole("button", { name: "Confirm address" }).click();
   await expect(page.getByText(/Verified alternate address/)).toContainText(recipient);
 });
+
+test("agent setup offers four clients and shows Connected after the first read", async ({ page }) => {
+  let mcp = "https://raccoon.fm/mcp";
+  const ref = "AbCdEf0123456789abcdEF";
+  let verified: string | null = null;
+  let signed = true;
+  let revoked = false;
+  const grant = () => ({
+    ref, label: "Claude Code", scope: "workspace:read", token_class: "oauth", state: "active",
+    created_at: "2026-12-04T10:00:00", expires_at: "2027-01-03T10:00:00", last_used_at: null,
+    verified_read_at: verified, ended_at: null, end_reason: null,
+  });
+  await page.route("**/api/session", route => route.fulfill({
+    json: signed ? { ...signedIn, features: { agent_connections: true, mcp_url: mcp } } : signedOut,
+  }));
+  await page.route("**/api/agent-connections", route => route.fulfill(revoked ? {
+    status: 503, json: error("Overview unavailable."),
+  } : { json: {
+    enabled: true, oauth_enabled: true, scopes: ["workspace:read"],
+    limits: { max_active_grants: 5, default_lifetime_days: 30, max_lifetime_days: 90, history_retention_days: 90 },
+    grants: [grant(), { ...grant(), ref: "Shared0123456789abcdEF", label: "Claude", verified_read_at: null }],
+  } }));
+  await page.route(`**/api/agent-connections/grants/${ref}/revoke`, route => {
+    revoked = true;
+    return route.fulfill({ json: {
+      success: true, message: "Connection revoked.",
+      grant: { ...grant(), state: "revoked", verified_read_at: null, ended_at: "2026-12-04T12:00:00" },
+    } });
+  });
+  await page.route("**/api/agent-connections/history*", route => {
+    const older = new URL(route.request().url()).searchParams.has("before");
+    return route.fulfill({ json: { items: verified ? [{
+      kind: "call", grant_ref: ref, occurred_at: verified, result_class: "ok",
+      tool: older ? "list_recent_activity" : "get_setup_status", duration_ms: 12, run_ref: null,
+    }] : [], next_cursor: verified && !older ? "42" : null } });
+  });
+
+  await page.goto("/settings/agent-connections");
+  const setupHeading = page.getByRole("heading", { name: "Connect an agent", exact: true });
+  await expect(setupHeading).toBeVisible();
+  // Setup comes before the destructive switch, which sits lower while access is on.
+  const setupBox = await setupHeading.boundingBox();
+  const turnOff = page.getByRole("button", { name: "Turn off and revoke all" });
+  expect((await turnOff.boundingBox())!.y).toBeGreaterThan(setupBox!.y);
+  const setup = page.getByRole("region", { name: "Connect an agent" });
+  const client = setup.getByRole("combobox", { name: "Your agent" });
+  await expect(client.locator("option")).toHaveText(["Claude Desktop", "Claude Code", "Codex Desktop", "Codex CLI"]);
+  const connectorLink = setup.getByRole("link", { name: "Open Claude connector setup" });
+  await expect(connectorLink).toHaveAttribute("href",
+    "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Raccoon&connectorUrl=https%3A%2F%2Fraccoon.fm%2Fmcp");
+  await expect(connectorLink).toHaveAttribute("rel", "noopener noreferrer");
+  await expect(setup.getByLabel("Public MCP endpoint", { exact: true })).toHaveText(mcp);
+  await expect(setup.getByRole("button", { name: "Copy Public MCP endpoint" })).toBeVisible();
+  await expect(setup.getByText(/same Claude account/)).toBeVisible();
+  await expect(setup.getByText("Connect", { exact: true })).toBeVisible();
+  await expect(setup.getByText(
+    "In a new Claude Desktop session, ask “Use Raccoon to check whether my Raccoon workspace is set up.”",
+  )).toBeVisible();
+
+  await client.selectOption("codex-desktop");
+  await expect(setup.getByLabel("Codex Desktop MCP endpoint", { exact: true })).toHaveText(mcp);
+  await expect(setup.getByText("Add server → Streamable HTTP")).toBeVisible();
+  await expect(setup.getByText(/check that its URL matches/)).toBeVisible();
+  await expect(setup.getByText("Authenticate", { exact: true })).toBeVisible();
+  await expect(setup.getByText(/Codex CLI shares these settings on the same host/)).toBeVisible();
+  await expect(setup.getByRole("link")).toHaveCount(0);
+  await expect(page.getByText("Use a token instead")).toBeVisible();
+
+  await client.selectOption("claude");
+  // Public endpoint: the account connector is the primary Claude Code path, with one check prompt.
+  await expect(connectorLink).toHaveAttribute("href", /connectorUrl=https%3A%2F%2Fraccoon\.fm%2Fmcp$/);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await expect(setup.getByText(/same Claude account and organization/)).toBeVisible();
+  await expect(setup.getByText("Claude’s OAuth client (CIMD)")).toBeVisible();
+  await expect(setup.getByText(/Only reuse a connection approved for this workspace/)).toBeVisible();
+  await expect(setup.getByText(/use that name in the steps below/)).toBeVisible();
+  await expect(setup.getByText(/connector is active under claude.ai/)).toBeVisible();
+  await expect(setup.getByText(/successful setup read from Claude in History/)).toBeVisible();
+  await setup.getByText("Can’t add a connector at work?").click();
+  await expect(setup.getByText(/Organization settings → Connectors/)).toBeVisible();
+  await expect(setup.getByText(/disable it before switching/)).toContainText("/status");
+  await expect(setup.getByLabel("Claude Code add command", { exact: true })).toHaveCount(0);
+  await expect(setup.getByText(
+    "In a new Claude Code session, ask “Use Raccoon to check whether my Raccoon workspace is set up.”",
+  )).toBeVisible();
+  await expect(setup.getByText(/Use raccoon-web to check/)).toHaveCount(0);
+  await setup.getByRole("button", { name: "Use direct setup instead" }).click();
+  await expect(setup.getByRole("link")).toHaveCount(0);
+  await expect(setup.getByText(
+    "In a new Claude Code session, ask “Use raccoon-web to check whether my Raccoon workspace is set up.”",
+  )).toBeVisible();
+  await expect(setup.getByText(/Use Raccoon to check/)).toHaveCount(0);
+  await expect(page.getByLabel("Claude Code add command", { exact: true })).toHaveText(
+    `claude mcp add --transport http --scope user --client-id https://claude.ai/oauth/claude-code-client-metadata raccoon-web ${mcp}`);
+  await expect(setup.getByText(/If Claude Code keeps asking/)).toBeVisible();
+  await expect(page.getByLabel("Claude Code sign-in command", { exact: true })).toHaveText("claude mcp login raccoon-web");
+
+  await setup.getByRole("button", { name: "Use Claude account connector" }).click();
+  await expect(connectorLink).toBeVisible();
+  await setup.getByRole("button", { name: "Use direct setup instead" }).click();
+  // The direct choice resets when the agent changes.
+  await client.selectOption("codex");
+  await client.selectOption("claude");
+  await expect(setup.getByRole("link", { name: "Open Claude connector setup" })).toBeVisible();
+  await expect(setup.getByLabel("Claude Code add command", { exact: true })).toHaveCount(0);
+  await setup.getByRole("button", { name: "Use direct setup instead" }).click();
+
+  // The copied note belongs to one client and is gone after switching.
+  const note = page.locator(".sh-agent-command [role=status]").first();
+  await page.getByRole("button", { name: "Copy Claude Code add command" }).click();
+  await expect(note).not.toBeEmpty();
+  await client.selectOption("codex");
+  await expect(page.getByLabel("Codex CLI add command", { exact: true })).toHaveText(`codex mcp add raccoon-web --url ${mcp}`);
+  await expect(page.getByLabel("Codex CLI sign-in command", { exact: true })).toHaveText("codex mcp login raccoon-web");
+  await expect(page.locator(".sh-agent-command [role=status]").first()).toBeEmpty();
+
+  // No horizontal scrolling at 360px.
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+  const connections = page.getByRole("region", { name: "Connections", exact: true });
+  const connection = connections.getByRole("listitem").filter({ hasText: "ref AbCdEf" });
+  await expect(connection.getByRole("heading", { name: /Waiting for first read/ })).toBeVisible();
+  verified = "2026-12-04T11:00:00";
+  await connections.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(connection.getByRole("heading", { name: /Connected, read-only/ })).toBeVisible();
+  // A successful direct read does not establish that the shared Claude connector works.
+  const shared = connections.getByRole("listitem").filter({ hasText: "ref Shared" });
+  await expect(shared.getByRole("heading", { name: /Claude .*Waiting for first read/ })).toBeVisible();
+  await expect(connection.getByText("First successful read", { exact: true })).toBeVisible();
+  await expect(connection.getByText("2026-12-04 11:00 UTC", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Read setup status: Succeeded/)).toBeVisible();
+  await expect(setup.getByText(
+    "In a new Codex CLI session, ask “Use raccoon-web to check whether my Raccoon workspace is set up.”",
+  )).toBeVisible();
+  await expect(setup.getByText(/go to sign-in only if its URL matches/)).toBeVisible();
+
+  // Returning from the agent updates connection status without discarding older history.
+  await page.getByRole("button", { name: "Load older history" }).click();
+  const older = page.getByText(/Read recent activity: Succeeded/);
+  await expect(older).toBeVisible();
+  const refreshed = page.waitForResponse("**/api/agent-connections");
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await refreshed;
+  await expect(older).toBeVisible();
+
+  await connection.getByRole("button", { name: "Revoke Claude Code" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Revoke", exact: true }).click();
+  await expect(page.getByText("Agent connections could not be loaded.")).toBeVisible();
+  await expect(connection.getByRole("heading", { name: /Revoked, read-only/ })).toBeVisible();
+  await expect(connection.getByRole("button", { name: "Revoke Claude Code" })).toHaveCount(0);
+
+  // Private endpoints stay available for local setup and never appear in Claude’s account handoff.
+  revoked = false;
+  mcp = "http://127.0.0.1:5000/mcp";
+  await page.reload();
+  await expect(setup.getByLabel("Claude Code add command", { exact: true })).toContainText(mcp);
+  await expect(setup.getByRole("link")).toHaveCount(0);
+  await expect(setup.getByRole("button", { name: /direct setup|account connector/ })).toHaveCount(0);
+  await client.selectOption("claude-desktop");
+  await expect(setup.getByText("Claude Desktop setup requires the public Raccoon endpoint.")).toBeVisible();
+  await expect(connectorLink).toHaveCount(0);
+  await expect(setup.getByLabel("Public MCP endpoint", { exact: true })).toHaveCount(0);
+
+  // A signed-out owner who lands on a consent link is sent to sign in, keeping the request.
+  signed = false;
+  await page.goto(`/settings/agent-connections/authorize?request=${ref}`);
+  await expect(page).toHaveURL(new RegExp(`/signin\\?next=agent-${ref}`));
+});
+
+test("manual setup can verify a read and refresh past a pending older history page", async ({ page }) => {
+  const ref = "AbCdEf0123456789abcdEF";
+  const occurredAt = "2026-12-04T11:00:00";
+  const oldPage = deferred();
+  const newFirstPage = deferred();
+  let verified = false;
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: async () => { throw new Error("Clipboard unavailable"); } },
+    });
+  });
+  await page.route("**/api/session", route => route.fulfill({
+    json: { ...signedIn, features: { agent_connections: true, mcp_url: "https://raccoon.fm/mcp" } },
+  }));
+  await page.route("**/api/agent-connections", route => route.fulfill({ json: {
+    enabled: true, oauth_enabled: false, scopes: ["workspace:read"],
+    limits: { max_active_grants: 5, default_lifetime_days: 30, max_lifetime_days: 90, history_retention_days: 90 },
+    grants: [{
+      ref, label: "Laptop", scope: "workspace:read", token_class: "manual", state: "active",
+      created_at: "2026-12-04T10:00:00", expires_at: "2027-01-03T10:00:00", last_used_at: occurredAt,
+      verified_read_at: verified ? occurredAt : null, ended_at: null, end_reason: null,
+    }],
+  } }));
+  const row = {
+    kind: "call", grant_ref: ref, occurred_at: occurredAt, result_class: "ok",
+    tool: "get_setup_status", duration_ms: 12, run_ref: null,
+  };
+  await page.route("**/api/agent-connections/history*", async route => {
+    const before = new URL(route.request().url()).searchParams.get("before");
+    if (before === "42") {
+      await oldPage.promise;
+      return route.fulfill({ status: 503, json: error("History unavailable.") });
+    }
+    if (before === "84") return route.fulfill({ json: { items: [{ ...row, tool: "list_recent_activity" }], next_cursor: null } });
+    if (verified) {
+      await newFirstPage.promise;
+      return route.fulfill({ json: { items: [row], next_cursor: "84" } });
+    }
+    return route.fulfill({ json: { items: [], next_cursor: "42" } });
+  });
+
+  await page.goto("/settings/agent-connections");
+  await expect(page.getByRole("heading", { name: /Laptop.*Waiting for first read/ })).toBeVisible();
+  await page.getByRole("button", { name: "Copy Claude Code command" }).click();
+  await expect(page.getByText("Copying was blocked. Select the text and copy it.")).toBeVisible();
+  await expect(page.getByText(/Use raccoon to check whether my Raccoon workspace is set up/)).toBeVisible();
+
+  const older = page.getByRole("button", { name: "Load older history" });
+  const loadingOlder = page.waitForRequest("**/api/agent-connections/history*&before=42");
+  await older.click();
+  await loadingOlder;
+  verified = true;
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(older).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: /Laptop.*Connected/ })).toBeVisible();
+  newFirstPage.resolve();
+  await expect(older).toBeVisible();
+  await page.route("**/api/agent-connections/history*", route =>
+    route.fulfill({ status: 503, json: error("Unavailable") }), { times: 1 });
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(page.getByText("History could not be loaded.")).toBeVisible();
+  await older.click();
+  await expect(page.getByText(/Read recent activity: Succeeded/)).toBeVisible();
+  const staleResponse = page.waitForResponse(response => new URL(response.url()).searchParams.get("before") === "42");
+  oldPage.resolve();
+  await (await staleResponse).finished();
+  await expect(page.getByText("More history could not be loaded.")).toHaveCount(0);
+});
+
+test("stale replacements reload consent choices and a late decision cannot redirect after navigation", async ({ page }) => {
+  const request = "AbCdEf0123456789abcdEF";
+  const oldRef = "A".repeat(22);
+  const newRef = "B".repeat(22);
+  const redirect = "http://127.0.0.1:41000/callback/AAAAAAAAAAAA?code=synthetic";
+  const pending = deferred();
+  let stale = true;
+  let full = false;
+  let decisions = 0;
+  const callbacks: string[] = [];
+  await page.route("**/api/session", route => route.fulfill({
+    json: { ...signedIn, features: { agent_connections: true, mcp_url: "https://raccoon.fm/mcp" } },
+  }));
+  await page.route("**/api/agent-connections", route => route.fulfill({ status: 503, json: error("Overview unavailable.") }));
+  await page.route("**/api/agent-connections/history*", route => route.fulfill({ json: { items: [], next_cursor: null } }));
+  await page.route("**/api/agent-oauth/consent?request=*", route => route.fulfill({ json: {
+    client_name: "Codex", scope: "workspace:read", expires_at: "2026-12-04T10:10:00+00:00",
+    replaceable: !full ? [] : stale ? [{ ref: oldRef, label: "Old connection" }] : [{ ref: newRef, label: "Current connection" }],
+  } }));
+  await page.route("**/api/agent-oauth/decision", async route => {
+    decisions++;
+    if (!full) {
+      full = true;
+      return route.fulfill({ status: 409, json: error("Replace one of the existing connections to continue.") });
+    }
+    if (!stale) {
+      await pending.promise;
+      return route.fulfill({ json: { redirect_url: redirect } });
+    }
+    expect(route.request().postDataJSON()).toEqual({ request, allow: true, replace_ref: oldRef });
+    stale = false;
+    return route.fulfill({ status: 409, json: error("Replacement changed.") });
+  });
+  await page.route("http://127.0.0.1:41000/**", route => {
+    callbacks.push(route.request().url());
+    return route.abort();
+  });
+
+  await page.goto(`/settings/agent-connections/authorize?request=${request}`);
+  const select = page.getByRole("combobox", { name: "Replace an existing connection (optional)" });
+  const allow = page.getByRole("button", { name: "Allow read access" });
+  await expect(allow).toBeVisible();
+  await expect(select).toHaveCount(0);
+  await page.route("**/api/agent-oauth/consent?request=*", route =>
+    route.fulfill({ status: 503, json: error("Unavailable") }), { times: 1 });
+  await allow.click();
+  await page.getByRole("button", { name: "Retry loading request" }).click();
+  await expect(page.getByRole("alert")).toHaveText("Replace one of the existing connections to continue.");
+  expect(decisions).toBe(1);
+  await select.selectOption(oldRef);
+  await allow.click();
+  await expect(page.getByRole("alert")).toHaveText("That connection is no longer available. Choose again.");
+  await expect(select).toHaveValue("");
+  await expect(select.getByRole("option", { name: "Old connection" })).toHaveCount(0);
+  await select.selectOption(newRef);
+  const lateDecision = page.waitForRequest("**/api/agent-oauth/decision");
+  await allow.click();
+  expect((await lateDecision).postDataJSON()).toEqual({ request, allow: true, replace_ref: newRef });
+  await page.getByRole("link", { name: "Agent connections", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Agent connections", exact: true })).toBeVisible();
+  const response = page.waitForResponse("**/api/agent-oauth/decision");
+  pending.resolve();
+  await (await response).finished();
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  expect(callbacks).toEqual([]);
+  await expect(page).toHaveURL(/\/settings\/agent-connections$/);
+});
+
+for (const { name, destination, target } of [
+  { name: "Claude", destination: "claude.ai", target: "https://claude.ai/api/mcp/auth_callback" },
+  { name: "Codex", destination: "your local computer", target: "http://127.0.0.1:41000/callback/AAAAAAAAAAAA" },
+]) {
+  test(`declining ${name} consent returns to ${destination} without replacing a connection`, async ({ page }) => {
+    const ref = "AbCdEf0123456789abcdEF";
+    const redirect = `${target}?error=access_denied&state=synthetic-state`;
+    await page.route("**/api/session", route => route.fulfill({
+      json: { ...signedIn, features: { agent_connections: true, mcp_url: "https://raccoon.fm/mcp" } },
+    }));
+    await page.route("**/api/agent-oauth/consent?request=*", route => route.fulfill({ json: {
+      client_name: name, scope: "workspace:read", expires_at: "2026-12-04T10:10:00+00:00",
+      replaceable: [{ ref, label: "Existing connection" }],
+    } }));
+    await page.route("**/api/agent-oauth/decision", route => route.fulfill({ json: { redirect_url: redirect } }));
+    // Observe the attempted callback and intercept it before it leaves the fixture.
+    await page.route(`${new URL(target).origin}/**`, route => route.abort());
+
+    await page.goto(`/settings/agent-connections/authorize?request=${ref}`);
+    await expect(page.getByRole("heading", { name: `Let ${name} read your workspace?` })).toBeVisible();
+    await expect(page.getByText(`After you answer, this browser returns to ${destination}.`)).toBeVisible();
+    await page.getByRole("combobox", { name: "Replace an existing connection (optional)" }).selectOption(ref);
+
+    const decision = page.waitForRequest("**/api/agent-oauth/decision");
+    const callback = page.waitForRequest(request => request.url() === redirect);
+    await page.getByRole("button", { name: "Decline", exact: true }).click();
+    expect((await decision).postDataJSON()).toEqual({ request: ref, allow: false });
+    expect((await callback).isNavigationRequest()).toBe(true);
+  });
+}

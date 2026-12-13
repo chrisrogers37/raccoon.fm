@@ -1,0 +1,793 @@
+"""Model-safe read tools for workspace agents: setup status, recent activity and one operation's status.
+
+Every tool answers from local rows only. No Spotify call is made, and no Spotify
+identifier, playlist name, track, user label or provider text reaches a result:
+each field below is built from a closed enum, a time, a count, an opaque
+reference or a fixed string. Browser serializers are not reused for output.
+
+An opaque reference is an AES-SIV (RFC 5297) sealing of the 8-byte row id, with the
+kind and workspace as associated data (24 bytes, 32 unpadded base64url characters), so
+the id is not readable, a reference for one workspace
+never opens in another, and a forged, foreign or missing one is the same
+``not_found``. A cursor is AES-GCM sealed under the same purpose-derived key
+family and bound to its tool and workspace.
+"""
+
+import base64
+import json
+import re
+import secrets
+import struct
+from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
+
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM, AESSIV
+from flask import current_app
+from sqlalchemy import BigInteger, and_, case, cast, func, or_, select
+from sqlalchemy.dialects.postgresql import JSONB
+
+from shuffify.enums import ActivityType
+from shuffify.models.activity_feed import OPERATION_TYPES, WorkspaceFeedEvent
+from shuffify.models.db import ActivityLog, JobExecution, Workspace, db
+from shuffify.services import signed_digest
+
+TOOLS = ("get_setup_status", "list_recent_activity", "get_operation_status")
+MAX_INPUT_BYTES = 4096
+MAX_CURSOR = 512
+MAX_RESPONSE_BYTES = 32768
+DEFAULT_LIMIT, MAX_LIMIT = 20, 50
+# An operation still queued or running this long after its last sign of progress is reported as overdue.
+# A deferral deadline (a Retry-After the queue is honoring) and a heartbeat both count as progress.
+OVERDUE_SECONDS = 900
+CURSOR_PURPOSE = "shuffify.agent.cursor.v1"
+REF_PURPOSE = "shuffify.agent.ref.v2"
+REF_BYTES = 24
+_OPAQUE_REF = re.compile(r"[A-Za-z0-9_-]{32}")
+
+
+def valid_opaque_ref(ref):
+    """Shape of a run, event or log reference (not a grant reference, which is 22 characters)."""
+    return isinstance(ref, str) and _OPAQUE_REF.fullmatch(ref) is not None
+
+
+STEPS = ("app_setup", "connect_spotify", "reconnect_spotify", "withdrawal_cleanup", "paused", "ready")
+ACTIONS = ("reorder", "collect", "add", "restore", "other")
+ORIGINS = ("agent", "routine", "manual", "unknown")
+STATES = (
+    "queued", "running", "compensating", "succeeded", "failed", "rolled_back", "needs_attention", "skipped", "unknown",
+)
+EFFECTS = ("none_verified", "target_verified", "baseline_verified", "partial_known", "unknown")
+RESOLUTIONS = ("open", "accepted_current_order", "restored", "none")
+NEXT_ACTIONS = ("review_activity", "inspect_attention", "review_restore", "none")
+ERROR_CODES = ("invalid_input", "invalid_cursor", "scope_denied", "not_found", "rate_limited", "unavailable")
+
+_SETUP_TEXT = {
+    "app_setup": "Ask the owner to set up Spotify, or finish in the same browser if they already saved an app.",
+    "connect_spotify": "Ask the workspace owner to connect Spotify in Raccoon.",
+    "reconnect_spotify": "Ask the workspace owner to reconnect Spotify in Raccoon.",
+    "withdrawal_cleanup": "Wait for Raccoon to finish removing data from the previous Spotify connection. "
+                          "Check progress in Settings.",
+    "paused": "Ask the workspace owner to resume the workspace in Raccoon settings.",
+    "ready": "Nothing to set up.",
+}
+_ACTION_OF = {
+    "shuffle": "reorder", "workshop_commit": "reorder",
+    "raid_now": "collect", "raid_and_drip": "collect", "workshop_finalize_raids": "collect",
+    "drip_now": "add", "workshop_archive_append": "add", "pair_create": "add", "raid_link_create": "add",
+    "operation_restore": "restore", "snapshot_restore": "restore", "undo": "restore",
+    "workshop_finalize_restore": "restore",
+}
+_STATE_OF_LEGACY = {"running": "running", "queued": "queued", "success": "succeeded", "succeeded": "succeeded",
+                    "failed": "failed", "skipped": "skipped"}
+_ORIGIN_OF = {"scheduler": "routine", "manual": "manual", "agent": "agent"}
+
+
+class ToolError(Exception):
+    """A tool refusal. ``code`` is one of ``ERROR_CODES``; nothing else is shown."""
+
+    def __init__(self, code, *, retryable=False, web_path=None):
+        super().__init__(code)
+        self.code, self.retryable, self.web_path = code, retryable, web_path
+
+
+# --- shared helpers -----------------------------------------------------------
+
+
+def _b64(data):
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def _unb64(text):
+    """Strict base64url: only the canonical unpadded spelling of some bytes decodes."""
+    if not isinstance(text, str) or not text or not text.isascii():
+        raise ValueError
+    raw = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+    if _b64(raw) != text:
+        raise ValueError
+    return raw
+
+
+def _ref_aad(kind, workspace_id):
+    """Associated data binding a reference to its kind and workspace, one unambiguous element each."""
+    return [f"kind:{kind}".encode(), f"workspace:{workspace_id}".encode()]
+
+
+def make_ref(kind, workspace_id, row_id):
+    """Stable, authenticated, non-disclosing reference for a row of this workspace.
+
+    AES-SIV is deterministic by design, so a row's reference never changes. The result is the 16-byte
+    synthetic IV plus the encrypted 8-byte row id: 24 bytes, 32 unpadded base64url characters.
+    """
+    return _b64(AESSIV(signed_digest.key(REF_PURPOSE)).encrypt(struct.pack(">Q", row_id), _ref_aad(kind, workspace_id)))
+
+
+def parse_ref(kind, workspace_id, ref):
+    """The row id a reference names for this workspace, or None for anything else."""
+    if not valid_opaque_ref(ref):
+        return None
+    try:
+        raw = _unb64(ref)
+        if len(raw) != REF_BYTES:
+            return None
+        body = AESSIV(signed_digest.key(REF_PURPOSE)).decrypt(raw, _ref_aad(kind, workspace_id))
+    except (ValueError, InvalidTag):
+        return None
+    row_id = struct.unpack(">Q", body)[0]
+    return row_id if 0 < row_id < 2**63 else None
+
+
+def utc_text(value):
+    """RFC 3339 UTC with microseconds, or None."""
+    if value is None:
+        return None
+    return _utc(value).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def public_origin():
+    """The configured Raccoon origin, or None when it is not a safe one. The request's Host is never used.
+
+    Safe means an HTTPS origin with no credentials, path, query or fragment. A bare loopback http origin
+    is accepted outside production, which is how the local test harness serves the site.
+    """
+    from shuffify.csrf_origin import is_local_http_origin
+
+    configured = current_app.config.get("PUBLIC_ORIGIN")
+    if not isinstance(configured, str) or not configured or any(c.isspace() or ord(c) < 33 for c in configured):
+        return None
+    try:
+        parts = urlsplit(configured)
+        port = parts.port
+    except ValueError:
+        return None
+    if (
+        not parts.hostname or parts.username is not None or parts.password is not None
+        or parts.path not in ("", "/") or "?" in configured or "#" in configured or configured.endswith(":")
+    ):
+        return None
+    local = parts.scheme == "http" and current_app.config.get("CONFIG_NAME") != "production" \
+        and is_local_http_origin(configured.rstrip("/"))
+    if parts.scheme != "https" and not local:
+        return None
+    if port == (443 if parts.scheme == "https" else 80):
+        port = None
+    host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+    return f"{parts.scheme}://{host}{f':{port}' if port is not None else ''}"
+
+
+def web_url(path):
+    """A link on the configured public origin. ``unavailable`` when none is safe: a link is never guessed."""
+    origin = public_origin()
+    if origin is None or not path.startswith("/") or path.startswith("//") or "\\" in path:
+        raise ToolError("unavailable")
+    return origin + path
+
+
+def run_path(run_ref):
+    """The browser page for one operation: ``/activity/runs/<run_ref>``, owner session only."""
+    return f"/activity/runs/{run_ref}"
+
+
+def _workspace(workspace_id):
+    workspace = db.session.get(Workspace, workspace_id)
+    if workspace is None:
+        raise ToolError("unavailable", retryable=True)
+    return workspace
+
+
+def _spotify_visible(workspace):
+    from shuffify.routes.operations import can_show_spotify_history
+
+    return can_show_spotify_history(workspace)
+
+
+# --- input validation ---------------------------------------------------------
+
+
+def _check_size(arguments):
+    if len(json.dumps(arguments, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > MAX_INPUT_BYTES:
+        raise ToolError("invalid_input")
+
+
+def validate_input(tool, arguments):
+    """The closed input of ``tool``, or ``ToolError('invalid_input'|'invalid_cursor')``."""
+    if not isinstance(arguments, dict):
+        raise ToolError("invalid_input")
+    _check_size(arguments)
+    allowed = {"get_setup_status": set(), "list_recent_activity": {"limit", "cursor"},
+               "get_operation_status": {"run_ref"}}[tool]
+    if not set(arguments) <= allowed:
+        raise ToolError("invalid_input")
+    if tool == "list_recent_activity":
+        limit = arguments.get("limit", DEFAULT_LIMIT)
+        if type(limit) is not int or not 1 <= limit <= MAX_LIMIT:
+            raise ToolError("invalid_input")
+        cursor = arguments.get("cursor")
+        if cursor is not None and not isinstance(cursor, str):
+            raise ToolError("invalid_input")
+        if cursor is not None and (len(cursor) > MAX_CURSOR or not cursor):
+            raise ToolError("invalid_cursor")
+        return {"limit": limit, "cursor": cursor}
+    if tool == "get_operation_status":
+        if "run_ref" not in arguments or not isinstance(arguments["run_ref"], str):
+            raise ToolError("invalid_input")
+        if not valid_opaque_ref(arguments["run_ref"]):
+            raise ToolError("not_found")
+        return {"run_ref": arguments["run_ref"]}
+    return {}
+
+
+# --- get_setup_status ---------------------------------------------------------
+
+
+def setup_status(context):
+    """Read durable setup state. A pending app belongs to the owner's browser session."""
+    from shuffify.routes import usable_connection
+    from shuffify.services.scheduler_service import SchedulerService
+    from shuffify.services.user_service import verified_app_id
+    from shuffify.services.workspace_control import can_start_connect, read_control
+
+    workspace = _workspace(context.workspace_id)
+    control = read_control(db.session, workspace.id)
+    connected = usable_connection(workspace) is not None
+    app_verified = verified_app_id(workspace.spotify_connection) is not None
+    if control.blocks_spotify and not can_start_connect(db.session, workspace.id, control):
+        step = "withdrawal_cleanup"
+    elif control.blocks_spotify or (app_verified and not connected):
+        step = "reconnect_spotify"
+    elif connected:
+        step = "paused" if control.state == "paused" else "ready"
+    else:
+        step = "app_setup"
+    next_action = _SETUP_TEXT[step]
+    if step == "reconnect_spotify" and not app_verified:
+        next_action = "Ask the workspace owner to set up a Spotify app and authorize Spotify again in Raccoon."
+    return {
+        "step": step,
+        "paused_routines": 0 if step == "ready" else SchedulerService.count_enabled_schedules(workspace.id),
+        "next_action": next_action,
+        "web_url": web_url("/library" if step == "ready" else "/settings"),
+    }
+
+
+# --- list_recent_activity -----------------------------------------------------
+#
+# One feed of two local sources. Queue and legacy executions (JobExecution) and the activity log
+# (ActivityLog) are merged under one immutable order: time newest first, then source, then row id.
+# The two sources keep separate insertion high-water marks, so rows added mid-walk join neither.
+# Session logs stay out of this feed. An operation summary is folded into its run when the workspace's
+# feed binds them or its metadata names a matching run.
+
+_OCCURRED = func.coalesce(JobExecution.admitted_at, JobExecution.started_at)
+_COMMAND_ORIGIN = JobExecution.payload["command"]["triggered_by"].as_string()
+_ROUTINE_JOB_TYPE = JobExecution.payload["command"]["definition"]["job_type"].as_string()
+_LOG, _JOB = 0, 1  # source rank: at one instant a queue run sorts before a log row
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+_CURSOR_FORMAT = ">BQBQQQ"
+_LOG_ACTION = {"shuffle": "reorder", "workshop_commit": "reorder", "snapshot_restore": "restore", "undo": "restore"}
+
+
+def _utc(value):
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+
+def _micros(value):
+    return (_utc(value) - _EPOCH) // timedelta(microseconds=1)
+
+
+def _cursor_aad(workspace_id):
+    return f"{CURSOR_PURPOSE}:list_recent_activity:{workspace_id}".encode()
+
+
+def _seal(workspace_id, last, marks):
+    """An opaque cursor: the last item's position and both high-water marks, sealed and bound to this workspace."""
+    when, rank, row_id = last
+    body = struct.pack(_CURSOR_FORMAT, 1, _micros(when), rank, row_id, *marks)
+    nonce = secrets.token_bytes(12)
+    return _b64(nonce + AESGCM(signed_digest.key(CURSOR_PURPOSE)).encrypt(nonce, body, _cursor_aad(workspace_id)))
+
+
+def _open_cursor(text, workspace_id):
+    """``((time, rank, id), (job_mark, log_mark))`` from a cursor this server sealed for this workspace."""
+    try:
+        raw = _unb64(text)
+        if len(raw) != 12 + struct.calcsize(_CURSOR_FORMAT) + 16:
+            raise ValueError
+        body = AESGCM(signed_digest.key(CURSOR_PURPOSE)).decrypt(raw[:12], raw[12:], _cursor_aad(workspace_id))
+        version, micros, rank, row_id, job_mark, log_mark = struct.unpack(_CURSOR_FORMAT, body)
+        if version != 1 or rank not in (_LOG, _JOB) or not 0 < row_id < 2**63 or max(job_mark, log_mark) >= 2**63:
+            raise ValueError
+        return (_EPOCH + timedelta(microseconds=micros), rank, row_id), (job_mark, log_mark)
+    except (ValueError, TypeError, InvalidTag, OverflowError, struct.error):
+        raise ToolError("invalid_cursor") from None
+
+
+def _legacy_state(status):
+    return _STATE_OF_LEGACY.get(status, "unknown")
+
+
+def _reduced_visible():
+    """Executions that stay answerable once Spotify history is withdrawn: proven agent receipts and owned attention.
+
+    An agent receipt is a queue run whose stored command names the agent as its origin. Attention is a queue
+    run that needs the owner. Nothing else is shown, so a routine's or a person's completed run is not.
+    """
+    return and_(
+        JobExecution.kind.is_not(None), JobExecution.state.is_not(None),
+        or_(_COMMAND_ORIGIN == "agent", JobExecution.state == "needs_attention"),
+    )
+
+
+def _item(row):
+    queued = row.kind is not None
+    run_ref = make_ref("run", row.workspace_id, row.id) if queued else None
+    origin = row.command_origin if queued else row.legacy_origin
+    if row.scheduled_for is not None:
+        origin = "scheduler"
+    action = _ACTION_OF.get(row.kind, "other")
+    if row.kind in (None, "schedule_run") and row.job_type == "shuffle":
+        action = "reorder"
+    return {
+        "event_ref": make_ref("event", row.workspace_id, row.id),
+        "occurred_at": utc_text(row.occurred_at),
+        "action": action,
+        "origin": _ORIGIN_OF.get(origin, "unknown"),
+        "state": (row.state if row.state in STATES else "unknown") if queued else _legacy_state(row.status),
+        "run_ref": run_ref,
+        "web_url": web_url(run_path(run_ref) if run_ref else "/activity"),
+    }
+
+
+def _log_item(row):
+    """A log row says an action was recorded. It carries no verified state, so the state stays unknown."""
+    action = _LOG_ACTION.get(row.activity_type, "other")
+    if row.activity_type in _RUN_LOGS and row.job_type == "shuffle":
+        action = "reorder"
+    return {
+        "event_ref": make_ref("log", row.workspace_id, row.id),
+        "occurred_at": utc_text(row.occurred_at),
+        "action": action,
+        "origin": _ORIGIN_OF.get(row.triggered_by, "unknown"),
+        "state": "unknown",
+        "run_ref": None,
+        "web_url": web_url("/activity"),
+    }
+
+
+def _after(when, rank, id_column, last):
+    """Rows of one source that come after ``last`` in the walk: older, or tied and later in (source, id) order."""
+    last_when, last_rank, last_id = last
+    if rank < last_rank:
+        return when <= last_when
+    if rank == last_rank:
+        return or_(when < last_when, and_(when == last_when, id_column < last_id))
+    return when < last_when
+
+
+_RUN_LOGS = (ActivityType.SCHEDULE_RUN.value, ActivityType.SCHEDULE_RUN_ROLLED_BACK.value)
+
+
+def _typed_link(key):
+    """``(is_valid, run_id)`` for an Activity log's metadata ``key``: a JSON integer in 1..2**31-1 and nothing else.
+
+    This is ``activity_feed.linked_run_id`` in SQL: a string, float, boolean or oversized number is no link.
+    """
+    if db.session.get_bind().dialect.name == "postgresql":
+        # Explicit operators: they work on every PostgreSQL version, unlike jsonb subscripting.
+        document = cast(ActivityLog.metadata_json, JSONB)
+        node, text = document.op("->")(key), document.op("->>")(key)
+        value = case((text.op("~")(r"^[1-9][0-9]{0,9}$"), cast(text, BigInteger)), else_=None)
+        return and_(func.jsonb_typeof(node) == "number", value <= 2_147_483_647), value
+    path = f"$.{key}"
+    value = func.json_extract(ActivityLog.metadata_json, path)
+    return and_(func.json_type(ActivityLog.metadata_json, path) == "integer", value > 0,
+                value <= 2_147_483_647), value
+
+
+def _linked_to_run():
+    """A log row that ``activity_feed.summarizes_run`` folds into a run of this workspace.
+
+    Only a typed link counts, ``execution_id`` for the schedule-run logs and ``operation_id`` for the rest, and
+    only to a run the log's own type summarizes. An unrelated log that merely carries an ``operation_id`` stays.
+    """
+    routine = or_(JobExecution.kind == "schedule_run", and_(JobExecution.kind.is_(None), or_(
+        JobExecution.schedule_id.is_not(None), JobExecution.starter_outcome_version.is_not(None))))
+    ok, run_id = _typed_link("execution_id")
+    branches = [and_(ActivityLog.activity_type.in_(_RUN_LOGS), ok, select(JobExecution.id).where(
+        JobExecution.workspace_id == ActivityLog.workspace_id, JobExecution.id == run_id,
+        or_(routine, JobExecution.kind.in_(("raid_now", "drip_now", "raid_and_drip"))),
+    ).exists())]
+    ok, run_id = _typed_link("operation_id")
+    summaries = {}
+    for kind, activity_type in OPERATION_TYPES.items():
+        if activity_type not in _RUN_LOGS:
+            summaries.setdefault(activity_type, []).append(kind)
+    branches.append(and_(ok, select(JobExecution.id).where(
+        JobExecution.workspace_id == ActivityLog.workspace_id, JobExecution.id == run_id,
+        or_(*(and_(ActivityLog.activity_type == activity_type, JobExecution.kind.in_(kinds))
+              for activity_type, kinds in summaries.items())),
+    ).exists()))
+    # A historical receipt (``runtime.local_steps``) was bound to its run in the feed itself, with no typed link in
+    # the log. That persisted association counts only when the same workspace owns the execution it names.
+    branches.append(select(WorkspaceFeedEvent.id).where(
+        WorkspaceFeedEvent.workspace_id == ActivityLog.workspace_id,
+        WorkspaceFeedEvent.summary_activity_id == ActivityLog.id,
+        WorkspaceFeedEvent.execution_id.is_not(None),
+        select(JobExecution.id).where(
+            JobExecution.id == WorkspaceFeedEvent.execution_id,
+            JobExecution.workspace_id == WorkspaceFeedEvent.workspace_id,
+        ).exists(),
+    ).exists())
+    return or_(*branches)
+
+
+def recent_activity(context, limit, cursor):
+    """Newest-first events from executions and the activity log, under fixed per-source high-water marks."""
+    workspace = _workspace(context.workspace_id)
+    visible = _spotify_visible(workspace)
+    if cursor is None:
+        last = None
+        marks = (
+            db.session.scalar(select(func.coalesce(func.max(JobExecution.id), 0)).where(
+                JobExecution.workspace_id == workspace.id)),
+            db.session.scalar(select(func.coalesce(func.max(ActivityLog.id), 0)).where(
+                ActivityLog.workspace_id == workspace.id)) if visible else 0,
+        )
+    else:
+        last, marks = _open_cursor(cursor, workspace.id)
+    runs = select(
+        JobExecution.id, JobExecution.workspace_id, JobExecution.kind, JobExecution.state, JobExecution.status,
+        JobExecution.scheduled_for, _OCCURRED.label("occurred_at"), _COMMAND_ORIGIN.label("command_origin"),
+        JobExecution.result_json["metadata"]["triggered_by"].as_string().label("legacy_origin"),
+        func.coalesce(_ROUTINE_JOB_TYPE, JobExecution.result_json["operation"].as_string()).label("job_type"),
+    ).where(JobExecution.workspace_id == workspace.id, JobExecution.id <= marks[0])
+    if not visible:
+        runs = runs.where(_reduced_visible())
+    if last is not None:
+        runs = runs.where(_after(_OCCURRED, _JOB, JobExecution.id, last))
+    candidates = [(_JOB, row) for row in db.session.execute(
+        runs.order_by(_OCCURRED.desc(), JobExecution.id.desc()).limit(limit + 1)).all()]
+    if visible:
+        linked = _linked_to_run()
+        logs = select(
+            ActivityLog.id, ActivityLog.workspace_id, ActivityLog.activity_type,
+            ActivityLog.created_at.label("occurred_at"),
+            ActivityLog.metadata_json["triggered_by"].as_string().label("triggered_by"),
+            ActivityLog.metadata_json["result_detail"]["operation"].as_string().label("job_type"),
+        ).where(ActivityLog.workspace_id == workspace.id, ActivityLog.id <= marks[1], ~linked,
+                ActivityLog.activity_type.not_in((ActivityType.LOGIN, ActivityType.LOGOUT)))
+        if last is not None:
+            logs = logs.where(_after(ActivityLog.created_at, _LOG, ActivityLog.id, last))
+        candidates += [(_LOG, row) for row in db.session.execute(
+            logs.order_by(ActivityLog.created_at.desc(), ActivityLog.id.desc()).limit(limit + 1)).all()]
+    candidates.sort(key=lambda pair: (_micros(pair[1].occurred_at), pair[0], pair[1].id), reverse=True)
+    page = candidates[:limit]
+    next_cursor = None
+    if len(candidates) > limit:
+        rank, tail = page[-1]
+        next_cursor = _seal(workspace.id, (tail.occurred_at, rank, tail.id), marks)
+    return {
+        "items": [_item(row) if rank == _JOB else _log_item(row) for rank, row in page], "next_cursor": next_cursor,
+    }
+
+
+# --- get_operation_status -----------------------------------------------------
+
+
+def _acknowledged(plans):
+    return isinstance(plans, list) and all(
+        isinstance(plan, dict) and isinstance(plan.get("batches"), list)
+        and all(isinstance(batch, dict) and batch.get("state") == "acknowledged" for batch in plan["batches"])
+        for plan in plans)
+
+
+def _rollback_evidence(journal):
+    """What a settled journal proves about a rollback: ``"baseline"``, ``"retained"`` or None (not proven).
+
+    The worker settles a compensated run only after the journal reconciled every compensation write
+    (``status`` ``rolled_back`` in phase ``compensating``). The stored result may still be the original failure,
+    so the journal is the proof. Steps accepted before the failure stay retained, so a rollback that left any is
+    not the original baseline. Any unfinished, rejected or unconfirmed write means nothing is proven.
+    """
+    if journal.get("status") != "rolled_back" or journal.get("phase") != "compensating":
+        return None
+    if (journal.get("recovery") or {}).get("available") is True:
+        return None  # the original abort cause is kept after compensation, so only settlement is judged
+    compensation, plans = journal.get("compensation"), journal.get("plans")
+    if not isinstance(compensation, list) or not isinstance(plans, list) or not _acknowledged(compensation):
+        return None  # a missing list is incomplete evidence, never a vacuous pass
+    scope = journal.get("compensation_scope")
+    start = scope.get("start") if isinstance(scope, dict) else 0
+    if type(start) is not int or start < 0:
+        return None
+    batches = [batch for plan in plans[start:] if isinstance(plan, dict) for batch in plan.get("batches") or []]
+    if any(not isinstance(batch, dict) for batch in batches):
+        return None
+    if not compensation and any(batch.get("state") in ("dispatched", "acknowledged") for batch in batches):
+        return None  # effects were sent and nothing was recorded as undone
+    boundaries = journal.get("boundaries")
+    accepted = boundaries.get("accepted") if isinstance(boundaries, dict) else None
+    return "retained" if accepted else "baseline"
+
+
+def _verified_shuffle(state, result, targets):
+    """A direct shuffle can verify its ordered readback even when history confirmation fails."""
+    operation = result.get("operation")
+    if not isinstance(operation, dict) or operation.get("kind") != "shuffle":
+        return False
+    aggregate = operation.get("aggregate_status")
+    succeeded = state == "succeeded" and result.get("success") is True and aggregate == "complete"
+    history_failed = (
+        state == "needs_attention" and result.get("success") is False and aggregate in ("partial", "unknown")
+        and operation.get("error_code") == "history_confirmation_failed"
+    )
+    if not (succeeded or history_failed):
+        return False
+    resources = operation.get("resources")
+    if not isinstance(resources, list) or len(resources) != 1 or not isinstance(resources[0], dict):
+        return False
+    resource = resources[0]
+    desired = resource.get("desired_track_uris")
+    return (
+        isinstance(targets, list) and len(targets) == 1 and resource.get("resource") == targets[0]
+        and resource.get("step") == "shuffle" and resource.get("verification") == "ordered"
+        and resource.get("status") in ("complete", "not_required") and resource.get("error_code") is None
+        and isinstance(desired, list) and desired == resource.get("current_track_uris")
+    )
+
+
+def _effect(state, result, journal=None, *, kind=None, targets=None):
+    """What the journal's own result proves about the playlist. Uncertain evidence is never upgraded.
+
+    A rolled-back run reports its baseline as verified when the worker's settled rollback receipt
+    (``operation_rolled_back``) or the journal's own verified compensation shows it, and no accepted step was
+    retained. Retained accepted work is a known partial outcome. A missing, redacted or reduced result or journal
+    (a disconnected workspace passes no journal) proves nothing, so it stays unknown.
+    """
+    result = result if isinstance(result, dict) else {}
+    journal = journal if isinstance(journal, dict) else None
+    target = result.get("target_status")
+    if result.get("creation_unknown") is True or target == "unknown":
+        return "unknown"
+    # A compensated run whose worker could not confirm its saved history stays ``needs_attention``; the journal
+    # still records the settled rollback, so the same proof applies. Its error code is the history failure.
+    rolled_back = state == "rolled_back" or (
+        state == "needs_attention" and result.get("error_code") == "history_confirmation_failed"
+        and journal is not None and journal.get("status") == "rolled_back"
+    )
+    if rolled_back:
+        if journal and (journal.get("status") is not None or journal.get("phase") is not None):
+            proof = _rollback_evidence(journal)
+        elif result.get("error_code") == "operation_rolled_back":
+            accepted = ((journal or {}).get("boundaries") or {}).get("accepted")
+            proof = "retained" if accepted else "baseline"
+        else:
+            proof = None
+        # Settled compensation outranks the original abort's ``partial``; no proof leaves that result in charge.
+        if proof is not None:
+            return {"baseline": "baseline_verified", "retained": "partial_known"}[proof]
+    if target == "partial":
+        return "partial_known"
+    if rolled_back:
+        return "unknown"  # a rolled-back target was never saved, so a stale ``saved`` is not claimed
+    if state == "needs_attention" and result.get("error_code") == "history_confirmation_failed" \
+            and target in ("saved", "already_applied"):
+        return "target_verified"  # the worker verified the playlist; only its saved history needs review
+    if state == "succeeded" and target in ("saved", "already_applied"):
+        return "target_verified"
+    if kind == "shuffle" and target is None and _verified_shuffle(state, result, targets):
+        return "target_verified"
+    if state == "failed" and target == "not_written":
+        return "none_verified"
+    return "unknown"
+
+
+def _owner_accepted(workspace_id, targets, journal):
+    """True only when the owner's own review recorded acceptance of every target of this run.
+
+    The record is the one the playlist review writes under ``runtime.acknowledgements``, bound to this workspace
+    and a snapshot. Acknowledging an incident alert writes nothing here, so it never counts.
+    """
+    runtime = journal.get("runtime") if isinstance(journal, dict) else None
+    accepted = runtime.get("acknowledgements") if isinstance(runtime, dict) else None
+    if not isinstance(accepted, dict) or not isinstance(targets, list) or not targets:
+        return False
+    return all(
+        isinstance(accepted.get(target), dict) and type(accepted[target].get("workspace_id")) is int
+        and accepted[target]["workspace_id"] == workspace_id
+        and isinstance(accepted[target].get("snapshot_id"), str) and accepted[target]["snapshot_id"]
+        for target in targets
+    )
+
+
+def _restored(workspace_id, parent_id, journal):
+    """True only when the parent's restore marker names a completed restore of this workspace that names it back.
+
+    Both receipts must agree (``activity_feed``'s own rule): the parent's ``runtime.restoration`` and the
+    succeeded ``operation_restore`` child's final result. Anything missing or mismatched is not restored.
+    """
+    runtime = journal.get("runtime") if isinstance(journal, dict) else None
+    marker = runtime.get("restoration") if isinstance(runtime, dict) else None
+    child_id = marker.get("operation_id") if isinstance(marker, dict) else None
+    if type(child_id) is not int or child_id <= 0:
+        return False
+    child = db.session.execute(select(
+        JobExecution.kind, JobExecution.state, JobExecution.completed_at, JobExecution.journal,
+    ).where(JobExecution.id == child_id, JobExecution.workspace_id == workspace_id)).one_or_none()
+    if child is None or child.kind != "operation_restore" or child.state != "succeeded" or child.completed_at is None:
+        return False
+    final = child.journal.get("result") if isinstance(child.journal, dict) else None
+    return (isinstance(final, dict) and final.get("success") is True and final.get("parent_resolution") == "complete"
+            and final.get("parent_operation_id") == parent_id and type(final.get("parent_operation_id")) is int)
+
+
+def owned_run_detail(workspace, run_ref):
+    """Return (operation, status) from one owned row, or raise ToolError('not_found')."""
+    from shuffify.services.operations.repository import public_operation
+    from shuffify.services.operations.restore_attempts import blocking_attempt
+
+    operation_id = parse_ref("run", workspace.id, run_ref)
+    if operation_id is None:
+        raise ToolError("not_found")
+    visible = _spotify_visible(workspace)
+    query = select(
+        JobExecution.id, JobExecution.workspace_id, JobExecution.kind, JobExecution.state,
+        JobExecution.admitted_at, JobExecution.started_at, JobExecution.completed_at, JobExecution.heartbeat_at,
+        JobExecution.lease_owner, JobExecution.lease_expires_at, JobExecution.targets, JobExecution.journal,
+    ).where(JobExecution.id == operation_id, JobExecution.workspace_id == workspace.id,
+            JobExecution.kind.is_not(None), JobExecution.state.is_not(None))
+    if not visible:
+        query = query.where(_reduced_visible())
+    row = db.session.execute(query).one_or_none()
+    if row is None:
+        raise ToolError("not_found")
+    attempt = blocking_attempt(db.session, workspace.id, operation_id) if visible and row.state == "needs_attention" \
+        else None
+    operation = public_operation(row, restoration_attempt=attempt.id if attempt is not None else None,
+                                 spotify_visible=visible)
+    state = row.state if row.state in STATES else "unknown"
+    journal = row.journal if visible and isinstance(row.journal, dict) else {}
+    effect = _effect(state, journal.get("result"), journal, kind=row.kind, targets=row.targets)
+    recovery = operation.get("recovery") or {}
+    resolution = "none"
+    if state == "needs_attention":
+        if _restored(workspace.id, operation_id, row.journal):
+            resolution = "restored"
+        elif _owner_accepted(workspace.id, row.targets, row.journal):
+            resolution = "accepted_current_order"
+        else:
+            resolution = "open"
+    # A parent already resolved by a completed restore is never offered for restore again.
+    restore_candidate = state == "needs_attention" and recovery.get("available") is True and resolution != "restored"
+    accepted_at = row.admitted_at or row.started_at
+    stamps = [value for value in (accepted_at, row.started_at, row.heartbeat_at, row.completed_at) if value]
+    updated = max(stamps, key=_utc)
+    now = datetime.now(timezone.utc)
+    # The queue defers work it was told to hold (a Retry-After) by leaving a deadline and no lease owner. Waiting
+    # for that deadline, and a recent heartbeat, are progress, so only silence past OVERDUE_SECONDS is overdue.
+    progress = [value for value in (accepted_at, row.heartbeat_at) if value]
+    if row.lease_owner is None and row.lease_expires_at is not None:
+        progress.append(row.lease_expires_at)
+    overdue = state in ("queued", "running", "compensating") and (
+        now - _utc(max(progress, key=_utc))).total_seconds() > OVERDUE_SECONDS
+    if resolution == "restored":
+        next_action = "none"  # a completed restore settles the parent whatever its original effect was
+    elif state == "needs_attention" and resolution == "open":
+        next_action = "review_restore" if restore_candidate else "inspect_attention"
+    elif state == "failed" or (state in ("succeeded", "rolled_back", "skipped") and effect == "unknown") \
+            or effect == "partial_known":
+        next_action = "review_activity"
+    else:
+        next_action = "none"
+    return operation, {
+        "run_ref": run_ref, "state": state, "effect": effect, "overdue": overdue,
+        "accepted_at": utc_text(accepted_at), "updated_at": utc_text(updated),
+        "completed_at": utc_text(row.completed_at),
+        "restore_candidate": restore_candidate, "attention_resolution": resolution, "next_action": next_action,
+    }
+
+
+def operation_status(context, run_ref):
+    _, status = owned_run_detail(_workspace(context.workspace_id), run_ref)
+    return {**status, "web_url": web_url(run_path(run_ref))}
+
+
+def run_tool(tool, context, arguments):
+    """Validate ``arguments`` and run one tool. Returns ``(data, run_ref_or_None)`` or raises ``ToolError``."""
+    given = validate_input(tool, arguments)
+    if tool == "get_setup_status":
+        return setup_status(context), None
+    if tool == "list_recent_activity":
+        return recent_activity(context, given["limit"], given["cursor"]), None
+    return operation_status(context, given["run_ref"]), given["run_ref"]
+
+
+# --- published schemas --------------------------------------------------------
+
+_REF = {"type": "string", "pattern": f"^{_OPAQUE_REF.pattern}$"}
+_TIME = {"type": "string", "pattern": r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$"}
+_URL = {"type": "string", "format": "uri", "maxLength": 300}
+
+
+def _obj(properties, required=None):
+    return {"type": "object", "properties": properties, "required": list(properties if required is None else required),
+            "additionalProperties": False}
+
+
+_ACTIVITY = _obj({
+    "event_ref": _REF, "occurred_at": _TIME, "action": {"enum": list(ACTIONS)}, "origin": {"enum": list(ORIGINS)},
+    "state": {"enum": list(STATES)}, "run_ref": {"anyOf": [_REF, {"type": "null"}]}, "web_url": _URL,
+})
+_DATA = {
+    "get_setup_status": _obj({
+        "step": {"enum": list(STEPS)}, "paused_routines": {"type": "integer", "minimum": 0},
+        "next_action": {"type": "string", "maxLength": 120}, "web_url": _URL,
+    }),
+    "list_recent_activity": _obj({
+        "items": {"type": "array", "maxItems": MAX_LIMIT, "items": _ACTIVITY},
+        "next_cursor": {"anyOf": [{"type": "string", "maxLength": MAX_CURSOR}, {"type": "null"}]},
+    }),
+    "get_operation_status": _obj({
+        "run_ref": _REF, "state": {"enum": list(STATES)}, "effect": {"enum": list(EFFECTS)},
+        "overdue": {"type": "boolean"},
+        "accepted_at": _TIME, "updated_at": _TIME, "completed_at": {"anyOf": [_TIME, {"type": "null"}]},
+        "restore_candidate": {"type": "boolean"}, "attention_resolution": {"enum": list(RESOLUTIONS)},
+        "next_action": {"enum": list(NEXT_ACTIONS)}, "web_url": _URL,
+    }),
+}
+_ERROR = _obj({
+    "ok": {"const": False},
+    "error": _obj({"code": {"enum": list(ERROR_CODES)}, "retryable": {"type": "boolean"},
+                   "retry_after_s": {"type": "integer", "minimum": 1}, "web_url": _URL},
+                  required=("code", "retryable")),
+})
+_INPUT = {
+    "get_setup_status": _obj({}),
+    "list_recent_activity": _obj({
+        "limit": {"type": "integer", "minimum": 1, "maximum": MAX_LIMIT, "default": DEFAULT_LIMIT},
+        "cursor": {"type": "string", "minLength": 1, "maxLength": MAX_CURSOR},
+    }, required=()),
+    "get_operation_status": _obj({"run_ref": _REF}),
+}
+_DESCRIPTION = {
+    "get_setup_status": "Read-only. Where this Raccoon workspace is in setup, and where its owner can finish it.",
+    "list_recent_activity": "Read-only. Recent operations in this workspace, newest first, without playlist details.",
+    "get_operation_status": "Read-only. State, verified effect and next step for one operation from recent activity.",
+}
+
+
+def tool_definitions():
+    """The three published tools with closed input and output schemas."""
+    return [{
+        "name": name, "description": _DESCRIPTION[name], "inputSchema": _INPUT[name],
+        "outputSchema": {"oneOf": [_obj({"ok": {"const": True}, "data": _DATA[name]}), _ERROR]},
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    } for name in TOOLS]
+
+
+def error_envelope(error):
+    """The model-safe failure shape for a ``ToolError``."""
+    body = {"code": error.code, "retryable": bool(error.retryable)}
+    if error.web_path and public_origin() is not None:
+        body["web_url"] = web_url(error.web_path)
+    return {"ok": False, "error": body}

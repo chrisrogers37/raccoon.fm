@@ -13,6 +13,7 @@ from shuffify.routes import (
     require_session_and_db,
     usable_connection,
 )
+from shuffify.services import agent_read
 from shuffify.services.workspace_control import read_control
 from shuffify.spotify.dispatch_guard import SpotifyDispatchBusy
 
@@ -23,24 +24,15 @@ def can_show_spotify_history(workspace):
 
 def _local_operation_status(workspace_id, operation_id):
     """Read only the persisted status fields. No provider data or restoration evidence is needed."""
+    from shuffify.services.operations.repository import public_operation
+
     row = db.session.execute(select(
         JobExecution.id, JobExecution.kind, JobExecution.state, JobExecution.started_at, JobExecution.completed_at,
     ).where(
         JobExecution.id == operation_id, JobExecution.workspace_id == workspace_id,
         JobExecution.kind.is_not(None), JobExecution.state.is_not(None),
     )).one_or_none()
-    if row is None:
-        return None
-    return {
-        "id": row.id, "kind": row.kind, "state": row.state, "targets": [],
-        "started_at": row.started_at.isoformat() if row.state != "queued" and row.started_at else None,
-        "completed_at": row.completed_at.isoformat() if row.completed_at else None,
-        "progress": {}, "recovery": {"available": False, "action": None, "reason": None},
-        "result": {
-            "success": False, "category": "error", "error_code": "needs_attention", "retryable": False,
-            "target_status": "unknown", "message": "Outcome unknown.",
-        } if row.state == "needs_attention" else None,
-    }
+    return public_operation(row, spotify_visible=False) if row is not None else None
 
 
 @api_bp.get("/operations/<int:operation_id>")
@@ -62,6 +54,34 @@ def operation_status(operation_id):
     if operation is None:
         return json_error("Operation not found.", 404)
     return json_success("Operation loaded.", operation=operation)
+
+
+@api_bp.get("/activity/runs/<run_ref>")
+@no_store
+def activity_run(run_ref):
+    """The owner's detail for one run named by the opaque reference an agent was given.
+
+    This is the page behind the agent links, ``/activity/runs/<run_ref>`` on the site.
+    It answers the same owned, reduced projection as ``/api/operations/<id>``, and the
+    same 404 for a malformed, foreign or missing reference.
+    """
+    from shuffify import is_db_available
+
+    if not is_db_available():
+        return json_error("Database is unavailable.", 503)
+    workspace = get_db_workspace()
+    if workspace is None:
+        return json_error("Please log in first.", 401)
+    try:
+        operation, status = agent_read.owned_run_detail(workspace, run_ref)
+    except agent_read.ToolError as error:
+        if error.code != "not_found":
+            raise
+        return json_error("Operation not found.", 404)
+    return json_success(
+        "Operation loaded.", operation=operation, run_ref=run_ref, effect=status["effect"],
+        attention_resolution=status["attention_resolution"], next_action=status["next_action"],
+    )
 
 
 def _restore_error(error):

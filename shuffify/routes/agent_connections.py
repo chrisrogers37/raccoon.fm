@@ -1,0 +1,147 @@
+"""Owner management of workspace agent access: switch, grants and history.
+
+Browser session only, owner of the workspace, no Spotify connection needed.
+Mutations are CSRF-protected and same-origin JSON. A new token appears once,
+in the create or rotate response.
+"""
+
+from flask import abort, current_app, jsonify, request
+from sqlalchemy.exc import SQLAlchemyError
+
+from shuffify.models.db import db
+from shuffify.routes import api_bp, get_db_workspace, json_error, json_success, no_store
+from shuffify.routes.waitlist import public_json
+from shuffify.services import agent_grants
+from shuffify.services.agent_grants import AgentAccessConflict, AgentGrantNotFound, AgentInputInvalid
+from shuffify.services.blocking_incidents import BlockingIncident, report_blocking_incident
+
+
+def _owner():
+    """The signed-in owner's workspace, or the error response to return."""
+    if not current_app.config.get("AGENT_ACCESS_ENABLED"):
+        abort(404)
+    workspace = get_db_workspace()
+    if workspace is None:
+        return None, json_error("Please sign in with Google.", 401)
+    if not agent_grants.access_open(workspace.id):
+        abort(404)
+    return workspace, None
+
+
+def _storage_failure(error):
+    db.session.rollback()
+    current_app.logger.warning("Agent access write could not be confirmed (%s)", type(error).__name__)
+    report_blocking_incident(BlockingIncident.SERVER_FAILURE)
+    return json_error("The change could not be confirmed. Check the connection list.", 503)
+
+
+def _mutate(change, message, status=200):
+    workspace, error = _owner()
+    if error:
+        return error
+    body = public_json()
+    try:
+        result = change(workspace, body)
+        db.session.commit()
+    except AgentInputInvalid:
+        db.session.rollback()
+        return json_error("Check the name and lifetime.", 400)
+    except AgentGrantNotFound:
+        db.session.rollback()
+        return json_error("Connection not found.", 404)
+    except AgentAccessConflict:
+        db.session.rollback()
+        return json_error("Agent access cannot make this change in its current state.", 409)
+    except SQLAlchemyError as failure:
+        return _storage_failure(failure)
+    extra = result or {}
+    return json_success(message, **extra), status
+
+
+@api_bp.get("/agent-connections")
+@no_store
+def agent_connections():
+    workspace, error = _owner()
+    if error:
+        return error
+    try:
+        return jsonify(agent_grants.overview(db.session, workspace.id))
+    except SQLAlchemyError:
+        return json_error("Agent connections are unavailable. Try again.", 503)
+
+
+@api_bp.get("/agent-connections/history")
+@no_store
+def agent_connection_history():
+    workspace, error = _owner()
+    if error:
+        return error
+    try:
+        limit = int(request.args.get("limit", 50))
+        before = request.args.get("before")
+        before = int(before) if before is not None else None
+        return jsonify(agent_grants.history(db.session, workspace.id, limit=limit, before=before))
+    except (ValueError, AgentInputInvalid):
+        return json_error("Check the history limit and cursor.", 400)
+    except SQLAlchemyError:
+        return json_error("Agent history is unavailable. Try again.", 503)
+
+
+@api_bp.post("/agent-connections/enable")
+@no_store
+def enable_agent_connections():
+    return _mutate(
+        lambda workspace, body: _switch(workspace, True),
+        "Agent access is on.",
+    )
+
+
+@api_bp.post("/agent-connections/disable")
+@no_store
+def disable_agent_connections():
+    return _mutate(
+        lambda workspace, body: _switch(workspace, False),
+        "Agent access is off and every connection is revoked.",
+    )
+
+
+def _switch(workspace, enabled):
+    return {"enabled": agent_grants.set_enabled(db.session, workspace.user_id, workspace.id, enabled)}
+
+
+def _with_token(grant, token):
+    return {"grant": agent_grants.grant_view(grant), "token": token}
+
+
+@api_bp.post("/agent-connections/grants")
+@no_store
+def create_agent_grant():
+    return _mutate(
+        lambda workspace, body: _with_token(*agent_grants.create_grant(
+            db.session, workspace.user_id, workspace.id, body.get("label"), body.get("expires_in_days"),
+        )),
+        "Copy the token now. It is shown once.",
+        201,
+    )
+
+
+@api_bp.post("/agent-connections/grants/<ref>/rotate")
+@no_store
+def rotate_agent_grant(ref):
+    return _mutate(
+        lambda workspace, body: _with_token(*agent_grants.rotate_grant(
+            db.session, workspace.user_id, workspace.id, ref, body.get("expires_in_days"),
+        )),
+        "Copy the new token now. The earlier token no longer works.",
+    )
+
+
+@api_bp.post("/agent-connections/grants/<ref>/revoke")
+@no_store
+def revoke_agent_grant(ref):
+    return _mutate(
+        lambda workspace, body: {"grant": agent_grants.grant_view(
+            agent_grants.revoke_grant(db.session, workspace.user_id, workspace.id, ref),
+        )},
+        "Connection revoked.",
+    )
