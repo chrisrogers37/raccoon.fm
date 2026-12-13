@@ -302,6 +302,7 @@ def test_invalid_arguments_are_invalid_input_with_a_fixed_envelope(drafts_app, a
 
 def test_history_records_only_the_tool_and_result_class_for_the_owner(drafts_app):
     client, workspace_id, token = owner_token(drafts_app)
+    grant_ref = client.get(CONNECTIONS).json["grants"][0]["ref"]
     call(drafts_app, token, "draft_routine", FRIDAY)
     call(drafts_app, token, "draft_routine", {"trigger": {"kind": "weekly", "timezone": "Sentinel Playlist Name"}})
     call(drafts_app, token, "draft_routine_graph", DIAMOND)
@@ -313,8 +314,8 @@ def test_history_records_only_the_tool_and_result_class_for_the_owner(drafts_app
             ("draft_routine", "ok", None), ("draft_routine", "invalid_input", None),
             ("draft_routine_graph", "ok", None), ("draft_routine_graph", "invalid_input", None),
         ]
-        stored = " ".join(str(getattr(r, field)) for r in rows for field in ("tool", "result_class", "grant_ref"))
-    assert "America" not in stored and "Sentinel" not in stored and "fri" not in stored
+        # A random grant reference can itself contain text like "fri". Compare it exactly.
+        assert all((row.workspace_id, row.grant_ref) == (workspace_id, grant_ref) for row in rows)
     history = client.get("/api/agent-connections/history").json["items"]
     assert [(i["tool"], i["result_class"]) for i in history if i["kind"] == "call"] == [
         ("draft_routine_graph", "invalid_input"), ("draft_routine_graph", "ok"),
