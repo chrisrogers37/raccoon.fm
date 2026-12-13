@@ -10,12 +10,12 @@ pytest-split==0.11.0
 jsonschema==4.26.0
 # The harness's browser pass (tests/e2e/test_pages.py). Browsers are installed
 # separately: python -m playwright install chromium
-playwright==1.65.1
+playwright==1.65.3
 
 # Code Quality
 # ruff handles lint and import sorting; config in pyproject.toml.
 ruff==0.17.5
 
 # scripts/extract-spotify-shapes.py
-PyYAML>=6.0.3
+PyYAML>=6.0.4
 # python-dotenv comes from prod.in

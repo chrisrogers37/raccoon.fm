@@ -18,7 +18,7 @@ oauthlib>=4.0.1
 # The locks never pin them below these floors.
 werkzeug>=3.1.9
 urllib3>=2.8.0
-certifi>=2026.10.23
+certifi>=2026.11.20
 MarkupSafe>=3.0.4
 
 # Production
