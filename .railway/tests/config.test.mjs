@@ -173,7 +173,7 @@ test("the optional blocking-incident address belongs only to the worker in every
 });
 
 test("reconciliation preserves only API agent pilot settings without declaring defaults", () => {
-  for (const name of ["AGENT_ACCESS_ENABLED", "AGENT_ACCESS_WORKSPACE_IDS", "AGENT_OAUTH_ENABLED"]) {
+  for (const name of ["AGENT_ACCESS_ENABLED", "AGENT_ACCESS_WORKSPACE_IDS", "AGENT_OAUTH_ENABLED", "AGENT_ROUTINE_DRAFTS_ENABLED"]) {
     for (const resource of plan.resources) {
       assert.equal(resource.variables?.[name], undefined);
       assert.equal(

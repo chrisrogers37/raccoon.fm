@@ -256,6 +256,8 @@ const toolLabels: Record<string, string> = {
   get_setup_status: "Read setup status",
   list_recent_activity: "Read recent activity",
   get_operation_status: "Read run status",
+  draft_routine: "Draft routine",
+  draft_routine_graph: "Draft routine graph",
 };
 const kindLabels: Record<string, string> = {
   access_enabled: "Agent access turned on",

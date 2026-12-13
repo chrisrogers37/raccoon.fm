@@ -116,6 +116,8 @@ test("the endpoint must be a clean public URL and instructions never contain a t
 test("history wording is fixed and carries no free text", () => {
   const item = { kind: "call", grant_ref: REF, occurred_at: "2026-12-04T10:00:00", tool: "get_operation_status", result_class: "not_found", duration_ms: 4, run_ref: null };
   assert.equal(describeHistory(item), "Read run status: Not found");
+  assert.equal(describeHistory({ ...item, tool: "draft_routine", result_class: "ok" }), "Draft routine: Succeeded");
+  assert.equal(describeHistory({ ...item, tool: "draft_routine_graph", result_class: "ok" }), "Draft routine graph: Succeeded");
   assert.equal(describeHistory({ ...item, tool: "<script>", result_class: "x" }), "Unknown tool: Unknown result");
   assert.equal(describeHistory({ ...item, kind: "grant_rotated" }), "Token replaced");
 });

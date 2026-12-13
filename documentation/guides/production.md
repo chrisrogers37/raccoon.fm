@@ -142,6 +142,16 @@ agent access and browser sign-in are off, and no workspace is selected.
 | `AGENT_ACCESS_WORKSPACE_IDS` | Comma-separated positive integer IDs of the approved workspaces. An unset or empty list, or any invalid entry such as `*`, selects no workspaces. |
 | `AGENT_OAUTH_ENABLED` | Set to `true` to enable browser sign-in for agent clients. Requires `AGENT_ACCESS_ENABLED=true` and the browser-facing HTTPS `PUBLIC_ORIGIN`. Leave off for a manual-grant pilot. |
 
+Drafting is optional. Set `AGENT_ROUTINE_DRAFTS_ENABLED=true` on the API only
+to expose `draft_routine` and `draft_routine_graph` to the same selected
+workspaces. New sessions may be needed to refresh a client's tool list. Try
+“Draft a routine to collect and then add up to five tracks every Friday at
+8 a.m. in America/New_York.” The agent receives the proposal. Settings
+history shows the call without the prompt, playlist, or proposal. No schedule
+is saved and Spotify is never called. A draft alone does not verify a workspace
+read. Turn the flag off to withdraw both tools, including from clients that
+cached their names.
+
 The server-side workspace list governs the signed-in feature flag, owner agent
 management, browser consent and bearer requests to `/mcp`. Each selected
 workspace owner must also enable access in Agent Connections. Removing a
