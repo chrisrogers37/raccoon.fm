@@ -9,6 +9,8 @@ from sqlalchemy.orm import Session
 
 from shuffify.enums import ConnectionStatus
 from shuffify.models.activity_email import ActivityEmailDelivery, ActivityEmailPreference, ActivityEmailRecipient
+from shuffify.models.agent_grant import AgentCredential, AgentGrant, AgentHistory, AgentWorkspaceAccess
+from shuffify.models.agent_oauth import AgentOAuthArtifact
 from shuffify.models.db import (
     ActivityLog,
     JobExecution,
@@ -66,6 +68,16 @@ def owned_rows(workspace_id):
                          track_name="Track"),
         JobExecution(workspace_id=workspace_id, schedule=routine, scheduled_for=NOW,
                      kind="schedule_run", state="queued", status="queued"),
+        AgentWorkspaceAccess(workspace_id=workspace_id, enabled=True, changed_at=NOW),
+        AgentGrant(
+            ref=f"{workspace_id:022d}", workspace_id=workspace_id, label="Agent", scope="workspace:read",
+            token_class="manual", state="active", generation=1, created_at=NOW, expires_at=NOW,
+        ),
+        AgentHistory(workspace_id=workspace_id, occurred_at=NOW, kind="grant_created"),
+        AgentOAuthArtifact(
+            workspace_id=workspace_id, kind="code", digest=uuid4().hex, client_id="test-client",
+            created_at=NOW, expires_at=NOW,
+        ),
     ]
 
 
@@ -85,6 +97,15 @@ def exercise_cascade(connection):
         storage.add_all([*owned_rows(kept.id), *owned_rows(deleted.id),
                          LoginHistory(user_id=person.id, login_type="oauth_initial")])
         storage.flush()
+        grants = {g.workspace_id: g.id for g in storage.scalars(sa.select(AgentGrant))}
+        storage.add_all([
+            AgentCredential(
+                grant_id=grants[workspace], generation=1, token_class="manual", digest=f"{workspace:064d}",
+                created_at=NOW, expires_at=NOW,
+            ) for workspace in (kept.id, deleted.id)
+        ])
+        storage.flush()
+        kept_grant = grants[kept.id]
         kept_id, deleted_id = kept.id, deleted.id
 
         events = db.metadata.tables["workspace_feed_events"]
@@ -109,6 +130,8 @@ def exercise_cascade(connection):
             owners = storage.scalars(sa.select(table.c.workspace_id)).all()
             assert owners == [kept_id] * before[name], name
         assert storage.scalar(sa.select(sa.func.count()).select_from(SpotifyConnection)) == 0
+        # A workspace's grants take their credential digests with them.
+        assert storage.scalars(sa.select(AgentCredential.grant_id)).all() == [kept_grant]
         assert storage.scalars(sa.select(LoginHistory.user_id)).all() == [person.id]
         assert storage.scalars(sa.select(User.id)).all() == [person.id]
 

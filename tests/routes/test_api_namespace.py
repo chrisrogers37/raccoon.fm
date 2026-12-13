@@ -41,6 +41,10 @@ def test_api_rules_all_answer_with_uncached_envelopes(app):
                 expected = (415,)  # Public intake and claiming require JSON.
             if method == "POST" and rule.endpoint == "api.telegram_waitlist_callback":
                 expected = (404,)  # The private integration requires its own configuration.
+            if rule.rule.startswith("/api/agent-connections") and method != "OPTIONS":
+                expected = (404,)  # Agent access is disabled by default.
+            if rule.rule.startswith("/api/agent-oauth/"):
+                expected = (200,) if method == "OPTIONS" else (404,)  # OAuth is disabled by default.
             assert response.status_code in expected, (path, method, response.get_json())
 
 
@@ -144,7 +148,8 @@ def test_api_normalization_keeps_list_data_and_rejects_non_json_success(app, pay
 def test_only_oauth_assets_and_health_remain_outside_the_api(app):
     assert {rule.endpoint for rule in app.url_map.iter_rules() if not rule.rule.startswith("/api/")} == {
         "static", "auth.login", "auth.google_callback", "auth.spotify_connect", "auth.spotify_callback", "auth.logout",
-        "site.health",
+        "site.health", "site.mcp",
+        "site.agent_oauth_resource_metadata", "site.agent_oauth_server_metadata",
     }
 
 

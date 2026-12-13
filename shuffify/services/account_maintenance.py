@@ -5,11 +5,13 @@ import threading
 from contextlib import contextmanager
 
 from shuffify.models.db import db
+from shuffify.services import agent_grants
 from shuffify.services.blocking_incidents import BlockingIncident, report_blocking_incident
 from shuffify.services.grant_probe import probe_one
 
 logger = logging.getLogger(__name__)
 TICK_SECONDS = 30
+AGENT_HISTORY_BATCH_SIZE = 500
 
 
 def _run_task(callback):
@@ -22,6 +24,12 @@ def _run_task(callback):
         report_blocking_incident(BlockingIncident.SERVER_FAILURE)
 
 
+def _drain_agent_history():
+    # Calls accumulate faster than closure candidates. Give history a separate bounded page and transaction.
+    agent_grants.prune_history(db.session, AGENT_HISTORY_BATCH_SIZE)
+    db.session.commit()
+
+
 def advance(closure_cursor=0, grant_cursor=0):
     from shuffify.services.account_closure import maintain_page
     from shuffify.services.activity_deliveries import reconcile_activity_email
@@ -30,6 +38,7 @@ def advance(closure_cursor=0, grant_cursor=0):
     result = _run_task(lambda: maintain_page(
         db.session, after_id=closure_cursor, grant_after_id=grant_cursor, limit=25,
     ))
+    _run_task(_drain_agent_history)
     _run_task(probe_one)
     _run_task(drain_routine_incidents)
     _run_task(reconcile_activity_email)

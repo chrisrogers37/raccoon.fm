@@ -1157,6 +1157,10 @@ def create_app(config_name=None):
     csrf.exempt(app.view_functions["api.claim_waitlist_invitation"])
     # Telegram authenticates callbacks with its configured webhook secret and private operator ID.
     csrf.exempt(app.view_functions["api.telegram_waitlist_callback"])
+    # The bearer-only agent endpoint reads no cookie; it checks the browser Origin itself.
+    csrf.exempt(app.view_functions["site.mcp"])
+    # The OAuth token endpoint takes a code or refresh token from a native client and reads no cookie.
+    csrf.exempt(app.view_functions["api.agent_oauth_token"])
     _apply_rate_limits(app, _limiter)
 
     # Register global error handlers

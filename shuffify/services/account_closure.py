@@ -23,6 +23,7 @@ from shuffify.models.db import (
     WorkspaceSettings,
     db,
 )
+from shuffify.services import agent_grants
 from shuffify.services.activity_mail_fence import fence_account_mail
 from shuffify.services.base import lock_workspace_inventory
 from shuffify.services.credential_refresher import bound_lock_wait
@@ -151,6 +152,8 @@ def request_close(storage, user_id, epoch):
             ))
             if connection is not None and connection.spotify_id:
                 _record_withdrawal(storage, workspace_id, withdrawal.generation, control.changed_at)
+    # A restored account starts with no agent access.
+    agent_grants.close_account(storage, user_id)
     now = utcnow()
     if lifecycle is None:
         lifecycle = AccountClosure(user_id=user_id)
@@ -440,6 +443,8 @@ def _erase(storage, user, lifecycle):
     for workspace_id in storage.scalars(workspaces.order_by(Workspace.id)):
         lock_workspace_inventory(workspace_id, session=storage)
     _erase_admissions(storage, user)
+    # Credentials reference only their grant, so the workspace sweep below cannot reach them.
+    agent_grants.erase_workspaces(storage, workspaces)
     schedules = select(Schedule.id).where(Schedule.workspace_id.in_(workspaces))
     _delete_deferred_fires(storage, schedules)
     # Explicit child deletes also work with SQLite configurations without FK
@@ -605,5 +610,6 @@ def maintain_page(storage, *, after_id=0, grant_after_id=0, limit=MAX_PAGE):
     result["expired_public_cache"] = _delete_page(
         storage, ScrapedPlaylistCache.__table__, ScrapedPlaylistCache.expires_at <= utcnow(), limit,
     )
+    result["expired_agent_rows"] = agent_grants.prune(storage, limit)
     storage.commit()
     return result

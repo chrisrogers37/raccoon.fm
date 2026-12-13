@@ -268,6 +268,9 @@ export function activityRunSelection(search: string): string | null {
   if (!values.length) return null;
   return values.length === 1 ? values[0]! : "";
 }
+export function validExecutionId(selection: string | null): selection is string {
+  return selection !== null && /^[1-9][0-9]{0,9}$/u.test(selection) && Number(selection) <= 2_147_483_647;
+}
 export function routineHref(id: number | null): string | null {
   return id === null ? null : `/routines?routine_id=${id}&view=history`;
 }
@@ -473,8 +476,7 @@ export async function readActivity(
 export async function loadActivityRun(
   api: ApiClient, selection: string, signal?: AbortSignal, grant?: string,
 ): Promise<ActivityExecution | null> {
-  if (!/^[1-9][0-9]{0,9}$/u.test(selection) || Number(selection) > 2_147_483_647)
-    return null;
+  if (!validExecutionId(selection)) return null;
   const executionId = Number(selection);
   const data = await readActivity(api, `/api${activityRunHref(executionId)}`, signal, grant);
   return parseActivityRunContext(data, executionId).execution;

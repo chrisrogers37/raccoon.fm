@@ -33,6 +33,8 @@ from shuffify.services import (
     ShuffleService,
     SpotifyNotConnected,
     UserSettingsService,
+    agent_grants,
+    agent_oauth,
 )
 from shuffify.services.auth_notice import CONNECT_NOTICE, auth_notice, connect_notice
 from shuffify.services.base import lock_not_available
@@ -96,6 +98,31 @@ def _previous_login(workspace):
     return workspace.user.last_login_at
 
 
+def read_setup(workspace):
+    """The workspace's persisted setup. Reads only: no notice is consumed and no provider is called."""
+    connection = workspace.spotify_connection
+    flow = SpotifyConnectFlow(workspace.id).read()
+    pending = staged_app(flow) is not None
+    status = connection.status if verified_app_id(connection) else ("unchecked" if pending else "none")
+    return {
+        "spotify_app": status,
+        "spotify_app_pending": pending,
+        "spotify_connected": usable_connection(workspace) is not None,
+        "spotify_grant_scope": spotify_grant_scope(workspace),
+        "routine_starter_enabled": starter_offer_enabled(),
+        "redirect_url": spotify_redirect_url(),
+        "connect_notice": connect_notice(flow.get(CONNECT_NOTICE)),
+        "broken_reason": connection.broken_reason if status == "broken" else None,
+        "enabled_schedule_count": SchedulerService.count_enabled_schedules(workspace.id),
+    }
+
+
+def read_features(workspace):
+    """Which optional owner surfaces this installation offers this workspace. Off by default, and no secret."""
+    enabled = agent_grants.access_open(workspace.id)
+    return {"agent_connections": enabled, "mcp_url": agent_oauth.resource_url() if enabled else None}
+
+
 @api_bp.route("/session")
 @no_store
 def session_context():
@@ -115,25 +142,12 @@ def session_context():
     workspace = get_db_workspace(allow_paused=True)
     if workspace is None:
         return json_success("Session loaded.", signed_in=False, user=None, workspace=None, setup=None, notice=notice)
-    person, connection = workspace.user, workspace.spotify_connection
-    flow = SpotifyConnectFlow(workspace.id).read()
-    pending = staged_app(flow) is not None
-    status = connection.status if verified_app_id(connection) else ("unchecked" if pending else "none")
+    person = workspace.user
     return json_success(
         "Session loaded.", signed_in=True, activity_feed_enabled=True, activity_email_settings_enabled=True,
         user={"id": str(person.id), "display_name": person.display_name, "image_url": person.profile_image_url},
         workspace={"id": workspace.id, "name": workspace.name},
-        setup={
-            "spotify_app": status,
-            "spotify_app_pending": pending,
-            "spotify_connected": usable_connection(workspace) is not None,
-            "spotify_grant_scope": spotify_grant_scope(workspace),
-            "routine_starter_enabled": starter_offer_enabled(),
-            "redirect_url": spotify_redirect_url(),
-            "connect_notice": connect_notice(flow.get(CONNECT_NOTICE)),
-            "broken_reason": connection.broken_reason if status == "broken" else None,
-            "enabled_schedule_count": SchedulerService.count_enabled_schedules(workspace.id),
-        },
+        setup=read_setup(workspace), features=read_features(workspace),
         csrf_token=generate_csrf(), notice=notice,
     )
 

@@ -12,6 +12,8 @@ Usage:
 
 from shuffify.models.activity_email import ActivityEmailDelivery, ActivityEmailPreference, ActivityEmailRecipient
 from shuffify.models.activity_feed import WorkspaceFeedEvent
+from shuffify.models.agent_grant import AgentCredential, AgentGrant, AgentHistory, AgentWorkspaceAccess
+from shuffify.models.agent_oauth import AgentOAuthArtifact
 from shuffify.models.db import (
     ActivityLog,
     JobExecution,
@@ -58,4 +60,9 @@ __all__ = [
     "PendingRaidTrack",
     "ScrapedPlaylistCache",
     "Playlist",
+    "AgentWorkspaceAccess",
+    "AgentGrant",
+    "AgentCredential",
+    "AgentHistory",
+    "AgentOAuthArtifact",
 ]

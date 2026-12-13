@@ -43,6 +43,38 @@ async function setup(page: Page, value: unknown = initial, hash = "") {
     unexpected,
   };
 }
+test("agent run links open the exact Activity review and show a later verified restoration", async ({ page }) => {
+  const { unexpected } = await setup(page);
+  const ref = "A".repeat(32);
+  // The reviewed run need not be on any page already loaded by Activity.
+  const execution = { ...initial.executions[0], id: 731, schedule_id: null };
+  await page.route("**/api/activity?execution_id=731", (route) =>
+    route.fulfill({ json: { success: true, execution } }),
+  );
+  let restored = false;
+  await page.route(`**/api/activity/runs/${ref}`, (route) => route.fulfill({ json: {
+    success: true, run_ref: ref, effect: "unknown",
+    attention_resolution: restored ? "restored" : "open",
+    next_action: restored ? "none" : "review_restore",
+    operation: {
+      id: 731, kind: "reorder", state: "needs_attention", targets: [], progress: {},
+      started_at: "2026-12-04T10:00:00", completed_at: "2026-12-04T10:01:00",
+      recovery: { available: !restored, action: restored ? null : "restore", reason: null },
+      result: { success: false, category: "error", error_code: "needs_attention", retryable: false,
+        target_status: "unknown", message: "Outcome unknown." },
+    },
+  } }));
+  await page.goto(`/activity/runs/${ref}`);
+  const review = page.getByRole("link", { name: "Review restoration options" });
+  await review.click();
+  await expect(page.locator("#selected-run-731")).toBeVisible();
+  restored = true;
+  await page.goto(`/activity/runs/${ref}`);
+  await expect(page.getByRole("heading", { name: "Restoration verified" })).toBeVisible();
+  await expect(review).toHaveCount(0);
+  await expect(page.getByText("The outcome is not confirmed.")).toHaveCount(0);
+  expect(unexpected).toEqual([]);
+});
 test("stat tiles, bounded lists, title, labels and responsive targets match authoritative data", async ({
   page,
 }) => {
@@ -777,6 +809,10 @@ test("sign-in consent preserves the exact local activity target", async ({
   const form = page.locator('form[action="/login"]');
   await expect(form.getByRole("checkbox")).toBeVisible();
   await expect(form.locator("[name=next]")).toHaveValue("/activity#entry-98");
+  await page.goto("/activity?execution_id=731");
+  await expect(form.locator("[name=next]")).toHaveValue("/activity?execution_id=731");
+  await page.goto("/activity?execution_id=731&execution_id=1");
+  await expect(form.locator("[name=next]")).toHaveValue("/activity");
 });
 
 test("a grant change during paging removes previously visible Spotify data", async ({

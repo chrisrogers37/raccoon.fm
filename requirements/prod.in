@@ -11,6 +11,7 @@ Flask-Migrate>=4.1.0
 psycopg2-binary>=2.9.13
 APScheduler>=3.11.3,<4
 Flask-Limiter>=4.1.1
+oauthlib>=4.0.1
 
 # --- Security: explicit floors for transitive deps with known CVEs ---
 # These packages are pulled in by Flask, requests, cryptography, etc.

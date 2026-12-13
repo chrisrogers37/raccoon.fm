@@ -9,12 +9,14 @@ const notices = {
 
 export function SignInPage() {
   const { search } = useLocation();
-  const [returnToWaitlist, setReturnToWaitlist] = useState(false);
+  const [next, setNext] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   // The pre-rendered document is shared across all query strings.
   useEffect(() => {
     const params = new URLSearchParams(search);
-    setReturnToWaitlist(params.get("next") === "waitlist");
+    const wanted = params.get("next");
+    // Fixed destinations only: the waitlist, or a pending agent request's opaque reference.
+    setNext(wanted === "waitlist" || /^agent-[A-Za-z0-9_-]{22}$/u.test(wanted ?? "") ? wanted : null);
     const code = params.get("error");
     setNotice(code === "not_admitted" || code === "claim_refused" ? notices[code] : null);
   }, [search]);
@@ -25,14 +27,14 @@ export function SignInPage() {
         <Link to="/">← Back to raccoon.fm</Link>
         <h1 id="signin-title">Sign in to raccoon.fm</h1>
         {notice && <p role="alert">{notice}</p>}
-        <ConnectForm returnToWaitlist={returnToWaitlist} />
+        <ConnectForm next={next} />
         <p>New here? raccoon.fm is invite-only for now. <Link to="/#waitlist">Join the waitlist</Link></p>
       </section>
     </div>
   );
 }
 
-function ConnectForm({ returnToWaitlist }: { returnToWaitlist: boolean }) {
+function ConnectForm({ next }: { next: string | null }) {
   const [consent, setConsent] = useState(false),
     [enhanced, setEnhanced] = useState(false);
   const checkbox = useRef<HTMLInputElement>(null);
@@ -50,7 +52,7 @@ function ConnectForm({ returnToWaitlist }: { returnToWaitlist: boolean }) {
       className="sh-landing-connect"
       data-navigation
     >
-      {returnToWaitlist && <input type="hidden" name="next" value="waitlist" />}
+      {next && <input type="hidden" name="next" value={next} />}
       <ConsentCheckbox
         id="legal-consent"
         className="sh-landing-consent"

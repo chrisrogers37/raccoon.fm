@@ -865,6 +865,8 @@ class JobExecution(db.Model):
     last_claimed_at = db.Column(UTCDateTime, nullable=True)
     request_key = db.Column(db.String(128), nullable=True)
     scheduled_for = db.Column(UTCDateTime, nullable=True)
+    # When the queue accepted the operation; started_at is rewritten at claim, so pages order by this.
+    admitted_at = db.Column(UTCDateTime, nullable=True)
     # Scheduler-only identity and terminal proof survive schedule deletion and
     # private journal compaction. Legacy and manual rows leave them unset.
     starter_incarnation = db.Column(db.String(80), nullable=True)

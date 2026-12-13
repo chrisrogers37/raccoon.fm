@@ -1,22 +1,28 @@
-import { useLocation } from "react-router";
-import { AuthGuard } from "../auth/SessionProvider";
+import { useLocation, useParams } from "react-router";
+import { AuthGuard, useSession } from "../auth/SessionProvider";
 import { ProofScopeContext, useProofReadAuthority } from "../auth/useProofReadAuthority";
 import { AppShell } from "../shell/Shell";
 import { TaskProvider, Workspace } from "../components/tasks/TaskPanel";
 import { State } from "../components/ui/States";
 import { Button } from "../components/ui/controls";
 import { ActivityPage } from "../pages/activity/ActivityPage";
+import { validRunRef } from "../pages/agent/model";
+import { RunPage } from "../pages/agent/RunPage";
 import { WorkspaceFeedPage } from "../pages/activity/WorkspaceFeedPage";
 import { WithdrawalActivity } from "../pages/activity/WithdrawalActivity";
 import { activityTarget } from "../pages/activity/feed";
+import { activityRunHref, activityRunSelection, validExecutionId } from "../pages/activity/model";
 
 function ActivityRoute() {
   const authority = useProofReadAuthority();
   const { session, signal, owner } = authority;
-  const { hash } = useLocation();
+  const { hash, search } = useLocation();
   if (session && !session.signed_in) {
     const target = activityTarget(hash);
-    const returnTo = target ? `/activity#${target.kind}-${target.id}` : "/activity";
+    const selection = activityRunSelection(search);
+    const returnTo = validExecutionId(selection)
+      ? activityRunHref(Number(selection))
+      : target ? `/activity#${target.kind}-${target.id}` : "/activity";
     return <AuthGuard returnTo={returnTo}>{null}</AuthGuard>;
   }
   if (session?.signed_in && !session.setup.spotify_connected) {
@@ -51,6 +57,21 @@ function ActivityRoute() {
   );
 }
 
+/** Owner only, with or without Spotify: the page behind the links an agent is given. */
+function RunRoute() {
+  const snapshot = useSession();
+  const { runRef } = useParams();
+  if (snapshot.status !== "ready" || !snapshot.session.signed_in)
+    return validRunRef(runRef)
+      ? <AuthGuard returnTo={`/activity/runs/${runRef}`}>{null}</AuthGuard>
+      : <AuthGuard>{null}</AuthGuard>;
+  const { user, workspace } = snapshot.session;
+  return <RunPage key={JSON.stringify([user.id, workspace.id, runRef])} runRef={runRef} />;
+}
+
 export function activityRoutes() {
-  return [{ path: "/activity", element: <AppShell><ActivityRoute /></AppShell> }];
+  return [
+    { path: "/activity/runs/:runRef", element: <AppShell><RunRoute /></AppShell> },
+    { path: "/activity", element: <AppShell><ActivityRoute /></AppShell> },
+  ];
 }

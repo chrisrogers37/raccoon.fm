@@ -134,6 +134,9 @@
         "setup": {
           "$ref": "#/definitions/WorkspaceSetup"
         },
+        "features": {
+          "$ref": "#/definitions/SessionFeatures"
+        },
         "csrf_token": {
           "type": "string",
           "description": "Present only when signed in; never persisted in fixtures or logs from real sessions."
@@ -313,6 +316,27 @@
     "Count": {
       "type": "integer",
       "minimum": 0
+    },
+    "SessionFeatures": {
+      "type": "object",
+      "properties": {
+        "agent_connections": {
+          "type": "boolean"
+        },
+        "mcp_url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The public MCP endpoint; null where no public origin is configured. Never holds a credential."
+        }
+      },
+      "required": [
+        "agent_connections",
+        "mcp_url"
+      ],
+      "additionalProperties": false,
+      "description": "Optional owner surfaces. Absent from an older API, which means every one is off."
     }
   }
 }

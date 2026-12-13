@@ -1,5 +1,6 @@
-import { useRef, useState } from "react";
-import { Navigate } from "react-router";
+import { Fragment, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import { Link, Navigate, useSearchParams } from "react-router";
 import type { SessionContext } from "../api/contracts";
 import {
   AuthGuard,
@@ -13,6 +14,11 @@ import { AccountControls } from "../pages/settings/AccountControls";
 import type { AccountStatus } from "../pages/settings/account";
 import { WaitlistPage } from "../pages/ops/WaitlistPage";
 import { SettingsPage } from "../pages/settings/SettingsPage";
+import { AgentConnectionsPage } from "../pages/agent/AgentConnectionsPage";
+import { AgentConsentPage } from "../pages/agent/AgentConsentPage";
+import { grantRef } from "../pages/agent/model";
+import { ErrorPage } from "../pages/errors/ErrorPage";
+import { State } from "../components/ui/States";
 
 function SettingsRoute() {
   const snapshot = useSession();
@@ -74,6 +80,9 @@ function WorkspaceSettings({
                   <strong className="sh-settings-account-name">{signedIn.user.display_name || signedIn.user.id}</strong>.
                 </p>
                 <AccountControls account={account} onStatus={setAccount} />
+                {signedIn.features?.agent_connections && (
+                  <p><Link to="/settings/agent-connections">Agent connections</Link></p>
+                )}
                 {showPreferences && (
                   <>
                     <p><a href="/setup/3">Change Spotify app</a></p>
@@ -108,9 +117,69 @@ function WorkspaceSettings({
   );
 }
 
+/** Owner only: a signed-in session is enough, with or without Spotify. Hidden as a 404 unless the server offers it. */
+function AgentOwnerRoute({ children, signInNext }: {
+  children: (owner: { mcpUrl: string | null; account: { name: string; workspace: string } }) => ReactNode;
+  signInNext?: string | null;
+}) {
+  const snapshot = useSession();
+  const { session } = useServices();
+  if (snapshot.status === "pending") {
+    return <AppShell><div className="sh-container sh-foundation-page"><State kind="loading" title="Connecting your session…" /></div></AppShell>;
+  }
+  if (snapshot.status === "error") {
+    return (
+      <AppShell>
+        <div className="sh-container sh-foundation-page">
+          <State heading="h1" kind="error" title="Your session could not be loaded"
+            action={<Button onClick={() => void session.refresh()}>Try again</Button>}>Please try again.</State>
+        </div>
+      </AppShell>
+    );
+  }
+  if (!snapshot.session.signed_in) {
+    // A pending agent request survives sign-in through the server's own next=agent-<ref> hand-off.
+    if (signInNext) return <Navigate to={`/signin?next=${signInNext}`} replace />;
+    return <AppShell><AuthGuard><></></AuthGuard></AppShell>;
+  }
+  const { user, workspace, features } = snapshot.session;
+  if (!features?.agent_connections) return <AppShell><ErrorPage code={404} /></AppShell>;
+  // A new person or workspace gets a new page, so no token or list carries over.
+  return (
+    <AppShell>
+      <Fragment key={JSON.stringify([user.id, workspace.id])}>
+        {children({ mcpUrl: features.mcp_url, account: { name: user.display_name || user.id, workspace: workspace.name } })}
+      </Fragment>
+    </AppShell>
+  );
+}
+
+function AgentConnectionsRoute() {
+  return <AgentOwnerRoute>{({ mcpUrl, account }) => <AgentConnectionsPage mcpUrl={mcpUrl} account={account} />}</AgentOwnerRoute>;
+}
+
+function AgentConsentRoute() {
+  const [params] = useSearchParams();
+  const request = params.get("request");
+  const valid = !!request && grantRef.test(request);
+  return (
+    <AgentOwnerRoute signInNext={valid ? `agent-${request}` : null}>
+      {({ account }) => valid
+        ? <AgentConsentPage request={request} account={account} />
+        : <div className="sh-container sh-foundation-page">
+            <State heading="h1" kind="error" title="This connection request is not valid">
+              Start it again from your agent. <Link to="/settings/agent-connections">Agent connections</Link>
+            </State>
+          </div>}
+    </AgentOwnerRoute>
+  );
+}
+
 export function settingsRoutes() {
   return [
     { path: "/settings", element: <SettingsRoute /> },
+    { path: "/settings/agent-connections", element: <AgentConnectionsRoute /> },
+    { path: "/settings/agent-connections/authorize", element: <AgentConsentRoute /> },
     { path: "/ops", element: <Navigate to="/ops/waitlist" replace /> },
     { path: "/ops/waitlist", element: <WaitlistPage /> },
   ];

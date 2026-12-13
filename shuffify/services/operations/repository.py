@@ -168,8 +168,22 @@ def _public_value(value):
     return deepcopy(value)
 
 
-def public_operation(row, *, restoration_attempt=None):
+def public_operation(row, *, restoration_attempt=None, spotify_visible=True):
     """Expose result and bounded progress, never command payloads or private journals."""
+    operation = {
+        "id": row.id, "kind": row.kind, "state": row.state,
+        "started_at": row.started_at.isoformat() if row.state != "queued" and row.started_at else None,
+        "completed_at": row.completed_at.isoformat() if row.completed_at else None,
+    }
+    if not spotify_visible:
+        return {
+            **operation, "targets": [], "progress": {},
+            "recovery": {"available": False, "action": None, "reason": None},
+            "result": {
+                "success": False, "category": "error", "error_code": "needs_attention", "retryable": False,
+                "target_status": "unknown", "message": "Outcome unknown.",
+            } if row.state == "needs_attention" else None,
+        }
     journal = row.journal if isinstance(row.journal, dict) else {}
     source_progress = journal.get("progress")
     progress = {}
@@ -204,9 +218,7 @@ def public_operation(row, *, restoration_attempt=None):
             if error.operation_id is not None:
                 recovery["resolved_operation_id"] = error.operation_id
     return {
-        "id": row.id, "kind": row.kind, "state": row.state, "targets": list(row.targets or []),
-        "started_at": row.started_at.isoformat() if row.state != "queued" and row.started_at else None,
-        "completed_at": row.completed_at.isoformat() if row.completed_at else None,
+        **operation, "targets": list(row.targets or []),
         "progress": progress, "result": _public_value(journal.get("result")), "recovery": recovery,
     }
 
@@ -382,7 +394,7 @@ class OperationRepository:
             now = self._now(session)
             row = JobExecution(kind=kind, workspace_id=workspace_id, targets=list(targets), payload=payload,
                                request_key=request_key, schedule_id=schedule_id, scheduled_for=scheduled_for,
-                               state="queued", status="queued", started_at=now, journal={},
+                               state="queued", status="queued", started_at=now, admitted_at=now, journal={},
                                starter_incarnation=scheduled_starter_incarnation(
                                    kind, schedule_id, scheduled_for, payload,
                                ),
@@ -639,6 +651,8 @@ class OperationRepository:
             recovering = row.state in LEASED_STATES
             owner = secrets.token_urlsafe(32)
             if not recovering:
+                if row.admitted_at is None:
+                    row.admitted_at = row.started_at
                 row.state, row.status, row.started_at = "running", "running", now
             row.lease_owner, row.heartbeat_at = owner, now
             row.lease_expires_at = now + timedelta(seconds=duration)

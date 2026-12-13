@@ -78,11 +78,95 @@
     "endpoint": "api.owner_feed_entry"
   },
   {
+    "path": "/api/activity/runs/<run_ref>",
+    "methods": [
+      "GET"
+    ],
+    "endpoint": "api.activity_run"
+  },
+  {
     "path": "/api/activity/withdrawal",
     "methods": [
       "GET"
     ],
     "endpoint": "api.withdrawal_activity_context"
+  },
+  {
+    "path": "/api/agent-connections",
+    "methods": [
+      "GET"
+    ],
+    "endpoint": "api.agent_connections"
+  },
+  {
+    "path": "/api/agent-connections/disable",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.disable_agent_connections"
+  },
+  {
+    "path": "/api/agent-connections/enable",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.enable_agent_connections"
+  },
+  {
+    "path": "/api/agent-connections/grants",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.create_agent_grant"
+  },
+  {
+    "path": "/api/agent-connections/grants/<ref>/revoke",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.revoke_agent_grant"
+  },
+  {
+    "path": "/api/agent-connections/grants/<ref>/rotate",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.rotate_agent_grant"
+  },
+  {
+    "path": "/api/agent-connections/history",
+    "methods": [
+      "GET"
+    ],
+    "endpoint": "api.agent_connection_history"
+  },
+  {
+    "path": "/api/agent-oauth/authorize",
+    "methods": [
+      "GET"
+    ],
+    "endpoint": "api.agent_oauth_authorize"
+  },
+  {
+    "path": "/api/agent-oauth/consent",
+    "methods": [
+      "GET"
+    ],
+    "endpoint": "api.agent_oauth_consent"
+  },
+  {
+    "path": "/api/agent-oauth/decision",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.agent_oauth_decision"
+  },
+  {
+    "path": "/api/agent-oauth/token",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.agent_oauth_token"
   },
   {
     "path": "/api/inbox",
