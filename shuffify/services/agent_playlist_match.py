@@ -71,19 +71,21 @@ def _by_name(api, wanted):
     playlists = api.get_current_user_playlists()
     if not isinstance(playlists, list):
         raise MatchError("unavailable")
-    matches = []
+    matches = set()
     for item in playlists:
         if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not isinstance(item.get("name"), str):
             raise MatchError("unavailable")
+        # Spotify can repeat the same playlist at page boundaries.
         if _fold(item["name"]) == wanted:
-            matches.append(item["id"])
+            matches.add(item["id"])
     if not matches:
         raise MatchError("not_found")
     if len(matches) > 1:
         raise MatchError("ambiguous")
-    if not is_playlist_id(matches[0]):
+    playlist_id = matches.pop()
+    if not is_playlist_id(playlist_id):
         raise MatchError("unavailable")
-    return matches[0]
+    return playlist_id
 
 
 def _fold(name):

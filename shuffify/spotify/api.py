@@ -302,7 +302,8 @@ class SpotifyAPI:
         Unlike ``get_user_playlists`` this includes followed playlists the
         user neither owns nor can edit, so callers can see every namesake.
         It never reads or writes the cache and fails unless Spotify returns
-        one consistent, complete, duplicate-free page list.
+        one consistent, complete page list. Pages may show fewer items than
+        their window, and repeated IDs are returned as Spotify sent them.
 
         Returns:
             List of playlist dictionaries exactly as Spotify returned them.

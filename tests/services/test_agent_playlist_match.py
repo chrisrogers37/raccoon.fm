@@ -83,10 +83,18 @@ def test_a_single_collaborative_match_owned_by_someone_else_is_not_found():
     assert api.calls == [("get_current_user_playlists",), ("get_playlist_summary", ID_A)]
 
 
-def test_the_same_playlist_listed_twice_is_ambiguous():
+def test_the_same_playlist_repeated_across_pages_is_one_match():
     item = listed(ID_A, "Mix")
     api = FakeAPI([item, dict(item)], {ID_A: dict(item)})
+    assert resolve(api, OWNER, {"name": "Mix"}) == ID_A
+    assert api.calls == [("get_current_user_playlists",), ("get_playlist_summary", ID_A)]
+
+
+def test_a_repeated_id_beside_another_matching_id_is_still_ambiguous():
+    item, other = listed(ID_A, "Mix"), listed(ID_B, "Mix")
+    api = FakeAPI([item, other, dict(item)], {ID_A: dict(item), ID_B: dict(other)})
     assert code_of(api, {"name": "Mix"}) == "ambiguous"
+    assert api.calls == [("get_current_user_playlists",)]
 
 
 def test_no_match_is_not_found_without_a_recheck():
