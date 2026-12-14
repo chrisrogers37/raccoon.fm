@@ -179,7 +179,7 @@ class WorkshopCommitService:
             )
 
     def prepare_commit(self, playlist_id, workspace, baseline_track_uris, track_uris, sources=None, *,
-                       positional=False, baseline_added_at=None):
+                       positional=False, baseline_added_at=None, preserve_occurrences=False):
         """Read and calculate a complete JSON action without performing any effects.
 
         The lock is owned by the caller. Each occurrence's track representation
@@ -188,6 +188,8 @@ class WorkshopCommitService:
         ordered added_at of the rows the draft was loaded from. A replacement
         with this evidence must still match its source rows, even if a swap
         left the URI order unchanged. Absent means a legacy draft.
+        Confirmed reorders set preserve_occurrences for a complete permutation,
+        including when every track URI is unique.
         """
         baseline, desired = tuple(baseline_track_uris), tuple(track_uris)
         try:
@@ -208,7 +210,7 @@ class WorkshopCommitService:
             "tracks": deepcopy(list(observed.tracks)), "loaded_at": observed.loaded_at,
             "snapshot_id": observed.snapshot_id, "metadata": deepcopy(observed.metadata),
         }
-        if positional and self._needs_positional_move(baseline, desired, sources):
+        if preserve_occurrences or (positional and self._needs_positional_move(baseline, desired, sources)):
             return self._prepare_positional(prepared, observed, baseline, desired, sources, baseline_added_at)
         if baseline_added_at is not None and (
             observed.track_uris != baseline or observed.track_added_at != list(baseline_added_at)

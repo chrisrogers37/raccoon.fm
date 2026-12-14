@@ -96,11 +96,13 @@ def queued(db_app):
     api._http._session.request = transport
     repository, store, scope = OperationRepository(), HistoryStore(), get_history_scope({})
 
-    def accept(desired, sources, baseline=None, added_at=None, *, claim=True):
+    def accept(desired, sources, baseline=None, added_at=None, *, claim=True, reviewed_pins=None):
         command = {"playlist_id": "playlist", "baseline_track_uris": list(world.uris if baseline is None else baseline),
                    "track_uris": desired, "sources": sources}
         if added_at is not None:
             command["baseline_added_at"] = added_at
+        if reviewed_pins is not None:
+            command.update(triggered_by="agent", agent_reorder_pin_revision=reviewed_pins)
         operation = repository.enqueue(
             kind="workshop_commit", workspace_id=workspace.id, targets=["playlist"],
             payload={"version": 1, "command": command, "history": store.capture(workspace.id, scope, ["playlist"])},
@@ -380,6 +382,21 @@ def test_failure_after_one_move_reports_partial_and_compensation_never_replaces(
     assert outcome["recovery"]["reason"] == "move_compensation_unsupported"
     assert all("uris" not in body for _, body in queued.world.requests)
     assert all(stamp != "REPLACED" for stamp in queued.world.stamps)
+
+
+def test_worker_preserves_dates_for_reviewed_reorders_even_with_unique_uris(queued):
+    from shuffify.services.live_review_bindings import fingerprint
+
+    queued.world.uris[:] = [K, H, FOURTH]
+    queued.world.stamps[:] = [STAMPS["K"], STAMPS["H"], STAMPS["I"]]
+    before = queued.world.rows()
+    _, lease = queued.accept([FOURTH, K, H], [2, 0, 1], added_at=list(queued.world.stamps),
+                             reviewed_pins=fingerprint([]))
+    result = run(queued.runtime(lease))
+    assert result.result["target_status"] == "saved"
+    assert queued.world.rows() == [before[2], before[0], before[1]]
+    move, = queued.world.requests
+    assert move[0] == "PUT" and "range_start" in move[1]
 
 
 def test_unique_uri_reorder_and_legacy_commands_keep_the_replace_write(queued):
