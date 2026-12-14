@@ -117,6 +117,7 @@ test("history wording is fixed and carries no free text", () => {
   const item = { kind: "call", grant_ref: REF, occurred_at: "2026-12-04T10:00:00", tool: "get_operation_status", result_class: "not_found", duration_ms: 4, run_ref: null };
   assert.equal(describeHistory(item), "Read run status: Not found");
   assert.equal(describeHistory({ ...item, tool: "draft_routine", result_class: "ok" }), "Draft routine: Succeeded");
+  assert.equal(describeHistory({ ...item, tool: "draft_playlist_setup", result_class: "ok" }), "Draft playlist setup: Succeeded");
   assert.equal(describeHistory({ ...item, tool: "draft_routine_graph", result_class: "ok" }), "Draft routine graph: Succeeded");
   assert.equal(describeHistory({ ...item, tool: "resolve_playlist", result_class: "ok" }), "Look up playlist: Succeeded");
   assert.equal(describeHistory({ ...item, tool: "get_playlist_setup", result_class: "not_found" }), "Check playlist setup: Not found");
@@ -195,20 +196,20 @@ function reduced(state) {
   };
 }
 
-test("session contract treats missing features as off and rejects a malformed block", async () => {
+test("session accepts an older server without endpoint metadata and rejects a malformed URL field", async () => {
   const signedIn = JSON.parse(await readFile(new URL("../fixtures/valid/session-signed-in.json", import.meta.url), "utf8"));
   const read = (body) => createApiClient({ transport: async () => json(body) }).getSession();
   assert.equal((await read(signedIn)).features, undefined);
-  const on = await read({ ...signedIn, features: { agent_connections: true, mcp_url: "https://raccoon.example.test/mcp" } });
-  assert.equal(on.features.agent_connections, true);
-  await assert.rejects(read({ ...signedIn, features: { agent_connections: "yes", mcp_url: null } }), /incomplete/);
+  const session = await read({ ...signedIn, features: { mcp_url: "https://raccoon.example.test/mcp" } });
+  assert.equal(session.features.mcp_url, "https://raccoon.example.test/mcp");
+  await assert.rejects(read({ ...signedIn, features: { mcp_url: false } }), /incomplete/);
 });
 
 test("the settings link, route and run page follow the documented rules", async () => {
   const settings = await readFile(new URL("../src/app/settings-routes.tsx", import.meta.url), "utf8");
-  assert.match(settings, /features\?\.agent_connections/);
+  assert.doesNotMatch(settings, /features\?\.agent_connections/);
   assert.match(settings, /path: "\/settings\/agent-connections"/);
-  assert.match(settings, /<ErrorPage code=\{404\} \/>/);
+  assert.match(settings, /Agent connections<\/Link>/);
   const activity = await readFile(new URL("../src/app/activity-routes.tsx", import.meta.url), "utf8");
   assert.match(activity, /\/activity\/runs\/:runRef/);
   for (const file of ["AgentConnectionsPage.tsx", "AgentConsentPage.tsx", "AgentSetup.tsx", "RunPage.tsx", "model.ts"]) {

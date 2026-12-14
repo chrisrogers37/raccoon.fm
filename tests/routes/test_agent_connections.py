@@ -22,8 +22,7 @@ BASE = "/api/agent-connections"
 
 @pytest.fixture
 def agent_app(db_app):
-    """Agent access on, with two throwaway views: one that reads and one that needs a scope no grant has."""
-    db_app.config["AGENT_ACCESS_ENABLED"] = True
+    """Two probe views for the allowed read scope and a scope no grant has."""
 
     @db_app.get("/_probe/read")
     @agent_grant_required(agent_grants.SCOPE_READ)
@@ -76,24 +75,13 @@ def stored_text():
     return "\n".join(out)
 
 
-# --- default off -------------------------------------------------------------
-
-
-def test_the_feature_is_off_by_default(db_app, auth_client):
-    assert db_app.config["AGENT_ACCESS_ENABLED"] is False
-    from config import Config
-
-    assert Config.AGENT_ACCESS_ENABLED is False
-    assert auth_client.get(BASE).status_code == 404
-    assert auth_client.post(f"{BASE}/enable", json={}).status_code == 404
-    assert auth_client.post(f"{BASE}/grants", json={}).status_code == 404
+def test_workspace_access_is_off_until_the_owner_opts_in(db_app, auth_client):
+    overview = auth_client.get(BASE)
+    assert overview.status_code == 200
+    assert overview.json["enabled"] is False and overview.json["grants"] == []
+    assert auth_client.post(f"{BASE}/grants", json={}).status_code == 409
     with db_app.app_context():
         assert db.session.query(AgentWorkspaceAccess).count() == 0
-
-
-def test_a_bearer_view_does_not_exist_while_the_feature_is_off(agent_app):
-    agent_app.config["AGENT_ACCESS_ENABLED"] = False
-    assert probe(agent_app, "sfa1_" + "A" * 43).status_code == 404
 
 
 # --- owner lifecycle -----------------------------------------------------------
@@ -231,6 +219,19 @@ def test_management_needs_a_google_session(agent_app):
     assert client.get(BASE).status_code == 401
     assert client.post(f"{BASE}/enable", json={}).status_code == 401
     assert client.get(f"{BASE}/history").status_code == 401
+
+
+def test_joining_the_waitlist_does_not_sign_in_or_grant_mcp_access(agent_app):
+    client = agent_app.test_client()
+    with patch("shuffify.routes.waitlist.waitlist_telegram.notify"):
+        joined = client.post("/api/waitlist", json={"email": "waiting@example.test"})
+    assert joined.status_code == 202 and joined.json["accepted"] is True
+
+    session = client.get("/api/session").json
+    assert session["signed_in"] is False and "features" not in session
+    assert client.get(BASE).status_code == 401
+    assert client.post(f"{BASE}/enable", json={}).status_code == 401
+    assert client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).status_code == 401
 
 
 def test_a_bearer_token_does_not_manage_grants(agent_app, owner):
@@ -516,8 +517,6 @@ def test_maintenance_tick_has_a_separate_bounded_agent_history_page(app_fixture,
 
 @pytest.fixture
 def limited_app(limiter_app):
-    limiter_app.config["AGENT_ACCESS_ENABLED"] = True
-
     @limiter_app.get("/_probe/read")
     @agent_grant_required(agent_grants.SCOPE_READ)
     def probe_read(grant):
@@ -586,18 +585,25 @@ def test_invalid_credential_bucket_key_is_the_shared_address_key(limited_app):
 # --- feature discovery for the owner web app -------------------------------------
 
 
-def test_session_hides_agent_connections_by_default_and_offers_no_endpoint(db_app, auth_client):
-    features = auth_client.get("/api/session").json["features"]
-    assert features == {"agent_connections": False, "mcp_url": None}
+@pytest.mark.parametrize("origin,mcp_url", [
+    ("", None),
+    ("http://raccoon.example.test", None),
+    ("https://raccoon.example.test:443/", "https://raccoon.example.test/mcp"),
+])
+def test_session_advertises_connections_to_each_owner_before_opt_in(agent_app, origin, mcp_url):
+    agent_app.config["PUBLIC_ORIGIN"] = origin
+    first, *_ = sign_in(agent_app, "owner-a")
+    second, *_ = sign_in(agent_app, "owner-b")
 
+    for client in (first, second):
+        session = client.get("/api/session").json
+        assert session["signed_in"] is True
+        assert session["features"] == {"agent_connections": True, "mcp_url": mcp_url}
+        assert client.get(BASE).json["enabled"] is False
 
-def test_session_offers_the_endpoint_from_the_public_origin_only_when_enabled(agent_app, owner):
-    client, _, _ = owner
-    agent_app.config["PUBLIC_ORIGIN"] = "https://raccoon.example.test"
-    features = client.get("/api/session").json["features"]
-    assert features == {"agent_connections": True, "mcp_url": "https://raccoon.example.test/mcp"}
-    agent_app.config["PUBLIC_ORIGIN"] = ""
-    assert client.get("/api/session").json["features"] == {"agent_connections": True, "mcp_url": None}
+    create(first)
+    assert second.get(BASE).json["enabled"] is False
+    assert second.post(f"{BASE}/grants", json={}).status_code == 409
 
 
 def test_session_features_carry_no_credential_and_signed_out_has_none(agent_app, owner):
@@ -658,7 +664,6 @@ def test_rotating_an_active_grant_still_works_at_the_cap_and_an_expired_one_when
 
 @pytest.mark.integration
 def test_postgres_prune_skips_a_grant_being_rotated_and_removes_the_next_candidate(postgres_app):
-    postgres_app.config["AGENT_ACCESS_ENABLED"] = True
     client, workspace_id, user_id = sign_in(postgres_app)
     rotating, _ = create(client)
     create(client)
@@ -733,73 +738,6 @@ def test_account_erasure_deletes_that_accounts_credentials_and_keeps_another_wor
         assert db.session.query(AgentGrant).filter_by(workspace_id=b_workspace).count() == 1
     assert probe(agent_app, a_token).status_code == 401
     assert probe(agent_app, b_token).status_code == 200
-
-
-# --- production rollout allowlist ---------------------------------------------
-
-
-def allow(app, ids):
-    app.config["AGENT_ACCESS_WORKSPACE_IDS"] = ids
-
-
-def status(app, token):
-    return probe(app, token).status_code
-
-
-def test_an_allowlisted_workspace_is_discoverable_manageable_and_served(agent_app):
-    client, workspace_id, _ = sign_in(agent_app)
-    allow(agent_app, frozenset({workspace_id}))
-    _, token = create(client)
-    assert client.get("/api/session").json["features"]["agent_connections"] is True
-    assert client.get(BASE).status_code == 200
-    assert status(agent_app, token) == 200
-
-
-@pytest.mark.parametrize("ids", [frozenset(), frozenset({999999})])
-def test_an_excluded_workspace_has_no_feature_management_or_bearer_access(agent_app, ids):
-    client, _, _ = sign_in(agent_app)
-    _, token = create(client)
-    assert status(agent_app, token) == 200
-    allow(agent_app, ids)
-    session = client.get("/api/session").json
-    assert session["features"] == {"agent_connections": False, "mcp_url": None}
-    assert client.get(BASE).status_code == 404
-    assert client.post(f"{BASE}/grants", json={}).status_code == 404
-    assert status(agent_app, token) == 401
-
-
-def test_removal_denies_existing_grants_and_re_adding_restores_them_unless_revoked(agent_app):
-    client, workspace_id, _ = sign_in(agent_app)
-    kept, kept_token = create(client)
-    revoked, revoked_token = create(client)
-    client.post(f"{BASE}/grants/{revoked['ref']}/revoke", json={})
-    allow(agent_app, frozenset({workspace_id}))
-    assert status(agent_app, kept_token) == 200
-    allow(agent_app, frozenset())
-    assert status(agent_app, kept_token) == 401
-    allow(agent_app, frozenset({workspace_id}))
-    assert status(agent_app, kept_token) == 200
-    assert status(agent_app, revoked_token) == 401
-
-
-def test_another_workspace_in_the_list_does_not_admit_this_one(agent_app):
-    client, _, _ = sign_in(agent_app, "owner-a")
-    other, other_id, _ = sign_in(agent_app, "owner-b")
-    _, token = create(client)
-    allow(agent_app, frozenset({other_id}))
-    assert status(agent_app, token) == 401
-    assert client.get(BASE).status_code == 404
-    assert other.get(BASE).status_code == 200
-
-
-def test_production_config_reads_only_a_clean_list_of_positive_ids(monkeypatch):
-    from config import _agent_workspace_ids
-
-    assert _agent_workspace_ids("3, 7,12") == frozenset({3, 7, 12})
-    assert _agent_workspace_ids("2147483647") == frozenset({2147483647})
-    for raw in (None, "", " ", "*", "3,*", "3,,7", "0", "-1", "abc", "1.5", "３", "2147483648", "3,2147483648",
-                "9" * 5000, "0" * 5000 + "1", "3," + "9" * 5000):
-        assert _agent_workspace_ids(raw) == frozenset(), raw
 
 
 def test_overview_keeps_active_grants_after_fifty_later_revocations(agent_app, owner):

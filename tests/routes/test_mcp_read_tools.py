@@ -22,17 +22,20 @@ from tests.services.operations.test_direct_worker_integration import accept, wor
 
 T0 = datetime(2026, 12, 1, 12, 0, 0, tzinfo=timezone.utc)
 ORIGIN = "https://raccoon.example.test"
+BEARER_CHALLENGE = (
+    f'Bearer resource_metadata="{ORIGIN}/.well-known/oauth-protected-resource/mcp", '
+    'scope="workspace:read"'
+)
 SENTINELS = ("Sentinel Playlist Name", "spotify:playlist:SENTINELID", "private-user-label", "37i9dQZF1SENTINEL")
 LOCAL_TOOLS = ["get_setup_status", "list_recent_activity", "get_operation_status"]
 LOOKUP_TOOLS = ["resolve_playlist", "get_playlist_setup"]
 READ_TOOLS = [*LOCAL_TOOLS, *LOOKUP_TOOLS]
 DRAFT_TOOLS = ["draft_routine", "draft_routine_graph"]
-ALL_TOOLS = [*READ_TOOLS, *DRAFT_TOOLS]
+ALL_TOOLS = [*READ_TOOLS, *DRAFT_TOOLS, "draft_playlist_setup"]
 
 
 @pytest.fixture
 def mcp_app(db_app):
-    db_app.config["AGENT_ACCESS_ENABLED"] = True
     db_app.config["PUBLIC_ORIGIN"] = ORIGIN
     return db_app
 
@@ -77,7 +80,7 @@ def owner_token(app, spotify_id="owner-a", **fields):
 # --- transport ------------------------------------------------------------------
 
 
-def test_initialize_negotiates_a_version_and_lists_exactly_the_seven_closed_tools(mcp_app):
+def test_initialize_negotiates_a_version_and_lists_exactly_the_registered_closed_tools(mcp_app):
     _, _, token = owner_token(mcp_app)
     initialized = rpc(mcp_app, token, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                                                       "clientInfo": {"name": "x", "version": "1"}})
@@ -91,7 +94,7 @@ def test_initialize_negotiates_a_version_and_lists_exactly_the_seven_closed_tool
         assert tool["inputSchema"]["additionalProperties"] is False
         assert tool["annotations"]["readOnlyHint"] is True
         assert tool["annotations"]["destructiveHint"] is False
-        # Only the four tools that accept playlist targeting reach beyond Raccoon's own records.
+        # Only the tools that accept playlist targeting reach beyond Raccoon's own records.
         assert tool["annotations"]["openWorldHint"] is (tool["name"] not in LOCAL_TOOLS)
     unknown = rpc(mcp_app, token, "tools/call", {"name": "reorder_playlist", "arguments": {}})
     assert unknown.json["error"]["code"] == -32602
@@ -146,17 +149,15 @@ def test_a_session_cookie_is_not_a_credential_and_bad_bearers_are_401(mcp_app):
     client, _, token = owner_token(mcp_app)
     assert client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"}).status_code == 401
     refused = mcp_app.test_client().post("/mcp", json={}, headers={"Authorization": "Bearer sfa1_" + "A" * 43})
-    assert refused.status_code == 401 and refused.headers["WWW-Authenticate"] == "Bearer"
+    assert refused.status_code == 401 and refused.headers["WWW-Authenticate"] == BEARER_CHALLENGE
 
 
-def test_default_off_and_revocation_end_access_at_once(mcp_app):
+def test_revocation_ends_access_at_once(mcp_app):
     client, _, token = owner_token(mcp_app)
     grant = client.get(BASE).json["grants"][0]
     assert call(mcp_app, token, "get_setup_status")["ok"] is True
     client.post(f"{BASE}/grants/{grant['ref']}/revoke", json={})
     assert rpc(mcp_app, token, "tools/list").status_code == 401
-    mcp_app.config["AGENT_ACCESS_ENABLED"] = False
-    assert mcp_app.test_client().post("/mcp", json={}).status_code == 404
 
 
 # --- get_setup_status -----------------------------------------------------------
@@ -526,7 +527,7 @@ def test_a_read_that_loses_its_grant_midway_is_unauthorized_and_records_nothing(
 
     with patch("shuffify.services.agent_read.run_tool", side_effect=rotate_then_read):
         response = rpc(mcp_app, token, "tools/call", {"name": "get_setup_status", "arguments": {}})
-    assert response.status_code == 401 and response.headers["WWW-Authenticate"] == "Bearer"
+    assert response.status_code == 401 and response.headers["WWW-Authenticate"] == BEARER_CHALLENGE
     assert response.json["error_code"] == "unauthorized" and "get_setup_status" not in response.get_data(as_text=True)
     assert _verified(client) is None
     with mcp_app.app_context():
@@ -1042,7 +1043,7 @@ def test_only_the_logs_the_feed_projection_summarizes_are_folded_into_their_runs
         assert len(refs) == len(set(refs)) == len(expected) + 3  # plus the three runs
 
 
-def test_existing_tokens_get_all_seven_tools_with_no_playlist_or_draft_configuration(mcp_app):
+def test_existing_tokens_get_all_read_tools_with_no_playlist_or_draft_configuration(mcp_app):
     client, _, token = owner_token(mcp_app)
     # Nothing but the connector switch is set: no draft flag, no playlist-lookup flag, no per-grant opt-in.
     assert [tool["name"] for tool in rpc(mcp_app, token, "tools/list").json["result"]["tools"]] == ALL_TOOLS
@@ -1082,9 +1083,8 @@ def test_lookup_and_draft_schemas_describe_playlist_targeting(mcp_app):
         json.dumps(definition)
 
 
-def test_rollout_allowlist_serves_every_tool_then_refuses_after_removal_and_keeps_owner_receipts(mcp_app):
+def test_disabling_connections_closes_every_tool_and_preserves_owner_receipts(mcp_app):
     client, workspace_id, token = owner_token(mcp_app)
-    mcp_app.config["AGENT_ACCESS_WORKSPACE_IDS"] = frozenset({workspace_id})
     with mcp_app.app_context():
         run = add_run(workspace_id, journal={"version": 1, "result": {"target_status": "saved"}, "runtime": {}})
     tools = [tool["name"] for tool in rpc(mcp_app, token, "tools/list").json["result"]["tools"]]
@@ -1096,7 +1096,7 @@ def test_rollout_allowlist_serves_every_tool_then_refuses_after_removal_and_keep
     assert results["get_setup_status"]["data"]["step"] == "ready"
     assert [i["run_ref"] for i in results["list_recent_activity"]["data"]["items"]] == [run_ref]
     assert results["get_operation_status"]["data"]["effect"] == "target_verified"
-    mcp_app.config["AGENT_ACCESS_WORKSPACE_IDS"] = frozenset()
+    assert client.post(f"{BASE}/disable", json={}).json["enabled"] is False
     assert rpc(mcp_app, token, "tools/list").status_code == 401
     for tool in tools:
         refused = rpc(mcp_app, token, "tools/call", {"name": tool, "arguments": arguments.get(tool, {})})
@@ -1104,9 +1104,7 @@ def test_rollout_allowlist_serves_every_tool_then_refuses_after_removal_and_keep
     detail = client.get(f"/api/activity/runs/{run_ref}")
     assert detail.status_code == 200 and detail.json["operation"]["state"] == "succeeded"
     assert detail.json["run_ref"] == run_ref
-    mcp_app.config["AGENT_ACCESS_WORKSPACE_IDS"] = frozenset({workspace_id})
-    grant = client.get(BASE).json["grants"][0]
-    client.post(f"{BASE}/grants/{grant['ref']}/revoke", json={})
+    assert client.post(f"{BASE}/enable", json={}).json["enabled"] is True
     assert rpc(mcp_app, token, "tools/list").status_code == 401
 
 

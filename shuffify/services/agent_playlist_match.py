@@ -35,7 +35,7 @@ def resolve(api, owner_id, arguments):
         playlist_id = _by_name(api, wanted)
     elif key == "url":
         wanted = None
-        playlist_id = _id_from_url(value)
+        playlist_id = playlist_id_from_url(value)
     else:
         raise MatchError("invalid_input")
     confirm_owned(api, owner_id, playlist_id, wanted)
@@ -51,7 +51,7 @@ def _normalize(value):
     return text
 
 
-def _id_from_url(value):
+def playlist_id_from_url(value):
     if not isinstance(value, str) or not value or len(value) > MAX_URL_LENGTH or _UNSAFE.search(value):
         raise MatchError("invalid_input")
     try:

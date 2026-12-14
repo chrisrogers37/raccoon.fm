@@ -165,8 +165,6 @@ def _post(grant):
 
 @site_bp.route("/mcp", methods=["GET", "POST", "PUT", "PATCH", "DELETE"], strict_slashes=False)
 def mcp():
-    if not current_app.config.get("AGENT_ACCESS_ENABLED"):
-        return json_error("Not found.", 404)
     if _browser_origin_refused():
         return json_error("Cross-origin requests are not allowed.", 403)
     if request.method != "POST":

@@ -964,6 +964,26 @@ def _impact(review, changes):
     return affected, unaffected, notes
 
 
+def source_is_complete(source):
+    """The minimum saved source information needed by a Collect routine."""
+    value = source.search_query if source.source_type == "search_query" else source.source_playlist_id
+    return bool(value and value.strip())
+
+
+def preview_changes(api, workspace, state, changes):
+    """Simulate validated changes with the same ordering and impact rules as web Save.
+
+    The caller has checked ownership and keeps all provider data private. Return
+    only the prospective configuration and affected schedule IDs, never staged writes.
+    """
+    ordered = _normalized(changes)
+    review = _Review(api, workspace, state.target_id, "", state).run(ordered)
+    if review.errors:
+        raise PlaylistSetupError("Invalid setup changes")
+    affected, _, _ = _impact(review, ordered)
+    return review.work, {item["id"] for item in affected}
+
+
 def _conflict(state, target_name, request):
     """409: the configuration changed since review. Carries the fresh context and, when known, what changed."""
     context = _context(state, target_name)

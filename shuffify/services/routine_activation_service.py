@@ -22,6 +22,7 @@ from shuffify.services.playlist_setup_service import (
     PlaylistSetupService,
     configuration_revision,
     read_state,
+    source_is_complete,
 )
 from shuffify.services.routine_policy import RoutinePolicyError, check_routine_write, check_timing
 from shuffify.services.schedule_utils import (
@@ -233,11 +234,7 @@ def _validate_dependencies(api, workspace, target_id, state, job_type, *, extra_
         if not isinstance(extra_source_ids, list) or any(not is_playlist_id(value) for value in extra_source_ids):
             raise DefinitionError("definition.source_playlist_ids", "A legacy routine source ID is invalid.")
         for source in state.sources:
-            if source.source_type == "search_query":
-                valid = bool(source.search_query and source.search_query.strip())
-            else:
-                valid = bool(source.source_playlist_id and source.source_playlist_id.strip())
-            if not valid:
+            if not source_is_complete(source):
                 raise DefinitionError("definition.job_type", "A saved source is incomplete. Update sources first.")
         if state.link is not None:
             if state.link.raid_playlist_id == target_id:

@@ -21,7 +21,6 @@ import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from flask import current_app
 from sqlalchemy import and_, delete, func, select, update
 
 from shuffify.models.agent_grant import AgentCredential, AgentGrant, AgentHistory, AgentWorkspaceAccess
@@ -88,20 +87,6 @@ class GrantContext:
         if scope not in self.scopes or scope not in SCOPES:
             raise AgentAuthError("scope")
         return self
-
-
-def access_open(workspace_id):
-    """Whether this installation's rollout policy lets ``workspace_id`` use agent access now.
-
-    The switch must be on and, where the installation configures an allowlist
-    (production), the workspace must be in it. This is a rollout gate, not a
-    revocation: grants and history of an excluded workspace are kept and work
-    again if it is added back, unless the owner revoked them.
-    """
-    if not current_app.config.get("AGENT_ACCESS_ENABLED"):
-        return False
-    allowed = current_app.config.get("AGENT_ACCESS_WORKSPACE_IDS")
-    return allowed is None or workspace_id in allowed
 
 
 def _oauth_unavailable(token_class):
@@ -308,8 +293,8 @@ def lock_workspace(storage, workspace_id):
 
 
 def switch_open(storage, workspace_id):
-    """Whether the owner's switch is on and the rollout lets the workspace use agent access."""
-    return _enabled(storage, workspace_id) and access_open(workspace_id)
+    """Whether this workspace's owner has enabled agent connections."""
+    return _enabled(storage, workspace_id)
 
 
 def room_for_grant(storage, workspace_id, now, *, replacing=None):
@@ -518,7 +503,7 @@ def authenticate(storage, header, *, now=None):
     if row is None:
         raise AgentAuthError("invalid")
     grant, credential = row
-    if not access_open(grant.workspace_id) or _oauth_unavailable(grant.token_class):
+    if _oauth_unavailable(grant.token_class):
         raise AgentAuthError("invalid")
     if not hmac.compare_digest(credential.digest, digest):
         raise AgentAuthError("invalid")
@@ -532,7 +517,7 @@ def authenticate(storage, header, *, now=None):
 def playlist_access_current(storage, context):
     """Fresh check under the Spotify dispatch workspace lock. Do not reacquire the account lock here."""
     now = utcnow()
-    if (context.expires_at <= now or SCOPE_READ not in context.scopes or not access_open(context.workspace_id)
+    if (context.expires_at <= now or SCOPE_READ not in context.scopes
             or _oauth_unavailable(context.token_class)):
         return False
     return storage.scalar(select(AgentGrant.id).where(
@@ -556,7 +541,7 @@ def lock_current_grant(storage, context, now=None):
     if (
         grant.id != context.grant_id or grant.state != "active" or grant.generation != context.generation
         or grant.expires_at <= now or context.expires_at <= now
-        or not _enabled(storage, context.workspace_id) or not access_open(context.workspace_id)
+        or not _enabled(storage, context.workspace_id)
         or _oauth_unavailable(grant.token_class)
     ):
         raise AgentAuthError("invalid")

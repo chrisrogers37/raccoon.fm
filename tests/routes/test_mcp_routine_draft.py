@@ -45,7 +45,6 @@ DIAMOND = {"trigger": FRIDAY["trigger"], "nodes": [
 
 @pytest.fixture
 def mcp_app(db_app):
-    db_app.config["AGENT_ACCESS_ENABLED"] = True
     db_app.config["PUBLIC_ORIGIN"] = ORIGIN
     return db_app
 
@@ -58,10 +57,10 @@ def write_counts():
     return tuple(model.query.count() for model in (Schedule, ActivityLog, JobExecution, RoutineActivationReceipt))
 
 
-def test_drafts_are_available_to_an_existing_token_without_any_flag(mcp_app):
+def test_drafts_are_available_to_an_existing_connection(mcp_app):
     _, _, token = owner_token(mcp_app)
     assert tool_names(mcp_app, token) == ALL_TOOLS
-    assert tool_names(mcp_app, token)[-2:] == DRAFT_TOOLS
+    assert tool_names(mcp_app, token)[-3:] == [*DRAFT_TOOLS, "draft_playlist_setup"]
     initialized = rpc(mcp_app, token, "initialize", {"protocolVersion": "2025-06-18"}).json["result"]
     assert "draft_routine" in initialized["instructions"]
     for name, arguments in (("draft_routine", FRIDAY), ("draft_routine_graph", DIAMOND)):
@@ -331,20 +330,13 @@ def test_history_records_only_the_tool_and_result_class_for_the_owner(mcp_app):
     ]
 
 
-def test_the_connector_and_pilot_boundaries_still_close_listing_and_calling(mcp_app):
-    _, workspace_id, token = owner_token(mcp_app)
-    mcp_app.config["AGENT_ACCESS_WORKSPACE_IDS"] = frozenset({workspace_id})
+def test_disabling_connections_closes_draft_listing_and_calls(mcp_app):
+    client, _, token = owner_token(mcp_app)
     assert tool_names(mcp_app, token) == ALL_TOOLS
-    mcp_app.config["AGENT_ACCESS_WORKSPACE_IDS"] = frozenset()
+    assert client.post(f"{CONNECTIONS}/disable", json={}).json["enabled"] is False
     assert rpc(mcp_app, token, "tools/list").status_code == 401
     for name, arguments in (("draft_routine", FRIDAY), ("draft_routine_graph", DIAMOND)):
         assert rpc(mcp_app, token, "tools/call", {"name": name, "arguments": arguments}).status_code == 401
-    mcp_app.config["AGENT_ACCESS_WORKSPACE_IDS"] = None
-    assert tool_names(mcp_app, token) == ALL_TOOLS
-    mcp_app.config["AGENT_ACCESS_ENABLED"] = False
-    assert rpc(mcp_app, token, "tools/list").status_code == 404
-    refused = rpc(mcp_app, token, "tools/call", {"name": "draft_routine", "arguments": FRIDAY})
-    assert refused.status_code == 404
     with mcp_app.app_context():
         assert not AgentHistory.query.filter_by(kind="call").count()
 

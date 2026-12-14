@@ -32,15 +32,16 @@ from shuffify.enums import ActivityType
 from shuffify.models.activity_feed import OPERATION_TYPES, WorkspaceFeedEvent
 from shuffify.models.db import ActivityLog, JobExecution, Workspace, db
 from shuffify.services import agent_playlist_targets as targets
+from shuffify.services import agent_setup_draft as setup_draft
 from shuffify.services import routine_draft, routine_graph, signed_digest
-from shuffify.services.agent_grants import SCOPE_READ, access_open
+from shuffify.services.agent_grants import SCOPE_READ
 from shuffify.services.agent_playlist_match import MAX_NAME_LENGTH, MAX_URL_LENGTH
 
 INSTRUCTIONS = "Read-only access to one Raccoon workspace's setup and recent activity."
 LOOKUP_TOOLS = ("resolve_playlist", "get_playlist_setup")
 READ_TOOLS = ("get_setup_status", "list_recent_activity", "get_operation_status", *LOOKUP_TOOLS)
 DRAFTERS = {"draft_routine": routine_draft.draft_routine, "draft_routine_graph": routine_graph.draft_routine_graph}
-ALL_TOOLS = (*READ_TOOLS, *DRAFTERS)
+ALL_TOOLS = (*READ_TOOLS, *DRAFTERS, setup_draft.TOOL)
 MAX_INPUT_BYTES = 4096
 _PLAYLIST_REF = re.compile(r"[A-Za-z0-9_-]+")
 MAX_CURSOR = 512
@@ -228,7 +229,7 @@ def validate_input(tool, arguments):
     if not isinstance(arguments, dict):
         raise ToolError("invalid_input")
     _check_size(arguments)
-    if tool in DRAFTERS or tool in LOOKUP_TOOLS:
+    if tool in DRAFTERS or tool in LOOKUP_TOOLS or tool == setup_draft.TOOL:
         return arguments  # the draft parsers and the targets service own their closed shapes
     allowed = {"get_setup_status": set(), "list_recent_activity": {"limit", "cursor"},
                "get_operation_status": {"run_ref"}}[tool]
@@ -730,7 +731,7 @@ def operation_status(context, run_ref):
 
 def available_tools(context):
     """The tool names this grant may list and call right now: base, lookup, then drafts."""
-    return ALL_TOOLS if SCOPE_READ in context.scopes and access_open(context.workspace_id) else ()
+    return ALL_TOOLS if SCOPE_READ in context.scopes else ()
 
 
 def _draft(tool, context, given):
@@ -743,17 +744,18 @@ def _draft(tool, context, given):
         raise ToolError("invalid_input") from error
     if lookup:
         draft["target"] = targets.get_playlist_setup(context, lookup)
-        for item in [draft, *draft.get("nodes", [])]:
-            item["prerequisites"].remove("select_target_playlist")
+        routine_draft.mark_target_selected(draft)
     return draft
 
 
 def run_tool(tool, context, arguments):
     """Validate ``arguments`` and run one tool. Returns ``(data, run_ref_or_None)`` or raises ``ToolError``."""
-    # Keep direct service callers subject to the same rollout policy as the transport.
+    # Keep direct service callers subject to the same scope check as the transport.
     if tool not in available_tools(context):
         raise ToolError("not_found")
     given = validate_input(tool, arguments)
+    if tool == setup_draft.TOOL:
+        return setup_draft.draft(context, given), None
     if tool in DRAFTERS:
         return _draft(tool, context, given), None
     if tool == "resolve_playlist":
@@ -824,6 +826,9 @@ _DESCRIPTION = {
 STEPS_EXAMPLE = '[{"action":"collect"},{"action":"add","count":3},{"action":"shuffle"}]'
 _STEPS_HINT = (
     "Steps are objects, never shorthand strings. Example steps: " + STEPS_EXAMPLE + ". "
+    'For newest by date added, use {"action":"shuffle","method":"newest_first"}. '
+    "Newest First sorts movable tracks around pinned positions. "
+    "Shuffle without a method is random. Never substitute it for a requested order. "
     "Include only requested steps. Put the user's stated maximum inside the add step as count. Never guess it. "
 )
 _NOT_READY = "A draft cannot be activated. Report any unchecked prerequisites. "
@@ -840,7 +845,9 @@ _TARGETED = (
     "Pass its playlist_ref here to check setup and optional pin_position through Spotify. "
 )
 DRAFT_INSTRUCTIONS = (
-    " The tools draft_routine and draft_routine_graph only propose and never save or activate anything. "
+    " Use draft_playlist_setup for a named playlist's proposed sources, collection, automatic additions, "
+    "pins and optional routine together. Resolve owned playlists first. Ask about missing choices. "
+    "The tools draft_routine and draft_routine_graph only propose and never save or activate anything. "
     "Pass the user's timing exactly and keep their step order. Ask for missing details instead of guessing. "
     "Do not convert unsupported requests or invent names, provider IDs, counts, timing or timezones. "
     "The after_success trigger stands for one unresolved prerequisite. Joins on saved routines are unsupported. "
@@ -904,6 +911,9 @@ _LOOKUP_DESCRIPTION = {
 _INPUT.update(_LOOKUP_INPUT)
 _DATA.update(_LOOKUP_DATA)
 _DESCRIPTION.update(_LOOKUP_DESCRIPTION)
+_INPUT[setup_draft.TOOL] = setup_draft.INPUT_SCHEMA
+_DATA[setup_draft.TOOL] = setup_draft.output_schema(_LOOKUP_DATA["get_playlist_setup"])
+_DESCRIPTION[setup_draft.TOOL] = setup_draft.DESCRIPTION + " " + _STEPS_HINT
 # Every draft tool takes the optional target and returns its setup check.
 _TARGET_INPUT = {"playlist_ref": _PLAYLIST_REF_SCHEMA, "pin_position": _PIN_POSITION}
 for _name, _module, _text in (
@@ -935,9 +945,13 @@ LOOKUP_INSTRUCTIONS = (
     "copy currently at the requested slot. Do not promise it will stay there or infer its title. "
 )
 TARGET_DRAFT_INSTRUCTIONS = (
-    " For a named destination, resolve it first then include its playlist_ref in the draft. Include pin_position "
-    "if requested. The draft already checks setup and returns target. Use one target for the whole draft or graph, "
-    "never a different one per node. Flag missing sources for Collect and a missing or inaccessible collection "
+    " For a named destination, resolve it first then include its playlist_ref in the draft. "
+    "For draft_playlist_setup use pin with action and position. Compare current with proposed and use missing "
+    "to ask the next question. Never choose a saved source or routine from an ordinal alone. "
+    "For draft_routine and draft_routine_graph use pin_position if requested and read target. "
+    "Use one target for the whole draft or graph, "
+    "never a different one per node. Check the proposed settings when available. "
+    "Flag missing sources for Collect and a missing or inaccessible collection "
     "or disabled automatic additions for Add. If resolution fails, say so rather than silently dropping the target."
 )
 
@@ -959,7 +973,7 @@ def tool_definitions(context):
         },
         "annotations": {
             "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True,
-            "openWorldHint": name in LOOKUP_TOOLS or name in DRAFTERS,
+            "openWorldHint": name in LOOKUP_TOOLS or name in DRAFTERS or name == setup_draft.TOOL,
         },
     } for name in names]
 

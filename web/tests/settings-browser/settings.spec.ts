@@ -1109,7 +1109,7 @@ test("agent setup offers four clients and shows Connected after the first read",
     verified_read_at: verified, ended_at: null, end_reason: null,
   });
   await page.route("**/api/session", route => route.fulfill({
-    json: signed ? { ...signedIn, features: { agent_connections: true, mcp_url: mcp } } : signedOut,
+    json: signed ? { ...signedIn, features: { mcp_url: mcp } } : signedOut,
   }));
   await page.route("**/api/agent-connections", route => route.fulfill(revoked ? {
     status: 503, json: error("Overview unavailable."),
@@ -1143,7 +1143,7 @@ test("agent setup offers four clients and shows Connected after the first read",
   // The owner sees the full read-only scope and its limits before connecting anything.
   const scope = page.locator(".sh-settings-heading");
   await expect(scope).toContainText("draft routines with dependencies and look up a Spotify playlist you own by name or link");
-  await expect(scope).toContainText("check pins, saved source and routine counts, linked collection status and automatic additions");
+  await expect(scope).toContainText("preview changes to sources, collections, pins and automatic additions");
   await expect(scope).toContainText("setup progress, recent activity and run status");
   await expect(scope).toContainText("Raccoon won’t send playlist titles or track lists");
   await expect(scope).toContainText("can’t activate routines or change playlists or settings");
@@ -1284,7 +1284,7 @@ test("manual setup can verify a read and refresh past a pending older history pa
     });
   });
   await page.route("**/api/session", route => route.fulfill({
-    json: { ...signedIn, features: { agent_connections: true, mcp_url: "https://raccoon.fm/mcp" } },
+    json: { ...signedIn, features: { mcp_url: "https://raccoon.fm/mcp" } },
   }));
   await page.route("**/api/agent-connections", route => route.fulfill({ json: {
     enabled: true, oauth_enabled: false, scopes: ["workspace:read"],
@@ -1352,7 +1352,7 @@ test("stale replacements reload consent choices and a late decision cannot redir
   let decisions = 0;
   const callbacks: string[] = [];
   await page.route("**/api/session", route => route.fulfill({
-    json: { ...signedIn, features: { agent_connections: true, mcp_url: "https://raccoon.fm/mcp" } },
+    json: { ...signedIn, features: { mcp_url: "https://raccoon.fm/mcp" } },
   }));
   await page.route("**/api/agent-connections", route => route.fulfill({ status: 503, json: error("Overview unavailable.") }));
   await page.route("**/api/agent-connections/history*", route => route.fulfill({ json: { items: [], next_cursor: null } }));
@@ -1417,7 +1417,7 @@ for (const { name, destination, target } of [
     const ref = "AbCdEf0123456789abcdEF";
     const redirect = `${target}?error=access_denied&state=synthetic-state`;
     await page.route("**/api/session", route => route.fulfill({
-      json: { ...signedIn, features: { agent_connections: true, mcp_url: "https://raccoon.fm/mcp" } },
+      json: { ...signedIn, features: { mcp_url: "https://raccoon.fm/mcp" } },
     }));
     await page.route("**/api/agent-oauth/consent?request=*", route => route.fulfill({ json: {
       client_name: name, scope: "workspace:read", expires_at: "2026-12-04T10:10:00+00:00",
@@ -1431,7 +1431,7 @@ for (const { name, destination, target } of [
     await expect(page.getByRole("heading", { name: `Let ${name} read your workspace?` })).toBeVisible();
     await expect(page.getByText(`After you answer, this browser returns to ${destination}.`)).toBeVisible();
     await expect(page.getByText(/draft routines with dependencies and look up a Spotify playlist you own by name or link/)).toBeVisible();
-    await expect(page.getByText(/check pins, saved source and routine counts, linked collection status and automatic additions/)).toBeVisible();
+    await expect(page.getByText(/preview changes to sources, collections, pins and automatic additions/)).toBeVisible();
     await expect(page.getByText(/Raccoon won’t send playlist titles or track lists\. Your agent can’t activate routines/)).toBeVisible();
     await page.getByRole("combobox", { name: "Replace an existing connection (optional)" }).selectOption(ref);
 
