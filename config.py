@@ -233,9 +233,6 @@ class Config:
     AGENT_ACCESS_WORKSPACE_IDS = None
     # Opt-in browser sign-in for workspace reads. Requires agent access.
     AGENT_OAUTH_ENABLED = os.getenv("AGENT_OAUTH_ENABLED") == "true"
-    # Also publishes the draft-only draft_routine and draft_routine_graph tools to agents that may already
-    # use /mcp. One switch lists and runs both. Off unless "true".
-    AGENT_ROUTINE_DRAFTS_ENABLED = os.getenv("AGENT_ROUTINE_DRAFTS_ENABLED") == "true"
 
     WAITLIST_TELEGRAM_BOT_TOKEN = os.getenv("WAITLIST_TELEGRAM_BOT_TOKEN", "")
     WAITLIST_TELEGRAM_WEBHOOK_SECRET = os.getenv("WAITLIST_TELEGRAM_WEBHOOK_SECRET", "")
@@ -407,7 +404,6 @@ class TestConfig(Config):
     TESTING = True
     AGENT_ACCESS_ENABLED = False
     AGENT_OAUTH_ENABLED = False
-    AGENT_ROUTINE_DRAFTS_ENABLED = False
     BLOCKING_INCIDENT_OPERATOR_EMAIL = ""
     WAITLIST_OPERATOR_EMAIL = ""
     EMAIL_TRANSPORT_BACKEND = "disabled"

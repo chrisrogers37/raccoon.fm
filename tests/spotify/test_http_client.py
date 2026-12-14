@@ -23,6 +23,7 @@ from shuffify.spotify.exceptions import (
     SpotifyQuotaExceededError,
     SpotifyRateLimitError,
     SpotifyReadRejectedError,
+    SpotifyReadTransientError,
     SpotifyTokenExpiredError,
     SpotifyWriteRejectedError,
     SpotifyWriteUnverifiedError,
@@ -802,6 +803,106 @@ class TestPagination:
         # First call should include params
         call_args = session.request.call_args
         assert call_args[1].get("params") or call_args[0]
+
+
+def _strict_page(ids, offset, total, next_url="end"):
+    return _mock_response(200, {
+        "items": [{"id": i} for i in ids],
+        "offset": offset,
+        "total": total,
+        "next": None if next_url == "end" else next_url,
+    })
+
+
+class TestRequireCompletePagination:
+    """Strict get_all_pages(require_complete=True) for /me/playlists."""
+
+    def _client(self, mock_session_cls, pages):
+        session = mock_session_cls.return_value
+        session.headers = {}
+        session.request.side_effect = pages
+        client = SpotifyHTTPClient("token")
+        client._session = session
+        return client
+
+    @patch("shuffify.spotify.http_client.requests.Session")
+    def test_complete_pages_are_merged(self, mock_session_cls):
+        client = self._client(mock_session_cls, [
+            _strict_page(["a"], 0, 2, f"{BASE_URL}/me/playlists?offset=1"),
+            _strict_page(["b"], 1, 2),
+        ])
+
+        items = client.get_all_pages("/me/playlists", require_complete=True)
+
+        assert [i["id"] for i in items] == ["a", "b"]
+
+    @patch("shuffify.spotify.http_client.requests.Session")
+    def test_next_is_never_followed_as_destination(self, mock_session_cls):
+        client = self._client(mock_session_cls, [
+            _strict_page(["a"], 0, 2, f"{BASE_URL}/users/other/playlists?offset=1"),
+            _strict_page(["b"], 1, 2),
+        ])
+
+        items = client.get_all_pages("/me/playlists", params={"limit": 1}, require_complete=True)
+
+        assert [i["id"] for i in items] == ["a", "b"]
+        second = client._session.request.call_args_list[1]
+        assert second[0][1] == f"{BASE_URL}/me/playlists"
+        assert second[1]["params"] == {"limit": 1, "offset": 1}
+
+    @pytest.mark.parametrize("pages, error", [
+        # malformed items
+        ([_mock_response(200, {"items": {}, "offset": 0, "total": 0, "next": None})], SpotifyAPIError),
+        # missing explicit next
+        ([_mock_response(200, {"items": [], "offset": 0, "total": 0})], SpotifyAPIError),
+        # negative / boolean total
+        ([_strict_page([], 0, -1)], SpotifyReadTransientError),
+        ([_strict_page([], 0, True)], SpotifyReadTransientError),
+        # total changes between pages
+        ([_strict_page(["a"], 0, 2, f"{BASE_URL}/me/playlists?offset=1"), _strict_page(["b"], 1, 3)],
+         SpotifyReadTransientError),
+        # offset gap
+        ([_strict_page(["a"], 0, 3, f"{BASE_URL}/me/playlists?offset=1"), _strict_page(["b"], 2, 3)],
+         SpotifyReadTransientError),
+        # no progress: empty page that still has next
+        ([_strict_page([], 0, 1, f"{BASE_URL}/me/playlists?offset=0")], SpotifyReadTransientError),
+        # finished short of total
+        ([_strict_page(["a"], 0, 2)], SpotifyReadTransientError),
+        # duplicate playlist id across pages
+        ([_strict_page(["a"], 0, 2, f"{BASE_URL}/me/playlists?offset=1"), _strict_page(["a"], 1, 2)],
+         SpotifyReadTransientError),
+        # blank or non-string next
+        ([_strict_page([], 0, 0, "  ")], SpotifyAPIError),
+        ([_strict_page([], 0, 0, "")], SpotifyAPIError),
+        # page exceeds total
+        ([_strict_page(["a", "b"], 0, 1)], SpotifyReadTransientError),
+        # next claimed with total already reached
+        ([_strict_page(["a"], 0, 1, f"{BASE_URL}/me/playlists?offset=1")], SpotifyReadTransientError),
+    ])
+    @patch("shuffify.spotify.http_client.requests.Session")
+    def test_bad_page_lists_fail_closed(self, mock_session_cls, pages, error):
+        client = self._client(mock_session_cls, pages)
+
+        with pytest.raises(error) as raised:
+            client.get_all_pages("/me/playlists", require_complete=True)
+
+        assert "items" not in str(raised.value)
+
+    @patch("shuffify.spotify.http_client.requests.Session")
+    def test_other_paths_are_refused(self, mock_session_cls):
+        client = self._client(mock_session_cls, [_strict_page([], 0, 0)])
+
+        with pytest.raises(SpotifyAPIError):
+            client.get_all_pages("/playlists/p1/items", require_complete=True)
+        client._session.request.assert_not_called()
+
+    @patch("shuffify.spotify.http_client.requests.Session")
+    def test_nonzero_start_offset_is_refused_before_any_request(self, mock_session_cls):
+        client = self._client(mock_session_cls, [_strict_page([], 5, 5)])
+
+        with pytest.raises(SpotifyAPIError):
+            client.get_all_pages("/me/playlists", params={"offset": 5}, require_complete=True)
+        client._session.request.assert_not_called()
 
 
 # =========================================================================

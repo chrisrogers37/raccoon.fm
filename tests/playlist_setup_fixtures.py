@@ -102,6 +102,12 @@ class SetupSpotify:
             raise SpotifyForbiddenError("Playlist items are restricted to editors")
         return playlist["items"]
 
+    def get_current_user_playlists(self):
+        self.calls.append(("get_current_user_playlists",))
+        if self.list_failure:
+            raise self.list_failure
+        return [self._shape(key) for key in self.playlists]
+
     def get_user_playlists(self, skip_cache=False):
         self.calls.append(("get_user_playlists", skip_cache))
         if self.list_failure:

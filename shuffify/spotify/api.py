@@ -295,6 +295,25 @@ class SpotifyAPI:
     # =========================================================================
 
     @api_error_handler
+    def get_current_user_playlists(self) -> List[Dict[str, Any]]:
+        """
+        Get every playlist in the current user's library, unfiltered.
+
+        Unlike ``get_user_playlists`` this includes followed playlists the
+        user neither owns nor can edit, so callers can see every namesake.
+        It never reads or writes the cache and fails unless Spotify returns
+        one consistent, complete, duplicate-free page list.
+
+        Returns:
+            List of playlist dictionaries exactly as Spotify returned them.
+
+        Raises:
+            SpotifyAPIError: If the request fails or the list is incomplete.
+        """
+        self._ensure_valid_token()
+        return self._http.get_all_pages("/me/playlists", require_complete=True)
+
+    @api_error_handler
     def get_user_playlists(self, skip_cache: bool = False) -> List[Dict[str, Any]]:
         """
         Get all playlists the user can edit.

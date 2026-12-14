@@ -118,6 +118,8 @@ test("history wording is fixed and carries no free text", () => {
   assert.equal(describeHistory(item), "Read run status: Not found");
   assert.equal(describeHistory({ ...item, tool: "draft_routine", result_class: "ok" }), "Draft routine: Succeeded");
   assert.equal(describeHistory({ ...item, tool: "draft_routine_graph", result_class: "ok" }), "Draft routine graph: Succeeded");
+  assert.equal(describeHistory({ ...item, tool: "resolve_playlist", result_class: "ok" }), "Look up playlist: Succeeded");
+  assert.equal(describeHistory({ ...item, tool: "get_playlist_setup", result_class: "not_found" }), "Check playlist setup: Not found");
   assert.equal(describeHistory({ ...item, tool: "<script>", result_class: "x" }), "Unknown tool: Unknown result");
   assert.equal(describeHistory({ ...item, kind: "grant_rotated" }), "Token replaced");
 });

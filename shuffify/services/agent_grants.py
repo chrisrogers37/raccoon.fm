@@ -529,6 +529,19 @@ def authenticate(storage, header, *, now=None):
     )
 
 
+def playlist_access_current(storage, context):
+    """Fresh check under the Spotify dispatch workspace lock. Do not reacquire the account lock here."""
+    now = utcnow()
+    if (context.expires_at <= now or SCOPE_READ not in context.scopes or not access_open(context.workspace_id)
+            or _oauth_unavailable(context.token_class)):
+        return False
+    return storage.scalar(select(AgentGrant.id).where(
+        AgentGrant.id == context.grant_id, AgentGrant.workspace_id == context.workspace_id,
+        AgentGrant.state == "active", AgentGrant.generation == context.generation,
+        AgentGrant.scope == SCOPE_READ, AgentGrant.expires_at > now,
+    )) is not None
+
+
 def lock_current_grant(storage, context, now=None):
     """Check the original credential after waiting for the workspace and grant locks."""
     owner = storage.scalar(select(Workspace.user_id).where(Workspace.id == context.workspace_id))

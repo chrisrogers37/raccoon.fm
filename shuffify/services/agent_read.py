@@ -1,7 +1,8 @@
 """Model-safe read tools for workspace agents: setup status, recent activity and one operation's status.
 
-Every tool answers from local rows only. No Spotify call is made, and no Spotify
-identifier, playlist name, track, user label or provider text reaches a result:
+The base tools read local rows. The playlist tools read Spotify to resolve a
+user-supplied name or URL and check Raccoon setup, and the draft tools only propose.
+No Spotify identifier, playlist name, track, user label or provider text reaches a result:
 each field below is built from a closed enum, a time, a count, an opaque
 reference or a fixed string. Browser serializers are not reused for output.
 
@@ -30,15 +31,18 @@ from sqlalchemy.dialects.postgresql import JSONB
 from shuffify.enums import ActivityType
 from shuffify.models.activity_feed import OPERATION_TYPES, WorkspaceFeedEvent
 from shuffify.models.db import ActivityLog, JobExecution, Workspace, db
+from shuffify.services import agent_playlist_targets as targets
 from shuffify.services import routine_draft, routine_graph, signed_digest
-from shuffify.services.agent_grants import access_open
+from shuffify.services.agent_grants import SCOPE_READ, access_open
+from shuffify.services.agent_playlist_match import MAX_NAME_LENGTH, MAX_URL_LENGTH
 
 INSTRUCTIONS = "Read-only access to one Raccoon workspace's setup and recent activity."
-TOOLS = ("get_setup_status", "list_recent_activity", "get_operation_status")
-# Optional draft-only tools, listed and run together under one availability policy.
+LOOKUP_TOOLS = ("resolve_playlist", "get_playlist_setup")
+READ_TOOLS = ("get_setup_status", "list_recent_activity", "get_operation_status", *LOOKUP_TOOLS)
 DRAFTERS = {"draft_routine": routine_draft.draft_routine, "draft_routine_graph": routine_graph.draft_routine_graph}
-DRAFT_TOOLS = tuple(DRAFTERS)
+ALL_TOOLS = (*READ_TOOLS, *DRAFTERS)
 MAX_INPUT_BYTES = 4096
+_PLAYLIST_REF = re.compile(r"[A-Za-z0-9_-]+")
 MAX_CURSOR = 512
 MAX_RESPONSE_BYTES = 32768
 DEFAULT_LIMIT, MAX_LIMIT = 20, 50
@@ -91,9 +95,10 @@ _ORIGIN_OF = {"scheduler": "routine", "manual": "manual", "agent": "agent"}
 class ToolError(Exception):
     """A tool refusal. ``code`` is one of ``ERROR_CODES``; nothing else is shown."""
 
-    def __init__(self, code, *, retryable=False, web_path=None):
+    def __init__(self, code, *, retryable=False, web_path=None, retry_after_s=None):
         super().__init__(code)
         self.code, self.retryable, self.web_path = code, retryable, web_path
+        self.retry_after_s = retry_after_s
 
 
 # --- shared helpers -----------------------------------------------------------
@@ -210,7 +215,11 @@ def _spotify_visible(workspace):
 
 
 def _check_size(arguments):
-    if len(json.dumps(arguments, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > MAX_INPUT_BYTES:
+    try:
+        encoded = json.dumps(arguments, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    except (UnicodeEncodeError, RecursionError):
+        raise ToolError("invalid_input") from None
+    if len(encoded) > MAX_INPUT_BYTES:
         raise ToolError("invalid_input")
 
 
@@ -219,8 +228,8 @@ def validate_input(tool, arguments):
     if not isinstance(arguments, dict):
         raise ToolError("invalid_input")
     _check_size(arguments)
-    if tool in DRAFTERS:
-        return arguments
+    if tool in DRAFTERS or tool in LOOKUP_TOOLS:
+        return arguments  # the draft parsers and the targets service own their closed shapes
     allowed = {"get_setup_status": set(), "list_recent_activity": {"limit", "cursor"},
                "get_operation_status": {"run_ref"}}[tool]
     if not set(arguments) <= allowed:
@@ -719,20 +728,24 @@ def operation_status(context, run_ref):
     return {**status, "web_url": web_url(run_path(run_ref))}
 
 
-def routine_drafts_open(context):
-    """The one availability policy for the draft-only tools, used to list and to run both.
-
-    The optional switch must be exactly true on top of the connector and pilot
-    rules that already admit this workspace's agent to ``/mcp``.
-    """
-    return (
-        current_app.config.get("AGENT_ROUTINE_DRAFTS_ENABLED") is True and access_open(context.workspace_id)
-    )
-
-
 def available_tools(context):
-    """The tool names this grant may list and call right now."""
-    return (*TOOLS, *DRAFT_TOOLS) if routine_drafts_open(context) else TOOLS
+    """The tool names this grant may list and call right now: base, lookup, then drafts."""
+    return ALL_TOOLS if SCOPE_READ in context.scopes and access_open(context.workspace_id) else ()
+
+
+def _draft(tool, context, given):
+    """Validate the whole proposal before looking up its one optional playlist."""
+    rest = dict(given)
+    lookup = {key: rest.pop(key) for key in ("playlist_ref", "pin_position") if key in rest}
+    try:
+        draft = DRAFTERS[tool](rest)
+    except routine_draft.InvalidRoutineDraft as error:
+        raise ToolError("invalid_input") from error
+    if lookup:
+        draft["target"] = targets.get_playlist_setup(context, lookup)
+        for item in [draft, *draft.get("nodes", [])]:
+            item["prerequisites"].remove("select_target_playlist")
+    return draft
 
 
 def run_tool(tool, context, arguments):
@@ -742,10 +755,11 @@ def run_tool(tool, context, arguments):
         raise ToolError("not_found")
     given = validate_input(tool, arguments)
     if tool in DRAFTERS:
-        try:
-            return DRAFTERS[tool](given), None
-        except routine_draft.InvalidRoutineDraft as error:
-            raise ToolError("invalid_input") from error
+        return _draft(tool, context, given), None
+    if tool == "resolve_playlist":
+        return targets.resolve_playlist(context, given), None
+    if tool == "get_playlist_setup":
+        return targets.get_playlist_setup(context, given), None
     if tool == "get_setup_status":
         return setup_status(context), None
     if tool == "list_recent_activity":
@@ -807,8 +821,12 @@ _DESCRIPTION = {
 }
 
 
-_DRAFT_ONLY = "Draft only. It saves nothing, activates nothing and never calls Spotify. "
-_NOT_READY = "It is not ready to activate because no target is bound and prerequisites are unchecked. "
+STEPS_EXAMPLE = '[{"action":"collect"},{"action":"add","count":3},{"action":"shuffle"}]'
+_STEPS_HINT = (
+    "Steps are objects, never shorthand strings. Example steps: " + STEPS_EXAMPLE + ". "
+    "Include only requested steps. Put the user's stated maximum inside the add step as count. Never guess it. "
+)
+_NOT_READY = "A draft cannot be activated. Report any unchecked prerequisites. "
 _EFFECTS = (
     "Each step carries a machine-readable effect. Collect stages finds and may append them to the linked "
     "collection but never to the target. Add moves at most count tracks that are not already in the target from "
@@ -817,20 +835,9 @@ _EFFECTS = (
     "Requiring exactly N tracks or limiting Add or Shuffle to new finds is unsupported, "
     "so say so instead of reinterpreting it. "
 )
-_DATA["draft_routine"] = routine_draft.OUTPUT_SCHEMA
-_INPUT["draft_routine"] = routine_draft.INPUT_SCHEMA
-_DESCRIPTION["draft_routine"] = (
-    _DRAFT_ONLY + "It proposes one routine from the user's structured timing and ordered steps. " + _NOT_READY
-    + "The word supported means the executor shape only. " + _EFFECTS
-    + "Use draft_routine_graph for several dependent routines."
-)
-_DATA["draft_routine_graph"] = routine_graph.OUTPUT_SCHEMA
-_INPUT["draft_routine_graph"] = routine_graph.INPUT_SCHEMA
-_DESCRIPTION["draft_routine_graph"] = (
-    _DRAFT_ONLY + "It proposes several routines on one explicit schedule as nodes with new local integer labels "
-    "from 1 to 12 that are not database ids. Each node's depends_on lists the predecessors that must verify success "
-    "in the same run before it starts, and steps inside a node stay ordered. Separate nodes with an empty depends_on "
-    "are independent roots that share the schedule. " + _NOT_READY + _EFFECTS
+_TARGETED = (
+    "Draft only. Nothing is saved or activated. For a named playlist, call resolve_playlist first. "
+    "Pass its playlist_ref here to check setup and optional pin_position through Spotify. "
 )
 DRAFT_INSTRUCTIONS = (
     " The tools draft_routine and draft_routine_graph only propose and never save or activate anything. "
@@ -844,8 +851,8 @@ DRAFT_INSTRUCTIONS = (
     "Choose new local integer node labels from 1 to 12 for this draft only because they are not database ids or "
     "existing routine ids. Keep the ordered steps inside a node separate from the depends_on edges between nodes. "
     "Every predecessor in depends_on must verify success in the same run before that node starts, and a graph "
-    "cannot contain a cycle. A draft is never ready to activate because no target playlist is bound and "
-    "prerequisites are unchecked, which safety.prerequisites_verified and safety.activation_available show as false. "
+    "cannot contain a cycle. A draft never activates anything. Report unchecked prerequisites even with a target. "
+    "Both safety.prerequisites_verified and safety.activation_available remain false. "
     "In execution.support the word supported means only that the steps fit an existing executor shape. "
     "Never use get_setup_status to judge draft readiness or to say there are no blockers. "
     "Tell the user the result is a draft for their review, which prerequisites are unverified and when execution "
@@ -856,26 +863,112 @@ DRAFT_INSTRUCTIONS = (
 )
 
 
+_PLAYLIST_REF_SCHEMA = {"type": "string", "minLength": 1, "maxLength": targets.MAX_REF,
+                        "pattern": f"^{_PLAYLIST_REF.pattern}$"}
+_PIN_POSITION = {"type": "integer", "minimum": 1, "maximum": targets.MAX_PIN}
+_LOOKUP_INPUT = {
+    "resolve_playlist": {
+        **_obj({
+            "name": {"type": "string", "minLength": 1, "maxLength": MAX_NAME_LENGTH},
+            "url": {"type": "string", "minLength": 1, "maxLength": MAX_URL_LENGTH},
+        }, required=[]),
+        "minProperties": 1, "maxProperties": 1,
+    },
+    "get_playlist_setup": _obj({"playlist_ref": _PLAYLIST_REF_SCHEMA, "pin_position": _PIN_POSITION},
+                               required=("playlist_ref",)),
+}
+_LOOKUP_DATA = {
+    "resolve_playlist": {"oneOf": [
+        _obj({"status": {"const": "ambiguous"}}),
+        _obj({"status": {"const": "matched"}, "playlist_ref": _PLAYLIST_REF_SCHEMA}),
+    ]},
+    "get_playlist_setup": _obj({
+        "playlist_ref": _PLAYLIST_REF_SCHEMA, "owned": {"const": True},
+        "saved_source_count": {"type": "integer", "minimum": 0},
+        "linked_collection": {"enum": ["missing", "owned", "unavailable"]}, "automatic_add": {"type": "boolean"},
+        "active_pin_count": {"type": "integer", "minimum": 0},
+        "pin_check": {"enum": ["not_requested", "not_pinned", "verified", "needs_review"]},
+        "existing_routine_count": {"type": "integer", "minimum": 0},
+    }),
+}
+_LOOKUP_DESCRIPTION = {
+    "resolve_playlist": (
+        "Read-only. Send only name (exact) or url (Spotify playlist link without query). Returns a ten-minute "
+        "playlist_ref for an owned playlist. If ambiguous ask for the link. Do not print references."
+    ),
+    "get_playlist_setup": (
+        "Read-only. Counts and checks for one owned playlist_ref. Send pin_position (one-based) only to check "
+        "whether a stored copy is currently pinned there."
+    ),
+}
+_INPUT.update(_LOOKUP_INPUT)
+_DATA.update(_LOOKUP_DATA)
+_DESCRIPTION.update(_LOOKUP_DESCRIPTION)
+# Every draft tool takes the optional target and returns its setup check.
+_TARGET_INPUT = {"playlist_ref": _PLAYLIST_REF_SCHEMA, "pin_position": _PIN_POSITION}
+for _name, _module, _text in (
+    ("draft_routine", routine_draft,
+     "It proposes one routine from the user's structured timing and ordered steps. " + _NOT_READY
+     + "The word supported means the executor shape only. " + _EFFECTS
+     + "Use draft_routine_graph for several dependent routines."),
+    ("draft_routine_graph", routine_graph,
+     "Never put count on a graph node. "
+     "It proposes several routines on one explicit schedule as nodes with new local integer labels "
+     "from 1 to 12 that are not database ids. Each node's depends_on lists the predecessors that must verify "
+     "success in the same run before it starts, and steps inside a node stay ordered. Separate nodes with an "
+     "empty depends_on are independent roots that share the schedule. " + _NOT_READY + _EFFECTS),
+):
+    _INPUT[_name] = {
+        **_module.INPUT_SCHEMA,
+        "properties": {**_module.INPUT_SCHEMA["properties"], **_TARGET_INPUT},
+        "dependentRequired": {"pin_position": ["playlist_ref"]},
+    }
+    _DATA[_name] = {
+        **_module.OUTPUT_SCHEMA,
+        "properties": {**_module.OUTPUT_SCHEMA["properties"], "target": _LOOKUP_DATA["get_playlist_setup"]},
+    }
+    _DESCRIPTION[_name] = _TARGETED + _STEPS_HINT + _text
+LOOKUP_INSTRUCTIONS = (
+    " Playlist lookup: send resolve_playlist only an exact playlist name or canonical link the user supplied, "
+    "without share parameters. Its results are Raccoon references and counts, never playlist content to repeat. "
+    "When it returns ambiguous, ask the user for the playlist link. A verified pin refers only to the stored "
+    "copy currently at the requested slot. Do not promise it will stay there or infer its title. "
+)
+TARGET_DRAFT_INSTRUCTIONS = (
+    " For a named destination, resolve it first then include its playlist_ref in the draft. Include pin_position "
+    "if requested. The draft already checks setup and returns target. Use one target for the whole draft or graph, "
+    "never a different one per node. Flag missing sources for Collect and a missing or inaccessible collection "
+    "or disabled automatic additions for Add. If resolution fails, say so rather than silently dropping the target."
+)
+
+
 def instructions(context):
-    """The server instructions for this grant; unchanged unless drafting is open."""
-    return INSTRUCTIONS + (DRAFT_INSTRUCTIONS if routine_drafts_open(context) else "")
+    """The server instructions: base, then playlist lookup, then drafting with its target."""
+    if not available_tools(context):
+        return INSTRUCTIONS
+    return INSTRUCTIONS + LOOKUP_INSTRUCTIONS + DRAFT_INSTRUCTIONS + TARGET_DRAFT_INSTRUCTIONS
 
 
-def tool_definitions(context=None):
-    """The published tools with closed input and output schemas; the draft tools only where drafting is open."""
-    names = TOOLS if context is None else available_tools(context)
+def tool_definitions(context):
+    """Every authorized connection has the same read-only tools."""
+    names = available_tools(context)
     return [{
         "name": name, "description": _DESCRIPTION[name], "inputSchema": _INPUT[name],
         "outputSchema": {
             "type": "object", "oneOf": [_obj({"ok": {"const": True}, "data": _DATA[name]}), _ERROR],
         },
-        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+        "annotations": {
+            "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True,
+            "openWorldHint": name in LOOKUP_TOOLS or name in DRAFTERS,
+        },
     } for name in names]
 
 
 def error_envelope(error):
     """The model-safe failure shape for a ``ToolError``."""
     body = {"code": error.code, "retryable": bool(error.retryable)}
+    if type(error.retry_after_s) is int and error.retry_after_s > 0:
+        body["retry_after_s"] = error.retry_after_s
     if error.web_path and public_origin() is not None:
         body["web_url"] = web_url(error.web_path)
     return {"ok": False, "error": body}
