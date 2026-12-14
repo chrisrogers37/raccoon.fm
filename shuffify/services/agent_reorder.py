@@ -52,7 +52,6 @@ from shuffify.spotify.exceptions import (
     SpotifyRefreshUnavailable,
 )
 
-KIND = "workshop_commit"
 REVIEW_TTL = timedelta(minutes=10)
 _PURPOSE = "shuffify.agent.newest_first.v1"
 
@@ -187,7 +186,7 @@ def _accepted(storage, context, key, intent):
     )).one_or_none()
     if existing is None:
         return None
-    if existing.kind != KIND or (existing.payload or {}).get("intent") != intent:
+    if existing.kind != "workshop_commit" or (existing.payload or {}).get("intent") != intent:
         raise ReorderRejected("request_key_conflict")
     return _receipt(context, existing.id)
 
@@ -261,7 +260,7 @@ def apply(context, private_plan, request_key, *, on_admit=None):
                     return _command_payload(admission, context, playlist_id, observed, fresh)
 
             accepted = repository.enqueue(
-                kind=KIND, workspace_id=context.workspace_id, intent=intent, command_factory=capture,
+                kind="workshop_commit", workspace_id=context.workspace_id, intent=intent, command_factory=capture,
                 request_key=key, storage=storage, before_insert=lambda: _require_unexpired(plan, context, grant),
             )
             receipt = _receipt(context, accepted.id)

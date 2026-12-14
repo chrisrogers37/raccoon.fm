@@ -77,7 +77,11 @@ def _preview(agent, token):
     return result["data"]
 
 
-def test_exact_preview_one_receipt_worker_verification_and_revocation_after_admission(agent):
+def test_exact_preview_one_receipt_worker_verification_and_revocation_after_admission(agent, monkeypatch):
+    from unittest.mock import MagicMock
+
+    budget = MagicMock()
+    monkeypatch.setitem(agent.queued.app.extensions, "interactive_queue_limit", budget)
     app, token = agent.queued.app, _token(agent)
     agent.pin(1)
     preview = _preview(agent, token)
@@ -93,6 +97,7 @@ def test_exact_preview_one_receipt_worker_verification_and_revocation_after_admi
     receipt = call(app, token, "apply_preview", args)
     assert receipt["ok"] and receipt["data"]["status"] == "accepted", receipt
     assert call(app, token, "apply_preview", args) == receipt
+    budget.__enter__.assert_called_once()
     assert call(app, token, "cancel_preview", {"preview_ref": args["preview_ref"]})["error"]["code"] == "review_changed"
     run_ref = receipt["data"]["run_ref"]
     operation = parse_ref("run", agent.workspace_id, run_ref)
