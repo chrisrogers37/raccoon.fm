@@ -34,7 +34,7 @@ from shuffify.models.db import ActivityLog, JobExecution, Workspace, db
 from shuffify.services import agent_playlist_targets as targets
 from shuffify.services import agent_setup_draft as setup_draft
 from shuffify.services import routine_draft, routine_graph, signed_digest
-from shuffify.services.agent_grants import SCOPE_READ, access_open
+from shuffify.services.agent_grants import SCOPE_READ
 from shuffify.services.agent_playlist_match import MAX_NAME_LENGTH, MAX_URL_LENGTH
 
 INSTRUCTIONS = "Read-only access to one Raccoon workspace's setup and recent activity."
@@ -731,7 +731,7 @@ def operation_status(context, run_ref):
 
 def available_tools(context):
     """The tool names this grant may list and call right now: base, lookup, then drafts."""
-    return ALL_TOOLS if SCOPE_READ in context.scopes and access_open(context.workspace_id) else ()
+    return ALL_TOOLS if SCOPE_READ in context.scopes else ()
 
 
 def _draft(tool, context, given):
@@ -750,7 +750,7 @@ def _draft(tool, context, given):
 
 def run_tool(tool, context, arguments):
     """Validate ``arguments`` and run one tool. Returns ``(data, run_ref_or_None)`` or raises ``ToolError``."""
-    # Keep direct service callers subject to the same rollout policy as the transport.
+    # Keep direct service callers subject to the same scope check as the transport.
     if tool not in available_tools(context):
         raise ToolError("not_found")
     given = validate_input(tool, arguments)

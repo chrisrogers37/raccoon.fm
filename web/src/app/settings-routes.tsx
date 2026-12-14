@@ -17,7 +17,6 @@ import { SettingsPage } from "../pages/settings/SettingsPage";
 import { AgentConnectionsPage } from "../pages/agent/AgentConnectionsPage";
 import { AgentConsentPage } from "../pages/agent/AgentConsentPage";
 import { grantRef } from "../pages/agent/model";
-import { ErrorPage } from "../pages/errors/ErrorPage";
 import { State } from "../components/ui/States";
 
 function SettingsRoute() {
@@ -80,9 +79,7 @@ function WorkspaceSettings({
                   <strong className="sh-settings-account-name">{signedIn.user.display_name || signedIn.user.id}</strong>.
                 </p>
                 <AccountControls account={account} onStatus={setAccount} />
-                {signedIn.features?.agent_connections && (
-                  <p><Link to="/settings/agent-connections">Agent connections</Link></p>
-                )}
+                <p><Link to="/settings/agent-connections">Agent connections</Link></p>
                 {showPreferences && (
                   <>
                     <p><a href="/setup/3">Change Spotify app</a></p>
@@ -143,12 +140,11 @@ function AgentOwnerRoute({ children, signInNext }: {
     return <AppShell><AuthGuard><></></AuthGuard></AppShell>;
   }
   const { user, workspace, features } = snapshot.session;
-  if (!features?.agent_connections) return <AppShell><ErrorPage code={404} /></AppShell>;
   // A new person or workspace gets a new page, so no token or list carries over.
   return (
     <AppShell>
       <Fragment key={JSON.stringify([user.id, workspace.id])}>
-        {children({ mcpUrl: features.mcp_url, account: { name: user.display_name || user.id, workspace: workspace.name } })}
+        {children({ mcpUrl: features?.mcp_url ?? null, account: { name: user.display_name || user.id, workspace: workspace.name } })}
       </Fragment>
     </AppShell>
   );

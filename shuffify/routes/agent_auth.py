@@ -2,11 +2,11 @@
 
 ``agent_grant_required(scope)`` wraps a view that serves an agent. The view
 receives ``grant`` (a ``GrantContext``) as a keyword. It runs only after the
-feature is on, the bearer token names a current grant and the grant carries
+bearer token names a current grant and the grant carries
 ``scope``. Requests are bounded per grant and per workspace. No Spotify
 state is read.
 
-Answers: 404 while the feature is off; 401 with ``WWW-Authenticate: Bearer``
+Answers: 401 with ``WWW-Authenticate: Bearer``
 for any credential that does not work, with one message whatever the reason;
 403 for a valid grant without the scope; 429 past a bound; 503 when the
 database cannot answer.
@@ -15,7 +15,7 @@ database cannot answer.
 import functools
 import logging
 
-from flask import current_app, jsonify, request
+from flask import jsonify, request
 from sqlalchemy.exc import SQLAlchemyError
 
 from shuffify.models.db import db
@@ -67,8 +67,6 @@ def agent_grant_required(scope):
     def decorate(view):
         @functools.wraps(view)
         def authorized(*args, **kwargs):
-            if not current_app.config.get("AGENT_ACCESS_ENABLED"):
-                return json_error("Not found.", 404)
             try:
                 try:
                     grant = agent_grants.authenticate(db.session, request.headers.get("Authorization"))

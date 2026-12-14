@@ -5,7 +5,7 @@ Mutations are CSRF-protected and same-origin JSON. A new token appears once,
 in the create or rotate response.
 """
 
-from flask import abort, current_app, jsonify, request
+from flask import current_app, jsonify, request
 from sqlalchemy.exc import SQLAlchemyError
 
 from shuffify.models.db import db
@@ -18,13 +18,9 @@ from shuffify.services.blocking_incidents import BlockingIncident, report_blocki
 
 def _owner():
     """The signed-in owner's workspace, or the error response to return."""
-    if not current_app.config.get("AGENT_ACCESS_ENABLED"):
-        abort(404)
     workspace = get_db_workspace()
     if workspace is None:
         return None, json_error("Please sign in with Google.", 401)
-    if not agent_grants.access_open(workspace.id):
-        abort(404)
     return workspace, None
 
 

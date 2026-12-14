@@ -88,9 +88,10 @@ export interface WorkspaceSetup {
   // How many of the workspace's schedules are enabled: all of them paused while its app can't act.
   enabled_schedule_count: Count;
 }
-/** Optional owner surfaces. Absent from an older API, which means every one is off. */
+/** Older API versions omit the endpoint metadata. */
 export interface SessionFeatures {
-  agent_connections: boolean;
+  /** Compatibility field for older clients. Current owners always have the settings page. */
+  agent_connections?: boolean;
   /** The public MCP endpoint; null where no public origin is configured. Never holds a credential. */
   mcp_url: string | null;
 }

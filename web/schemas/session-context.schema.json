@@ -321,7 +321,8 @@
       "type": "object",
       "properties": {
         "agent_connections": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "Compatibility field for older clients. Current owners always have the settings page."
         },
         "mcp_url": {
           "type": [
@@ -332,11 +333,10 @@
         }
       },
       "required": [
-        "agent_connections",
         "mcp_url"
       ],
       "additionalProperties": false,
-      "description": "Optional owner surfaces. Absent from an older API, which means every one is off."
+      "description": "Older API versions omit the endpoint metadata."
     }
   }
 }

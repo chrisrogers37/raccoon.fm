@@ -1,8 +1,8 @@
 """Read-only OAuth for agent clients: discovery, authorization, consent, decision and token.
 
 Discovery and the token endpoint read no cookie. Authorization, consent and decision belong to the signed-in
-owner's browser session, which holds each pending request until it is decided or expires. Every answer is 404
-unless ``AGENT_OAUTH_ENABLED`` is on beneath agent access.
+owner's browser session, which holds each pending request until it is decided or expires.
+Discovery requires a canonical public origin.
 """
 
 from datetime import datetime, timezone

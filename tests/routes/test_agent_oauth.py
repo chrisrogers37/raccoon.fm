@@ -27,7 +27,7 @@ HOSTED_CALLBACK = "https://claude.ai/api/mcp/auth_callback"
 
 @pytest.fixture
 def oauth_app(db_app):
-    db_app.config.update(AGENT_ACCESS_ENABLED=True, AGENT_OAUTH_ENABLED=True, PUBLIC_ORIGIN=ORIGIN)
+    db_app.config["PUBLIC_ORIGIN"] = ORIGIN
     return db_app
 
 
@@ -89,13 +89,13 @@ def refresh(app, refresh_token, client_id=CLAUDE):
     return token(app, {"grant_type": "refresh_token", "refresh_token": refresh_token, "client_id": client_id})
 
 
-def test_off_by_default_and_metadata_when_on(db_app, oauth_app):
-    oauth_app.config["AGENT_OAUTH_ENABLED"] = False
+def test_oauth_discovery_requires_a_configured_public_origin(oauth_app):
+    oauth_app.config["PUBLIC_ORIGIN"] = ""
     client = oauth_app.test_client()
     assert client.get("/.well-known/oauth-authorization-server").status_code == 404
     assert client.get(f"/api/agent-oauth/authorize?{authorize_query()}").status_code == 404
     assert client.post("/mcp").headers["WWW-Authenticate"] == "Bearer"
-    oauth_app.config["AGENT_OAUTH_ENABLED"] = True
+    oauth_app.config["PUBLIC_ORIGIN"] = ORIGIN
     meta = client.get("/.well-known/oauth-authorization-server").json
     assert meta["code_challenge_methods_supported"] == ["S256"] and meta["client_id_metadata_document_supported"]
     assert meta["token_endpoint_auth_methods_supported"] == ["none"]
@@ -441,10 +441,6 @@ def test_oauth_access_follows_oauth_availability_and_credential_expiry(oauth_app
     owner, _, _ = sign_in(oauth_app)
     issued = connect(oauth_app, owner)
     assert call(oauth_app, issued["access_token"], "get_setup_status")["ok"] is True
-    oauth_app.config["AGENT_OAUTH_ENABLED"] = False
-    assert mcp(oauth_app, issued["access_token"]).status_code == 401
-    assert owner.get(BASE).json["oauth_enabled"] is False
-    oauth_app.config["AGENT_OAUTH_ENABLED"] = True
     oauth_app.config["PUBLIC_ORIGIN"] = "http://example.test"  # no longer a usable resource origin
     assert mcp(oauth_app, issued["access_token"]).status_code == 401
     assert owner.get(BASE).json["oauth_enabled"] is False
@@ -462,12 +458,13 @@ def _context(access):
     return agent_grants.authenticate(db.session, f"Bearer {access}")
 
 
-def test_manual_grants_work_while_oauth_is_off(oauth_app):
+def test_manual_grants_work_without_a_public_origin(oauth_app):
     owner, _, _ = sign_in(oauth_app)
     owner.post(f"{BASE}/enable", json={})
     manual = owner.post(f"{BASE}/grants", json={}).json["token"]
-    oauth_app.config["AGENT_OAUTH_ENABLED"] = False
-    assert call(oauth_app, manual, "get_setup_status")["ok"] is True
+    oauth_app.config["PUBLIC_ORIGIN"] = ""
+    assert mcp(oauth_app, manual).status_code == 200
+    assert call(oauth_app, manual, "list_recent_activity")["ok"] is True
 
 
 def test_refreshed_token_lifetime_never_outlives_the_grant(oauth_app):

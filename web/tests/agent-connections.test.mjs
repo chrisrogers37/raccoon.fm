@@ -196,20 +196,20 @@ function reduced(state) {
   };
 }
 
-test("session contract treats missing features as off and rejects a malformed block", async () => {
+test("session accepts an older server without endpoint metadata and rejects a malformed URL field", async () => {
   const signedIn = JSON.parse(await readFile(new URL("../fixtures/valid/session-signed-in.json", import.meta.url), "utf8"));
   const read = (body) => createApiClient({ transport: async () => json(body) }).getSession();
   assert.equal((await read(signedIn)).features, undefined);
-  const on = await read({ ...signedIn, features: { agent_connections: true, mcp_url: "https://raccoon.example.test/mcp" } });
-  assert.equal(on.features.agent_connections, true);
-  await assert.rejects(read({ ...signedIn, features: { agent_connections: "yes", mcp_url: null } }), /incomplete/);
+  const session = await read({ ...signedIn, features: { mcp_url: "https://raccoon.example.test/mcp" } });
+  assert.equal(session.features.mcp_url, "https://raccoon.example.test/mcp");
+  await assert.rejects(read({ ...signedIn, features: { mcp_url: false } }), /incomplete/);
 });
 
 test("the settings link, route and run page follow the documented rules", async () => {
   const settings = await readFile(new URL("../src/app/settings-routes.tsx", import.meta.url), "utf8");
-  assert.match(settings, /features\?\.agent_connections/);
+  assert.doesNotMatch(settings, /features\?\.agent_connections/);
   assert.match(settings, /path: "\/settings\/agent-connections"/);
-  assert.match(settings, /<ErrorPage code=\{404\} \/>/);
+  assert.match(settings, /Agent connections<\/Link>/);
   const activity = await readFile(new URL("../src/app/activity-routes.tsx", import.meta.url), "utf8");
   assert.match(activity, /\/activity\/runs\/:runRef/);
   for (const file of ["AgentConnectionsPage.tsx", "AgentConsentPage.tsx", "AgentSetup.tsx", "RunPage.tsx", "model.ts"]) {

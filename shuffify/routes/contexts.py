@@ -33,7 +33,6 @@ from shuffify.services import (
     ShuffleService,
     SpotifyNotConnected,
     UserSettingsService,
-    agent_grants,
     agent_oauth,
 )
 from shuffify.services.auth_notice import CONNECT_NOTICE, auth_notice, connect_notice
@@ -118,9 +117,8 @@ def read_setup(workspace):
 
 
 def read_features(workspace):
-    """Which optional owner surfaces this installation offers this workspace. Off by default, and no secret."""
-    enabled = agent_grants.access_open(workspace.id)
-    return {"agent_connections": enabled, "mcp_url": agent_oauth.resource_url() if enabled else None}
+    """Keep the existing session contract for older web clients."""
+    return {"agent_connections": workspace.user.is_active, "mcp_url": agent_oauth.resource_url()}
 
 
 @api_bp.route("/session")

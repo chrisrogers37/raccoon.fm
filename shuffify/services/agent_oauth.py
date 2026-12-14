@@ -14,7 +14,6 @@ import secrets
 from datetime import timedelta
 from types import SimpleNamespace
 
-from flask import current_app
 from oauthlib.oauth2 import RequestValidator, WebApplicationServer
 from sqlalchemy import select, update
 
@@ -46,11 +45,8 @@ _LOOPBACK_CLIENTS = (
 
 
 def available():
-    """OAuth is on: the rollout flags are set and the public origin can name the resource."""
-    return bool(
-        current_app.config.get("AGENT_ACCESS_ENABLED") and current_app.config.get("AGENT_OAUTH_ENABLED")
-        and canonical_origin()
-    )
+    """Browser authorization requires a canonical public resource URL."""
+    return bool(canonical_origin())
 
 
 def resource_url():

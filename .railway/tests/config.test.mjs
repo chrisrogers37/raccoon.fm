@@ -172,19 +172,6 @@ test("the optional blocking-incident address belongs only to the worker in every
   }
 });
 
-test("reconciliation preserves only API agent pilot settings without declaring defaults", () => {
-  for (const name of ["AGENT_ACCESS_ENABLED", "AGENT_ACCESS_WORKSPACE_IDS", "AGENT_OAUTH_ENABLED", "AGENT_ROUTINE_DRAFTS_ENABLED"]) {
-    for (const resource of plan.resources) {
-      assert.equal(resource.variables?.[name], undefined);
-      assert.equal(
-        plan.variables.ignore.some(pattern => ignores(pattern, resource.name, name)),
-        resource.name === "api",
-        `${resource.name}.${name}`,
-      );
-    }
-  }
-});
-
 test("the API and the worker's invitation sender get the same public origin", () => {
   for (const service of [api, worker]) {
     assert.deepEqual(service.variables.PUBLIC_ORIGIN, {

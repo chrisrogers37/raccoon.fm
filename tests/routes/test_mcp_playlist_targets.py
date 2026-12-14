@@ -47,7 +47,7 @@ D1, D2 = datetime(2026, 10, 1, tzinfo=timezone.utc), datetime(2026, 10, 2, tzinf
 
 @pytest.fixture
 def lookup_app(db_app):
-    db_app.config.update(AGENT_ACCESS_ENABLED=True, PUBLIC_ORIGIN="https://raccoon.example.test")
+    db_app.config["PUBLIC_ORIGIN"] = "https://raccoon.example.test"
     return db_app
 
 
@@ -96,8 +96,9 @@ def observed(*rows):
 
 
 def test_every_authorized_connection_lists_the_lookup_tools_in_order(lookup_app):
-    client, workspace_id, token, ref = connected(lookup_app)
-    assert tool_names(lookup_app, token) == ALL_TOOLS  # no per-grant or feature switch
+    client, _, token, ref = connected(lookup_app)
+    _, _, other_token, _ = connected(lookup_app, "owner-b")
+    assert tool_names(lookup_app, token) == tool_names(lookup_app, other_token) == ALL_TOOLS
     tools = {t["name"]: t for t in rpc(lookup_app, token, "tools/list").json["result"]["tools"]}
     for name in DRAFT_TOOLS:
         properties = tools[name]["inputSchema"]["properties"]
@@ -105,12 +106,9 @@ def test_every_authorized_connection_lists_the_lookup_tools_in_order(lookup_app)
         assert tools[name]["inputSchema"]["additionalProperties"] is False
     for name in LOOKUP_TOOLS:
         assert tools[name]["annotations"]["readOnlyHint"] is True
-    lookup_app.config["AGENT_ACCESS_WORKSPACE_IDS"] = frozenset()  # the pilot closes the whole connector
-    assert rpc(lookup_app, token, "tools/list").status_code == 401
-    lookup_app.config["AGENT_ACCESS_WORKSPACE_IDS"] = frozenset({workspace_id})
-    assert tool_names(lookup_app, token) == ALL_TOOLS
     revoke(client, ref)
     assert rpc(lookup_app, token, "tools/list").status_code == 401
+    assert tool_names(lookup_app, other_token) == ALL_TOOLS
 
 
 def test_a_name_or_a_url_resolves_to_an_opaque_reference_without_leaking_the_playlist(lookup_app, api):
@@ -272,7 +270,7 @@ def test_a_reference_works_only_for_the_grant_that_resolved_it(lookup_app, api):
 
 
 def test_oauth_connections_get_every_tool_and_calls_match_the_published_schemas(lookup_app, api):
-    lookup_app.config.update(AGENT_OAUTH_ENABLED=True, PUBLIC_ORIGIN=ORIGIN)
+    lookup_app.config["PUBLIC_ORIGIN"] = ORIGIN
     client, *_ = sign_in(lookup_app, SPOTIFY_ID)
     issued = connect(lookup_app, client)
     (grant,) = client.get(BASE).json["grants"]

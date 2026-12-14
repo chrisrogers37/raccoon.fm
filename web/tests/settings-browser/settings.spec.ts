@@ -1109,7 +1109,7 @@ test("agent setup offers four clients and shows Connected after the first read",
     verified_read_at: verified, ended_at: null, end_reason: null,
   });
   await page.route("**/api/session", route => route.fulfill({
-    json: signed ? { ...signedIn, features: { agent_connections: true, mcp_url: mcp } } : signedOut,
+    json: signed ? { ...signedIn, features: { mcp_url: mcp } } : signedOut,
   }));
   await page.route("**/api/agent-connections", route => route.fulfill(revoked ? {
     status: 503, json: error("Overview unavailable."),
@@ -1284,7 +1284,7 @@ test("manual setup can verify a read and refresh past a pending older history pa
     });
   });
   await page.route("**/api/session", route => route.fulfill({
-    json: { ...signedIn, features: { agent_connections: true, mcp_url: "https://raccoon.fm/mcp" } },
+    json: { ...signedIn, features: { mcp_url: "https://raccoon.fm/mcp" } },
   }));
   await page.route("**/api/agent-connections", route => route.fulfill({ json: {
     enabled: true, oauth_enabled: false, scopes: ["workspace:read"],
@@ -1352,7 +1352,7 @@ test("stale replacements reload consent choices and a late decision cannot redir
   let decisions = 0;
   const callbacks: string[] = [];
   await page.route("**/api/session", route => route.fulfill({
-    json: { ...signedIn, features: { agent_connections: true, mcp_url: "https://raccoon.fm/mcp" } },
+    json: { ...signedIn, features: { mcp_url: "https://raccoon.fm/mcp" } },
   }));
   await page.route("**/api/agent-connections", route => route.fulfill({ status: 503, json: error("Overview unavailable.") }));
   await page.route("**/api/agent-connections/history*", route => route.fulfill({ json: { items: [], next_cursor: null } }));
@@ -1417,7 +1417,7 @@ for (const { name, destination, target } of [
     const ref = "AbCdEf0123456789abcdEF";
     const redirect = `${target}?error=access_denied&state=synthetic-state`;
     await page.route("**/api/session", route => route.fulfill({
-      json: { ...signedIn, features: { agent_connections: true, mcp_url: "https://raccoon.fm/mcp" } },
+      json: { ...signedIn, features: { mcp_url: "https://raccoon.fm/mcp" } },
     }));
     await page.route("**/api/agent-oauth/consent?request=*", route => route.fulfill({ json: {
       client_name: name, scope: "workspace:read", expires_at: "2026-12-04T10:10:00+00:00",

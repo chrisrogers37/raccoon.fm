@@ -215,7 +215,6 @@ function assertSession(value: unknown): asserts value is SessionContext {
       !(
         value.features === undefined ||
         (isRecord(value.features) &&
-          typeof value.features.agent_connections === "boolean" &&
           (value.features.mcp_url === null ||
             typeof value.features.mcp_url === "string"))
       ) ||

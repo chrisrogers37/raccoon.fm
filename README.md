@@ -26,7 +26,8 @@ and manages schedules, execution, verification and recovery for saved work.
 The Spotify adapter handles the underlying playlist reads and writes.
 Dependency graphs can currently be drafted only.
 
-For example, try this with fictitious playlist names in a development workspace.
+Open **Settings → Agent connections** to connect your agent. In this example,
+replace the playlist names with your own.
 
 > Draft three dependent routines for Morning Mix every Friday at 6 pm New York time.
 > Collect from My Finds into Collection One, enable automatic additions,
@@ -37,7 +38,7 @@ The setup draft shows what would change, checks the pin and flags missing
 choices. Adding tracks at the front can shift that copy down before sorting.
 Your agent can ask for missing details and revise the draft. The connector
 is read-only. No routine starts and nothing changes on Spotify.
-See [agent access and tool availability](documentation/guides/production.md#workspace-agent-access-read-only-pilot)
+See [agent access and tool availability](documentation/guides/production.md#workspace-agent-access)
 for setup, privacy and release limits.
 
 ## Key Features

@@ -129,25 +129,17 @@ All paths in the table are relative to `/api`. A fresh read can still end locall
 
 Interactive checks embedded in setup saves, routine activation or state changes and raid-add-url spend units when they read Spotify. OAuth sign-in and token maintenance are separate from data reads. A route that builds a client can renew an expired token. Worker execution, retries, reconciliation and recovery run outside the authenticated view’s budget.
 
-## Workspace agent access (read-only pilot)
+## Workspace agent access
 
-The pilot uses optional service variables on Railway’s `api` service.
-The checked-in Railway declaration ignores these exact keys on the API, so
-config reconciliation preserves any values set there. With the variables unset,
-agent access and browser sign-in are off, and no workspace is selected.
+Every signed-in workspace owner can open **Settings → Agent connections**.
+Normal account admission and workspace ownership rules apply. Owners choose
+whether to connect an agent. They can revoke individual connections or
+disable all agent access for their workspace.
 
-| API variable | Pilot setting |
-| --- | --- |
-| `AGENT_ACCESS_ENABLED` | Set to `true` to enable workspace agent access. When off, `/mcp` returns `404`. |
-| `AGENT_ACCESS_WORKSPACE_IDS` | Comma-separated positive integer IDs of the approved workspaces. An unset or empty list, or any invalid entry such as `*`, selects no workspaces. |
-| `AGENT_OAUTH_ENABLED` | Set to `true` to enable browser sign-in for agent clients. Requires `AGENT_ACCESS_ENABLED=true` and the browser-facing HTTPS `PUBLIC_ORIGIN`. Leave off for a manual-grant pilot. |
-
-This revision lists eight tools for every authorized read-only connection.
-The eighth, `draft_playlist_setup`, is for local fixture verification pending
-provider review. Keep this revision out of production until that review is recorded.
-Existing connections automatically get the tools in the installed version.
-Clients that cache the tool list may need a new session. Lookup and drafts
-have no separate switch or extra permission. The old `AGENT_ROUTINE_DRAFTS_ENABLED` variable has no effect.
+Set `PUBLIC_ORIGIN` to the public HTTPS origin so Claude and Codex can find
+the hosted MCP endpoint and sign in through the browser. Every authorized
+read connection includes eight tools. Existing clients may need to refresh
+their tool lists or start a new session to see new tools.
 
 The agent can check workspace setup, recent activity and run status. It can
 also look up an owned playlist and draft one routine or a group of dependent
@@ -204,14 +196,7 @@ without a playlist reference make no Spotify calls. Settings history shows
 the tool and outcome without the prompt, destination or proposal. Revoke the
 connection in Agent connections to stop further reads, including lookup.
 
-The server-side workspace list governs the signed-in feature flag, owner agent
-management, browser consent and bearer requests to `/mcp`. Each selected
-workspace owner must also enable access in Agent Connections. Removing a
-workspace ID blocks its existing grants (`401` on `/mcp`, `404` on management)
-without revoking them. Restoring the ID lets still-valid grants work again.
-Web Activity receipts are independent of the list.
-
-Before adding a workspace, confirm that the agent migrations are applied and
+Before deployment, confirm that the agent migrations are applied and
 Redis is available for rate limiting. For browser sign-in, check that the
 public origin serves `/.well-known/oauth-protected-resource/mcp` and
 `/.well-known/oauth-authorization-server`, then approve read-only access in
@@ -222,10 +207,6 @@ client after the 15-minute access token expires and repeat the reads. Revoke
 the grant and confirm that the client loses access. A successful sign-in
 alone does not verify the connection. If a client keeps asking for sign-in,
 revoke the unused grant and qualify manual access separately.
-
-To pause browser sign-in and block OAuth credentials, turn off
-`AGENT_OAUTH_ENABLED`. Eligible manual grants still work. To pause all agent
-access, turn off `AGENT_ACCESS_ENABLED`.
 
 ## Backups
 

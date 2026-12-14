@@ -14,7 +14,6 @@ from shuffify.services import signed_digest
 from shuffify.services.agent_grants import (
     SCOPE_READ,
     AgentAuthError,
-    access_open,
     lock_current_grant,
     playlist_access_current,
 )
@@ -34,11 +33,6 @@ TTL_SECONDS = 600
 MAX_REF, MAX_PIN = 512, 10000
 
 
-def _read_open(context):
-    """The credential carries ``workspace:read`` and the rollout lets its workspace use agent access now."""
-    return SCOPE_READ in context.scopes and access_open(context.workspace_id)
-
-
 def _fail(code, retryable=False, retry_after_s=None):
     from shuffify.services.agent_read import ToolError
 
@@ -51,7 +45,7 @@ def _begin(context):
     from shuffify.services.agent_read import _workspace
     from shuffify.services.workspace_control import read_control
 
-    if not _read_open(context):
+    if SCOPE_READ not in context.scopes:
         raise _fail("not_found")
     workspace = _workspace(context.workspace_id)
     control = read_control(db.session, workspace.id)
