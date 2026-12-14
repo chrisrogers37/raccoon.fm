@@ -126,3 +126,10 @@ def test_missing_assets_and_traversal_never_return_spa_or_source(preview, path):
     assert response.status_code == 404
     assert "React application" not in response.text and "private source" not in response.text
     assert calls == []
+
+
+def test_mcp_goes_to_backend_with_bearer_header(preview):
+    origin, calls = preview
+    requests.post(origin + "/mcp", headers={"Authorization": "Bearer fixture-only"}, json={}, timeout=3)
+    method, path, headers, _ = calls[0]
+    assert (method, path, headers["Authorization"]) == ("POST", "/mcp", "Bearer fixture-only")

@@ -1,7 +1,8 @@
 """Workspace agent grants: owner lifecycle, bearer authentication and sanitized history.
 
 A grant belongs to one workspace and carries one scope (only ``workspace:read``
-exists). A manual grant's bearer token is 32 random bytes shown once. Only its
+exists). The owner can separately allow confirmed changes on a connection.
+A manual grant's bearer token is 32 random bytes shown once. Only its
 HMAC digest under a key derived from ``SECRET_KEY`` is stored, so there is no
 value to read back or decrypt. A credential is current only while its
 generation is the grant's, so rotation and revocation end the earlier token in
@@ -25,6 +26,7 @@ from sqlalchemy import and_, delete, func, select, update
 
 from shuffify.models.agent_grant import AgentCredential, AgentGrant, AgentHistory, AgentWorkspaceAccess
 from shuffify.models.agent_oauth import AgentOAuthArtifact
+from shuffify.models.agent_preview import AgentPreview
 from shuffify.models.db import User, Workspace
 from shuffify.services import signed_digest
 from shuffify.services.base import begin_sqlite_write, lock_workspace_inventory
@@ -42,7 +44,13 @@ MAX_ACTIVE_GRANTS = 5
 HISTORY_RETENTION = timedelta(days=90)
 LAST_USED_GRANULARITY = timedelta(minutes=1)
 MAX_LABEL = 40
+WRITE_ERRORS = (
+    "review_changed", "review_expired", "pin_unresolved", "missing_date", "playlist_busy", "too_many_moves",
+    "unsupported_order", "check_playlist", "ambiguous_copy", "setup_prerequisites",
+    "unsupported_change", "existing_routine",
+)
 RESULT_CLASSES = frozenset({
+    *WRITE_ERRORS,
     "ok", "invalid_input", "invalid_cursor", "scope_denied", "not_found", "rate_limited", "unavailable",
 })
 _TOOL = re.compile(r"[a-z][a-z0-9_]{0,39}")
@@ -81,6 +89,8 @@ class GrantContext:
     token_class: str
     generation: int
     expires_at: datetime  # the earlier of the grant's and its credential's end
+    write_enabled: bool = False
+    write_version: int = 0
 
     def require(self, scope):
         """Raise ``AgentAuthError("scope")`` unless the grant carries ``scope``."""
@@ -170,6 +180,7 @@ def _end_grants(storage, workspace_id, reason, now):
         storage.execute(delete(AgentCredential).where(AgentCredential.grant_id.in_(ids)))
         storage.execute(update(AgentGrant).where(AgentGrant.id.in_(ids)).values(
             state="revoked", generation=AgentGrant.generation + 1, ended_at=now, end_reason=reason,
+            write_enabled=False, write_version=AgentGrant.write_version + 1,
         ))
     # An approved code nobody has exchanged must not come back to life when the switch is turned on again.
     storage.execute(delete(AgentOAuthArtifact).where(
@@ -248,6 +259,25 @@ def _owned_grant(storage, workspace_id, ref):
     return grant
 
 
+def set_write_enabled(storage, user_id, workspace_id, ref, enabled):
+    """Set confirmed-change permission for one owned, active connection. The caller commits."""
+    if type(enabled) is not bool:
+        raise AgentInputInvalid()
+    if storage.scalar(select(Workspace.user_id).where(Workspace.id == workspace_id)) != user_id:
+        raise AgentGrantNotFound()
+    _lock(storage, user_id, workspace_id)
+    grant = _owned_grant(storage, workspace_id, ref)
+    now = utcnow()
+    if state_of(grant, now) != "active" or not _enabled(storage, workspace_id):
+        raise AgentAccessConflict()
+    if grant.write_enabled != enabled:
+        grant.write_enabled = enabled
+        grant.write_version += 1
+        _event(storage, workspace_id, "grant_write_enabled" if enabled else "grant_write_disabled", ref, now)
+        storage.flush()
+    return grant
+
+
 def rotate_grant(storage, user_id, workspace_id, ref, days=None):
     """Make the grant's earlier token stop working and return a new one, once."""
     days = lifetime_days(days)
@@ -260,6 +290,8 @@ def rotate_grant(storage, user_id, workspace_id, ref, days=None):
     if grant.expires_at <= now and not room_for_grant(storage, workspace_id, now):
         raise AgentAccessConflict()
     grant.generation += 1
+    grant.write_enabled = False
+    grant.write_version += 1
     token = _issue(storage, grant, days, now)
     _event(storage, workspace_id, "grant_rotated", grant.ref, now)
     storage.flush()
@@ -270,7 +302,10 @@ def end_grant(storage, grant, reason, now):
     """Revoke one active grant: its credentials go, its generation moves on and the revocation is logged."""
     changed = storage.execute(update(AgentGrant).where(
         AgentGrant.id == grant.id, AgentGrant.state == "active",
-    ).values(state="revoked", generation=AgentGrant.generation + 1, ended_at=now, end_reason=reason)).rowcount
+    ).values(
+        state="revoked", generation=AgentGrant.generation + 1, ended_at=now, end_reason=reason,
+        write_enabled=False, write_version=AgentGrant.write_version + 1,
+    )).rowcount
     if changed:
         storage.execute(delete(AgentCredential).where(AgentCredential.grant_id == grant.id))
         _event(storage, grant.workspace_id, "grant_revoked", grant.ref, now)
@@ -328,18 +363,20 @@ def state_of(grant, now=None):
 
 def grant_view(grant, now=None):
     """The owner-facing fields of a grant. No digest, token or database ID."""
+    state = state_of(grant, now)
     return {
         "ref": grant.ref,
         "label": grant.label,
         "scope": grant.scope,
         "token_class": grant.token_class,
-        "state": state_of(grant, now),
+        "state": state,
+        "write_enabled": state == "active" and grant.write_enabled,
         "created_at": grant.created_at.isoformat(),
         "expires_at": grant.expires_at.isoformat(),
         "last_used_at": grant.last_used_at.isoformat() if grant.last_used_at else None,
         "verified_read_at": (
             grant.verified_read_at.isoformat()
-            if grant.verified_read_at and state_of(grant, now) == "active" else None
+            if grant.verified_read_at and state == "active" else None
         ),
         "ended_at": grant.ended_at.isoformat() if grant.ended_at else None,
         "end_reason": grant.end_reason,
@@ -430,6 +467,9 @@ def prune(storage, limit, now=None):
     now = now or utcnow()
     cutoff = now - HISTORY_RETENTION
     gone = prune_history(storage, limit, now)
+    expired = select(AgentPreview.digest).where(AgentPreview.expires_at <= now).order_by(AgentPreview.expires_at)
+    page = expired.limit(limit).with_for_update(skip_locked=True)
+    gone += storage.execute(delete(AgentPreview).where(AgentPreview.digest.in_(page))).rowcount
     revoked = and_(AgentGrant.state == "revoked", AgentGrant.ended_at <= cutoff)
     unrevoked_expired = and_(AgentGrant.state == "active", AgentGrant.expires_at <= cutoff)
     for condition in (revoked, unrevoked_expired):
@@ -438,6 +478,7 @@ def prune(storage, limit, now=None):
         page = storage.scalars(candidates.with_for_update(skip_locked=True)).all()
         if page:
             # Delete credentials explicitly for SQLite databases with foreign keys disabled.
+            storage.execute(delete(AgentPreview).where(AgentPreview.grant_id.in_(page)))
             storage.execute(delete(AgentCredential).where(AgentCredential.grant_id.in_(page)))
             storage.execute(delete(AgentOAuthArtifact).where(AgentOAuthArtifact.grant_id.in_(page)))
             gone += storage.execute(delete(AgentGrant).where(AgentGrant.id.in_(page))).rowcount
@@ -456,6 +497,7 @@ def erase_workspaces(storage, workspace_ids):
     grants = select(AgentGrant.id).where(AgentGrant.workspace_id.in_(workspace_ids))
     # Match retention's grant-before-credential lock order before the workspace sweep deletes the grants.
     storage.scalars(grants.order_by(AgentGrant.id).with_for_update()).all()
+    storage.execute(delete(AgentPreview).where(AgentPreview.grant_id.in_(grants)))
     storage.execute(delete(AgentCredential).where(AgentCredential.grant_id.in_(grants)))
     storage.execute(delete(AgentOAuthArtifact).where(AgentOAuthArtifact.workspace_id.in_(workspace_ids)))
 
@@ -499,6 +541,7 @@ def authenticate(storage, header, *, now=None):
             AgentWorkspaceAccess.enabled.is_(True),
             User.is_active.is_(True),
         )
+        .execution_options(populate_existing=True)
     ).first()
     if row is None:
         raise AgentAuthError("invalid")
@@ -511,6 +554,7 @@ def authenticate(storage, header, *, now=None):
         grant_id=grant.id, grant_ref=grant.ref, workspace_id=grant.workspace_id, scopes=frozenset({grant.scope}),
         token_class=grant.token_class, generation=grant.generation,
         expires_at=min(grant.expires_at, credential.expires_at),
+        write_enabled=grant.write_enabled, write_version=grant.write_version,
     )
 
 
@@ -545,6 +589,22 @@ def lock_current_grant(storage, context, now=None):
         or _oauth_unavailable(grant.token_class)
     ):
         raise AgentAuthError("invalid")
+    return grant
+
+
+def require_write(storage, context):
+    """Return the locked grant if its permission still matches the authenticated request.
+
+    The caller keeps the transaction open through preview or admission. A pending
+    preview must also be bound to the grant, generation and write version.
+    """
+    grant = lock_current_grant(storage, context)
+    if grant.token_class != context.token_class:
+        raise AgentAuthError("invalid")
+    context.require(SCOPE_READ)
+    if (grant.scope != SCOPE_READ or not context.write_enabled or not grant.write_enabled
+            or grant.write_version != context.write_version):
+        raise AgentAuthError("scope")
     return grant
 
 

@@ -10,7 +10,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-PROXIED = {"/login", "/auth/google/callback", "/spotify/connect", "/spotify/callback", "/logout", "/health", "/api"}
+PROXIED = {
+    "/login", "/auth/google/callback", "/spotify/connect", "/spotify/callback", "/logout", "/health", "/api", "/mcp",
+}
 HOP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer",
                "transfer-encoding", "upgrade", "content-length"}
 

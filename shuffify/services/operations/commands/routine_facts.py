@@ -14,6 +14,39 @@ BINDING_KEY = "routine.binding.v1"
 REFUSED_CODES = {"write_rejected", *(failure.code for failure in SPOTIFY_FAILURES)}
 
 
+def proves_playlist_write(operation_id, result, journal):
+    """True only when a finished routine's own receipt proves a certain, dispatched write that changed something.
+
+    Stricter than the graph's ``_verified``: no-ops, bookkeeping alone, partial or unknown facts, a stale
+    execution id, dispatched batches, or a missing journal or detail prove nothing.
+    """
+    if not isinstance(result, dict) or not isinstance(journal, dict) or result.get("error_code"):
+        return False
+    detail = serialize_execution_detail(result.get("result_detail"))
+    if detail["detail_status"] != "available" or detail["execution_id"] != operation_id:
+        return False
+    if detail["outcome"] != "complete" or detail.get("run_state") != "finished":
+        return False
+    if detail.get("execution_record") != "complete" or any(step["status"] != "complete" for step in detail["steps"]):
+        return False
+    batches = [
+        batch
+        for key in ("plans", "compensation")
+        for plan in journal.get(key) or []
+        if isinstance(plan, dict)
+        for batch in plan.get("batches") or []
+    ]
+    if any(not isinstance(batch, dict) or batch.get("state") == "dispatched" for batch in batches):
+        return False
+    certain = {"complete", "not_required"}
+    resources = [fact for step in detail["steps"] for fact in step["resources"]]
+    facts = resources + [fact for step in detail["steps"] for fact in step["bookkeeping"]]
+    return all(fact["status"] in certain for fact in facts) and any(
+        fact["status"] == "complete" and fact["dispatched"] and fact.get("affected_count", 0) > 0
+        for fact in resources
+    )
+
+
 def plan_key(step):
     return f"routine.{step}.plan.v1"
 

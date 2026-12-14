@@ -134,6 +134,13 @@
     "endpoint": "api.rotate_agent_grant"
   },
   {
+    "path": "/api/agent-connections/grants/<ref>/write-access",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.set_agent_grant_write_access"
+  },
+  {
     "path": "/api/agent-connections/history",
     "methods": [
       "GET"

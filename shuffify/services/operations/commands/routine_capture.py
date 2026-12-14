@@ -140,6 +140,23 @@ def capture_schedule(storage, workspace_id, schedule_id, *, reviewed=None, trigg
                               reviewed=reviewed, triggered_by=triggered_by, starter_attribution=attribution)
 
 
+def capture_proposed(storage, workspace_id, definition, *, now=None):
+    """A read-only command for a not-yet-saved routine, from the same config capture as a saved one.
+
+    Its schedule identity is a placeholder (1) used only so the command can report ``reserved_targets``
+    and the frozen config; it must never be persisted or executed. Invalid shapes raise ``ValueError``.
+    """
+    _owner_id(workspace_id)
+    fields = ("job_type", "target_playlist_id", "target_playlist_name", "algorithm_name", "algorithm_params",
+              "source_playlist_ids")
+    with storage.no_autoflush:
+        config, _ = _config(storage, workspace_id, definition["target_playlist_id"], _now(now))
+    return ScheduleRunCommand(
+        playlist_id=definition["target_playlist_id"], config=config, triggered_by="scheduler",
+        definition={**{name: deepcopy(definition[name]) for name in fields}, "schedule_id": 1},
+    )
+
+
 def _direct(storage, workspace_id, playlist_id, kind, source_playlist_ids, reviewed, now, *, admission):
     _owner_id(workspace_id)
     if kind not in DIRECT_MODELS:

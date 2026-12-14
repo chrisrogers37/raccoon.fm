@@ -1,4 +1,4 @@
-"""Streamable HTTP MCP endpoint for read-only workspace agents: ``POST /mcp``.
+"""Streamable HTTP MCP endpoint for workspace agents: ``POST /mcp``.
 
 Stateless JSON-RPC 2.0 over single JSON responses: ``initialize``, ``ping``,
 ``tools/list``, ``tools/call`` and notifications. A bearer grant with
@@ -66,13 +66,16 @@ def _call(grant, params):
         envelope = {"ok": True, "data": data}
         result_class = "ok"
     except ToolError as error:
+        # A rejected apply may have staged local work. Only its sanitized history should commit.
+        db.session.rollback()
         envelope, result_class = agent_read.error_envelope(error), error.code
     except SQLAlchemyError as error:
         db.session.rollback()
-        logger.warning("An agent read could not reach the database (%s)", type(error).__name__)
+        logger.warning("An agent tool could not reach the database (%s)", type(error).__name__)
         envelope, result_class = agent_read.error_envelope(ToolError("unavailable", retryable=True)), "unavailable"
     text = json.dumps(envelope, ensure_ascii=True, separators=(",", ":"))
     if len(text.encode("ascii")) > agent_read.MAX_RESPONSE_BYTES:
+        db.session.rollback()
         envelope, result_class, run_ref = (
             agent_read.error_envelope(ToolError("unavailable", retryable=True)), "unavailable", None,
         )
@@ -160,6 +163,7 @@ def _post(grant):
     try:
         return _dispatch(message, grant)
     except AgentAuthError:
+        db.session.rollback()
         return _unauthorized()
 
 

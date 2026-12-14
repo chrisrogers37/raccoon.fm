@@ -21,6 +21,7 @@ from functools import partial
 
 from shuffify.enums import JOB_STEPS, ActivityType
 from shuffify.models.db import PlaylistPair, RaidPlaylistLink, Schedule, db
+from shuffify.models.routine_graph import RoutineGraphMember
 from shuffify.schemas.playlist_setup_requests import DRIP_COUNT_RANGE, RAID_COUNT_RANGE, is_playlist_id
 from shuffify.services import signed_digest
 from shuffify.services.activity_log_service import ActivityLogService
@@ -45,9 +46,10 @@ from shuffify.services.playlist_service import (
     PlaylistService,
 )
 from shuffify.services.raid_link_service import RaidLinkService
-from shuffify.services.routine_policy import RoutinePolicyError, check_routine_write
+from shuffify.services.routine_policy import GRAPH_EDIT_MESSAGE, RoutinePolicyError, check_routine_write
 from shuffify.services.schedule_utils import operation_label, timing_text
 from shuffify.services.upstream_source_service import MAX_SOURCES_PER_TARGET, UpstreamSourceService
+from shuffify.services.workspace_control import lock_control
 from shuffify.spotify.api import playlist_item_count
 from shuffify.spotify.exceptions import (
     SpotifyAuthError,
@@ -1008,8 +1010,27 @@ class _Saved:
     affected_ids: list
 
 
+def _graph_setup_inputs(config):
+    """The shared setup fields captured for every approved graph member on this target."""
+    sections = _revision_sections(config)
+    archive = config["archive"]
+    archive_identity = (archive["id"], archive["playlist_id"]) if archive is not None else None
+    return sections["sources"], sections["collection"], archive_identity
+
+
 def _apply(state, review):
     """Run the reviewed writes in order, then sync the routines' source lists; the caller commits once."""
+    if state.schedules and _graph_setup_inputs(review.before) != _graph_setup_inputs(review.work):
+        # Graph approval takes the same workspace lock. Check membership before staging any writes.
+        lock_control(db.session, state.workspace_id)
+        member = db.session.scalar(
+            db.select(RoutineGraphMember.schedule_id)
+            .join(Schedule, Schedule.id == RoutineGraphMember.schedule_id)
+            .where(Schedule.workspace_id == state.workspace_id, Schedule.target_playlist_id == state.target_id)
+            .limit(1)
+        )
+        if member is not None:
+            raise RoutinePolicyError("routine_graph_member", 409, GRAPH_EDIT_MESSAGE)
     for write in review.writes:
         write()
     lists = {routine["id"]: routine["source_playlist_ids"] for routine in review.work["routines"]}
@@ -1017,7 +1038,7 @@ def _apply(state, review):
         wanted = lists[schedule.id]
         if wanted != schedule.source_playlist_ids:
             check_routine_write(schedule.workspace_id, schedule.target_playlist_id, schedule.schedule_type,
-                                schedule.schedule_value, existing_id=schedule.id)
+                                schedule.schedule_value, existing_id=schedule.id, definition_edit=True)
             # Assign a new list: the JSON column does not see in-place mutation.
             schedule.source_playlist_ids = copy.deepcopy(wanted)
     db.session.flush()
@@ -1090,6 +1111,7 @@ def _save_locked(api, workspace, target_id, request):
         )
         safe_commit(f"save playlist setup for {target_id} (workspace {workspace.id})", PlaylistSetupError)
     except RoutinePolicyError as error:
+        db.session.rollback()
         return refusal(error.code, error.status, str(error))
     except Exception:
         db.session.rollback()

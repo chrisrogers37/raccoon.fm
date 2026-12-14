@@ -255,3 +255,22 @@ def playlist_configuration_lock(
     """Serialize configuration writes independently of an active execution."""
     with _target_lock(playlist_id, "configuration", timeout_s) as acquired:
         yield acquired
+
+
+def lock_configuration_targets(stack, playlist_ids, session=None) -> bool:
+    """Take the configuration locks of several targets without waiting, in sorted order.
+
+    Returns ``False`` as soon as one is busy; the caller rolls back and reports unavailable. On PostgreSQL
+    the locks are transaction-scoped on the caller's session, so they last through its commit or rollback
+    and cost no pooled connection per target. Elsewhere each lock is entered on ``stack`` with a zero wait
+    and lasts until the stack closes.
+    """
+    ordered = sorted(set(playlist_ids))
+    if not _is_postgres():
+        return all(stack.enter_context(playlist_configuration_lock(item, timeout_s=0)) for item in ordered)
+    session = session or db.session
+    for item in ordered:
+        key = _playlist_lock_key("configuration:" + item)
+        if not session.execute(text("SELECT pg_try_advisory_xact_lock(:k)"), {"k": key}).scalar():
+            return False
+    return True

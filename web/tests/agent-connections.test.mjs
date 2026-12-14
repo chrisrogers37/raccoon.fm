@@ -6,7 +6,7 @@ import { ApiRequestError, NetworkError, isOutcomeUnknown } from "../src/api/erro
 import {
   claudeCodeCommand, claudeConnectorSetup, codexCommand, createGrant, decide, describeHistory, describeRun,
   endpointUrl, grantStatus, oauthCallback, oauthClients, parseGrant, parseHistory, readConsent,
-  parseOverview, refPrefix, readHistory, readOverview, readRun, revokeGrant, rotateGrant, setAccess, validRunRef,
+  parseOverview, refPrefix, readHistory, readOverview, readRun, revokeGrant, rotateGrant, setAccess, setWriteAccess, validRunRef,
 } from "../src/pages/agent/model.ts";
 
 const REF = "AAAAAAAAAAAAAAAAAAAAAA";
@@ -98,6 +98,31 @@ test("revocation confirmation must identify the requested grant and confirm it e
   await assert.rejects(revokeGrant(receipt(grant({ ref: "B".repeat(22), state: "revoked" })), REF), /incomplete/);
 });
 
+test("confirmed changes defaults off and requires a receipt for the exact active connection", async () => {
+  assert.equal(parseGrant(grant()).write_enabled, false);
+  assert.equal(parseGrant(grant({ write_enabled: true })).write_enabled, true);
+  assert.throws(() => parseGrant(grant({ write_enabled: "true" })), /incomplete/);
+  const { api, calls } = harness((_path, init) => json({
+    success: true, grant: grant(JSON.parse(init.body)),
+  }));
+  assert.equal((await setWriteAccess(api, REF, true)).write_enabled, true);
+  assert.equal((await setWriteAccess(api, REF, false)).write_enabled, false);
+  assert.equal(calls.length, 2);
+  for (const [index, call] of calls.entries()) {
+    assert.equal(call.path, `/api/agent-connections/grants/${REF}/write-access`);
+    assert.equal(call.init.method, "POST");
+    assert.equal(call.init.headers.get("X-CSRFToken"), "csrf-1");
+    assert.equal(call.init.cache, "no-store");
+    assert.deepEqual(JSON.parse(call.init.body), { write_enabled: index === 0 });
+  }
+  await assert.rejects(setWriteAccess(api, "../x", true), TypeError);
+  const receipt = (row) => harness(() => json({ success: true, grant: row })).api;
+  await assert.rejects(setWriteAccess(receipt(grant()), REF, false), /incomplete/);
+  await assert.rejects(setWriteAccess(receipt(grant({ write_enabled: false })), REF, true), /incomplete/);
+  await assert.rejects(setWriteAccess(receipt(grant({ write_enabled: true, ref: "B".repeat(22) })), REF, true), /incomplete/);
+  await assert.rejects(setWriteAccess(receipt(grant({ write_enabled: true, state: "revoked" })), REF, true), /incomplete/);
+});
+
 test("the endpoint must be a clean public URL and instructions never contain a token", () => {
   assert.equal(endpointUrl("https://raccoon.example.test/mcp"), "https://raccoon.example.test/mcp");
   assert.equal(endpointUrl("http://127.0.0.1:5000/mcp"), "http://127.0.0.1:5000/mcp");
@@ -118,6 +143,7 @@ test("history wording is fixed and carries no free text", () => {
   assert.equal(describeHistory(item), "Read run status: Not found");
   assert.equal(describeHistory({ ...item, tool: "draft_routine", result_class: "ok" }), "Draft routine: Succeeded");
   assert.equal(describeHistory({ ...item, tool: "draft_playlist_setup", result_class: "ok" }), "Draft playlist setup: Succeeded");
+  assert.equal(describeHistory({ ...item, tool: "apply_preview", result_class: "review_expired" }), "Apply confirmed preview: Preview expired");
   assert.equal(describeHistory({ ...item, tool: "draft_routine_graph", result_class: "ok" }), "Draft routine graph: Succeeded");
   assert.equal(describeHistory({ ...item, tool: "resolve_playlist", result_class: "ok" }), "Look up playlist: Succeeded");
   assert.equal(describeHistory({ ...item, tool: "get_playlist_setup", result_class: "not_found" }), "Check playlist setup: Not found");

@@ -9,8 +9,8 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from shuffify.models.db import db
 from shuffify.schemas.playlist_setup_requests import is_playlist_id
+from shuffify.services import agent_grants, signed_digest
 from shuffify.services import agent_playlist_match as match
-from shuffify.services import signed_digest
 from shuffify.services.agent_grants import (
     SCOPE_READ,
     AgentAuthError,
@@ -93,8 +93,9 @@ def _open(context, binding, ref, *, role="playlist"):
     return playlist_id
 
 
-def _guarded(context, workspace, binding, read):
+def _guarded(context, workspace, binding, read, *, write=False):
     """Run Spotify ``read`` with closed errors, then prove the workspace did not change underneath it."""
+    from shuffify.services.agent_read import ToolError
     from shuffify.services.executors.base_executor import JobExecutionError, JobExecutorService
     from shuffify.services.playlist_service import PlaylistAccessError, PlaylistError
     from shuffify.services.track_lock_service import TrackLockError
@@ -112,6 +113,8 @@ def _guarded(context, workspace, binding, read):
     try:
         with guard_spotify_dispatch(None, under_lock=still_allowed):
             result = read(JobExecutorService._get_spotify_api(workspace))
+    except ToolError as error:
+        failure = error
     except match.MatchError as error:
         failure = _fail(error.code, error.code == "unavailable")
     except SpotifyRateLimitError as error:
@@ -127,17 +130,31 @@ def _guarded(context, workspace, binding, read):
         failure = _fail("unavailable", True)
     # Wait for any concurrent owner change, only after the last network request. This runs before
     # either a result or a translated provider failure is delivered, so neither can outlive the grant.
-    grant = lock_current_grant(db.session, context)
+    check_grant = agent_grants.require_write if write else lock_current_grant
+    grant = check_grant(db.session, context)
     if SCOPE_READ not in context.scopes or grant.scope != SCOPE_READ:
         raise AgentAuthError("invalid")
-    db.session.expire(workspace, ["spotify_connection"])
-    if workspace.spotify_connection is not None:
-        db.session.expire(workspace.spotify_connection)
-    if _begin(context)[2] != binding:
-        raise _fail("unavailable", True)
+    require_current_binding(context, workspace, binding, write=write)
     if failure is not None:
         raise failure
     return result
+
+
+def require_current_binding(context, workspace, binding, *, write):
+    """Check the original Spotify connection under the caller's workspace lock."""
+    from shuffify.services.agent_read import ToolError
+
+    db.session.expire(workspace, ["spotify_connection"])
+    if workspace.spotify_connection is not None:
+        db.session.expire(workspace.spotify_connection)
+    try:
+        current = _begin(context)[2]
+    except ToolError:
+        if write:
+            raise _fail("review_changed") from None
+        raise
+    if current != binding:
+        raise _fail("review_changed") if write else _fail("unavailable", True)
 
 
 def resolve_playlist(context, arguments):

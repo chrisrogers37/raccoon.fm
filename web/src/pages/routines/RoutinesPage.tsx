@@ -34,6 +34,9 @@ import { activityRunHref, originLabel, starterStatus } from "../activity/model";
 import { createRoutineClient } from "./client";
 import {
   labels,
+  graphEditMessage,
+  graphRunMessage,
+  graphTiming,
   operationLabel,
   playlistPath,
   listDeepLink,
@@ -528,7 +531,8 @@ export function RoutinesPage({ authority, owner }: {
           })
         : null;
       if (signal.aborted) return;
-      const updated = proofList?.routines.find((item) => item.schedule_id === row.schedule_id) ?? changed;
+      const updated = proofList?.routines.find((item) => item.schedule_id === row.schedule_id) ??
+        (row.graph && !changed.graph ? { ...changed, graph: row.graph } : changed);
       setRead((old) =>
         old?.scope === signal
           ? {
@@ -542,6 +546,8 @@ export function RoutinesPage({ authority, owner }: {
             }
           : old,
       );
+      if (row.graph) await readList(signal);
+      if (signal.aborted) return;
       announce(
         `${changed.state_label} routine #${changed.schedule_id}.`,
         crypto.randomUUID(),
@@ -587,6 +593,8 @@ export function RoutinesPage({ authority, owner }: {
             }
           : old,
       );
+      if (row.graph) await readList(signal);
+      if (signal.aborted) return;
       heading.current?.focus();
       announce(`Routine #${row.schedule_id} deleted.`, crypto.randomUUID());
     } catch (problem) {
@@ -782,7 +790,9 @@ export function RoutinesPage({ authority, owner }: {
                         claim.request.expected.target === row.schedule.target_playlist_id,
                     ),
                     latestRecord = latest[String(row.schedule_id)],
-                    description = `routine-${row.schedule_id}-title`;
+                    description = `routine-${row.schedule_id}-title`,
+                    graphRestrictions = `routine-${row.schedule_id}-graph-restrictions`,
+                    graphRunBlocked = row.graph?.role === "linked";
                   return (
                     <article
                       className="sh-routine-card"
@@ -805,9 +815,19 @@ export function RoutinesPage({ authority, owner }: {
                         {operationLabel(row.definition.job_type)} · Routine #
                         {row.schedule_id}
                       </p>
-                      <p className="sh-text-muted">{timingLine(row.timing)}</p>
-                      {row.timing.legacy && (
-                        <p>{legacyTimingNote(row.timing)}</p>
+                      {row.graph?.role !== "linked" && (
+                        <>
+                          <p className="sh-text-muted">{timingLine(row.timing)}</p>
+                          {row.timing.legacy && <p>{legacyTimingNote(row.timing)}</p>}
+                        </>
+                      )}
+                      {row.graph && <p className="sh-text-muted">{graphTiming(row.graph)}</p>}
+                      {row.graph?.reason_label && <p className="sh-caption">{row.graph.reason_label}</p>}
+                      {row.graph && (
+                        <div id={graphRestrictions} className="sh-caption">
+                          <p>{graphEditMessage}</p>
+                          {graphRunBlocked && <p>{graphRunMessage}</p>}
+                        </div>
                       )}
                       {row.state === "workspace_paused" ? (
                         <p className="sh-caption">
@@ -816,7 +836,8 @@ export function RoutinesPage({ authority, owner }: {
                         </p>
                       ) : bound && starterTiming && starterPaused && row.schedule.is_enabled ? (
                         <p className="sh-caption">Scheduled shuffle runs are paused for everyone.</p>
-                      ) : bound && (!starterProgress || nextRun || row.state === "paused") && (
+                      ) : bound && row.graph?.role !== "linked" && !row.graph?.reason &&
+                        (!starterProgress || nextRun || row.state === "paused") && (
                         <p className="sh-caption">
                           Next run:{" "}
                           {row.state === "paused" ? "Paused"
@@ -881,7 +902,11 @@ export function RoutinesPage({ authority, owner }: {
                         </p>
                       )}
                       <div className="sh-routine-actions">
-                        {!bound ? (
+                        {row.graph ? (
+                          <Button variant="secondary" disabled aria-describedby={graphRestrictions}>
+                            Edit this routine
+                          </Button>
+                        ) : !bound ? (
                           <Button
                             variant="secondary"
                             aria-describedby={description}
@@ -951,8 +976,9 @@ export function RoutinesPage({ authority, owner }: {
                         )}
                         <Button
                           variant="secondary"
-                          aria-describedby={description}
+                          aria-describedby={graphRunBlocked ? graphRestrictions : description}
                           disabled={
+                            graphRunBlocked ||
                             !bound ||
                             !!blocked ||
                             (!!uncertain && !ownUnknown) ||

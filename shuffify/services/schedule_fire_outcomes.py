@@ -5,7 +5,10 @@ from datetime import timedelta
 from sqlalchemy import select
 
 from shuffify.models.db import DeferredScheduleFire, JobExecution, Schedule, SpotifyConnection
+from shuffify.models.routine_graph import RoutineGraphRun
 from shuffify.services.execution_result_service import SCHEDULE_SKIP_REASONS
+from shuffify.services.routine_graph_activation import GraphError
+from shuffify.services.routine_graph_runtime import check_timer, record_anchor, skip_anchor
 from shuffify.services.scheduled_admission import (
     GRACE_SECONDS,
     AdmissionResult,
@@ -95,7 +98,12 @@ def process_scheduled_fire(repository, schedule_id, expected_cadence, scheduled_
         if schedule is None and accepted is None:
             result = AdmissionResult("skipped", due, code="schedule_missing")
         elif accepted is None and (history_only or utc(clock()) > deadline):
+            # This path bypasses admit_scheduled, so a graph timer is guarded here too.
             result = AdmissionResult("skipped", due, code="misfire")
+            try:
+                check_timer(storage, schedule, due)
+            except GraphError as refused:
+                result = AdmissionResult("skipped", due, code=refused.code)
         else:
             result = admit_scheduled(
                 repository, schedule_id, expected_cadence, due, default_timezone=default_timezone,
@@ -121,6 +129,21 @@ def process_scheduled_fire(repository, schedule_id, expected_cadence, scheduled_
                 result = AdmissionResult("deferred", due, code="busy",
                                          blocking_operation_id=result.blocking_operation_id)
 
+        if (pending is not None and pending.cadence == expected_cadence
+                and result.code == "outstanding_operation_limit" and not history_only and utc(clock()) <= deadline
+                and pending.blocking_operation_id is not None):
+            # Full capacity takes nothing from an anchor already waiting in its run: keep that
+            # deferral, and its blocker and deadline, rather than ending the slot.
+            try:
+                held = check_timer(storage, schedule, due)
+            except GraphError:
+                held = None
+            if held is not None and storage.scalar(select(RoutineGraphRun.id).where(
+                RoutineGraphRun.graph_id == held.id, RoutineGraphRun.scheduled_for == due,
+            )) is not None:
+                result = AdmissionResult("deferred", due, code="busy",
+                                         blocking_operation_id=pending.blocking_operation_id)
+
         if not is_leader():
             storage.rollback()
             return AdmissionResult("skipped", due, code="leadership_lost")
@@ -133,6 +156,12 @@ def process_scheduled_fire(repository, schedule_id, expected_cadence, scheduled_
             else:
                 pending.cadence = expected_cadence
                 pending.blocking_operation_id = result.blocking_operation_id
+            try:  # a busy approved anchor lets the graph's other roots start before its retry
+                graph = check_timer(storage, schedule, due)
+            except GraphError:
+                graph = None
+            if graph is not None:
+                record_anchor(storage, graph, due)
         else:
             if result.code in SCHEDULE_SKIP_REASONS and schedule is not None and (
                 result.code != "app_broken"
@@ -140,6 +169,8 @@ def process_scheduled_fire(repository, schedule_id, expected_cadence, scheduled_
             ):
                 _record_skip(storage, schedule, due, result, utc(clock()), had_waiter=pending is not None)
             if pending is not None and pending.cadence == expected_cadence:
+                if result.state == "skipped":
+                    skip_anchor(storage, schedule_id, due, result.code)
                 storage.delete(pending)
         # Flush can itself wait on a row lock. A retired generation must leave
         # both queue admission and the pending/history transition to its successor.

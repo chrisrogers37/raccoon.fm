@@ -11,6 +11,7 @@ from shuffify.enums import ConnectionStatus
 from shuffify.models.activity_email import ActivityEmailDelivery, ActivityEmailPreference, ActivityEmailRecipient
 from shuffify.models.agent_grant import AgentCredential, AgentGrant, AgentHistory, AgentWorkspaceAccess
 from shuffify.models.agent_oauth import AgentOAuthArtifact
+from shuffify.models.agent_preview import AgentPreview
 from shuffify.models.db import (
     ActivityLog,
     JobExecution,
@@ -33,6 +34,7 @@ from shuffify.models.db import (
     WorkspaceSettings,
     db,
 )
+from shuffify.models.routine_graph import RoutineGraph, RoutineGraphMember, RoutineGraphNodeRun, RoutineGraphRun
 from shuffify.models.workspace_control import WorkspaceControl
 from tests.isolation.test_scoping_columns import WORKSPACE_TABLES
 from tests.postgres_server import LOCAL_HOSTS
@@ -104,9 +106,33 @@ def exercise_cascade(connection):
                 created_at=NOW, expires_at=NOW,
             ) for workspace in (kept.id, deleted.id)
         ])
-        storage.flush()
-        kept_grant = grants[kept.id]
         kept_id, deleted_id = kept.id, deleted.id
+        schedules = {row.workspace_id: row for row in storage.scalars(sa.select(Schedule))}
+        kept_graph = kept_run = None
+        for workspace_id in (kept_id, deleted_id):
+            schedule = schedules[workspace_id]
+            graph = RoutineGraph(
+                workspace_id=workspace_id, request_key="graph", digest="0" * 64, plan={},
+                anchor_id=schedule.id, accepted_at=NOW,
+            )
+            storage.add(graph)
+            storage.flush()
+            run = RoutineGraphRun(graph_id=graph.id, scheduled_for=NOW, state="running")
+            storage.add_all([
+                RoutineGraphMember(
+                    graph_id=graph.id, node_id=1, schedule_id=schedule.id,
+                    schedule_created_at=schedule.created_at, revision="1" * 64,
+                ),
+                run,
+                AgentPreview(
+                    digest=f"{workspace_id:064d}", grant_id=grants[workspace_id], generation=1,
+                    write_version=1, tool="preview_playlist_setup", expires_at=NOW, plan=b"synthetic preview",
+                ),
+            ])
+            storage.flush()
+            storage.add(RoutineGraphNodeRun(run_id=run.id, node_id=1))
+            if workspace_id == kept_id:
+                kept_graph, kept_run = graph.id, run.id
 
         events = db.metadata.tables["workspace_feed_events"]
         for workspace_id in (kept_id, deleted_id):
@@ -130,8 +156,12 @@ def exercise_cascade(connection):
             owners = storage.scalars(sa.select(table.c.workspace_id)).all()
             assert owners == [kept_id] * before[name], name
         assert storage.scalar(sa.select(sa.func.count()).select_from(SpotifyConnection)) == 0
-        # A workspace's grants take their credential digests with them.
-        assert storage.scalars(sa.select(AgentCredential.grant_id)).all() == [kept_grant]
+        # Grants own credential digests and pending previews.
+        assert storage.scalars(sa.select(AgentCredential.grant_id)).all() == [grants[kept_id]]
+        assert storage.scalars(sa.select(AgentPreview.grant_id)).all() == [grants[kept_id]]
+        assert storage.scalars(sa.select(RoutineGraphMember.graph_id)).all() == [kept_graph]
+        assert storage.scalars(sa.select(RoutineGraphRun.graph_id)).all() == [kept_graph]
+        assert storage.scalars(sa.select(RoutineGraphNodeRun.run_id)).all() == [kept_run]
         assert storage.scalars(sa.select(LoginHistory.user_id)).all() == [person.id]
         assert storage.scalars(sa.select(User.id)).all() == [person.id]
 

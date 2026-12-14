@@ -24,7 +24,7 @@ interprets your request and sends structured choices to Raccoon. Raccoon checks
 those choices against the site's playlist rules. Raccoon validates dependencies
 and manages schedules, execution, verification and recovery for saved work.
 The Spotify adapter handles the underlying playlist reads and writes.
-Dependency graphs can currently be drafted only.
+A dependent routine waits for every upstream routine to succeed in the same run.
 
 Open **Settings → Agent connections** to connect your agent. In this example,
 replace the playlist names with your own.
@@ -36,8 +36,11 @@ replace the playlist names with your own.
 
 The setup draft shows what would change, checks the pin and flags missing
 choices. Adding tracks at the front can shift that copy down before sorting.
-Your agent can ask for missing details and revise the draft. The connector
-is read-only. No routine starts and nothing changes on Spotify.
+Your agent can ask for missing details and revise the draft. Connections
+start read-only. Turn on **Allow confirmed changes** for a trusted connection
+to save settings, activate a routine or reorder an owned playlist newest first.
+Review each preview and say yes to apply it. The agent reports your decision
+to Raccoon. You can turn writes off again without stopping saved routines.
 See [agent access and tool availability](documentation/guides/production.md#workspace-agent-access)
 for setup, privacy and release limits.
 

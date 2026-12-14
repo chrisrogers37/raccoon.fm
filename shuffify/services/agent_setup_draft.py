@@ -59,11 +59,19 @@ _CHANGE = {
              "count": TypeAdapter(setup.DripCount).json_schema()}, required=("op", "enabled")),
     ],
 }
+
+
+def _setup_graph_schema(schema):
+    """Playlist setup can bind a one-node routine as well as a dependency graph."""
+    properties = schema["properties"]
+    return {**schema, "properties": {**properties, "nodes": {**properties["nodes"], "minItems": 1}}}
+
+
 INPUT_SCHEMA = obj({
     "playlist_ref": _REF,
     "changes": {"type": "array", "items": _CHANGE, "maxItems": setup.MAX_CHANGES},
     "pin": _PIN,
-    "routine": {"oneOf": [routine_draft.INPUT_SCHEMA, routine_graph.INPUT_SCHEMA]},
+    "routine": {"oneOf": [routine_draft.INPUT_SCHEMA, _setup_graph_schema(routine_graph.INPUT_SCHEMA)]},
 }, required=("playlist_ref",))
 
 
@@ -91,7 +99,7 @@ def output_schema(target_schema):
         })},
         "missing": {"type": "array", "items": {"enum": list(MISSING)}, "uniqueItems": True},
         "pin": obj({**_PIN["properties"], "add_can_shift_slot": {"type": "boolean"}}),
-        "routine": {"oneOf": [routine_draft.OUTPUT_SCHEMA, routine_graph.OUTPUT_SCHEMA]},
+        "routine": {"oneOf": [routine_draft.OUTPUT_SCHEMA, _setup_graph_schema(routine_graph.OUTPUT_SCHEMA)]},
     }, required=("status", "safety", "current", "proposed", "changes", "saved_sources", "saved_routines", "missing"))
 
 
@@ -211,30 +219,37 @@ class _Proposal:
         return data
 
 
+def parse_arguments(arguments):
+    """Validate the shared draft and confirmed-preview input shape."""
+    if not isinstance(arguments, dict) or not arguments.keys() <= INPUT_SCHEMA["properties"].keys():
+        raise ValueError
+    items = arguments.get("changes", [])
+    if not isinstance(items, list) or len(items) > setup.MAX_CHANGES or not all(isinstance(i, dict) for i in items):
+        raise ValueError
+    pin = arguments.get("pin")
+    if "pin" in arguments and (
+        not isinstance(pin, dict) or pin.keys() != {"action", "position"} or pin["action"] not in PIN_ACTIONS
+        or type(pin["position"]) is not int or not 1 <= pin["position"] <= targets.MAX_PIN
+    ):
+        raise ValueError
+    routine = None
+    if "routine" in arguments:
+        raw = arguments["routine"]
+        if not isinstance(raw, dict):
+            raise ValueError
+        routine = (routine_graph.draft_routine_graph(raw, allow_single=True) if "nodes" in raw
+                   else routine_draft.draft_routine(raw))
+        routine_draft.mark_target_selected(routine)
+    return arguments["playlist_ref"], _Proposal(items, pin, routine)
+
+
 def draft(context, arguments):
     from shuffify.services.agent_read import ToolError
 
     try:
-        if not arguments.keys() <= INPUT_SCHEMA["properties"].keys():
-            raise ValueError
-        items = arguments.get("changes", [])
-        if not isinstance(items, list) or len(items) > setup.MAX_CHANGES or not all(isinstance(i, dict) for i in items):
-            raise ValueError
-        pin = arguments.get("pin")
-        if "pin" in arguments and (
-            not isinstance(pin, dict) or pin.keys() != {"action", "position"} or pin["action"] not in PIN_ACTIONS
-            or type(pin["position"]) is not int or not 1 <= pin["position"] <= targets.MAX_PIN
-        ):
-            raise ValueError
-        routine = None
-        if "routine" in arguments:
-            raw = arguments["routine"]
-            if not isinstance(raw, dict):
-                raise ValueError
-            drafter = routine_graph.draft_routine_graph if "nodes" in raw else routine_draft.draft_routine
-            routine = drafter(raw)
-            routine_draft.mark_target_selected(routine)
-        return targets.inspect_setup(context, arguments["playlist_ref"], pin and pin["position"],
-                                     proposal=_Proposal(items, pin, routine))
+        playlist_ref, proposal = parse_arguments(arguments)
+        return targets.inspect_setup(
+            context, playlist_ref, proposal.pin and proposal.pin["position"], proposal=proposal,
+        )
     except (KeyError, TypeError, ValueError, match.MatchError):
         raise ToolError("invalid_input") from None

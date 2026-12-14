@@ -57,6 +57,9 @@
         "registration": {
           "$ref": "#/definitions/RoutineRegistration"
         },
+        "graph": {
+          "$ref": "#/definitions/RoutineGraphLink"
+        },
         "starter_progress": {
           "$ref": "#/definitions/StarterProgress"
         },
@@ -664,6 +667,47 @@
       "required": [
         "state",
         "scheduled_for"
+      ],
+      "additionalProperties": false
+    },
+    "RoutineGraphLink": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": [
+            "anchor",
+            "linked"
+          ]
+        },
+        "anchor_id": {
+          "$ref": "#/definitions/DatabaseId"
+        },
+        "upstream_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DatabaseId"
+          }
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason_label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "role",
+        "anchor_id",
+        "upstream_ids",
+        "reason",
+        "reason_label"
       ],
       "additionalProperties": false
     },

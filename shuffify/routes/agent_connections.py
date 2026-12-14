@@ -31,7 +31,7 @@ def _storage_failure(error):
     return json_error("The change could not be confirmed. Check the connection list.", 503)
 
 
-def _mutate(change, message, status=200):
+def _mutate(change, message, status=200, *, invalid_message="Check the name and lifetime."):
     workspace, error = _owner()
     if error:
         return error
@@ -41,7 +41,7 @@ def _mutate(change, message, status=200):
         db.session.commit()
     except AgentInputInvalid:
         db.session.rollback()
-        return json_error("Check the name and lifetime.", 400)
+        return json_error(invalid_message, 400)
     except AgentGrantNotFound:
         db.session.rollback()
         return json_error("Connection not found.", 404)
@@ -129,6 +129,23 @@ def rotate_agent_grant(ref):
             db.session, workspace.user_id, workspace.id, ref, body.get("expires_in_days"),
         )),
         "Copy the new token now. The earlier token no longer works.",
+    )
+
+
+@api_bp.post("/agent-connections/grants/<ref>/write-access")
+@no_store
+def set_agent_grant_write_access(ref):
+    def change(workspace, body):
+        if body.keys() != {"write_enabled"}:
+            raise AgentInputInvalid()
+        grant = agent_grants.set_write_enabled(
+            db.session, workspace.user_id, workspace.id, ref, body["write_enabled"],
+        )
+        return {"grant": agent_grants.grant_view(grant)}
+
+    return _mutate(
+        change, "Confirmed changes permission updated.",
+        invalid_message="Choose whether to allow confirmed changes.",
     )
 
 

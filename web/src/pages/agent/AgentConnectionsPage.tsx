@@ -7,16 +7,16 @@ import { useConfirm } from "../../components/tasks/ConfirmDialog";
 import { Button, Field, Input } from "../../components/ui/controls";
 import {
   agentAccess, claudeCodeCommand, codexCommand, createGrant, describeHistory, endpointUrl, grantStatus, readHistory, readOverview,
-  refPrefix, revokeGrant, rotateGrant, setAccess, showTime, tokenVariable,
+  refPrefix, revokeGrant, rotateGrant, setAccess, setWriteAccess, showTime, tokenVariable,
 } from "./model";
 import { AgentSetup, CheckAgentRead, CopyValue } from "./AgentSetup";
 import type { AgentAccount } from "./AgentSetup";
 import type { Grant, HistoryItem, Issued, Overview } from "./model";
 
 const lostChange = "The change could not be confirmed. The list below is being checked. If a connection you did not see a token for appears, revoke it and create another.";
-function failure(error: unknown): string {
+function failure(error: unknown, unknownMessage: string): string {
   if (error instanceof ApiRequestError && error.status < 500) return error.message;
-  return isOutcomeUnknown(error) ? lostChange : "Agent connections are unavailable. Try again.";
+  return isOutcomeUnknown(error) ? unknownMessage : "Agent connections are unavailable. Try again.";
 }
 
 type Shown = { ref: string; label: string; token: string };
@@ -152,7 +152,7 @@ export function AgentConnectionsPage({ mcpUrl, account }: { mcpUrl: string | nul
     });
   }
 
-  async function change(action: () => Promise<Issued | void>) {
+  async function change(action: () => Promise<Issued | void>, unknownMessage = lostChange) {
     if (!alive.current || writing.current) return;
     writing.current = true;
     generation.current += 1;
@@ -174,7 +174,7 @@ export function AgentConnectionsPage({ mcpUrl, account }: { mcpUrl: string | nul
         setDays("");
       }
     } catch (problem) {
-      if (alive.current) setError(failure(problem));
+      if (alive.current) setError(failure(problem, unknownMessage));
     } finally {
       writing.current = false;
       if (alive.current) { stale.current = true; setStaleView(true); setBusy(false); load(); }
@@ -194,7 +194,7 @@ export function AgentConnectionsPage({ mcpUrl, account }: { mcpUrl: string | nul
         ...current,
         enabled,
         grants: enabled ? current.grants : current.grants.map((grant) =>
-          grant.state === "revoked" ? grant : { ...grant, state: "revoked", verified_read_at: null }),
+          grant.state === "revoked" ? grant : { ...grant, state: "revoked", write_enabled: false, verified_read_at: null }),
       });
     });
   }
@@ -207,7 +207,7 @@ export function AgentConnectionsPage({ mcpUrl, account }: { mcpUrl: string | nul
   async function rotate(grant: Grant) {
     if (!await confirm({
       title: `Replace the token for “${grant.label}”?`,
-      message: "The earlier token stops working immediately. You will see the new token once.",
+      message: "The earlier token stops working immediately. You will see the new token once. Allow confirmed changes again if you want the replacement token to have that permission.",
       confirmLabel: "Replace token",
     })) return;
     await change(() => rotateGrant(api, grant.ref, overview?.limits.default_lifetime_days ?? 30));
@@ -222,6 +222,18 @@ export function AgentConnectionsPage({ mcpUrl, account }: { mcpUrl: string | nul
       const revoked = await revokeGrant(api, grant.ref);
       if (alive.current) showGrant(revoked);
     });
+  }
+  async function toggleWriteAccess(grant: Grant) {
+    const enabled = !grant.write_enabled;
+    if (enabled && (stale.current || !await confirm({
+      title: `Allow confirmed changes for “${grant.label}”?`,
+      message: `Connection ref ${refPrefix(grant)}. Review a Raccoon preview and say yes in your agent conversation before each change. Only allow an agent you trust. Raccoon relies on it to wait for your approval.`,
+      confirmLabel: "Allow confirmed changes",
+    }))) return;
+    await change(async () => {
+      const updated = await setWriteAccess(api, grant.ref, enabled);
+      if (alive.current) showGrant(updated);
+    }, "The permission change could not be confirmed. Check the refreshed connection list.");
   }
   async function copyToken(value: string) {
     const field = tokenField.current;
@@ -263,7 +275,7 @@ export function AgentConnectionsPage({ mcpUrl, account }: { mcpUrl: string | nul
       <div className="sh-settings-content sh-agent-page">
         <header className="sh-settings-heading">
           <h1 className="sh-heading" tabIndex={-1}>Agent connections</h1>
-          <p className="sh-text-muted">Connections are read-only. {agentAccess.reads} {agentAccess.limits}</p>
+          <p className="sh-text-muted">Connections start read-only. {agentAccess.reads} {agentAccess.privacy} With read-only access, your agent can’t activate routines or change playlists or settings.</p>
           <p><Link to="/settings">Back to Settings</Link></p>
         </header>
         {error && <p className="sh-field-error" role="alert">{error}</p>}
@@ -306,7 +318,7 @@ export function AgentConnectionsPage({ mcpUrl, account }: { mcpUrl: string | nul
                     {(props) => <Input {...props} type="number" inputMode="numeric" min={1} max={overview.limits.max_lifetime_days}
                       placeholder={String(overview.limits.default_lifetime_days)} value={days} onChange={(event) => setDays(event.target.value)} />}
                   </Field>
-                  <p className="sh-field-help">This token allows read-only checks and drafts. It can’t save changes.</p>
+                  <p className="sh-field-help">This token starts with read-only access. You can allow confirmed changes for it under Connections.</p>
                   <Button type="submit" busy={busy} aria-disabled={atLimit || busy || staleView}>Create token</Button>
                   {staleView && !busy && <p className="sh-field-help" role="status">{loadError ? "The list could not be refreshed, so creating is paused. Try again above." : "Checking the list before another token can be created…"}</p>}
                   {atLimit && <p className="sh-field-help" role="status">The limit of {overview.limits.max_active_grants} active connections is reached. Revoke one first.</p>}
@@ -337,6 +349,10 @@ export function AgentConnectionsPage({ mcpUrl, account }: { mcpUrl: string | nul
 
             <section className="sh-settings-section" aria-labelledby="agent-list-title">
               <h2 className="sh-heading" id="agent-list-title">Connections</h2>
+              {active > 0 && <p className="sh-field-help">
+                Allow confirmed changes for a connection to make write tools available. Review a preview and say yes in your agent conversation before each change.
+                Turning permission off invalidates pending previews. Changes already accepted and schedules already approved can continue.
+              </p>}
               <Button variant="secondary" busy={refreshing} aria-disabled={busy} onClick={() => void refresh()}>Refresh</Button>
               {overview.grants.length === 0 ? <p>No connections yet.</p> : (
                 <ul className="sh-agent-list">
@@ -344,7 +360,7 @@ export function AgentConnectionsPage({ mcpUrl, account }: { mcpUrl: string | nul
                     const endTime = grant.state === "revoked" ? grant.ended_at : grant.expires_at;
                     return (
                       <li key={grant.ref}>
-                        <h3>{grant.label} <span className="sh-text-muted">({grantStatus(grant, overview.oauth_enabled)}, read-only{grant.token_class === "oauth" ? `, ref ${refPrefix(grant)}` : ""})</span></h3>
+                        <h3>{grant.label} <span className="sh-text-muted">({grantStatus(grant, overview.oauth_enabled)}, {grant.write_enabled ? "confirmed changes allowed" : "read-only"}, ref {refPrefix(grant)})</span></h3>
                         <dl>
                           <div><dt>Created</dt><dd><time dateTime={grant.created_at}>{showTime(grant.created_at)}</time></dd></div>
                           <div><dt>{grant.state === "active" ? "Expires" : grant.state === "expired" ? "Expired" : "Revoked"}</dt>
@@ -357,8 +373,17 @@ export function AgentConnectionsPage({ mcpUrl, account }: { mcpUrl: string | nul
                         {signIn && grant.token_class === "oauth" && grant.state !== "active" && (
                           <p className="sh-field-help">To connect again, sign in from your agent.</p>
                         )}
+                        {grant.state === "active" && overview.enabled && grant.write_enabled && (
+                          <p className="sh-field-help">Refresh the tools in your agent or start a new chat. Authorizing a new connection resets write access.</p>
+                        )}
                         {grant.state === "active" && overview.enabled && (
                           <div>
+                            <Button variant="secondary" className="sh-agent-write" role="switch" aria-checked={grant.write_enabled}
+                              aria-disabled={busy || (staleView && !grant.write_enabled)}
+                              aria-label={`Allow confirmed changes for ${grant.label}, ref ${refPrefix(grant)}`}
+                              onClick={() => void toggleWriteAccess(grant)}>
+                              <span aria-hidden="true" />Allow confirmed changes
+                            </Button>
                             {grant.token_class === "manual" && <Button variant="secondary" aria-disabled={busy} onClick={() => void rotate(grant)} aria-label={`Replace token for ${grant.label}`}>Replace token</Button>}
                             <Button variant="danger" aria-disabled={busy} onClick={() => void revoke(grant)} aria-label={`Revoke ${grant.label}`}>Revoke</Button>
                           </div>

@@ -43,6 +43,7 @@ logger = logging.getLogger(__name__)
 _TRACK_URI = re.compile(r"spotify:track:([A-Za-z0-9]{22})")
 # What get_playlist_summary asks Spotify for: enough to name a playlist and decide who may edit it.
 PLAYLIST_SUMMARY_FIELDS = "id,name,owner(id),collaborative"
+PLAYLIST_REVISION_FIELDS = f"{PLAYLIST_SUMMARY_FIELDS},snapshot_id,items(total),tracks(total)"
 # Spotify's maximum number of tracks in one playlist.
 MAX_PLAYLIST_TRACKS = 10_000
 TOO_MANY_TRACKS = f"A Spotify playlist holds at most {MAX_PLAYLIST_TRACKS:,} tracks"
@@ -393,12 +394,13 @@ class SpotifyAPI:
         return playlist
 
     @api_error_handler
-    def get_playlist_summary(self, playlist_id: str) -> Dict[str, Any]:
+    def get_playlist_summary(self, playlist_id: str, *, include_revision: bool = False) -> Dict[str, Any]:
         """
         A playlist's ``id``, ``name``, ``owner.id`` and ``collaborative``, read fresh.
 
         One uncached request for only those fields: no ``/me`` read and no
         cache write, for deciding whether the user may edit the playlist.
+        With include_revision, also request the snapshot and item count.
 
         Raises:
             SpotifyNotFoundError: If Spotify does not have the playlist.
@@ -406,7 +408,8 @@ class SpotifyAPI:
                 for a 403).
         """
         self._ensure_valid_token()
-        return self._http.get(f"/playlists/{playlist_id}", params={"fields": PLAYLIST_SUMMARY_FIELDS})
+        fields = PLAYLIST_REVISION_FIELDS if include_revision else PLAYLIST_SUMMARY_FIELDS
+        return self._http.get(f"/playlists/{playlist_id}", params={"fields": fields})
 
     @api_error_handler
     def get_playlist_tracks(

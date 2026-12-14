@@ -4,8 +4,9 @@ from unittest.mock import patch
 
 import pytest
 
-from shuffify.models.db import ActivityLog, BlockingIncidentAlert, RoutineActivationReceipt, Schedule, db
+from shuffify.models.db import ActivityLog, BlockingIncidentAlert, JobExecution, RoutineActivationReceipt, Schedule, db
 from shuffify.services import playlist_setup_service as setup_service
+from shuffify.services.routine_policy import RoutinePolicyError
 from shuffify.services.schedule_utils import schedule_revision
 from shuffify.services.scheduler_service import ScheduleBusyError, SchedulerService
 from shuffify.spotify.exceptions import (
@@ -21,6 +22,7 @@ from shuffify.spotify.exceptions import (
 from tests.busy_workspace import assert_busy_answer, busy_workspace, over_the_wire
 from tests.paths import api_path
 from tests.playlist_setup_fixtures import SetupSpotify, add_pair, add_routine
+from tests.services.test_routine_graph_activation import accept, graph_args, saved
 from tests.workspaces import workspace_of
 
 BASE = "/playlist/target/routines"
@@ -53,6 +55,70 @@ def test_context_and_review_are_read_only(auth_client, workspace, api):
     assert body["resource_scope"]["target_id"] == "target"
     assert Schedule.query.count() == RoutineActivationReceipt.query.count() == ActivityLog.query.count() == 0
     assert api.writes == []
+
+
+def test_graph_linked_members_cannot_run_manually(auth_client, workspace, api):
+    anchor, child, root = (saved(workspace, target) for target in ("target", "arc1", "arc2"))
+    bindings = {1: anchor.id, 2: child.id, 3: root.id}
+    accept(workspace, graph_args((1, [], None), (2, [1], None), (3, [], None)), bindings)
+    db.session.commit()
+    with patch("shuffify.routes.require_auth", return_value=api):
+        for node in (2, 3):
+            path = api_path(f"/schedules/{bindings[node]}")
+            context = auth_client.get(f"{path}/run-context")
+            assert context.status_code == 409
+            assert context.json["operation"]["error_code"] == "routine_graph_linked"
+            run = auth_client.post(f"{path}/run")
+            assert run.status_code == 409
+            assert run.json["error_code"] == "routine_graph_linked"
+        assert JobExecution.query.count() == 0
+        assert auth_client.post(api_path(f"/schedules/{bindings[1]}/run")).status_code == 202
+
+
+def test_graph_members_cannot_change_definition_but_can_pause_resume_and_delete(auth_client, workspace, api):
+    anchor, child = (saved(workspace, target) for target in ("target", "arc1"))
+    bindings = {1: anchor.id, 2: child.id}
+    review_request = {
+        "request_key": "graph-definition-edit",
+        "schedule_id": anchor.id,
+        "expected_revision": schedule_revision(anchor),
+        "definition": {"timing": {"kind": "interval", "interval": "weekly"}},
+    }
+    with patch("shuffify.routes.require_auth", return_value=api):
+        reviewed = auth_client.post(api_path(f"{BASE}/review"), json=review_request)
+        assert reviewed.status_code == 200, reviewed.json
+        activation = {**review_request, **{
+            key: reviewed.json[key] for key in ("definition", "intent", "dependency_revision")
+        }}
+        accept(workspace, graph_args((1, [], None), (2, [1], None)), bindings)
+        db.session.commit()
+
+        refused = auth_client.post(api_path(f"{BASE}/activate"), json=activation)
+        assert refused.status_code == 409
+        assert refused.json["error_code"] == "routine_graph_member"
+        for schedule in (anchor, child):
+            response = auth_client.post(
+                api_path(f"/playlist/{schedule.target_playlist_id}/routines/review"),
+                json={**review_request, "schedule_id": schedule.id, "expected_revision": schedule_revision(schedule)},
+            )
+            assert response.status_code == 409
+            assert response.json["error_code"] == "routine_graph_member"
+            with pytest.raises(RoutinePolicyError, match="definition can only change"):
+                SchedulerService.update_schedule(schedule.id, workspace.id, schedule_value="weekly")
+            assert schedule.schedule_value == "daily"
+        with pytest.raises(RoutinePolicyError, match="definition can only change"):
+            SchedulerService.update_schedule(child.id, workspace.id, target_playlist_id="")
+        assert child.target_playlist_id == "arc1"
+        assert RoutineActivationReceipt.query.count() == 0
+
+        for enabled in (False, True):
+            response = auth_client.put(api_path(f"/routines/{child.id}/state"), json={
+                "desired_enabled": enabled, "expected_revision": schedule_revision(child),
+            })
+            assert response.status_code == 200, response.json
+            assert response.json["schedule"]["is_enabled"] is enabled
+        assert auth_client.delete(api_path(f"/schedules/{child.id}")).status_code == 200
+        assert db.session.get(Schedule, bindings[2]) is None
 
 
 @pytest.mark.parametrize("path,method", [

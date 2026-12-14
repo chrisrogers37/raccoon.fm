@@ -503,9 +503,24 @@ def _register_api(app: Flask) -> None:
         playlist = _playlist(playlist_id, Store.can_edit, write=True)
         uris = g.body.get("uris")
         if uris is None:
-            # Reordering (range_start/insert_before) is documented, but shuffify
-            # never sends it, so the fake does not model it.
-            raise APIError(400, "uris is required (the fake does not model reordering)")
+            start, before = g.body.get("range_start"), g.body.get("insert_before")
+            length = g.body.get("range_length", 1)
+            if not all(type(n) is int for n in (start, before, length)):
+                raise APIError(400, "Invalid reorder request")
+            with _store().lock:
+                entries = playlist.entries
+                if g.body.get("snapshot_id", playlist.snapshot_id) != playlist.snapshot_id:
+                    raise APIError(400, "Snapshot changed")
+                if (length < 1 or start < 0 or start + length > len(entries)
+                        or not 0 <= before <= len(entries) or start < before < start + length):
+                    raise APIError(400, "Index out of bounds")
+                # Both indices refer to the pre-move snapshot. Keep each entry's dates and attribution.
+                moved = entries[start:start + length]
+                del entries[start:start + length]
+                at = before - length if before > start else before
+                entries[at:at] = moved
+                playlist.version += 1
+                return jsonify(snapshot_id=playlist.snapshot_id)
         _check_uris(uris)
         _store().replace(playlist, uris, g.user.id)
         return jsonify(snapshot_id=playlist.snapshot_id)

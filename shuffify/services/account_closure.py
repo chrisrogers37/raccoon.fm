@@ -6,9 +6,11 @@ from secrets import token_hex
 
 from flask import current_app
 from redis.exceptions import RedisError
-from sqlalchemy import and_, delete, or_, select, text, update
+from sqlalchemy import and_, delete, or_, select, text, tuple_, update
 from sqlalchemy.exc import DBAPIError
 
+from shuffify.models.agent_grant import AgentGrant
+from shuffify.models.agent_preview import AgentPreview
 from shuffify.models.db import (
     AccountClosure,
     AccountErasureFence,
@@ -23,6 +25,7 @@ from shuffify.models.db import (
     WorkspaceSettings,
     db,
 )
+from shuffify.models.routine_graph import RoutineGraph, RoutineGraphMember, RoutineGraphNodeRun, RoutineGraphRun
 from shuffify.services import agent_grants
 from shuffify.services.activity_mail_fence import fence_account_mail
 from shuffify.services.base import lock_workspace_inventory
@@ -41,7 +44,7 @@ _SIGN_IN_LOCK = 0x5368756666696679
 _SPOTIFY_HISTORY = {
     "playlist_snapshots", "job_executions", "workshop_sessions", "activity_log", "workspace_feed_events",
     "pending_raid_tracks", "track_locks", "routine_activation_receipts", "routine_slot_facts",
-    "activity_email_deliveries",
+    "activity_email_deliveries", "routine_graphs",
     "playlist_pairs", "playlist_preferences", "raid_playlist_links", "upstream_sources", "routine_starter_visits",
 }
 
@@ -215,8 +218,22 @@ def restore(storage, user_id, epoch):
 
 
 def _delete_page(storage, table, criterion, limit):
-    ids = select(table.c.id).where(criterion).order_by(table.c.id).limit(limit)
-    return storage.execute(delete(table).where(table.c.id.in_(ids))).rowcount
+    columns = list(table.primary_key.columns)
+    key = columns[0] if len(columns) == 1 else tuple_(*columns)
+    ids = select(*columns).where(criterion).order_by(*columns).limit(limit)
+    return storage.execute(delete(table).where(key.in_(ids))).rowcount
+
+
+def _graph_children(workspaces):
+    """Workspace-scoped child rows in deletion order, including on SQLite without cascades."""
+    members, runs, outcomes = (model.__table__ for model in (RoutineGraphMember, RoutineGraphRun, RoutineGraphNodeRun))
+    graph_ids = select(RoutineGraph.id).where(RoutineGraph.workspace_id.in_(workspaces))
+    run_ids = select(runs.c.id).where(runs.c.graph_id.in_(graph_ids))
+    return (
+        (outcomes, outcomes.c.run_id.in_(run_ids)),
+        (runs, runs.c.graph_id.in_(graph_ids)),
+        (members, members.c.graph_id.in_(graph_ids)),
+    )
 
 
 def _spotify_derived(feed):
@@ -334,6 +351,17 @@ def _erase_grant_page(storage, workspace_id, user_id, limit):
         storage.flush()
 
     remaining = limit
+    # Agent grants survive Spotify withdrawal. Their private previews must not.
+    grant_ids = select(AgentGrant.id).where(AgentGrant.workspace_id == workspace_id)
+    remaining -= _delete_page(storage, AgentPreview.__table__, and_(
+        AgentPreview.grant_id.in_(grant_ids), AgentPreview.plan.is_not(None),
+    ), remaining)
+    if remaining == 0:
+        return pending
+    for table, criterion in _graph_children([workspace_id]):
+        remaining -= _delete_page(storage, table, criterion, remaining)
+        if remaining == 0:
+            return pending
     for table in reversed(db.metadata.sorted_tables):
         if table.name not in _SPOTIFY_HISTORY:
             continue
@@ -447,6 +475,8 @@ def _erase(storage, user, lifecycle):
     agent_grants.erase_workspaces(storage, workspaces)
     schedules = select(Schedule.id).where(Schedule.workspace_id.in_(workspaces))
     _delete_deferred_fires(storage, schedules)
+    for table, criterion in _graph_children(workspaces):
+        storage.execute(delete(table).where(criterion))
     # Explicit child deletes also work with SQLite configurations without FK
     # cascades. Delete in dependency order (snapshots before their executions).
     for table in reversed(db.metadata.sorted_tables):

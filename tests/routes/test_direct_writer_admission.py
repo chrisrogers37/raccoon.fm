@@ -70,6 +70,9 @@ def test_writers_accept_one_row_with_zero_spotify_calls(auth_client, local_sourc
     assert (row.kind, row.workspace_id, row.targets) == (kind, workspace_id, ["target"])
     assert row.payload["version"] == 1
     assert row.payload["command"]["playlist_id"] == "target"
+    if kind == "workshop_commit":
+        assert {"triggered_by", "agent_reorder_pin_revision"}.isdisjoint(row.payload["command"])
+        assert {"triggered_by", "agent_reorder_pin_revision"}.isdisjoint(row.payload["intent"])
     assert not any(secret in json.dumps(row.payload) for secret in ("spotify_token", "access_token", "user_data"))
     assert ActivityLog.query.count() == 0
     assert PlaylistSnapshot.query.count() == 1

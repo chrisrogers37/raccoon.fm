@@ -57,10 +57,12 @@ def test_every_admitted_kind_has_a_worker_handler():
 
 
 def test_only_interactive_and_scheduled_admission_call_enqueue():
-    # A new route or service calling the repository directly would bypass
-    # the shared HTTP limit in enqueue_command. Scheduled fires are exempt.
+    # Both interactive admissions charge the shared HTTP budget on a new command.
+    # Scheduled roots and their dependent nodes are exempt.
     assert sorted((path, definition) for path, definition, name, _ in _admission_calls() if name == "enqueue") == [
         ("routes/queue.py", "enqueue_command"),
+        ("services/agent_reorder.py", "apply"),
+        ("services/routine_graph_runtime.py", "_enqueue"),
         ("services/scheduled_admission.py", "admit_scheduled"),
     ]
 

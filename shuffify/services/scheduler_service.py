@@ -18,8 +18,13 @@ from shuffify.models.routine_slot_fact import RoutineSlotFact
 from shuffify.services.base import commit_failure, get_owned_entity, public_error, safe_commit
 from shuffify.services.connection_incidents import record_enabled_routine
 from shuffify.services.playlist_lock import playlist_configuration_lock, playlist_lock
-from shuffify.services.routine_policy import check_routine_write
+from shuffify.services.routine_policy import (
+    RoutinePolicyError,
+    check_routine_definition_edit,
+    check_routine_write,
+)
 from shuffify.services.schedule_utils import DEFINITION_COLUMNS
+from shuffify.services.workspace_control import lock_control
 
 logger = logging.getLogger(__name__)
 LOCK_WAIT_S = 2.0
@@ -197,7 +202,16 @@ class SchedulerService:
             if target and (definition_edit or kwargs.get("is_enabled")):
                 broken_grant = check_routine_write(workspace_id, target,
                                     kwargs.get("schedule_type", schedule.schedule_type),
-                                    kwargs.get("schedule_value", schedule.schedule_value), existing_id=schedule_id)
+                                    kwargs.get("schedule_value", schedule.schedule_value), existing_id=schedule_id,
+                                    definition_edit=definition_edit)
+            elif definition_edit and schedule.target_playlist_id:
+                # Clearing the target skips normal target policy but still edits the graph's saved definition.
+                lock_control(db.session, workspace_id)
+                try:
+                    check_routine_definition_edit(db.session, workspace_id, schedule_id)
+                except RoutinePolicyError:
+                    db.session.rollback()
+                    raise
             for key, value in kwargs.items():
                 if key in allowed_fields:
                     setattr(schedule, key, value)

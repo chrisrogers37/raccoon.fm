@@ -34,6 +34,7 @@ from shuffify.services.live_review_scope import (
     schedule_scope,
 )
 from shuffify.services.playlist_service import PlaylistService
+from shuffify.services.routine_policy import GRAPH_RUN_MESSAGE, requires_graph_run
 from shuffify.services.scheduler_service import ScheduleNotFoundError, SchedulerService
 from shuffify.services.track_lock_service import ObservedPinRows, TrackLockConflict, pin_slots_need_observation
 from shuffify.services.workshop_commit_service import WorkshopCommitService
@@ -134,6 +135,8 @@ class LiveExecutorContextService:
         """(payload, status) reviewing one run of an owned saved routine, now."""
         try:
             schedule = SchedulerService.get_schedule(schedule_id, workspace.id)
+            if requires_graph_run(db.session, workspace.id, schedule_id):
+                return context_rejected("routine_graph_linked", 409, GRAPH_RUN_MESSAGE, kind="schedule")
         except ScheduleNotFoundError:
             return context_rejected("schedule_not_found", 404, "Schedule not found.", kind="schedule")
         except Exception:

@@ -382,6 +382,29 @@
   .sh-agent-manual > summary { cursor: pointer; padding: var(--sh-space-3) 0; font-weight: 600; }
   .sh-agent-page form { display: grid; gap: var(--sh-space-4); }
   .sh-agent-list, .sh-agent-history { display: grid; gap: var(--sh-space-4); padding: 0; list-style: none; }
+  .sh-agent-write { display: inline-flex; align-items: center; gap: var(--sh-space-2); }
+  .sh-agent-write > span {
+    display: inline-flex;
+    flex: 0 0 2rem;
+    align-items: center;
+    height: 1.125rem;
+    padding-inline: 0.125rem;
+    border: 1px solid currentColor;
+    border-radius: 1rem;
+  }
+  .sh-agent-write > span::before {
+    content: "";
+    width: 0.75rem;
+    height: 0.75rem;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .sh-agent-write[aria-checked="true"] > span {
+    justify-content: flex-end;
+    background: var(--sh-accent);
+    color: var(--sh-accent-ink);
+    border-color: var(--sh-accent);
+  }
   .sh-agent-list li + li { border-top: 1px solid var(--sh-border); padding-top: var(--sh-space-4); }
   .sh-agent-list dl { display: grid; gap: var(--sh-space-1); margin-top: var(--sh-space-2); }
   .sh-agent-list dl > div { display: flex; flex-wrap: wrap; gap: 0 var(--sh-space-2); }
