@@ -42,9 +42,9 @@ def test_api_rules_all_answer_with_uncached_envelopes(app):
             if method == "POST" and rule.endpoint == "api.telegram_waitlist_callback":
                 expected = (404,)  # The private integration requires its own configuration.
             if rule.rule.startswith("/api/agent-connections") and method != "OPTIONS":
-                expected = (404,)  # Agent access is disabled by default.
+                expected = (401,)  # Connection management requires an authenticated workspace owner.
             if rule.rule.startswith("/api/agent-oauth/"):
-                expected = (200,) if method == "OPTIONS" else (404,)  # OAuth is disabled by default.
+                expected = (200,) if method == "OPTIONS" else (404,)  # This app has no canonical public origin.
             assert response.status_code in expected, (path, method, response.get_json())
 
 
