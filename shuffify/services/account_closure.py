@@ -353,7 +353,9 @@ def _erase_grant_page(storage, workspace_id, user_id, limit):
     remaining = limit
     # Agent grants survive Spotify withdrawal. Their private previews must not.
     grant_ids = select(AgentGrant.id).where(AgentGrant.workspace_id == workspace_id)
-    remaining -= _delete_page(storage, AgentPreview.__table__, AgentPreview.grant_id.in_(grant_ids), remaining)
+    remaining -= _delete_page(storage, AgentPreview.__table__, and_(
+        AgentPreview.grant_id.in_(grant_ids), AgentPreview.plan.is_not(None),
+    ), remaining)
     if remaining == 0:
         return pending
     for table, criterion in _graph_children([workspace_id]):

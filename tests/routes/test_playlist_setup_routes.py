@@ -17,6 +17,7 @@ from shuffify.models.db import (
 from shuffify.routes import json_reply
 from shuffify.services import playlist_setup_service as setup
 from shuffify.services.playlist_lock import playlist_lock
+from shuffify.services.routine_graph_activation import validate_members
 from shuffify.spotify.exceptions import (
     SpotifyAPIError,
     SpotifyAppRejected,
@@ -341,6 +342,44 @@ def test_playlist_setup_rolls_back_source_addition_that_would_edit_a_graph_membe
     assert db.session.scalars(db.select(UpstreamSource.id)).all() == [source.id]
     assert not collector.source_playlist_ids
     assert ActivityLog.query.count() == 0
+
+
+@pytest.mark.parametrize("op,fields,blocked", [
+    ("set_drip", {"drip_count": 4}, True),
+    ("set_drip", {"drip_enabled": False}, True),
+    ("set_source_count", {"raid_count": 2}, True),
+    ("add_search_source", {"search_query": "more finds"}, True),
+    ("replace_archive", {"playlist_id": "arc2"}, True),
+    ("set_drip", {"drip_count": 3}, False),
+    ("set_auto_archive", {"value": False}, False),
+])
+def test_playlist_setup_preserves_approved_graph_configuration(auth_client, api, workspace, op, fields, blocked):
+    add_link(workspace, enabled=True)
+    add_pair(workspace)
+    source = add_source(workspace, "ext1")
+    anchor = saved(workspace, "mine1")
+    child = saved(workspace, TARGET, "drip", params={"drip_count": 3})
+    graph = accept(workspace, graph_args((1, [], None), (2, [1], [{"action": "add", "count": 3}])),
+                   {1: anchor.id, 2: child.id})
+    db.session.commit()
+    initial = get_context(auth_client, api)["state_digest"]
+    change = {"op": op, **fields}
+    if op == "set_source_count":
+        change["source_id"] = source.id
+    _, body = reviewed_body(auth_client, api, [change])
+
+    response = put_settings(auth_client, api, body)
+
+    if blocked:
+        assert response.status_code == 409, response.json
+        assert response.json["error_code"] == "routine_graph_member"
+        assert get_context(auth_client, api)["state_digest"] == initial
+        assert ActivityLog.query.count() == 0
+    else:
+        assert response.status_code == 200, response.json
+        if op == "set_auto_archive":
+            assert not PlaylistPair.query.one().auto_archive_on_remove
+    assert set(validate_members(db.session, graph)) == {1, 2}
 
 
 def test_a_stale_save_answers_configuration_changed_with_its_changed_sections(auth_client, api, workspace):

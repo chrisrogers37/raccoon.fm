@@ -406,9 +406,10 @@ because a fake built that way agrees with the app's mistakes.
 - **Isolation.** It runs under the network guard, allowed only its own port,
   and starts from an empty environment: it gets none of the app's settings
   or secrets.
-- **Not modelled** (each refused with a 400 that says so, where a client
-  could send it): reordering by `range_start`/`insert_before` (shuffify
-  always sends the full order); `collaborative` on a write; searching for
+- Reordering by `range_start` and `insert_before` moves the original entries
+  and preserves each occurrence's date. The fake also verifies a supplied snapshot.
+- The fake refuses unsupported requests with 400. These include setting
+  `collaborative` on a write, searching for
   types other than tracks and playlists, or several at once; `fields`
   filters with dots or `!` exclusions. Also not modelled yet: faults on the
   authorize and public pages (faults cover `/v1` operations and the token

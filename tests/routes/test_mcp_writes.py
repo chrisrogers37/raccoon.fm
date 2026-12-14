@@ -8,12 +8,12 @@ from sqlalchemy import select
 
 from shuffify.models.agent_grant import AgentHistory
 from shuffify.models.agent_preview import AgentPreview
-from shuffify.models.db import JobExecution, Schedule, UpstreamSource, db
+from shuffify.models.db import JobExecution, Schedule, UpstreamSource, Workspace, db
 from shuffify.services import agent_grants, agent_playlist_targets, agent_writes
 from shuffify.services.agent_read import parse_ref
 from shuffify.services.operations.commands.registry import COMMAND_HANDLERS
 from shuffify.worker import OperationWorker
-from tests.playlist_setup_fixtures import SetupSpotify
+from tests.playlist_setup_fixtures import TARGET, SetupSpotify, add_link
 from tests.routes.test_agent_confirmed_changes import set_write
 from tests.routes.test_agent_connections import create, sign_in
 from tests.routes.test_agent_oauth import ORIGIN, connect
@@ -23,6 +23,7 @@ from tests.routes.test_mcp_routine_draft import FRIDAY
 from tests.services.test_agent_reorder import PLAYLIST, STAMPS, X
 from tests.services.test_agent_reorder import agent as agent
 from tests.services.test_agent_reorder import queued as queued
+from tests.services.test_routine_graph_activation import accept, graph_args, saved
 
 
 @pytest.fixture(autouse=True)
@@ -200,15 +201,53 @@ def test_save_setup_and_dependent_routine_on_same_playlist(db_app, worker):
         assert len(db.session.scalars(select(Schedule)).all()) == 3
 
 
+@pytest.mark.parametrize("linked", [False, True])
+def test_confirmed_setup_changes_drip_count_only_without_a_graph(db_app, linked):
+    db_app.config["PUBLIC_ORIGIN"] = ORIGIN
+    client, workspace_id, token, grant_ref = connected(db_app)
+    set_write(client, grant_ref, True)
+    workspace = db.session.get(Workspace, workspace_id)
+    link = add_link(workspace, enabled=True)
+    child = saved(workspace, TARGET, "drip", params={"drip_count": 3})
+    if linked:
+        anchor = saved(workspace, "mine1")
+        accept(workspace, graph_args((1, [], None), (2, [1], [{"action": "add", "count": 3}])),
+               {1: anchor.id, 2: child.id})
+        db.session.commit()
+
+    with provider(SetupSpotify(owner="owner-a")):
+        preview = call(db_app, token, "preview_playlist_setup", {
+            "playlist_ref": ref_of(db_app, token),
+            "changes": [{"op": "set_automatic_add", "enabled": True, "count": 4}],
+        })
+        assert preview["ok"], preview
+        result = call(db_app, token, "apply_preview", {
+            "preview_ref": preview["data"]["preview_ref"], "confirmed": True,
+        })
+
+    db.session.refresh(link)
+    if linked:
+        assert not result["ok"] and result["error"]["code"] == "setup_prerequisites", result
+        assert link.drip_count == 3
+    else:
+        assert result["ok"] and result["data"]["status"] == "applied", result
+        assert link.drip_count == 4
+
+
 def test_spotify_withdrawal_erases_previews_even_though_the_agent_grant_survives(agent):
     from shuffify.services import account_closure, workspace_control
 
     token = _token(agent)
+    args = {"preview_ref": _preview(agent, token)["preview_ref"]}
+    cancelled = call(agent.queued.app, token, "cancel_preview", args)
+    assert cancelled["data"]["status"] == "cancelled"
     _preview(agent, token)
-    assert db.session.scalar(select(AgentPreview.digest))
+    assert db.session.scalar(select(AgentPreview.digest).where(AgentPreview.plan.is_not(None)))
     workspace_control.withdraw_workspace(db.session, agent.workspace_id)
     db.session.commit()
     account_closure.maintain_page(db.session, limit=25)
     db.session.commit()
-    assert not db.session.scalar(select(AgentPreview.digest))
+    receipt, = db.session.scalars(select(AgentPreview)).all()
+    assert receipt.plan is None and receipt.receipt == cancelled["data"]
+    assert call(agent.queued.app, token, "cancel_preview", args) == cancelled
     assert agent_grants.authenticate(db.session, f"Bearer {token}").workspace_id == agent.workspace_id

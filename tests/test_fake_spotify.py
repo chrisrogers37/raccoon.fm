@@ -685,10 +685,17 @@ class TestWrites:
         resp = client.put(f"/v1/playlists/{pid('alice-morning-mix')}/items", headers=alice, json={"uris": new})
         assert resp.status_code == 200 and store.playlists[pid("alice-morning-mix")].uris == new
 
-    def test_reordering_is_not_modelled_and_says_so(self, client, alice):
-        resp = client.put(f"/v1/playlists/{pid('alice-morning-mix')}/items", headers=alice,
-                          json={"range_start": 0, "insert_before": 40})
-        assert resp.status_code == 400 and "reordering" in resp.get_json()["error"]["message"]
+    def test_reorder_preserves_duplicate_occurrences_and_checks_snapshot(self, client, store, alice):
+        playlist = store.playlists[pid("alice-on-repeat")]
+        original = list(playlist.entries)
+        path = f"/v1/playlists/{playlist.id}/items"
+        move = {"range_start": 0, "insert_before": len(original), "snapshot_id": playlist.snapshot_id}
+        response = client.put(path, headers=alice, json=move)
+        assert response.status_code == 200 and response.json["snapshot_id"] != move["snapshot_id"]
+        assert playlist.entries == original[1:] + original[:1]
+        assert client.put(path, headers=alice, json=move).status_code == 400
+        assert client.put(path, headers=alice, json={"range_start": 9, "insert_before": 0}).status_code == 200
+        assert playlist.entries == original
 
     def test_remove_drops_every_occurrence(self, client, store, alice):
         playlist = store.playlists[pid("alice-on-repeat")]
