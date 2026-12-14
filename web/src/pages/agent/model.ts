@@ -254,7 +254,7 @@ export const codexCommand = (url: string) =>
 
 /** What every authorized connection can do, shown before access is granted. Both sign-in and manual tokens get all of it. */
 export const agentAccess = {
-  reads: "Your agent can check setup progress, recent activity and run status. It can draft routines with dependencies and look up a Spotify playlist you own by name or link. It can check pins, saved source and routine counts, linked collection status and automatic additions.",
+  reads: "Your agent can check setup progress, recent activity and run status. It can draft routines with dependencies and look up a Spotify playlist you own by name or link. It can check pins, sources and schedules, and preview changes to sources, collections, pins and automatic additions.",
   limits: "Raccoon won’t send playlist titles or track lists. Your agent can’t activate routines or change playlists or settings.",
 } as const;
 
@@ -266,6 +266,7 @@ const toolLabels: Record<string, string> = {
   get_operation_status: "Read run status",
   draft_routine: "Draft routine",
   draft_routine_graph: "Draft routine graph",
+  draft_playlist_setup: "Draft playlist setup",
 };
 const kindLabels: Record<string, string> = {
   access_enabled: "Agent access turned on",

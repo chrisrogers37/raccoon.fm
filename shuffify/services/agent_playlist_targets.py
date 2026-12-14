@@ -64,20 +64,23 @@ def _begin(context):
     return workspace, connection.spotify_id, binding
 
 
-def _aad(context, binding):
+def _aad(context, binding, role):
     parts = (PURPOSE, context.grant_id, context.generation, context.workspace_id, *binding)
+    # Keep the existing wire format for owned playlist references.
+    if role != "playlist":
+        parts = (*parts, role)
     return ":".join(str(part) for part in parts).encode()
 
 
-def _seal(context, binding, playlist_id):
+def _seal(context, binding, playlist_id, *, role="playlist"):
     from shuffify.services.agent_read import _b64
 
     body = struct.pack(">Q", int(time.time()) + TTL_SECONDS) + playlist_id.encode("ascii")
     nonce = secrets.token_bytes(12)
-    return _b64(nonce + AESGCM(signed_digest.key(PURPOSE)).encrypt(nonce, body, _aad(context, binding)))
+    return _b64(nonce + AESGCM(signed_digest.key(PURPOSE)).encrypt(nonce, body, _aad(context, binding, role)))
 
 
-def _open(context, binding, ref):
+def _open(context, binding, ref, *, role="playlist"):
     """The playlist ID a reference names for exactly this grant and state; anything else is not_found."""
     from shuffify.services.agent_read import _unb64
 
@@ -85,7 +88,7 @@ def _open(context, binding, ref):
         if not isinstance(ref, str) or not 0 < len(ref) <= MAX_REF:
             raise ValueError
         raw = _unb64(ref)
-        body = AESGCM(signed_digest.key(PURPOSE)).decrypt(raw[:12], raw[12:], _aad(context, binding))
+        body = AESGCM(signed_digest.key(PURPOSE)).decrypt(raw[:12], raw[12:], _aad(context, binding, role))
         if len(body) < 9 or struct.unpack(">Q", body[:8])[0] <= time.time():
             raise ValueError
         playlist_id = body[8:].decode("ascii")
@@ -163,7 +166,7 @@ def resolve_playlist(context, arguments):
     return {"status": "matched", "playlist_ref": _seal(context, binding, playlist_id)}
 
 
-def _pin_check(observed, locks, slot):
+def _pin_check(observed, locks, slot, *, creating=False):
     from shuffify.services.track_lock_service import ObservedPinRows, TrackLockConflict
 
     if not locks:
@@ -174,6 +177,19 @@ def _pin_check(observed, locks, slot):
         positions = rows.resolve_locks(locks)
         if not saved:
             return "needs_review" if slot in positions else "not_pinned"
+        # A saved pin can now be elsewhere. Only an unclaimed, distinguishable
+        # occurrence can be pinned here. Keep/unpin still require the original.
+        if creating and slot not in positions and slot < len(rows.keys) and len(positions) == len(locks):
+            uri, added = rows.keys[slot]
+            same = [pin for pin in saved if pin.track_uri == uri]
+            if not same:
+                return "not_pinned"
+            if len(same) == 1 and rows.dated_position(uri, added) == slot:
+                # Workshop can relocate one stale copy, but cannot displace
+                # another active pin occupying its new same-track slot.
+                destination = next(iter(rows.resolve_locks(same)), None)
+                if destination is not None and not any(p.track_uri == uri and p.position == destination for p in locks):
+                    return "not_pinned"
         if len(saved) == 1 and slot in positions:
             lock = saved[0]
             # Two dated copies can trade places without leaving an empty slot.
@@ -186,13 +202,18 @@ def _pin_check(observed, locks, slot):
 
 def get_playlist_setup(context, arguments):
     """Counts and flags for one owned playlist's setup, with an optional exact-position pin check."""
-    workspace, owner, binding = _begin(context)
     if not isinstance(arguments, dict) or set(arguments) not in ({"playlist_ref"}, {"playlist_ref", "pin_position"}):
         raise _fail("invalid_input")
     position = arguments.get("pin_position")
     if "pin_position" in arguments and (type(position) is not int or not 1 <= position <= MAX_PIN):
         raise _fail("invalid_input")
-    playlist_id = _open(context, binding, arguments["playlist_ref"])
+    return inspect_setup(context, arguments["playlist_ref"], position)
+
+
+def inspect_setup(context, playlist_ref, position, *, proposal=None):
+    """Inspect an optional proposal and current settings under one grant and configuration revision."""
+    workspace, owner, binding = _begin(context)
+    playlist_id = _open(context, binding, playlist_ref)
     from shuffify.services import playlist_setup_service
     from shuffify.services.live_review_scope import fresh_reads
     from shuffify.services.track_lock_service import TrackLockService
@@ -208,6 +229,10 @@ def get_playlist_setup(context, arguments):
 
     state, locks, before = inputs()
     collection_id = state.link.raid_playlist_id if state.link else None
+    if proposal is not None:
+        changes = proposal.resolve(
+            state, lambda ref, role: _open(context, binding, ref, role=role),
+        )
 
     def read(api):
         match.confirm_owned(api, owner, playlist_id)
@@ -221,17 +246,22 @@ def get_playlist_setup(context, arguments):
                 except (match.MatchError, SpotifyForbiddenError, SpotifyNotFoundError):
                     pass
         observed = None
-        if position is not None and locks:
+        if position is not None and (locks or proposal is not None):
             observed = WorkshopCommitService(api).read_complete(playlist_id, owner, require_owner=True)
-        return linked, observed
+        projection = None
+        if proposal is not None:
+            projection = proposal.evaluate(api, workspace, state, changes, linked)
+        return linked, observed, projection
 
-    linked, observed = _guarded(context, workspace, binding, read)
+    linked, observed, projection = _guarded(context, workspace, binding, read)
     state, locks, after = inputs()
     if before != after:
         raise _fail("unavailable", True)
-    check = "not_requested" if position is None else _pin_check(observed, locks, position - 1)
-    return {
-        "playlist_ref": arguments["playlist_ref"],
+    check = "not_requested" if position is None else _pin_check(
+        observed, locks, position - 1, creating=bool(proposal and proposal.pin and proposal.pin["action"] == "pin"),
+    )
+    current = {
+        "playlist_ref": playlist_ref,
         "owned": True,
         "saved_source_count": len(state.sources),
         "linked_collection": linked,
@@ -240,3 +270,9 @@ def get_playlist_setup(context, arguments):
         "pin_check": check,
         "existing_routine_count": len(state.schedules),
     }
+    if proposal is None:
+        return current
+    return proposal.result(
+        current, state, observed, projection,
+        lambda value, role: _seal(context, binding, str(value), role=role),
+    )

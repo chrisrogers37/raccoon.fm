@@ -27,7 +27,7 @@ LOCAL_TOOLS = ["get_setup_status", "list_recent_activity", "get_operation_status
 LOOKUP_TOOLS = ["resolve_playlist", "get_playlist_setup"]
 READ_TOOLS = [*LOCAL_TOOLS, *LOOKUP_TOOLS]
 DRAFT_TOOLS = ["draft_routine", "draft_routine_graph"]
-ALL_TOOLS = [*READ_TOOLS, *DRAFT_TOOLS]
+ALL_TOOLS = [*READ_TOOLS, *DRAFT_TOOLS, "draft_playlist_setup"]
 
 
 @pytest.fixture
@@ -77,7 +77,7 @@ def owner_token(app, spotify_id="owner-a", **fields):
 # --- transport ------------------------------------------------------------------
 
 
-def test_initialize_negotiates_a_version_and_lists_exactly_the_seven_closed_tools(mcp_app):
+def test_initialize_negotiates_a_version_and_lists_exactly_the_registered_closed_tools(mcp_app):
     _, _, token = owner_token(mcp_app)
     initialized = rpc(mcp_app, token, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                                                       "clientInfo": {"name": "x", "version": "1"}})
@@ -91,7 +91,7 @@ def test_initialize_negotiates_a_version_and_lists_exactly_the_seven_closed_tool
         assert tool["inputSchema"]["additionalProperties"] is False
         assert tool["annotations"]["readOnlyHint"] is True
         assert tool["annotations"]["destructiveHint"] is False
-        # Only the four tools that accept playlist targeting reach beyond Raccoon's own records.
+        # Only the tools that accept playlist targeting reach beyond Raccoon's own records.
         assert tool["annotations"]["openWorldHint"] is (tool["name"] not in LOCAL_TOOLS)
     unknown = rpc(mcp_app, token, "tools/call", {"name": "reorder_playlist", "arguments": {}})
     assert unknown.json["error"]["code"] == -32602
@@ -1042,7 +1042,7 @@ def test_only_the_logs_the_feed_projection_summarizes_are_folded_into_their_runs
         assert len(refs) == len(set(refs)) == len(expected) + 3  # plus the three runs
 
 
-def test_existing_tokens_get_all_seven_tools_with_no_playlist_or_draft_configuration(mcp_app):
+def test_existing_tokens_get_all_read_tools_with_no_playlist_or_draft_configuration(mcp_app):
     client, _, token = owner_token(mcp_app)
     # Nothing but the connector switch is set: no draft flag, no playlist-lookup flag, no per-grant opt-in.
     assert [tool["name"] for tool in rpc(mcp_app, token, "tools/list").json["result"]["tools"]] == ALL_TOOLS

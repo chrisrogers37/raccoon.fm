@@ -18,6 +18,7 @@ INVALID_MESSAGE = "The routine draft arguments are invalid."
 UNSUPPORTED_MESSAGE = "This routine draft needs additional execution support."
 
 ALGORITHM_NAME = "BasicShuffle"
+NEWEST_FIRST = "newest_first"
 # Steps in the only order they may appear, each at most once.
 ACTIONS = ("collect", "add", "shuffle")
 # The executor step each action runs as, from JOB_STEPS.
@@ -116,6 +117,7 @@ STEPS_INPUT_SCHEMA = {
             object_schema({"action": _kind("collect")}),
             object_schema({"action": _kind("add"), "count": _COUNT}),
             object_schema({"action": _kind("shuffle")}),
+            object_schema({"action": _kind("shuffle"), "method": _kind(NEWEST_FIRST)}),
         ],
     },
 }
@@ -155,6 +157,8 @@ STEP_OUTPUT_SCHEMA = {
         object_schema({**_STEP_BASE, "action": _kind("collect"), "effect": _effect_schema("collect")}),
         object_schema({**_STEP_BASE, "action": _kind("add"), "count": _COUNT, "effect": _effect_schema("add")}),
         object_schema({**_STEP_BASE, "action": _kind("shuffle"), "effect": _effect_schema("shuffle")}),
+        object_schema({**_STEP_BASE, "action": _kind("shuffle"), "method": _kind(NEWEST_FIRST),
+                       "effect": _effect_schema("shuffle")}),
     ],
 }
 SAFETY = {
@@ -217,6 +221,9 @@ def parse_steps(raw):
             count = exact_keys(item, ("action", "count"))["count"]
             if type(count) is not int or not DRIP_COUNT_RANGE[0] <= count <= DRIP_COUNT_RANGE[1]:
                 raise InvalidRoutineDraft()
+        elif action == "shuffle" and "method" in item:
+            if exact_keys(item, ("action", "method"))["method"] != NEWEST_FIRST:
+                raise InvalidRoutineDraft()
         else:
             exact_keys(item, ("action",))
         position = ACTIONS.index(action)
@@ -259,6 +266,11 @@ def numbered_steps(steps, first):
     ]
 
 
+def mark_target_selected(draft):
+    for item in [draft, *draft.get("nodes", [])]:
+        item["prerequisites"].remove("select_target_playlist")
+
+
 def draft_routine(arguments):
     """Propose a routine from structured arguments; never activates or writes anything."""
     arguments = exact_keys(arguments, ("trigger", "steps"))
@@ -299,9 +311,15 @@ def routine_definition(arguments):
     timing = {
         key: value for key, value in draft["trigger"].items() if key not in _SCHEDULE_FIELDS
     }
+    algorithm = ALGORITHM_NAME if "shuffle" in steps else None
+    params = {"drip_count": steps["add"]["count"]} if "add" in steps else {}
+    if steps.get("shuffle", {}).get("method") == NEWEST_FIRST:
+        # The algorithm's default jitter randomizes groups of five.
+        algorithm = "NewestFirstShuffle"
+        params["jitter"] = 1
     return {
         "job_type": draft["execution"]["job_type"],
-        "algorithm_name": ALGORITHM_NAME if "shuffle" in steps else None,
-        "algorithm_params": {"drip_count": steps["add"]["count"]} if "add" in steps else {},
+        "algorithm_name": algorithm,
+        "algorithm_params": params,
         "timing": timing,
     }

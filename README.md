@@ -17,6 +17,29 @@ automatically, link a collection playlist and turn on **Enable adding collected
 tracks** in Playlist setup. Then create an **Add collected tracks** or **Collect
 and add** routine. You choose how many tracks to add per run.
 
+## Use your own agent
+
+Raccoon hosts the MCP endpoint at `/mcp`. You bring Claude or Codex. Your agent
+interprets your request and sends structured choices to Raccoon. Raccoon checks
+those choices against the site's playlist rules. Raccoon validates dependencies
+and manages schedules, execution, verification and recovery for saved work.
+The Spotify adapter handles the underlying playlist reads and writes.
+Dependency graphs can currently be drafted only.
+
+For example, try this with fictitious playlist names in a development workspace.
+
+> Draft three dependent routines for Morning Mix every Friday at 6 pm New York time.
+> Collect from My Finds into Collection One, enable automatic additions,
+> then add up to four tracks. Sort the movable tracks newest first
+> and check whether my existing pin is at position 2 right now.
+
+The setup draft shows what would change, checks the pin and flags missing
+choices. Adding tracks at the front can shift that copy down before sorting.
+Your agent can ask for missing details and revise the draft. The connector
+is read-only. No routine starts and nothing changes on Spotify.
+See [agent access and tool availability](documentation/guides/production.md#workspace-agent-access-read-only-pilot)
+for setup, privacy and release limits.
+
 ## Key Features
 
 - **Scheduled reordering:** Run a shuffle on a recurring schedule to change the saved track order in Spotify.

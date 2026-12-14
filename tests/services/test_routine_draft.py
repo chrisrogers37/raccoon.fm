@@ -288,3 +288,31 @@ def test_schema_and_parser_both_reject_invalid_step_sequences(steps):
     assert not jsonschema.Draft202012Validator(INPUT_SCHEMA).is_valid(request)
     with pytest.raises(InvalidRoutineDraft):
         draft_routine(request)
+
+
+def test_newest_first_is_exact_in_drafts_definitions_and_graphs():
+    from shuffify.services import routine_graph
+
+    step = {"action": "shuffle", "method": "newest_first"}
+    request = args(WEEKLY, COLLECT, step)
+    jsonschema.validate(request, INPUT_SCHEMA)
+    draft = draft_routine(request)
+    jsonschema.validate(draft, OUTPUT_SCHEMA)
+    assert draft["steps"][-1]["method"] == "newest_first"
+    saved = routine_definition(request)
+    assert saved["algorithm_name"] == "NewestFirstShuffle"
+    assert saved["algorithm_params"] == {"jitter": 1}
+    graph = {"trigger": WEEKLY, "nodes": [
+        {"id": 1, "depends_on": [], "steps": [ADD]},
+        {"id": 2, "depends_on": [1], "steps": [step]},
+    ]}
+    jsonschema.validate(graph, routine_graph.INPUT_SCHEMA)
+    result = routine_graph.draft_routine_graph(graph)
+    jsonschema.validate(result, routine_graph.OUTPUT_SCHEMA)
+    assert result["nodes"][1]["steps"][0]["method"] == "newest_first"
+
+
+@pytest.mark.parametrize("method", [None, "newest_release", True, {}, ""])
+def test_never_substitute_random_shuffle_for_unknown_order(method):
+    with pytest.raises(InvalidRoutineDraft):
+        draft_routine(args(WEEKLY, {"action": "shuffle", "method": method}))

@@ -61,7 +61,7 @@ def write_counts():
 def test_drafts_are_available_to_an_existing_token_without_any_flag(mcp_app):
     _, _, token = owner_token(mcp_app)
     assert tool_names(mcp_app, token) == ALL_TOOLS
-    assert tool_names(mcp_app, token)[-2:] == DRAFT_TOOLS
+    assert tool_names(mcp_app, token)[-3:] == [*DRAFT_TOOLS, "draft_playlist_setup"]
     initialized = rpc(mcp_app, token, "initialize", {"protocolVersion": "2025-06-18"}).json["result"]
     assert "draft_routine" in initialized["instructions"]
     for name, arguments in (("draft_routine", FRIDAY), ("draft_routine_graph", DIAMOND)):

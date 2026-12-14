@@ -117,6 +117,7 @@ test("history wording is fixed and carries no free text", () => {
   const item = { kind: "call", grant_ref: REF, occurred_at: "2026-12-04T10:00:00", tool: "get_operation_status", result_class: "not_found", duration_ms: 4, run_ref: null };
   assert.equal(describeHistory(item), "Read run status: Not found");
   assert.equal(describeHistory({ ...item, tool: "draft_routine", result_class: "ok" }), "Draft routine: Succeeded");
+  assert.equal(describeHistory({ ...item, tool: "draft_playlist_setup", result_class: "ok" }), "Draft playlist setup: Succeeded");
   assert.equal(describeHistory({ ...item, tool: "draft_routine_graph", result_class: "ok" }), "Draft routine graph: Succeeded");
   assert.equal(describeHistory({ ...item, tool: "resolve_playlist", result_class: "ok" }), "Look up playlist: Succeeded");
   assert.equal(describeHistory({ ...item, tool: "get_playlist_setup", result_class: "not_found" }), "Check playlist setup: Not found");

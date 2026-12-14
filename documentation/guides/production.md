@@ -142,10 +142,12 @@ agent access and browser sign-in are off, and no workspace is selected.
 | `AGENT_ACCESS_WORKSPACE_IDS` | Comma-separated positive integer IDs of the approved workspaces. An unset or empty list, or any invalid entry such as `*`, selects no workspaces. |
 | `AGENT_OAUTH_ENABLED` | Set to `true` to enable browser sign-in for agent clients. Requires `AGENT_ACCESS_ENABLED=true` and the browser-facing HTTPS `PUBLIC_ORIGIN`. Leave off for a manual-grant pilot. |
 
-Every authorized read-only connection includes the same seven tools. Existing
-connections get them automatically. A client that caches its tool list may need
-a new session. There is no separate switch or extra permission for lookup or
-drafts. The old `AGENT_ROUTINE_DRAFTS_ENABLED` variable has no effect.
+This revision lists eight tools for every authorized read-only connection.
+The eighth, `draft_playlist_setup`, is for local fixture verification pending
+provider review. Keep this revision out of production until that review is recorded.
+Existing connections automatically get the tools in the installed version.
+Clients that cache the tool list may need a new session. Lookup and drafts
+have no separate switch or extra permission. The old `AGENT_ROUTINE_DRAFTS_ENABLED` variable has no effect.
 
 The agent can check workspace setup, recent activity and run status. It can
 also look up an owned playlist and draft one routine or a group of dependent
@@ -157,10 +159,45 @@ time and check that the copy I pinned is still at position 2.”
 - `get_playlist_setup` reads the target's configured sources, collection status,
   automatic additions, routine count and active pin count. An optional one-based
   `pin_position` checks the stored occurrence against a fresh Workshop observation.
-- Both draft tools accept the same short-lived `playlist_ref` for one destination
-  and can check a pin. The reference expires after ten minutes. No draft saves,
-  activates or grants write permission. A successful pin check describes the current
-  slot. It cannot guarantee a future shuffle.
+- `draft_routine` and `draft_routine_graph` validate structured steps and an optional
+  target. An explicit `{"action":"shuffle","method":"newest_first"}` orders by
+  date added. Omitting the method keeps the existing random shuffle.
+- `draft_playlist_setup` compares saved and proposed settings for one owned
+  destination. Include sources and limits, an owned collection, automatic
+  additions, a pin position and an optional routine or dependency graph.
+  Use an explicit link for an external source. A missing source or collection
+  can be supplied in a revised request. Collect can run without a collection.
+  Add samples up to the requested count from the collection, skipping tracks
+  already on the target. A subsequent sort applies to movable tracks across the
+  entire target, preserving the slots pinned when sorting begins. Add prepends
+  tracks, so a copy at #2 today can shift down before the sort. The draft flags
+  this with `pin.add_can_shift_slot`. Future selections and the resulting order
+  are unknown until execution. Graphs are drafts only.
+
+  To check a named source, propose adding the exact user-supplied search or
+  resolved playlist. If it already exists, `already_saved_ordinal` identifies
+  its entry in `saved_sources`. Use that entry's `source_ref` for a requested
+  limit change. Do not guess by list position. A new source starts at the
+  site's default. When `requires_limit_update` is true, the requested count
+  needs a follow-up change after creation.
+
+Raccoon is playlist management and scheduling software. The user supplies
+the agent that translates language into typed requests. Raccoon hosts the API,
+validates the rules and uses its existing scheduler and operation engine for
+saved work. The connector has no language model or prompt store. Spotify
+handles the underlying playlist operations. A draft leaves schedules and
+playlists unchanged. Playlist and setup references expire after ten minutes.
+A pin check describes the current slot only.
+
+For future writes, show the exact preview and ask “Apply it?” or “Save this
+routine?” once. A “Yes” applies only to that preview. A retry should return
+the same receipt. Changes require a fresh preview. An approved schedule
+belongs to Raccoon and keeps running if the agent disconnects. A chat response
+relies on the client to represent the user's intent and gives no independent
+proof of who approved the change. Private order review and write support
+still need client testing.
+Review provider terms for each data flow, including lookup and derived facts.
+This division of responsibilities alone does not establish provider permission.
 
 Spotify titles, track lists and provider IDs stay on the server. Drafts
 without a playlist reference make no Spotify calls. Settings history shows
