@@ -86,7 +86,7 @@ def _prepare(context, tool, args):
 
         if set(args) != {"playlist_ref"}:
             raise ToolError("invalid_input")
-        _, _, binding = agent_playlist_targets._begin(context)
+        workspace, _, binding = agent_playlist_targets._begin(context)
         target = agent_playlist_targets._open(context, binding, args["playlist_ref"])
         private, public = agent_reorder.prepare(context, target)
     else:
@@ -94,6 +94,9 @@ def _prepare(context, tool, args):
 
         private, public = agent_setup_apply.prepare(context, args)
     grant = agent_grants.require_write(db.session, context)
+    if tool == REORDER:
+        # Reorder reads in its own transaction. Fence withdrawal through the preview commit.
+        agent_playlist_targets.require_current_binding(context, workspace, binding, write=True)
     if public.get("status") == "no_changes":
         return public
     now = agent_grants.utcnow()

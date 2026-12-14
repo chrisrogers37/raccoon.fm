@@ -234,6 +234,28 @@ def test_confirmed_setup_changes_drip_count_only_without_a_graph(db_app, linked)
         assert link.drip_count == 4
 
 
+def test_withdrawal_between_reorder_read_and_storage_cannot_recreate_preview(agent, monkeypatch):
+    from shuffify.services import agent_reorder, workspace_control
+
+    token = _token(agent)
+    context = agent_grants.authenticate(db.session, f"Bearer {token}")
+    _, _, binding = agent_playlist_targets._begin(context)
+    ref = agent_playlist_targets._seal(context, binding, PLAYLIST)
+    db.session.commit()
+    prepare = agent_reorder.prepare
+
+    def disconnect_before_storage(*args):
+        review = prepare(*args)
+        workspace_control.withdraw_workspace(db.session, agent.workspace_id)
+        db.session.commit()
+        return review
+
+    monkeypatch.setattr(agent_reorder, "prepare", disconnect_before_storage)
+    result = call(agent.queued.app, token, "preview_reorder", {"playlist_ref": ref})
+    assert result["error"]["code"] == "review_changed", result
+    assert db.session.scalar(select(AgentPreview.digest)) is None
+
+
 def test_spotify_withdrawal_erases_previews_even_though_the_agent_grant_survives(agent):
     from shuffify.services import account_closure, workspace_control
 

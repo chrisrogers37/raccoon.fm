@@ -213,7 +213,10 @@ connecting a new client starts over. A client may need a tool refresh or new cha
 
 Apply the database migrations before starting the new processes. During a
 rolling deployment, reorder and routine approval wait for a compatible scheduler
-leader. After the first graph is activated, keep a graph-aware worker running
+leader. Keep the single-worker handoff, where the old worker stops claiming jobs
+before releasing leadership. If running additional queue consumers, drain every
+old consumer before starting the new API. After the first graph is activated,
+keep a graph-aware worker running
 to prevent downstream schedules from firing independently.
 
 Review provider terms for each data flow, including lookup and derived facts.
