@@ -898,7 +898,7 @@ class TestSpotifyAPICaching:
         library = list(sample_playlists) + [followed]
 
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient'
+            'shuffify.spotify.api.SpotifyHTTPClient', autospec=True,
         ) as MockHTTP:
             mock_http = MockHTTP.return_value
             mock_http.get_all_pages.return_value = library
@@ -938,7 +938,7 @@ class TestSpotifyAPICaching:
         }
 
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient'
+            'shuffify.spotify.api.SpotifyHTTPClient', autospec=True,
         ) as MockHTTP:
             mock_http = MockHTTP.return_value
             mock_http.get_all_pages.return_value = [owned, followed]
@@ -971,7 +971,7 @@ class TestSpotifyAPICaching:
         }
 
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient'
+            'shuffify.spotify.api.SpotifyHTTPClient', autospec=True,
         ) as MockHTTP:
             mock_http = MockHTTP.return_value
             mock_http.get.return_value = sample_user
