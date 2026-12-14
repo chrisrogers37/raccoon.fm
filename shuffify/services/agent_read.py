@@ -30,9 +30,14 @@ from sqlalchemy.dialects.postgresql import JSONB
 from shuffify.enums import ActivityType
 from shuffify.models.activity_feed import OPERATION_TYPES, WorkspaceFeedEvent
 from shuffify.models.db import ActivityLog, JobExecution, Workspace, db
-from shuffify.services import signed_digest
+from shuffify.services import routine_draft, routine_graph, signed_digest
+from shuffify.services.agent_grants import access_open
 
+INSTRUCTIONS = "Read-only access to one Raccoon workspace's setup and recent activity."
 TOOLS = ("get_setup_status", "list_recent_activity", "get_operation_status")
+# Optional draft-only tools, listed and run together under one availability policy.
+DRAFTERS = {"draft_routine": routine_draft.draft_routine, "draft_routine_graph": routine_graph.draft_routine_graph}
+DRAFT_TOOLS = tuple(DRAFTERS)
 MAX_INPUT_BYTES = 4096
 MAX_CURSOR = 512
 MAX_RESPONSE_BYTES = 32768
@@ -214,6 +219,8 @@ def validate_input(tool, arguments):
     if not isinstance(arguments, dict):
         raise ToolError("invalid_input")
     _check_size(arguments)
+    if tool in DRAFTERS:
+        return arguments
     allowed = {"get_setup_status": set(), "list_recent_activity": {"limit", "cursor"},
                "get_operation_status": {"run_ref"}}[tool]
     if not set(arguments) <= allowed:
@@ -712,9 +719,33 @@ def operation_status(context, run_ref):
     return {**status, "web_url": web_url(run_path(run_ref))}
 
 
+def routine_drafts_open(context):
+    """The one availability policy for the draft-only tools, used to list and to run both.
+
+    The optional switch must be exactly true on top of the connector and pilot
+    rules that already admit this workspace's agent to ``/mcp``.
+    """
+    return (
+        current_app.config.get("AGENT_ROUTINE_DRAFTS_ENABLED") is True and access_open(context.workspace_id)
+    )
+
+
+def available_tools(context):
+    """The tool names this grant may list and call right now."""
+    return (*TOOLS, *DRAFT_TOOLS) if routine_drafts_open(context) else TOOLS
+
+
 def run_tool(tool, context, arguments):
     """Validate ``arguments`` and run one tool. Returns ``(data, run_ref_or_None)`` or raises ``ToolError``."""
+    # Keep direct service callers subject to the same rollout policy as the transport.
+    if tool not in available_tools(context):
+        raise ToolError("not_found")
     given = validate_input(tool, arguments)
+    if tool in DRAFTERS:
+        try:
+            return DRAFTERS[tool](given), None
+        except routine_draft.InvalidRoutineDraft as error:
+            raise ToolError("invalid_input") from error
     if tool == "get_setup_status":
         return setup_status(context), None
     if tool == "list_recent_activity":
@@ -776,13 +807,70 @@ _DESCRIPTION = {
 }
 
 
-def tool_definitions():
-    """The three published tools with closed input and output schemas."""
+_DRAFT_ONLY = "Draft only. It saves nothing, activates nothing and never calls Spotify. "
+_NOT_READY = "It is not ready to activate because no target is bound and prerequisites are unchecked. "
+_EFFECTS = (
+    "Each step carries a machine-readable effect. Collect stages finds and may append them to the linked "
+    "collection but never to the target. Add moves at most count tracks that are not already in the target from "
+    "the collection to the start of the target and removes them from the collection. Shuffle reorders the target. "
+    "Add can select older tracks even if Collect finds nothing. "
+    "Requiring exactly N tracks or limiting Add or Shuffle to new finds is unsupported, "
+    "so say so instead of reinterpreting it. "
+)
+_DATA["draft_routine"] = routine_draft.OUTPUT_SCHEMA
+_INPUT["draft_routine"] = routine_draft.INPUT_SCHEMA
+_DESCRIPTION["draft_routine"] = (
+    _DRAFT_ONLY + "It proposes one routine from the user's structured timing and ordered steps. " + _NOT_READY
+    + "The word supported means the executor shape only. " + _EFFECTS
+    + "Use draft_routine_graph for several dependent routines."
+)
+_DATA["draft_routine_graph"] = routine_graph.OUTPUT_SCHEMA
+_INPUT["draft_routine_graph"] = routine_graph.INPUT_SCHEMA
+_DESCRIPTION["draft_routine_graph"] = (
+    _DRAFT_ONLY + "It proposes several routines on one explicit schedule as nodes with new local integer labels "
+    "from 1 to 12 that are not database ids. Each node's depends_on lists the predecessors that must verify success "
+    "in the same run before it starts, and steps inside a node stay ordered. Separate nodes with an empty depends_on "
+    "are independent roots that share the schedule. " + _NOT_READY + _EFFECTS
+)
+DRAFT_INSTRUCTIONS = (
+    " The tools draft_routine and draft_routine_graph only propose and never save or activate anything. "
+    "Pass the user's timing exactly and keep their step order. Ask for missing details instead of guessing. "
+    "Do not convert unsupported requests or invent names, provider IDs, counts, timing or timezones. "
+    "The after_success trigger stands for one unresolved prerequisite. Joins on saved routines are unsupported. "
+    "A repeated local clock time can run twice when clocks go back. Do not promise once per local day. "
+    "Use draft_routine_graph when the user gives an explicit schedule and several routines. "
+    "Separate nodes may be independent roots on a shared trigger, so add depends_on "
+    "only where the user requires an order. "
+    "Choose new local integer node labels from 1 to 12 for this draft only because they are not database ids or "
+    "existing routine ids. Keep the ordered steps inside a node separate from the depends_on edges between nodes. "
+    "Every predecessor in depends_on must verify success in the same run before that node starts, and a graph "
+    "cannot contain a cycle. A draft is never ready to activate because no target playlist is bound and "
+    "prerequisites are unchecked, which safety.prerequisites_verified and safety.activation_available show as false. "
+    "In execution.support the word supported means only that the steps fit an existing executor shape. "
+    "Never use get_setup_status to judge draft readiness or to say there are no blockers. "
+    "Tell the user the result is a draft for their review, which prerequisites are unverified and when execution "
+    "is unsupported. Report each step's effect as given. Count is a maximum, selected tracks move out of the "
+    "linked collection, collect never adds to the target and shuffle acts on the whole target. "
+    "Add can move older tracks. Exactly N or adding or shuffling only new finds is unsupported "
+    "so do not reinterpret it. Never say a routine was created."
+)
+
+
+def instructions(context):
+    """The server instructions for this grant; unchanged unless drafting is open."""
+    return INSTRUCTIONS + (DRAFT_INSTRUCTIONS if routine_drafts_open(context) else "")
+
+
+def tool_definitions(context=None):
+    """The published tools with closed input and output schemas; the draft tools only where drafting is open."""
+    names = TOOLS if context is None else available_tools(context)
     return [{
         "name": name, "description": _DESCRIPTION[name], "inputSchema": _INPUT[name],
-        "outputSchema": {"oneOf": [_obj({"ok": {"const": True}, "data": _DATA[name]}), _ERROR]},
+        "outputSchema": {
+            "type": "object", "oneOf": [_obj({"ok": {"const": True}, "data": _DATA[name]}), _ERROR],
+        },
         "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
-    } for name in TOOLS]
+    } for name in names]
 
 
 def error_envelope(error):

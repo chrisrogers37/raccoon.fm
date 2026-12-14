@@ -27,7 +27,6 @@ SUPPORTED_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
 ASSUMED_VERSION = "2025-03-26"  # what a request without MCP-Protocol-Version is taken to speak
 MAX_BODY = 8192
 SERVER_INFO = {"name": "raccoon", "version": "1"}
-INSTRUCTIONS = "Read-only access to one Raccoon workspace's setup and recent activity."
 
 
 def _rpc(id_, *, result=None, error=None, status=200):
@@ -56,8 +55,8 @@ def _call(grant, params):
     name = params.get("name") if isinstance(params, dict) else None
     arguments = params.get("arguments", {}) if isinstance(params, dict) else None
     if (
-        not isinstance(name, str) or name not in agent_read.TOOLS or set(params) - {"name", "arguments", "_meta"}
-        or not isinstance(arguments, dict)
+        not isinstance(name, str) or name not in agent_read.available_tools(grant)
+        or set(params) - {"name", "arguments", "_meta"} or not isinstance(arguments, dict)
     ):
         return None
     started = time.monotonic()
@@ -80,8 +79,10 @@ def _call(grant, params):
         text = None
     try:
         elapsed_ms = int((time.monotonic() - started) * 1000)
-        if envelope["ok"]:
+        if name in agent_read.TOOLS and envelope["ok"]:
             agent_grants.mark_verified_read(db.session, grant)
+        else:
+            agent_grants.lock_current_grant(db.session, grant)
         agent_grants.record_call(db.session, grant, name, result_class, elapsed_ms, run_ref)
         db.session.commit()
     except AgentAuthError:  # rotated, revoked or ended during the read: nothing is delivered or recorded
@@ -120,14 +121,14 @@ def _dispatch(message, grant):
         version = asked if asked in SUPPORTED_VERSIONS else SUPPORTED_VERSIONS[0]
         return _rpc(id_, result={
             "protocolVersion": version, "capabilities": {"tools": {"listChanged": False}},
-            "serverInfo": SERVER_INFO, "instructions": INSTRUCTIONS,
+            "serverInfo": SERVER_INFO, "instructions": agent_read.instructions(grant),
         })
     if method == "ping":
         return _rpc(id_, result={})
     if method == "tools/list":
         if (params or {}).get("cursor") is not None:
             return _fail(id_, -32602, "Invalid params.")
-        return _rpc(id_, result={"tools": agent_read.tool_definitions()})
+        return _rpc(id_, result={"tools": agent_read.tool_definitions(grant)})
     if method == "tools/call":
         result = _call(grant, params or {})
         if result is None:
