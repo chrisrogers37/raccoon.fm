@@ -79,7 +79,7 @@ def _call(grant, params):
         text = None
     try:
         elapsed_ms = int((time.monotonic() - started) * 1000)
-        if name in agent_read.TOOLS and envelope["ok"]:
+        if name in agent_read.READ_TOOLS and envelope["ok"]:
             agent_grants.mark_verified_read(db.session, grant)
         else:
             agent_grants.lock_current_grant(db.session, grant)

@@ -1140,6 +1140,12 @@ test("agent setup offers four clients and shows Connected after the first read",
   const setupBox = await setupHeading.boundingBox();
   const turnOff = page.getByRole("button", { name: "Turn off and revoke all" });
   expect((await turnOff.boundingBox())!.y).toBeGreaterThan(setupBox!.y);
+  // The owner sees the full read-only scope and its limits before connecting anything.
+  const scope = page.locator(".sh-settings-heading");
+  await expect(scope).toContainText("look up a Spotify playlist you own by name or link, check pins and draft routines with dependencies");
+  await expect(scope).toContainText("setup progress, recent activity and run status");
+  await expect(scope).toContainText("Raccoon won’t send playlist titles or track lists");
+  await expect(scope).toContainText("can’t activate routines or change playlists or settings");
   const setup = page.getByRole("region", { name: "Connect an agent" });
   const client = setup.getByRole("combobox", { name: "Your agent" });
   await expect(client.locator("option")).toHaveText(["Claude Desktop", "Claude Code", "Codex Desktop", "Codex CLI"]);
@@ -1423,6 +1429,8 @@ for (const { name, destination, target } of [
     await page.goto(`/settings/agent-connections/authorize?request=${ref}`);
     await expect(page.getByRole("heading", { name: `Let ${name} read your workspace?` })).toBeVisible();
     await expect(page.getByText(`After you answer, this browser returns to ${destination}.`)).toBeVisible();
+    await expect(page.getByText(/look up a Spotify playlist you own by name or link, check pins and draft routines/)).toBeVisible();
+    await expect(page.getByText(/Raccoon won’t send playlist titles or track lists\. Your agent can’t activate routines/)).toBeVisible();
     await page.getByRole("combobox", { name: "Replace an existing connection (optional)" }).selectOption(ref);
 
     const decision = page.waitForRequest("**/api/agent-oauth/decision");

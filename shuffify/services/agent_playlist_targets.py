@@ -1,0 +1,242 @@
+"""Read-only, grant-bound playlist references and Raccoon setup checks. No playlist metadata leaves here."""
+
+import secrets
+import struct
+import time
+
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+from shuffify.models.db import db
+from shuffify.schemas.playlist_setup_requests import is_playlist_id
+from shuffify.services import agent_playlist_match as match
+from shuffify.services import signed_digest
+from shuffify.services.agent_grants import (
+    SCOPE_READ,
+    AgentAuthError,
+    access_open,
+    lock_current_grant,
+    playlist_access_current,
+)
+from shuffify.spotify.dispatch_guard import SpotifyDispatchBlocked, SpotifyDispatchBusy, guard_spotify_dispatch
+from shuffify.spotify.exceptions import (
+    SpotifyAuthError,
+    SpotifyError,
+    SpotifyForbiddenError,
+    SpotifyNotFoundError,
+    SpotifyQuotaExceededError,
+    SpotifyRateLimitError,
+    SpotifyRefreshUnavailable,
+)
+
+PURPOSE = "shuffify.agent.playlist_target.v1"
+TTL_SECONDS = 600
+MAX_REF, MAX_PIN = 512, 10000
+
+
+def _read_open(context):
+    """The credential carries ``workspace:read`` and the rollout lets its workspace use agent access now."""
+    return SCOPE_READ in context.scopes and access_open(context.workspace_id)
+
+
+def _fail(code, retryable=False, retry_after_s=None):
+    from shuffify.services.agent_read import ToolError
+
+    return ToolError(code, retryable=retryable, retry_after_s=retry_after_s)
+
+
+def _begin(context):
+    """Bind the provider read to the currently connected workspace and its control state."""
+    from shuffify.routes import usable_connection
+    from shuffify.services.agent_read import _workspace
+    from shuffify.services.workspace_control import read_control
+
+    if not _read_open(context):
+        raise _fail("not_found")
+    workspace = _workspace(context.workspace_id)
+    control = read_control(db.session, workspace.id)
+    connection = usable_connection(workspace)
+    if control.state != "active" or connection is None or not connection.spotify_id:
+        raise _fail("unavailable")
+    # Pausing and resuming updates changed_at without advancing the disconnect generation.
+    binding = (connection.id, connection.credential_generation, connection.control_generation,
+               control.generation, control.changed_at)
+    return workspace, connection.spotify_id, binding
+
+
+def _aad(context, binding):
+    parts = (PURPOSE, context.grant_id, context.generation, context.workspace_id, *binding)
+    return ":".join(str(part) for part in parts).encode()
+
+
+def _seal(context, binding, playlist_id):
+    from shuffify.services.agent_read import _b64
+
+    body = struct.pack(">Q", int(time.time()) + TTL_SECONDS) + playlist_id.encode("ascii")
+    nonce = secrets.token_bytes(12)
+    return _b64(nonce + AESGCM(signed_digest.key(PURPOSE)).encrypt(nonce, body, _aad(context, binding)))
+
+
+def _open(context, binding, ref):
+    """The playlist ID a reference names for exactly this grant and state; anything else is not_found."""
+    from shuffify.services.agent_read import _unb64
+
+    try:
+        if not isinstance(ref, str) or not 0 < len(ref) <= MAX_REF:
+            raise ValueError
+        raw = _unb64(ref)
+        body = AESGCM(signed_digest.key(PURPOSE)).decrypt(raw[:12], raw[12:], _aad(context, binding))
+        if len(body) < 9 or struct.unpack(">Q", body[:8])[0] <= time.time():
+            raise ValueError
+        playlist_id = body[8:].decode("ascii")
+        if not is_playlist_id(playlist_id):
+            raise ValueError
+    except (ValueError, TypeError, InvalidTag, struct.error):
+        raise _fail("not_found") from None
+    return playlist_id
+
+
+def _guarded(context, workspace, binding, read):
+    """Run Spotify ``read`` with closed errors, then prove the workspace did not change underneath it."""
+    from shuffify.services.executors.base_executor import JobExecutionError, JobExecutorService
+    from shuffify.services.playlist_service import PlaylistAccessError, PlaylistError
+    from shuffify.services.track_lock_service import TrackLockError
+    from shuffify.services.workshop_commit_service import IncompletePlaylistRead, UnsupportedPlaylistItems
+    from shuffify.services.workspace_control import read_control
+
+    def still_allowed(storage):
+        # The shared dispatch hook runs under the workspace lock for each page and refresh.
+        control = read_control(storage, context.workspace_id)
+        if (control.state != "active" or control.changed_at != binding[-1]
+                or not playlist_access_current(storage, context)):
+            raise SpotifyDispatchBlocked()
+
+    result = failure = None
+    try:
+        with guard_spotify_dispatch(None, under_lock=still_allowed):
+            result = read(JobExecutorService._get_spotify_api(workspace))
+    except match.MatchError as error:
+        failure = _fail(error.code, error.code == "unavailable")
+    except SpotifyRateLimitError as error:
+        failure = _fail("rate_limited", not isinstance(error, SpotifyQuotaExceededError), error.retry_after)
+    except (PlaylistAccessError, SpotifyForbiddenError, SpotifyNotFoundError):
+        failure = _fail("not_found")
+    except SpotifyAuthError:
+        failure = _fail("unavailable")
+    except (SpotifyDispatchBusy, SpotifyRefreshUnavailable) as error:
+        failure = _fail("unavailable", True, error.retry_after)
+    except (SpotifyError, JobExecutionError, PlaylistError, TrackLockError, IncompletePlaylistRead,
+            UnsupportedPlaylistItems, KeyError, TypeError, ValueError, AttributeError):
+        failure = _fail("unavailable", True)
+    # Wait for any concurrent owner change, only after the last network request. This runs before
+    # either a result or a translated provider failure is delivered, so neither can outlive the grant.
+    grant = lock_current_grant(db.session, context)
+    if SCOPE_READ not in context.scopes or grant.scope != SCOPE_READ:
+        raise AgentAuthError("invalid")
+    db.session.expire(workspace, ["spotify_connection"])
+    if workspace.spotify_connection is not None:
+        db.session.expire(workspace.spotify_connection)
+    if _begin(context)[2] != binding:
+        raise _fail("unavailable", True)
+    if failure is not None:
+        raise failure
+    return result
+
+
+def resolve_playlist(context, arguments):
+    """``{"status": "ambiguous"}`` or ``{"status": "matched", "playlist_ref": ...}`` for an owned playlist."""
+    workspace, owner, binding = _begin(context)
+    if not isinstance(arguments, dict) or set(arguments) not in ({"name"}, {"url"}):
+        raise _fail("invalid_input")
+
+    def read(api):
+        try:
+            return match.resolve(api, owner, dict(arguments))
+        except match.MatchError as error:
+            if error.code == "ambiguous":
+                return None
+            raise
+
+    playlist_id = _guarded(context, workspace, binding, read)
+    if playlist_id is None:
+        return {"status": "ambiguous"}
+    return {"status": "matched", "playlist_ref": _seal(context, binding, playlist_id)}
+
+
+def _pin_check(observed, locks, slot):
+    from shuffify.services.track_lock_service import ObservedPinRows, TrackLockConflict
+
+    if not locks:
+        return "not_pinned"
+    rows = ObservedPinRows(observed.tracks, observed.snapshot_id)
+    saved = [lock for lock in locks if lock.position == slot]
+    try:
+        positions = rows.resolve_locks(locks)
+        if not saved:
+            return "needs_review" if slot in positions else "not_pinned"
+        if len(saved) == 1 and slot in positions:
+            lock = saved[0]
+            # Two dated copies can trade places without leaving an empty slot.
+            if (lock.occurrence_added_at or lock.occurrence_snapshot_id) and slot in rows.resolve_locks(saved):
+                return "verified"
+    except TrackLockConflict:
+        pass
+    return "needs_review"
+
+
+def get_playlist_setup(context, arguments):
+    """Counts and flags for one owned playlist's setup, with an optional exact-position pin check."""
+    workspace, owner, binding = _begin(context)
+    if not isinstance(arguments, dict) or set(arguments) not in ({"playlist_ref"}, {"playlist_ref", "pin_position"}):
+        raise _fail("invalid_input")
+    position = arguments.get("pin_position")
+    if "pin_position" in arguments and (type(position) is not int or not 1 <= position <= MAX_PIN):
+        raise _fail("invalid_input")
+    playlist_id = _open(context, binding, arguments["playlist_ref"])
+    from shuffify.services import playlist_setup_service
+    from shuffify.services.live_review_scope import fresh_reads
+    from shuffify.services.track_lock_service import TrackLockService
+    from shuffify.services.workshop_commit_service import WorkshopCommitService
+
+    def inputs():
+        with fresh_reads():
+            state = playlist_setup_service.read_state(workspace.id, playlist_id)
+            locks = TrackLockService.get_locks_for_playlist(workspace.id, playlist_id)
+            revision = playlist_setup_service.configuration_revision(state)
+            pins = {(p.id, p.position, p.track_uri, p.occurrence_added_at, p.occurrence_snapshot_id) for p in locks}
+            return state, locks, (revision, pins)
+
+    state, locks, before = inputs()
+    collection_id = state.link.raid_playlist_id if state.link else None
+
+    def read(api):
+        match.confirm_owned(api, owner, playlist_id)
+        linked = "missing"
+        if collection_id is not None:
+            linked = "unavailable"
+            if collection_id != playlist_id and is_playlist_id(collection_id):
+                try:
+                    match.confirm_owned(api, owner, collection_id)
+                    linked = "owned"
+                except (match.MatchError, SpotifyForbiddenError, SpotifyNotFoundError):
+                    pass
+        observed = None
+        if position is not None and locks:
+            observed = WorkshopCommitService(api).read_complete(playlist_id, owner, require_owner=True)
+        return linked, observed
+
+    linked, observed = _guarded(context, workspace, binding, read)
+    state, locks, after = inputs()
+    if before != after:
+        raise _fail("unavailable", True)
+    check = "not_requested" if position is None else _pin_check(observed, locks, position - 1)
+    return {
+        "playlist_ref": arguments["playlist_ref"],
+        "owned": True,
+        "saved_source_count": len(state.sources),
+        "linked_collection": linked,
+        "automatic_add": bool(state.link and state.link.drip_enabled),
+        "active_pin_count": len(locks),
+        "pin_check": check,
+        "existing_routine_count": len(state.schedules),
+    }

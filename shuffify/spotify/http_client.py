@@ -226,33 +226,68 @@ class SpotifyHTTPClient:
         path: str,
         params: Optional[Dict] = None,
         items_key: str = "items",
+        require_complete: bool = False,
     ) -> List[Dict]:
         """
         Fetch all pages of a paginated endpoint.
 
-        Follows the ``next`` URL in each response until exhausted.
+        By default, follows each ``next`` URL until exhausted.
 
         Args:
             path: Initial API path (e.g. ``/me/playlists``).
             params: Optional query parameters for the first request.
             items_key: Key containing the list items (default ``items``).
+            require_complete: Only for ``/me/playlists``. Rejects any page
+                list that is malformed, inconsistent, repeated or short,
+                with a closed ``SpotifyAPIError``. ``next`` only signals
+                more pages. Each later page is read from ``path`` at the
+                calculated offset, never from the ``next`` URL.
 
         Returns:
             Concatenated list of all items across pages.
         """
+        if require_complete and (path != "/me/playlists" or (params or {}).get("offset")):
+            raise SpotifyAPIError("Spotify page check needs /me/playlists from offset zero.")
+
         all_items: List[Dict] = []
         url: Optional[str] = f"{BASE_URL}{path}"
 
-        # First request uses params; subsequent requests use the full
-        # ``next`` URL returned by Spotify (which embeds its own params).
         is_first = True
+        seen_urls = {url}
+        total: Optional[int] = None
+        seen_ids = set()
 
         while url:
             if is_first:
                 data = self._request("GET", path, params=params)
                 is_first = False
+            elif require_complete:
+                data = self._request("GET", path, params={**(params or {}), "offset": len(all_items)})
             else:
                 data = self._request_url("GET", url)
+
+            if require_complete:
+                if not isinstance(data, dict) or not isinstance(data.get(items_key), list) or "next" not in data:
+                    raise SpotifyAPIError("Spotify returned a malformed page.")
+                page, next_url, page_total = data[items_key], data["next"], data.get("total")
+                if next_url is not None and not (isinstance(next_url, str) and next_url.strip()):
+                    raise SpotifyAPIError("Spotify returned a malformed page.")
+                if type(page_total) is not int or page_total < 0 or total not in (None, page_total):
+                    raise SpotifyReadTransientError("Spotify returned an inconsistent page list.")
+                total = page_total
+                if type(data.get("offset")) is not int or data["offset"] != len(all_items):
+                    raise SpotifyReadTransientError("Spotify returned an inconsistent page list.")
+                for item in page:
+                    item_id = item.get("id") if isinstance(item, dict) else None
+                    if not isinstance(item_id, str) or not item_id or item_id in seen_ids:
+                        raise SpotifyReadTransientError("Spotify returned an inconsistent page list.")
+                    seen_ids.add(item_id)
+                end = len(all_items) + len(page)
+                if end > total or (next_url and (not page or end == total or next_url in seen_urls)):
+                    raise SpotifyReadTransientError("Spotify returned an inconsistent page list.")
+                if not next_url and end != total:
+                    raise SpotifyReadTransientError("Spotify returned an incomplete page list.")
+                seen_urls.add(next_url)
 
             if data and items_key in data:
                 all_items.extend(data[items_key])

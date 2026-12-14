@@ -142,15 +142,30 @@ agent access and browser sign-in are off, and no workspace is selected.
 | `AGENT_ACCESS_WORKSPACE_IDS` | Comma-separated positive integer IDs of the approved workspaces. An unset or empty list, or any invalid entry such as `*`, selects no workspaces. |
 | `AGENT_OAUTH_ENABLED` | Set to `true` to enable browser sign-in for agent clients. Requires `AGENT_ACCESS_ENABLED=true` and the browser-facing HTTPS `PUBLIC_ORIGIN`. Leave off for a manual-grant pilot. |
 
-Drafting is optional. Set `AGENT_ROUTINE_DRAFTS_ENABLED=true` on the API only
-to expose `draft_routine` and `draft_routine_graph` to the same selected
-workspaces. New sessions may be needed to refresh a client's tool list. Try
-“Draft a routine to collect and then add up to five tracks every Friday at
-8 a.m. in America/New_York.” The agent receives the proposal. Settings
-history shows the call without the prompt, playlist, or proposal. No schedule
-is saved and Spotify is never called. A draft alone does not verify a workspace
-read. Turn the flag off to withdraw both tools, including from clients that
-cached their names.
+Every authorized read-only connection includes the same seven tools. Existing
+connections get them automatically. A client that caches its tool list may need
+a new session. There is no separate switch or extra permission for lookup or
+drafts. The old `AGENT_ROUTINE_DRAFTS_ENABLED` variable has no effect.
+
+The agent can check workspace setup, recent activity and run status. It can
+also look up an owned playlist and draft one routine or a group of dependent
+routines. Try “Draft a shuffle of Friday Mix every Friday at 6 PM New York
+time and check that the copy I pinned is still at position 2.”
+
+- `resolve_playlist` matches an owner-supplied exact name or Spotify playlist link.
+  If names collide, supply the link without its query string. Only owned playlists qualify.
+- `get_playlist_setup` reads the target's configured sources, collection status,
+  automatic additions, routine count and active pin count. An optional one-based
+  `pin_position` checks the stored occurrence against a fresh Workshop observation.
+- Both draft tools accept the same short-lived `playlist_ref` for one destination
+  and can check a pin. The reference expires after ten minutes. No draft saves,
+  activates or grants write permission. A successful pin check describes the current
+  slot. It cannot guarantee a future shuffle.
+
+Spotify titles, track lists and provider IDs stay on the server. Drafts
+without a playlist reference make no Spotify calls. Settings history shows
+the tool and outcome without the prompt, destination or proposal. Revoke the
+connection in Agent connections to stop further reads, including lookup.
 
 The server-side workspace list governs the signed-in feature flag, owner agent
 management, browser consent and bearer requests to `/mcp`. Each selected

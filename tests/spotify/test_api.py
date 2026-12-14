@@ -885,6 +885,112 @@ class TestSpotifyAPICaching:
 
             mock_http.get_all_pages.assert_called_once()
 
+    def test_get_current_user_playlists_is_strict_unfiltered_and_uncached(
+        self, valid_token_info, auth_manager,
+        mock_cache, sample_playlists, sample_user,
+    ):
+        """Returns the whole library from strict pages with no cache or filtering."""
+        mock_cache.get_playlists.return_value = sample_playlists
+        followed = {
+            'id': 'followed1', 'name': 'Followed',
+            'owner': {'id': 'someone_else'}, 'collaborative': False,
+        }
+        library = list(sample_playlists) + [followed]
+
+        with patch(
+            'shuffify.spotify.api.SpotifyHTTPClient'
+        ) as MockHTTP:
+            mock_http = MockHTTP.return_value
+            mock_http.get_all_pages.return_value = library
+
+            api = SpotifyAPI(
+                valid_token_info, auth_manager,
+                cache=mock_cache,
+            )
+            result = api.get_current_user_playlists()
+
+            assert result == library
+            mock_http.get_all_pages.assert_called_once_with(
+                "/me/playlists", require_complete=True,
+            )
+            mock_http.get.assert_not_called()
+            mock_cache.get_playlists.assert_not_called()
+            mock_cache.set_playlists.assert_not_called()
+
+    def test_match_sees_owned_and_followed_namesakes_as_ambiguous(
+        self, valid_token_info, auth_manager, mock_cache,
+    ):
+        """A followed playlist sharing an owned one's name is not a unique match."""
+        from shuffify.services.agent_playlist_match import (
+            MatchError,
+            resolve,
+        )
+
+        owned_id = "AaAaAaAaAaAaAaAaAaAaA1"
+        followed_id = "BbBbBbBbBbBbBbBbBbBbB2"
+        owned = {
+            'id': owned_id, 'name': 'Mix',
+            'owner': {'id': 'user123'}, 'collaborative': False,
+        }
+        followed = {
+            'id': followed_id, 'name': 'Mix',
+            'owner': {'id': 'someone_else'}, 'collaborative': False,
+        }
+
+        with patch(
+            'shuffify.spotify.api.SpotifyHTTPClient'
+        ) as MockHTTP:
+            mock_http = MockHTTP.return_value
+            mock_http.get_all_pages.return_value = [owned, followed]
+
+            api = SpotifyAPI(
+                valid_token_info, auth_manager,
+                cache=mock_cache,
+            )
+            with pytest.raises(MatchError) as caught:
+                resolve(api, 'user123', {'name': 'Mix'})
+
+            assert caught.value.code == 'ambiguous'
+            mock_http.get_all_pages.assert_called_once_with(
+                "/me/playlists", require_complete=True,
+            )
+            mock_http.get.assert_not_called()
+
+    def test_get_user_playlists_still_returns_only_editable(
+        self, valid_token_info, auth_manager,
+        mock_cache, sample_user,
+    ):
+        """The original editable-only filter and plain cache are unchanged."""
+        mock_cache.get_playlists.return_value = None
+        owned = {'id': 'a', 'owner': {'id': 'user123'}}
+        collab = {
+            'id': 'b', 'owner': {'id': 'x'}, 'collaborative': True,
+        }
+        followed = {
+            'id': 'c', 'owner': {'id': 'x'}, 'collaborative': False,
+        }
+
+        with patch(
+            'shuffify.spotify.api.SpotifyHTTPClient'
+        ) as MockHTTP:
+            mock_http = MockHTTP.return_value
+            mock_http.get.return_value = sample_user
+            mock_http.get_all_pages.return_value = [
+                owned, collab, followed,
+            ]
+
+            api = SpotifyAPI(
+                valid_token_info, auth_manager,
+                cache=mock_cache,
+            )
+            result = api.get_user_playlists()
+
+            assert result == [owned, collab]
+            mock_http.get_all_pages.assert_called_once_with(
+                "/me/playlists",
+            )
+            mock_cache.set_playlists.assert_called_once()
+
     def test_get_playlist_uses_cache(
         self, valid_token_info, auth_manager, mock_cache
     ):

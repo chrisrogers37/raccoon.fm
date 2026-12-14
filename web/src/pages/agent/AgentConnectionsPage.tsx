@@ -6,7 +6,7 @@ import { useServices } from "../../auth/SessionProvider";
 import { useConfirm } from "../../components/tasks/ConfirmDialog";
 import { Button, Field, Input } from "../../components/ui/controls";
 import {
-  claudeCodeCommand, codexCommand, createGrant, describeHistory, endpointUrl, grantStatus, readHistory, readOverview,
+  agentAccess, claudeCodeCommand, codexCommand, createGrant, describeHistory, endpointUrl, grantStatus, readHistory, readOverview,
   refPrefix, revokeGrant, rotateGrant, setAccess, showTime, tokenVariable,
 } from "./model";
 import { AgentSetup, CheckAgentRead, CopyValue } from "./AgentSetup";
@@ -263,7 +263,7 @@ export function AgentConnectionsPage({ mcpUrl, account }: { mcpUrl: string | nul
       <div className="sh-settings-content sh-agent-page">
         <header className="sh-settings-heading">
           <h1 className="sh-heading" tabIndex={-1}>Agent connections</h1>
-          <p className="sh-text-muted">Give Claude or Codex read-only access to this workspace’s setup progress, recent activity and run status.</p>
+          <p className="sh-text-muted">Connections are read-only. {agentAccess.reads} {agentAccess.limits}</p>
           <p><Link to="/settings">Back to Settings</Link></p>
         </header>
         {error && <p className="sh-field-error" role="alert">{error}</p>}
@@ -306,7 +306,7 @@ export function AgentConnectionsPage({ mcpUrl, account }: { mcpUrl: string | nul
                     {(props) => <Input {...props} type="number" inputMode="numeric" min={1} max={overview.limits.max_lifetime_days}
                       placeholder={String(overview.limits.default_lifetime_days)} value={days} onChange={(event) => setDays(event.target.value)} />}
                   </Field>
-                  <p className="sh-field-help">Scope: read workspace status and activity only.</p>
+                  <p className="sh-field-help">This token allows read-only checks and drafts. It can’t save changes.</p>
                   <Button type="submit" busy={busy} aria-disabled={atLimit || busy || staleView}>Create token</Button>
                   {staleView && !busy && <p className="sh-field-help" role="status">{loadError ? "The list could not be refreshed, so creating is paused. Try again above." : "Checking the list before another token can be created…"}</p>}
                   {atLimit && <p className="sh-field-help" role="status">The limit of {overview.limits.max_active_grants} active connections is reached. Revoke one first.</p>}

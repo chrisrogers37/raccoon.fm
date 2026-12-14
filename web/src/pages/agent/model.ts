@@ -252,7 +252,15 @@ export const claudeCodeCommand = (url: string) =>
 export const codexCommand = (url: string) =>
   `codex mcp add raccoon --url ${url} --bearer-token-env-var ${tokenVariable}`;
 
+/** What every authorized connection can do, shown before access is granted. Both sign-in and manual tokens get all of it. */
+export const agentAccess = {
+  reads: "Your agent can check setup progress, recent activity and run status. It can look up a Spotify playlist you own by name or link, check pins and draft routines with dependencies.",
+  limits: "Raccoon won’t send playlist titles or track lists. Your agent can’t activate routines or change playlists or settings.",
+} as const;
+
 const toolLabels: Record<string, string> = {
+  resolve_playlist: "Look up playlist",
+  get_playlist_setup: "Check playlist setup",
   get_setup_status: "Read setup status",
   list_recent_activity: "Read recent activity",
   get_operation_status: "Read run status",

@@ -4,7 +4,7 @@ import { ApiRequestError, isOutcomeUnknown } from "../../api/errors";
 import { useServices } from "../../auth/SessionProvider";
 import { Button, Field, Select } from "../../components/ui/controls";
 import type { AgentAccount } from "./AgentSetup";
-import { decide, readConsent } from "./model";
+import { agentAccess, decide, readConsent } from "./model";
 import type { Consent } from "./model";
 
 const expired = "This request has expired or was already used. Start it again from your agent.";
@@ -100,8 +100,7 @@ function ConsentRequest({ request, account }: { request: string; account: AgentA
                 <div><dt>Workspace</dt><dd>{account.workspace}</dd></div>
               </dl>
               <p>
-                It will be able to read this workspace’s setup progress, recent activity and run status. It can’t
-                change your playlists, routines or settings.
+                This connection is read-only. {agentAccess.reads} {agentAccess.limits}
               </p>
               <p className="sh-field-help">
                 Access lasts 30 days. You can revoke it any time in <Link to="/settings/agent-connections">Agent connections</Link>.
