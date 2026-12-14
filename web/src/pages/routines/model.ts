@@ -24,6 +24,10 @@ export const operationLabel = (kind: string) =>
   labels[kind as JobType] ?? "Operation unavailable";
 export const playlistPath = (target: string) =>
   `/playlist/${encodeURIComponent(target)}`;
+export const graphEditMessage =
+  "This routine is part of a graph. Its definition can only change with the graph.";
+export const graphRunMessage =
+  "Run now is unavailable because this routine starts as part of a scheduled graph run.";
 // Each routine state's code and the text the routine pages show for it.
 export const stateLabels = {
   active: "Active",
@@ -55,6 +59,12 @@ export function parseNavigation(search: string) {
     origin: origin as "playlist" | "routines",
   };
 }
+export function graphTiming(graph: NonNullable<RoutineRow["graph"]>) {
+  if (graph.role === "anchor") return "Starts this routine graph.";
+  if (!graph.upstream_ids.length) return `Runs on the schedule of Routine #${graph.anchor_id}.`;
+  const upstream = new Intl.ListFormat("en").format(graph.upstream_ids.map((value) => `Routine #${value}`));
+  return `Waits for ${upstream} to succeed in the same run.`;
+}
 export function normalizeRow(value: unknown): RoutineRow {
   if (
     !record(value) ||
@@ -72,6 +82,20 @@ export function normalizeRow(value: unknown): RoutineRow {
   // Only an activation reply reports a deleted routine; a row never does.
   if (!state || state === "deleted")
     throw new ProtocolError("The routine state is unavailable.");
+  const graph = value.graph;
+  if (graph !== undefined && (
+    !record(graph) ||
+    (graph.role !== "anchor" && graph.role !== "linked") ||
+    !id(graph.anchor_id) ||
+    !Array.isArray(graph.upstream_ids) ||
+    !graph.upstream_ids.every(id) ||
+    graph.upstream_ids.includes(value.schedule_id) ||
+    (graph.role === "anchor" ? graph.anchor_id !== value.schedule_id || graph.upstream_ids.length > 0
+      : graph.anchor_id === value.schedule_id) ||
+    (graph.reason !== null && typeof graph.reason !== "string") ||
+    (graph.reason_label !== null && typeof graph.reason_label !== "string")
+  ))
+    throw new ProtocolError("The routine graph link is incomplete.");
   const progress = value.starter_progress;
   if (progress !== undefined && (
     !record(progress) ||

@@ -4,7 +4,7 @@ import type { Operation } from "../../api/contracts.ts";
 import { ProtocolError } from "../../api/errors.ts";
 import { count, record } from "../../api/guards.ts";
 
-/** Owner-managed read-only agent grants. Nothing here is ever written to storage, a URL or a log. */
+/** Owner-managed agent connections and their permissions. */
 export const grantRef = /^[A-Za-z0-9_-]{22}$/u;
 export const runRef = /^[A-Za-z0-9_-]{32}$/u;
 export const tokenShape = /^sfa1_[A-Za-z0-9_-]{43}$/u;
@@ -14,6 +14,7 @@ export type Grant = {
   ref: string;
   label: string;
   scope: "workspace:read";
+  write_enabled: boolean;
   token_class: "manual" | "oauth";
   state: GrantState;
   created_at: string;
@@ -61,6 +62,7 @@ export function showTime(value: string): string {
 export function parseGrant(value: unknown): Grant {
   if (!record(value) || !text(value.ref) || !grantRef.test(value.ref) || !text(value.label) ||
       value.scope !== "workspace:read" || (value.token_class !== "manual" && value.token_class !== "oauth") ||
+      (value.write_enabled !== undefined && typeof value.write_enabled !== "boolean") ||
       !grantStates.includes(value.state as GrantState) || !instant(value.created_at) || !instant(value.expires_at) ||
       !nullableInstant(value.last_used_at) || !(value.verified_read_at === undefined || nullableInstant(value.verified_read_at)) ||
       !nullableInstant(value.ended_at) || !nullableText(value.end_reason)) {
@@ -68,7 +70,7 @@ export function parseGrant(value: unknown): Grant {
   }
   return {
     ref: value.ref, label: value.label, scope: value.scope, token_class: value.token_class,
-    state: value.state as GrantState, created_at: value.created_at, expires_at: value.expires_at,
+    state: value.state as GrantState, write_enabled: value.write_enabled === true, created_at: value.created_at, expires_at: value.expires_at,
     last_used_at: value.last_used_at, verified_read_at: value.verified_read_at ?? null, ended_at: value.ended_at, end_reason: value.end_reason,
   };
 }
@@ -145,6 +147,16 @@ export const createGrant = async (api: ApiClient, label: string, days: number) =
 export async function rotateGrant(api: ApiClient, ref: string, days: number) {
   if (!grantRef.test(ref)) throw new TypeError("Invalid connection reference.");
   return parseIssued(await write(api, `/api/agent-connections/grants/${ref}/rotate`, { expires_in_days: days }));
+}
+export async function setWriteAccess(api: ApiClient, ref: string, enabled: boolean): Promise<Grant> {
+  if (!grantRef.test(ref)) throw new TypeError("Invalid connection reference.");
+  const data = await write(api, `/api/agent-connections/grants/${ref}/write-access`, { write_enabled: enabled });
+  if (!record(data) || data.success !== true || !record(data.grant) || data.grant.write_enabled !== enabled) {
+    throw bad("confirmed changes permission");
+  }
+  const grant = parseGrant(data.grant);
+  if (grant.ref !== ref || grant.state !== "active") throw bad("confirmed changes permission");
+  return grant;
 }
 export async function revokeGrant(api: ApiClient, ref: string) {
   if (!grantRef.test(ref)) throw new TypeError("Invalid connection reference.");
@@ -255,7 +267,8 @@ export const codexCommand = (url: string) =>
 /** What every authorized connection can do, shown before access is granted. Both sign-in and manual tokens get all of it. */
 export const agentAccess = {
   reads: "Your agent can check setup progress, recent activity and run status. It can draft routines with dependencies and look up a Spotify playlist you own by name or link. It can check pins, sources and schedules, and preview changes to sources, collections, pins and automatic additions.",
-  limits: "Raccoon won’t send playlist titles or track lists. Your agent can’t activate routines or change playlists or settings.",
+  privacy: "Raccoon won’t send playlist titles or track lists.",
+  limits: "Your agent can’t activate routines or change playlists or settings.",
 } as const;
 
 const toolLabels: Record<string, string> = {
@@ -267,6 +280,10 @@ const toolLabels: Record<string, string> = {
   draft_routine: "Draft routine",
   draft_routine_graph: "Draft routine graph",
   draft_playlist_setup: "Draft playlist setup",
+  preview_reorder: "Preview playlist reorder",
+  preview_playlist_setup: "Preview playlist setup",
+  apply_preview: "Apply confirmed preview",
+  cancel_preview: "Cancel preview",
 };
 const kindLabels: Record<string, string> = {
   access_enabled: "Agent access turned on",
@@ -274,10 +291,24 @@ const kindLabels: Record<string, string> = {
   grant_created: "Connection created",
   grant_rotated: "Token replaced",
   grant_revoked: "Connection revoked",
+  grant_write_enabled: "Confirmed changes turned on",
+  grant_write_disabled: "Confirmed changes turned off",
 };
 const resultLabels: Record<string, string> = {
   ok: "Succeeded", invalid_input: "Invalid request", invalid_cursor: "Invalid cursor", scope_denied: "Not permitted",
   not_found: "Not found", rate_limited: "Rate limited", unavailable: "Unavailable",
+  review_changed: "Preview no longer current",
+  review_expired: "Preview expired",
+  pin_unresolved: "Pinned track could not be matched",
+  missing_date: "Track date unavailable",
+  playlist_busy: "Playlist busy",
+  too_many_moves: "Too many track moves",
+  unsupported_order: "Order unavailable",
+  check_playlist: "Playlist needs review",
+  ambiguous_copy: "Track copies could not be distinguished",
+  setup_prerequisites: "Setup incomplete",
+  unsupported_change: "Change unavailable",
+  existing_routine: "Similar routine already exists",
 };
 export function describeHistory(item: HistoryItem): string {
   if (item.kind === "call") {

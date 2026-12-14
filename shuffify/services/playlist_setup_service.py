@@ -1017,7 +1017,7 @@ def _apply(state, review):
         wanted = lists[schedule.id]
         if wanted != schedule.source_playlist_ids:
             check_routine_write(schedule.workspace_id, schedule.target_playlist_id, schedule.schedule_type,
-                                schedule.schedule_value, existing_id=schedule.id)
+                                schedule.schedule_value, existing_id=schedule.id, definition_edit=True)
             # Assign a new list: the JSON column does not see in-place mutation.
             schedule.source_playlist_ids = copy.deepcopy(wanted)
     db.session.flush()

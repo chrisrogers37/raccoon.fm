@@ -16,11 +16,12 @@ def test_agent_revisions_follow_main_head_with_one_head():
     assert [r.down_revision for r in ids] == ["121000000002", "123000000012"]
     assert "agent_access" in ids[0].path and "job_execution_admitted_at" in ids[1].path
     heads = MIGRATIONS.get_heads()
-    assert heads == ["121000000005"]
+    assert len(heads) == 1
+    assert MIGRATIONS.get_revision("121000000003").down_revision == "121000000005"
     assert MIGRATIONS.get_revision("121000000005").down_revision == "121000000004"
     assert MIGRATIONS.get_revision("121000000004").down_revision == "123000000013"
     lineage = {r.revision for r in MIGRATIONS.iterate_revisions(heads[0], "base")}
-    assert {"121000000002", "123000000011", "123000000012", "123000000013"} <= lineage
+    assert {"121000000002", "121000000003", "123000000011", "123000000012", "123000000013"} <= lineage
 
 
 def test_agent_tables_keep_existing_waitlist_rows():

@@ -44,10 +44,14 @@ def _changed(storage):
 
 def _before_flush(storage, *_args):
     from shuffify.models.db import Schedule
+    from shuffify.models.routine_graph import RoutineGraphMember
 
     changed = False
     for row in storage.new | storage.deleted | storage.dirty:
-        if isinstance(row, Schedule) and (
+        # Joining or leaving a graph changes which timers the worker keeps, though no Schedule row changes.
+        if isinstance(row, RoutineGraphMember):
+            changed = changed or row in storage.new or row in storage.deleted
+        elif isinstance(row, Schedule) and (
             row in storage.new
             or row in storage.deleted
             or any(inspect(row).attrs[name].history.has_changes() for name in _FIELDS)

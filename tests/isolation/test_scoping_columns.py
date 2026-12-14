@@ -19,6 +19,7 @@ WORKSPACE_TABLES = {
     "schedules",
     "routine_activation_receipts",
     "routine_starter_visits",
+    "routine_graphs",
     "playlist_snapshots",
     "activity_log",
     "playlist_pairs",

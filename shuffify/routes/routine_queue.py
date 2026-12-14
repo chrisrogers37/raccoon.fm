@@ -2,10 +2,11 @@
 
 from hmac import compare_digest
 
-from flask import session
+from flask import jsonify, session
 from pydantic import ValidationError
 
 from shuffify.routes.queue import AdmissionRejected, enqueue_command
+from shuffify.services.api_response import error_payload
 from shuffify.services.live_review_bindings import fingerprint
 from shuffify.services.operations.commands.routine_capture import (
     DIRECT_MODELS,
@@ -14,6 +15,7 @@ from shuffify.services.operations.commands.routine_capture import (
     capture_direct,
     capture_schedule,
 )
+from shuffify.services.routine_policy import GRAPH_RUN_MESSAGE, requires_graph_run
 from shuffify.services.routine_starter_eligibility import starter_browser_scope, starter_grant
 
 
@@ -37,6 +39,10 @@ def admit_schedule(workspace, schedule_id, *, reviewed, starter_scope, on_reject
         intent["starter_scope_digest"] = fingerprint(starter_scope)
 
     def build(storage):
+        if requires_graph_run(storage, workspace.id, schedule_id):
+            raise AdmissionRejected((jsonify(error_payload(
+                GRAPH_RUN_MESSAGE, 409, error_code="routine_graph_linked", retryable=False,
+            )), 409))
         if starter_scope is not None:
             # The queue has locked the workspace and checked the request's current grant.
             login_session_id = getattr(session, "sid", None)

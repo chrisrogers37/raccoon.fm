@@ -71,6 +71,23 @@ async function setup(
   return { calls, unexpected };
 }
 const card = (page: Page, id: number) => page.locator(`#routine-${id}`);
+
+test("routine graph restrictions explain disabled edit and manual run actions", async ({ page }) => {
+  await setup(page, "/routines", "routines-happy", false, ({ routines: [anchor, linked] }) => {
+    anchor.graph = { role: "anchor", anchor_id: 1, upstream_ids: [], reason: null, reason_label: null };
+    linked.graph = { role: "linked", anchor_id: 1, upstream_ids: [1], reason: null, reason_label: null };
+  });
+  for (const id of [1, 2]) {
+    const row = card(page, id);
+    await expect(row.getByRole("button", { name: "Edit this routine" })).toBeDisabled();
+    await expect(row).toContainText("Its definition can only change with the graph.");
+    await expect(row.getByRole("button", { name: /^(Pause|Resume)$/ })).toBeEnabled();
+    await expect(row.getByRole("button", { name: "Delete routine" })).toBeEnabled();
+  }
+  await expect(card(page, 1).getByRole("button", { name: "Run now", exact: true })).toBeEnabled();
+  await expect(card(page, 2).getByRole("button", { name: "Run now", exact: true })).toBeDisabled();
+  await expect(card(page, 2)).toContainText("Run now is unavailable because this routine starts as part of a scheduled graph run.");
+});
 test("a grant replaced after the list cannot mix Run now or History with the old cards", async ({
   page, context,
 }) => {
@@ -289,6 +306,43 @@ test("card timing names the zone once, explains legacy timing plainly and labels
   expect((await next.textContent())!.endsWith(` ${zone}`)).toBe(true);
   await expect(card(page, 1)).not.toContainText("Registered next run");
 });
+test("graph timing shows one timer and updates dependent rows when the anchor pauses", async ({ page }) => {
+  const reason = "A routine in this graph is paused or no longer eligible.";
+  await setup(page, "/routines", "routines-happy", false, ({ routines: [anchor, linked, root] }) => {
+    const paused = !anchor.schedule.is_enabled;
+    for (const [row, role, upstream_ids] of [
+      [anchor, "anchor", []], [linked, "linked", [1, 3]], [root, "linked", []],
+    ] as const) {
+      row.graph = {
+        role, anchor_id: 1, upstream_ids,
+        reason: paused ? "member_ineligible" : null, reason_label: paused ? reason : null,
+      };
+      if (role === "linked") {
+        const id = `target${row.schedule_id}`;
+        row.schedule.target_playlist_id = row.definition.target_playlist_id = id;
+        row.schedule.is_enabled = true;
+        row.state = paused ? "needs_attention" : "active";
+        row.registration.status = paused ? "needs_attention" : "registered";
+        row.registration.next_run_at = null;
+      }
+    }
+  });
+  await expect(card(page, 1)).toContainText("Starts this routine graph.");
+  await expect(card(page, 1).getByText(/^Next run:/u)).toBeVisible();
+  await expect(card(page, 2)).toContainText("Waits for Routine #1 and Routine #3 to succeed in the same run.");
+  await expect(card(page, 3)).toContainText("Runs on the schedule of Routine #1.");
+  for (const id of [2, 3]) {
+    await expect(card(page, id).getByText(/^Next run:/u)).toHaveCount(0);
+    await expect(card(page, id).getByText(/Every day|Every week/u)).toHaveCount(0);
+  }
+
+  await card(page, 1).getByRole("button", { name: "Pause", exact: true }).click();
+  await expect(card(page, 1).locator(".sh-badge")).toHaveText("Paused");
+  await expect(card(page, 2).getByText(reason, { exact: true })).toBeVisible();
+  await expect(card(page, 3).getByText(reason, { exact: true })).toBeVisible();
+  await expect(card(page, 2)).toContainText("Waits for Routine #1 and Routine #3 to succeed in the same run.");
+});
+
 test("run reviews first, submits once, keeps observing after close and leaves Pause available", async ({
   page,
 }) => {

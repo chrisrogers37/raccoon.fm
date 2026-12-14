@@ -730,8 +730,14 @@ def operation_status(context, run_ref):
 
 
 def available_tools(context):
-    """The tool names this grant may list and call right now: base, lookup, then drafts."""
-    return ALL_TOOLS if SCOPE_READ in context.scopes else ()
+    """Never offer a change tool to a read-only connection, even after a previous discovery."""
+    if SCOPE_READ not in context.scopes:
+        return ()
+    if context.write_enabled:
+        from shuffify.services import agent_writes
+
+        return ALL_TOOLS + agent_writes.TOOLS
+    return ALL_TOOLS
 
 
 def _draft(tool, context, given):
@@ -753,6 +759,13 @@ def run_tool(tool, context, arguments):
     # Keep direct service callers subject to the same scope check as the transport.
     if tool not in available_tools(context):
         raise ToolError("not_found")
+    if tool not in ALL_TOOLS:
+        from shuffify.services import agent_writes
+
+        if not isinstance(arguments, dict):
+            raise ToolError("invalid_input")
+        _check_size(arguments)
+        return agent_writes.run(tool, context, arguments)
     given = validate_input(tool, arguments)
     if tool == setup_draft.TOOL:
         return setup_draft.draft(context, given), None
@@ -850,7 +863,8 @@ DRAFT_INSTRUCTIONS = (
     "The tools draft_routine and draft_routine_graph only propose and never save or activate anything. "
     "Pass the user's timing exactly and keep their step order. Ask for missing details instead of guessing. "
     "Do not convert unsupported requests or invent names, provider IDs, counts, timing or timezones. "
-    "The after_success trigger stands for one unresolved prerequisite. Joins on saved routines are unsupported. "
+    "A standalone after_success trigger needs more execution support. Use depends_on for dependencies "
+    "inside a timed graph. "
     "A repeated local clock time can run twice when clocks go back. Do not promise once per local day. "
     "Use draft_routine_graph when the user gives an explicit schedule and several routines. "
     "Separate nodes may be independent roots on a shared trigger, so add depends_on "
@@ -860,7 +874,7 @@ DRAFT_INSTRUCTIONS = (
     "Every predecessor in depends_on must verify success in the same run before that node starts, and a graph "
     "cannot contain a cycle. A draft never activates anything. Report unchecked prerequisites even with a target. "
     "Both safety.prerequisites_verified and safety.activation_available remain false. "
-    "In execution.support the word supported means only that the steps fit an existing executor shape. "
+    "A graph reports execution.support as supported when each node fits a routine executor. "
     "Never use get_setup_status to judge draft readiness or to say there are no blockers. "
     "Tell the user the result is a draft for their review, which prerequisites are unverified and when execution "
     "is unsupported. Report each step's effect as given. Count is a maximum, selected tracks move out of the "
@@ -960,12 +974,23 @@ def instructions(context):
     """The server instructions: base, then playlist lookup, then drafting with its target."""
     if not available_tools(context):
         return INSTRUCTIONS
-    return INSTRUCTIONS + LOOKUP_INSTRUCTIONS + DRAFT_INSTRUCTIONS + TARGET_DRAFT_INSTRUCTIONS
+    intro = INSTRUCTIONS
+    if context.write_enabled:
+        from shuffify.services import agent_writes
+
+        intro = agent_writes.INSTRUCTIONS
+    return intro + LOOKUP_INSTRUCTIONS + DRAFT_INSTRUCTIONS + TARGET_DRAFT_INSTRUCTIONS
 
 
 def tool_definitions(context):
-    """Every authorized connection has the same read-only tools."""
-    names = available_tools(context)
+    """Discover the tools this connection can use right now."""
+    if not available_tools(context):
+        return []
+    writes = []
+    if context.write_enabled:
+        from shuffify.services import agent_writes
+
+        writes = agent_writes.definitions()
     return [{
         "name": name, "description": _DESCRIPTION[name], "inputSchema": _INPUT[name],
         "outputSchema": {
@@ -975,7 +1000,7 @@ def tool_definitions(context):
             "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True,
             "openWorldHint": name in LOOKUP_TOOLS or name in DRAFTERS or name == setup_draft.TOOL,
         },
-    } for name in names]
+    } for name in ALL_TOOLS] + writes
 
 
 def error_envelope(error):

@@ -24,7 +24,12 @@ from shuffify.services.playlist_setup_service import (
     read_state,
     source_is_complete,
 )
-from shuffify.services.routine_policy import RoutinePolicyError, check_routine_write, check_timing
+from shuffify.services.routine_policy import (
+    RoutinePolicyError,
+    check_routine_definition_edit,
+    check_routine_write,
+    check_timing,
+)
 from shuffify.services.schedule_utils import (
     DEFINITION_COLUMNS,
     normalize_timing,
@@ -424,14 +429,18 @@ def _starter_intent(api, workspace, target_id, definition, existing, request):
     }
 
 
-def _schedule_payload(schedule, registration=None):
+def _schedule_payload(schedule, registration=None, link=None, anchor_registration=None):
     from shuffify.scheduler import get_schedule_registration
+    from shuffify.services.routine_graph_registration import apply_graph
 
     if registration is None:
         if schedule.starter_policy_version is not None:
             registration = get_schedule_registration(schedule, include_starter_timing=True)
         else:
             registration = get_schedule_registration(schedule)
+    graph = None
+    if link is not None:
+        registration, graph = apply_graph(registration, link, anchor_registration)
     if registration["status"] == "workspace_paused":
         code = "workspace_paused"
     elif registration["status"] == "registered" and schedule.is_enabled:
@@ -440,20 +449,29 @@ def _schedule_payload(schedule, registration=None):
         code = "paused"
     else:
         code = "needs_attention"
-    return {
+    payload = {
         "schedule_id": schedule.id, "schedule": schedule.to_dict(),
         "definition": stored_definition(schedule), "schedule_revision": schedule_revision(schedule),
         "timing": serialize_timing(schedule, effective_timezone=registration["effective_timezone"]),
         "registration": registration, "state": code,
     }
+    if graph is not None:
+        payload["graph"] = graph
+    return payload
 
 
 def schedule_payloads(schedules):
     from shuffify.scheduler import get_schedule_registrations
+    from shuffify.services.routine_graph_registration import graph_links
 
     schedules = list(schedules)
     registrations = get_schedule_registrations(schedules, include_starter_timing=True)
-    return [_schedule_payload(row, registrations[row.id]) for row in schedules]
+    links = graph_links(db.session, schedules)
+    return [
+        _schedule_payload(row, registrations[row.id], links.get(row.id), registrations.get(
+            links[row.id]["anchor_id"]) if row.id in links else None)
+        for row in schedules
+    ]
 
 
 def _replay_receipt(workspace_id, target_id, receipt, payload_hash):
@@ -572,6 +590,8 @@ class RoutineActivationService:
         if not existing and request.get("desired_enabled") is False:
             return _error("invalid_definition", 400, "Activate a new routine as enabled.", "desired_enabled")
         try:
+            if existing is not None:
+                check_routine_definition_edit(db.session, workspace.id, existing.id)
             name = setup["target"]["name"]
             definition = (
                 _with_target(existing, target_id, name) if rebind
@@ -580,6 +600,8 @@ class RoutineActivationService:
             starter = _starter_intent(api, workspace, target_id, definition, existing, request)
         except IncompletePlaylistRead:
             return _error("starter_playlist_unavailable", 503, "The playlist could not be read completely. Try again.")
+        except RoutinePolicyError as exc:
+            return _error(exc.code, exc.status, str(exc))
         except DefinitionError as exc:
             return _error("invalid_definition", 422, str(exc), exc.path)
         except SpotifyError as error:
@@ -721,7 +743,7 @@ class RoutineActivationService:
         try:
             broken_grant = check_routine_write(
                 workspace.id, target_id, definition["schedule_type"], definition["schedule_value"],
-                existing_id=schedule_id,
+                existing_id=schedule_id, definition_edit=True,
             )
             # Use one acceptance time after all provider reads and admission lock waits.
             if starter is not None:

@@ -14,6 +14,7 @@ from shuffify.models.activity_email import ActivityEmailDelivery, ActivityEmailP
 from shuffify.models.activity_feed import WorkspaceFeedEvent
 from shuffify.models.agent_grant import AgentCredential, AgentGrant, AgentHistory, AgentWorkspaceAccess
 from shuffify.models.agent_oauth import AgentOAuthArtifact
+from shuffify.models.agent_preview import AgentPreview
 from shuffify.models.db import (
     ActivityLog,
     JobExecution,
@@ -33,6 +34,7 @@ from shuffify.models.db import (
     db,
 )
 from shuffify.models.playlist import Playlist
+from shuffify.models.routine_graph import RoutineGraph, RoutineGraphMember, RoutineGraphNodeRun, RoutineGraphRun
 from shuffify.models.routine_slot_fact import RoutineSlotFact
 from shuffify.models.workspace_control import WorkspaceControl
 
@@ -42,6 +44,10 @@ __all__ = [
     "WorkspaceSettings",
     "WorkspaceControl",
     "RoutineSlotFact",
+    "RoutineGraph",
+    "RoutineGraphMember",
+    "RoutineGraphRun",
+    "RoutineGraphNodeRun",
     "WorkspaceFeedEvent",
     "ActivityEmailDelivery",
     "ActivityEmailPreference",
@@ -65,4 +71,5 @@ __all__ = [
     "AgentCredential",
     "AgentHistory",
     "AgentOAuthArtifact",
+    "AgentPreview",
 ]

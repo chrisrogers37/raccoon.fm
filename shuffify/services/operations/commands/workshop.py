@@ -2,13 +2,34 @@
 
 from dataclasses import asdict
 
+from shuffify.services.live_review_bindings import fingerprint
 from shuffify.services.operations.history import HistoryError
 from shuffify.services.operations.runtime import OperationResult, VerifiedStepError
+from shuffify.services.track_lock_service import TrackLockService
 from shuffify.services.workshop_commit_service import WorkshopCommitService, WorkshopTargetResult
 
 from .direct import publication_failure
 from .envelope import validate_command
 from .schemas import WorkshopCommitCommand
+
+
+def _prepare_commit(runtime, service, command):
+    pin_revision = command.agent_reorder_pin_revision
+    if pin_revision is not None:
+        from shuffify.services.agent_reorder_review import pin_evidence
+
+        # The worker holds the target's execution lock through preparation and writing.
+        pins = TrackLockService.get_locks_for_playlist(runtime.workspace.id, command.playlist_id)
+        if fingerprint(pin_evidence(pins)) != pin_revision:
+            return {"initial_result": asdict(WorkshopTargetResult(
+                "not_written", "Playlist pins changed after approval. Preview the reorder again.",
+                409, "review_changed", requires_refresh=True,
+            ))}
+    return service.prepare_commit(
+        command.playlist_id, runtime.workspace, command.baseline_track_uris, command.track_uris,
+        sources=command.sources, positional=True, baseline_added_at=command.baseline_added_at,
+        preserve_occurrences=pin_revision is not None,
+    )
 
 
 def workshop_commit(runtime):
@@ -19,10 +40,7 @@ def workshop_commit(runtime):
     if history is None:
         raise HistoryError("The command's saved history binding is unavailable.")
     service = WorkshopCommitService(runtime.api)
-    prepared = runtime.prepare("direct.action.v1", lambda: service.prepare_commit(
-        command.playlist_id, runtime.workspace, command.baseline_track_uris, command.track_uris,
-        sources=command.sources, positional=True, baseline_added_at=command.baseline_added_at,
-    ))
+    prepared = runtime.prepare("direct.action.v1", lambda: _prepare_commit(runtime, service, command))
 
     def apply():
         try:

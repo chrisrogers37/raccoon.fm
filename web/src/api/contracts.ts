@@ -426,6 +426,13 @@ export interface RoutineRegistration {
   effective_timezone: string | null;
   starter_timing?: StarterTiming;
 }
+export interface RoutineGraphLink {
+  role: 'anchor' | 'linked';
+  anchor_id: DatabaseId;
+  upstream_ids: DatabaseId[];
+  reason: string | null;
+  reason_label: string | null;
+}
 export interface RoutineRow {
   schedule_id: DatabaseId;
   schedule: Schedule;
@@ -433,6 +440,7 @@ export interface RoutineRow {
   schedule_revision: string;
   timing: RoutineTiming;
   registration: RoutineRegistration;
+  graph?: RoutineGraphLink;
   starter_progress?: StarterProgress;
   state: 'active' | 'paused' | 'workspace_paused' | 'needs_attention';
   state_label: 'Active' | 'Paused' | 'Workspace paused' | 'Saved—registration needs attention';

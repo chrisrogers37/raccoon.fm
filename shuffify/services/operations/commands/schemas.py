@@ -1,6 +1,6 @@
 """Private, versioned queue intent after HTTP-specific parsing and ownership checks."""
 
-from typing import Annotated, Any, ClassVar
+from typing import Annotated, Any, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
 
@@ -108,8 +108,18 @@ class WorkshopCommitCommand(Command):
     sources: list[StrictInt | None] | None = Field(default=None, max_length=MAX_PLAYLIST_TRACKS)
     # Ordered added_at of the baseline rows; absent on commands queued before it existed.
     baseline_added_at: list[str | None] | None = Field(default=None, max_length=MAX_PLAYLIST_TRACKS)
+    # Confirmed agent reorders bind the reviewed active pins and must move rows in place.
+    agent_reorder_pin_revision: str | None = Field(
+        default=None, pattern=r'^[0-9a-f]{64}$', exclude_if=lambda value: value is None,
+    )
+    triggered_by: Literal["agent"] | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode='after')
     def validate_sources(self):
         check_row_provenance(self.baseline_track_uris, self.track_uris, self.sources, self.baseline_added_at)
+        if self.agent_reorder_pin_revision is not None and (
+            self.sources is None or len(self.sources) != len(self.baseline_track_uris) or None in self.sources
+            or self.baseline_added_at is None or None in self.baseline_added_at
+        ):
+            raise ValueError('A confirmed reorder requires a complete permutation of dated rows')
         return self

@@ -19,6 +19,7 @@ import { createRoutineClient } from "./client";
 import {
   activationBody,
   draftFromRow,
+  graphEditMessage,
   labels,
   operationLabel,
   makeContinuation,
@@ -343,6 +344,7 @@ export function RoutineSetupPage() {
       (value) => value.class_name === draft.algorithm_name,
     ),
     capability = context?.capabilities[draft.job_type],
+    graphEditBlocked = context?.routines.some((row) => row.schedule_id === selected && !!row.graph),
     canReview =
       !!context &&
       !busy &&
@@ -393,6 +395,11 @@ export function RoutineSetupPage() {
           >
             View exact routine
           </Link>
+        </section>
+      ) : graphEditBlocked ? (
+        <section className="sh-routine-step sh-surface">
+          <h2>Routine definition is locked</h2>
+          <p>{graphEditMessage}</p>
         </section>
       ) : (
         context && (
@@ -446,11 +453,16 @@ export function RoutineSetupPage() {
                       <Button
                         key={row.schedule_id}
                         variant="secondary"
+                        disabled={!!row.graph}
+                        aria-describedby={row.graph ? "routine-graph-edit-hint" : undefined}
                         onClick={() => choose(row)}
                       >
                         Edit routine #{row.schedule_id} · {row.timing.text}
                       </Button>
                     ))}
+                    {candidates.some((row) => !!row.graph) && (
+                      <p id="routine-graph-edit-hint">{graphEditMessage}</p>
+                    )}
                     <Button
                       variant="secondary"
                       aria-pressed={createAnother}

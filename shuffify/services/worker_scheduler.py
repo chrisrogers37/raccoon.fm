@@ -23,11 +23,13 @@ from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.orm import Session
 
 from shuffify.models.db import DeferredScheduleFire, JobExecution, Schedule
+from shuffify.models.routine_graph import RoutineGraph, RoutineGraphMember
 from shuffify.models.workspace_control import WorkspaceControl
 from shuffify.services.blocking_incidents import BlockingIncident, report_blocking_incident
 from shuffify.services.execution_result_service import SCHEDULE_SKIP_REASONS
 from shuffify.services.operations.repository import ACTIVE_STATES, OperationRepository
 from shuffify.services.operations.wake import direct_engine
+from shuffify.services.routine_graph_runtime import advance_graphs
 from shuffify.services.schedule_fire_outcomes import process_scheduled_fire
 from shuffify.services.schedule_utils import schedule_revision
 from shuffify.services.scheduled_admission import (
@@ -47,6 +49,8 @@ from shuffify.services.worker_control import valid_ids
 logger = logging.getLogger(__name__)
 LOCK_ID = 88442211
 BUSY_RETRY_SECONDS = 5
+GRAPH_INTERVAL_SECONDS = 1
+GRAPH_FAILURE_MAX_SECONDS = 30
 _HISTORY_EXECUTOR = "history"
 _BLOCKING_EVENTS = frozenset({
     "admission_errors", "admission_retries", "history_retries", "leader_retries", "refresh_failures",
@@ -189,6 +193,7 @@ class WorkerScheduler:
         self.timezone = str(ZoneInfo(app.config.get("SCHEDULER_TIMEZONE", "UTC")))
         self._wake_callback, self._event_callback, self._admit = wake_callback, event_callback, admission_callback
         self._enabled = app.config.get("SCHEDULER_ENABLED", True)
+        self._graph_next, self._graph_failures = 0.0, 0
         self._requires_lock = self.repository.engine.dialect.name == "postgresql" or connection_factory is not None
         self._connect_timeout = connect_timeout
         self._connect, self._engine = connection_factory, None
@@ -383,6 +388,15 @@ class WorkerScheduler:
                     WorkspaceControl.state.is_(None) | (WorkspaceControl.state == "active"),
                 )
             ).all()
+            # The approved anchor is the only graph member with its own timer.
+            members = dict(storage.execute(
+                select(RoutineGraphMember.schedule_id, RoutineGraph.anchor_id)
+                .join(RoutineGraph, RoutineGraph.id == RoutineGraphMember.graph_id)
+            ).all())
+            eligible = [
+                (row, changed) for row, changed in eligible
+                if members.get(row.id, row.id) == row.id
+            ]
             pending = storage.execute(select(
                 DeferredScheduleFire.schedule_id, DeferredScheduleFire.cadence, DeferredScheduleFire.scheduled_for,
                 DeferredScheduleFire.blocking_operation_id,
@@ -553,7 +567,11 @@ class WorkerScheduler:
                         self._emit("refresh_failures")
                         refresh_retry = time.monotonic() + delay
                         delay = min(self._retry_max, delay * 2)
+                if self._leader and time.monotonic() >= self._graph_next:
+                    self._advance_graphs()
                 waits = []
+                if self._leader:
+                    waits.append(max(0, self._graph_next - time.monotonic()))
                 if self._requires_lock:
                     waits.append(max(0, next_probe - time.monotonic()))
                 if refresh_retry is not None:
@@ -564,6 +582,29 @@ class WorkerScheduler:
             if self._scheduler is not None:
                 self._scheduler.shutdown(wait=True)
 
+    def _advance_graphs(self):
+        """Reconcile durable graph runs and wake workers for new jobs; failures back off quietly."""
+        with self._state_lock:
+            generation = self._generation
+        try:
+            with self.app.app_context():
+                admitted = advance_graphs(self.repository, is_leader=lambda: self._probe(generation))
+        except Exception as error:
+            self._graph_failures += 1
+            self._graph_next = time.monotonic() + min(GRAPH_FAILURE_MAX_SECONDS, 2 ** min(self._graph_failures, 5))
+            if self._graph_failures == 1:  # one line per outage, with no row data
+                logger.warning("Routine graph reconcile unavailable (%s)", type(error).__name__)
+            self._emit("graph_failures")
+            return
+        self._graph_failures = 0
+        self._graph_next = time.monotonic() + GRAPH_INTERVAL_SECONDS
+        if admitted and self._wake_callback:
+            try:
+                self._wake_callback()
+            except Exception as error:
+                logger.warning("Routine graph queue wake failed (%s)", type(error).__name__)
+                self._emit("wake_failures")
+
     @staticmethod
     def _retry_id(schedule_id, cadence, generation, due):
         return f"retry_{schedule_id}_{cadence}_{generation}_{due.isoformat()}"
@@ -573,6 +614,9 @@ class WorkerScheduler:
         with self._state_lock:
             if not self._leader or self._stop.is_set():
                 return
+            if self._graph_failures == 0:  # a finished job may release a graph child
+                self._graph_next = 0.0
+                self._event.set()
             now = utc(self.clock())
             for job_id, blocker in self._retry_blockers.items():
                 if blocker in operation_ids:
@@ -786,6 +830,7 @@ class WorkerScheduler:
                 "generation": self._generation,
                 "leader": self._leader,
                 "scheduler_running": running,
+                "agent_command_version": 1,
                 "observed_at": observed.isoformat(),
                 "effective_timezone": self.timezone,
                 "registrations": rows,

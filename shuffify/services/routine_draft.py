@@ -298,6 +298,11 @@ def draft_routine(arguments):
     }
 
 
+def trigger_input(trigger):
+    """Drop derived display fields before validating a proposed schedule as a command."""
+    return {key: value for key, value in trigger.items() if key not in _SCHEDULE_FIELDS}
+
+
 def routine_definition(arguments):
     """The RoutineDefinition dict for a draft that maps exactly onto one saved job type.
 
@@ -308,9 +313,6 @@ def routine_definition(arguments):
     if draft["execution"]["support"] != "supported":
         raise InvalidRoutineDraft(UNSUPPORTED_MESSAGE)
     steps = {step["action"]: step for step in draft["steps"]}
-    timing = {
-        key: value for key, value in draft["trigger"].items() if key not in _SCHEDULE_FIELDS
-    }
     algorithm = ALGORITHM_NAME if "shuffle" in steps else None
     params = {"drip_count": steps["add"]["count"]} if "add" in steps else {}
     if steps.get("shuffle", {}).get("method") == NEWEST_FIRST:
@@ -321,5 +323,5 @@ def routine_definition(arguments):
         "job_type": draft["execution"]["job_type"],
         "algorithm_name": algorithm,
         "algorithm_params": params,
-        "timing": timing,
+        "timing": trigger_input(draft["trigger"]),
     }

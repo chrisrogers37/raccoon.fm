@@ -1,7 +1,6 @@
 """Deterministic worker-only schedule timing and local durable fire admission."""
 
 import logging
-from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -11,7 +10,7 @@ from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 from pydantic import ValidationError
 from sqlalchemy import and_, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session  # noqa: F401  (tests patch it to prove a retired leader reads nothing)
 
 from shuffify.enums import ConnectionStatus
 from shuffify.models.db import JobExecution, RoutineActivationReceipt, Schedule, SpotifyConnection
@@ -326,10 +325,23 @@ def admit_scheduled(
 
     There is no Flask request, provider construction or independent domain commit.
     Transient database errors propagate to the controller's bounded retry policy.
+    The approved anchor is the only graph member admitted by its own timer. Its admission and
+    graph run are recorded in one transaction. A caller can supply that transaction as ``storage``.
     """
     due = utc(scheduled_for)
     if type(schedule_id) is not int or schedule_id < 1 or not isinstance(expected_cadence, str):
         raise ValueError("A scheduled fire requires a schedule identity and cadence")
+    if storage is None:
+        if not is_leader():  # a retired leader opens no transaction
+            return AdmissionResult("skipped", due, code="leadership_lost")
+        with repository.scheduled_fire_transaction(schedule_id, due) as owned:
+            return admit_scheduled(
+                repository, schedule_id, expected_cadence, due, default_timezone=default_timezone,
+                is_leader=is_leader, revalidate_due=revalidate_due, storage=owned, before_insert=before_insert,
+            )
+
+    from shuffify.services.routine_graph_activation import capture_member
+    from shuffify.services.routine_graph_runtime import GraphError, anchor_intent, check_timer, record_anchor
 
     def require_leader():
         if not is_leader():
@@ -339,17 +351,21 @@ def admit_scheduled(
         require_leader()
         # The stable owner of an accepted fire lets enqueue replay it before
         # any fresh definition/state check, including a subsequent Pause.
-        with (nullcontext(storage) if storage is not None else Session(repository.engine)) as lookup:
-            owner = lookup.scalar(
-                select(JobExecution.workspace_id).where(
-                    JobExecution.schedule_id == schedule_id,
-                    JobExecution.scheduled_for == due,
-                )
+        owner = storage.scalar(
+            select(JobExecution.workspace_id).where(
+                JobExecution.schedule_id == schedule_id,
+                JobExecution.scheduled_for == due,
             )
-            if owner is None:
-                owner = lookup.scalar(select(Schedule.workspace_id).where(Schedule.id == schedule_id))
+        )
+        if owner is None:
+            owner = storage.scalar(select(Schedule.workspace_id).where(Schedule.id == schedule_id))
         if owner is None:
             raise AdmissionSkipped("schedule_missing")
+        try:
+            current = storage.get(Schedule, schedule_id)
+            graph = None if current is None else check_timer(storage, current, due)
+        except GraphError as refused:
+            raise AdmissionSkipped(refused.code) from None
 
         def capture(storage):
             require_leader()
@@ -357,11 +373,19 @@ def admit_scheduled(
             reason = ineligible_fire(storage, current, expected_cadence, due, default_timezone, revalidate_due)
             if reason:
                 raise AdmissionSkipped(reason)
-            command = capture_schedule(storage, owner, schedule_id, triggered_by="scheduler")
+            if graph is None:
+                command = capture_schedule(storage, owner, schedule_id, triggered_by="scheduler")
+            else:  # the approved anchor: the captured command must be the approved revision
+                try:
+                    command = capture_member(storage, graph, schedule_id)
+                except GraphError as refused:
+                    raise AdmissionSkipped(refused.code) from None
             require_leader()
             return command.reserved_targets, {"version": 1, "command": command.model_dump(mode="json")}
 
-        intent = {"purpose": "scheduled-fire.v1", "schedule_id": schedule_id, "scheduled_for": due.isoformat()}
+        intent = anchor_intent(graph, due) if graph is not None else {
+            "purpose": "scheduled-fire.v1", "schedule_id": schedule_id, "scheduled_for": due.isoformat(),
+        }
         row = repository.enqueue(
             kind="schedule_run",
             workspace_id=owner,
@@ -371,6 +395,8 @@ def admit_scheduled(
             command_factory=capture,
             storage=storage, before_insert=before_insert,
         )
+        if graph is not None:  # an error here aborts the caller's transaction, job included
+            record_anchor(storage, graph, due, row.id)
         return AdmissionResult("admitted", due, operation_id=row.id)
     except WorkspaceAdmissionBlocked as blocked:
         return AdmissionResult("skipped", due, code=blocked.code)
@@ -384,5 +410,7 @@ def admit_scheduled(
         return AdmissionResult("skipped", due, code="fire_conflict")
     except OutstandingOperationLimit as error:
         return AdmissionResult("skipped", due, code=error.code)
+    except GraphError:
+        raise
     except (CaptureNotFound, CaptureRejected, ValidationError, ValueError, ZoneInfoNotFoundError):
         return AdmissionResult("skipped", due, code="invalid_schedule")

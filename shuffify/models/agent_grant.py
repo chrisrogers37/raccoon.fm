@@ -35,6 +35,9 @@ class AgentGrant(db.Model):
     state = db.Column(db.String(10), nullable=False)
     # A credential is current only while its generation is the grant's.
     generation = db.Column(db.Integer, nullable=False)
+    # Owner permission is independent of OAuth scope and credential issuance.
+    write_enabled = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
+    write_version = db.Column(db.Integer, nullable=False, default=0, server_default="0")
     created_at = db.Column(UTCDateTime, nullable=False)
     expires_at = db.Column(UTCDateTime, nullable=False)
     last_used_at = db.Column(UTCDateTime)

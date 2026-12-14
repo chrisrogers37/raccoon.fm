@@ -164,7 +164,7 @@ time and check that the copy I pinned is still at position 2.”
   entire target, preserving the slots pinned when sorting begins. Add prepends
   tracks, so a copy at #2 today can shift down before the sort. The draft flags
   this with `pin.add_can_shift_slot`. Future selections and the resulting order
-  are unknown until execution. Graphs are drafts only.
+  are unknown until execution.
 
   To check a named source, propose adding the exact user-supplied search or
   resolved playlist. If it already exists, `already_saved_ordinal` identifies
@@ -181,13 +181,41 @@ handles the underlying playlist operations. A draft leaves schedules and
 playlists unchanged. Playlist and setup references expire after ten minutes.
 A pin check describes the current slot only.
 
-For future writes, show the exact preview and ask “Apply it?” or “Save this
-routine?” once. A “Yes” applies only to that preview. A retry should return
-the same receipt. Changes require a fresh preview. An approved schedule
-belongs to Raccoon and keeps running if the agent disconnects. A chat response
-relies on the client to represent the user's intent and gives no independent
-proof of who approved the change. Private order review and write support
-still need client testing.
+### Confirmed changes
+
+On **Settings → Agent connections**, turn on **Allow confirmed changes**
+for one trusted connection. Both OAuth and manual connections start read-only.
+The owner controls write permission separately in Raccoon. Replacing a token or
+connecting a new client starts over. A client may need a tool refresh or new chat.
+
+- `preview_reorder` calculates Newest First from a fresh observation. The agent
+  can show every position, for example 3, 2, 1 with position 2 pinned. It cannot
+  display Spotify track names. Review in Workshop if you need track names.
+- `preview_playlist_setup` accepts a settings change or a new routine, including
+  a scheduled graph for one owned playlist. Save required settings before
+  previewing activation. Include an existing pin with action `keep` to verify
+  its slot before scheduling a sort. Edit pins in Workshop. Each downstream
+  routine waits for verified success from all its parents in that run.
+  When a similar routine exists, ask before using `create_another` to keep
+  the existing routine and add a separate one.
+- Show the proposal and ask “Apply it?” or “Save this routine?” once. The agent
+  calls `apply_preview` with the reference and an affirmative decision only after
+  the user says yes. Raccoon checks the exact plan, account, grant and current
+  state. It trusts the agent to relay the decision. No independent human
+  identity check takes place. A reorder receipt means the worker accepted the
+  job. Check `get_operation_status` for the verified outcome.
+- `cancel_preview` discards a pending change. Previews expire in ten minutes
+  or sooner when their authority ends. Changing permissions invalidates them.
+  An applied or cancelled preview retains a content-free receipt for 24 hours
+  so the same decision can be retried. Already admitted jobs finish through
+  the worker, and approved routines remain in Raccoon after disconnection.
+  Pause or delete them separately.
+
+Apply the database migrations before starting the new processes. During a
+rolling deployment, reorder and routine approval wait for a compatible scheduler
+leader. After the first graph is activated, keep a graph-aware worker running
+to prevent downstream schedules from firing independently.
+
 Review provider terms for each data flow, including lookup and derived facts.
 This division of responsibilities alone does not establish provider permission.
 

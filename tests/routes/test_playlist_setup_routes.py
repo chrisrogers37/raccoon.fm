@@ -42,6 +42,7 @@ from tests.playlist_setup_fixtures import (
     assert_never_scheduled,
 )
 from tests.queued_operations import post_and_run
+from tests.services.test_routine_graph_activation import accept, graph_args, saved
 from tests.workspaces import workspace_of
 
 pytestmark = pytest.mark.usefixtures("no_scraping")
@@ -322,6 +323,24 @@ def test_review_then_save_applies_the_reviewed_changes_and_nothing_else(auth_cli
     assert ActivityLog.query.one().activity_type == ActivityType.PLAYLIST_SETUP_SAVE
     assert api.writes == []
     assert_never_scheduled(scheduler_spies)
+
+
+def test_playlist_setup_rolls_back_source_addition_that_would_edit_a_graph_member(auth_client, api, workspace):
+    anchor = saved(workspace, "arc1")
+    collector = saved(workspace, TARGET, "raid")
+    source = add_source(workspace, "ext1")
+    accept(workspace, graph_args((1, [], None), (2, [1], [{"action": "collect"}])),
+           {1: anchor.id, 2: collector.id})
+    db.session.commit()
+    reviewed, body = reviewed_body(auth_client, api, [{"op": "add_playlist_source", "playlist_id": "ext2"}])
+    assert [row["id"] for row in reviewed["affected_routines"]] == [collector.id]
+
+    response = put_settings(auth_client, api, body)
+    assert response.status_code == 409
+    assert response.json["error_code"] == "routine_graph_member"
+    assert db.session.scalars(db.select(UpstreamSource.id)).all() == [source.id]
+    assert not collector.source_playlist_ids
+    assert ActivityLog.query.count() == 0
 
 
 def test_a_stale_save_answers_configuration_changed_with_its_changed_sections(auth_client, api, workspace):

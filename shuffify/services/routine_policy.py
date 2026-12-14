@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 from shuffify.enums import ScheduleType
 from shuffify.models.db import Schedule, db
+from shuffify.models.routine_graph import RoutineGraph, RoutineGraphMember
 from shuffify.services.connection_incidents import lock_broken_grant
 from shuffify.services.workspace_control import lock_control
 from shuffify.spotify.dispatch_guard import SpotifyDispatchBlocked, check_spotify_under_lock
@@ -14,6 +15,8 @@ from shuffify.spotify.dispatch_guard import SpotifyDispatchBlocked, check_spotif
 MAX_PER_WORKSPACE = 20
 MAX_PER_TARGET = 6
 MIN_CRON_INTERVAL = timedelta(hours=1)
+GRAPH_EDIT_MESSAGE = "This routine is part of a graph. Its definition can only change with the graph."
+GRAPH_RUN_MESSAGE = "Run now is unavailable because this routine starts as part of a scheduled graph run."
 
 
 class RoutinePolicyError(ValueError):
@@ -21,6 +24,24 @@ class RoutinePolicyError(ValueError):
         super().__init__(message)
         self.code = code
         self.status = status
+
+
+def _graph_anchor_id(storage, workspace_id, schedule_id):
+    return storage.scalar(
+        select(RoutineGraph.anchor_id)
+        .join(RoutineGraphMember, RoutineGraphMember.graph_id == RoutineGraph.id)
+        .where(RoutineGraph.workspace_id == workspace_id, RoutineGraphMember.schedule_id == schedule_id)
+    )
+
+
+def requires_graph_run(storage, workspace_id, schedule_id):
+    anchor_id = _graph_anchor_id(storage, workspace_id, schedule_id)
+    return anchor_id is not None and anchor_id != schedule_id
+
+
+def check_routine_definition_edit(storage, workspace_id, schedule_id):
+    if _graph_anchor_id(storage, workspace_id, schedule_id) is not None:
+        raise RoutinePolicyError("routine_graph_member", 409, GRAPH_EDIT_MESSAGE)
 
 
 class RoutineCronTrigger(CronTrigger):
@@ -90,7 +111,7 @@ def _check_capacity(workspace_id, target, existing_id):
                                  f"This playlist can have up to {MAX_PER_TARGET} routines across all users.")
 
 
-def check_routine_write(workspace_id, target, schedule_type, value, *, existing_id=None):
+def check_routine_write(workspace_id, target, schedule_type, value, *, existing_id=None, definition_edit=False):
     """Check the projected write. A refusal releases locks and discards staged source changes."""
     try:
         check_timing(schedule_type, value)
@@ -101,6 +122,8 @@ def check_routine_write(workspace_id, target, schedule_type, value, *, existing_
             check_spotify_under_lock(db.session)
         except SpotifyDispatchBlocked as error:
             raise RoutinePolicyError("spotify_not_connected", 409, "Reload the current Spotify connection.") from error
+        if definition_edit and existing_id is not None:
+            check_routine_definition_edit(db.session, workspace_id, existing_id)
         _check_capacity(workspace_id, target, existing_id)
         return lock_broken_grant(db.session, workspace_id, control)
     except RoutinePolicyError:

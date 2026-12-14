@@ -139,7 +139,8 @@ def test_listing_publishes_the_shared_schemas_and_safe_annotations(mcp_app):
     for phrase in ("local integer", "not database ids", "same run", "cycle", "explicit schedule", "depends_on",
                    "ordered steps", "invent", "empty depends_on", "maximum", "unsupported", "out of the"):
         assert phrase in instructions.lower() + graph["description"].lower()
-    assert "joins on saved routines are unsupported" in instructions.lower()
+    assert "use depends_on for dependencies inside a timed graph" in instructions.lower()
+    assert "supported when each node fits a routine executor" in instructions.lower()
     assert "older tracks" in instructions and "clocks go back" in instructions
     assert "never invent ids" not in instructions.lower()
     assert "sentinel" not in json.dumps(tools).lower() and "spotify" in graph["description"].lower()
@@ -189,9 +190,7 @@ def test_four_node_diamond_is_drafted_through_mcp_with_all_parents_and_no_writes
         "draft_only": True, "activated": False, "writes": False,
         "prerequisites_verified": False, "activation_available": False,
     }
-    assert data["execution"] == {
-        "support": "requires_additional_execution_support", "reasons": ["graph_needs_execution_support"],
-    }
+    assert data["execution"] == {"support": "supported", "reasons": []}
     assert write_counts() == before
 
 
@@ -220,7 +219,11 @@ def test_graph_input_size_is_bounded_and_the_largest_graph_fits(mcp_app):
     nodes = [{"id": n, "depends_on": list(range(1, n)) if n > 1 else [], "steps": steps} for n in range(1, 13)]
     largest = {"trigger": FRIDAY["trigger"], "nodes": nodes}
     assert len(json.dumps(largest, separators=(",", ":"))) < agent_read.MAX_INPUT_BYTES
-    assert call(mcp_app, token, "draft_routine_graph", largest)["ok"] is True
+    result = call(mcp_app, token, "draft_routine_graph", largest)
+    assert result["ok"] is True
+    assert result["data"]["execution"] == {
+        "support": "requires_additional_execution_support", "reasons": ["step_combination_needs_execution_support"],
+    }
     too_big = {"trigger": FRIDAY["trigger"], "nodes": nodes[:2], "pad": "x" * agent_read.MAX_INPUT_BYTES}
     assert call(mcp_app, token, "draft_routine_graph", too_big)["error"]["code"] == "invalid_input"
     assert call(mcp_app, token, "draft_routine_graph", {**largest, "nodes": nodes + [nodes[0]]})["ok"] is False

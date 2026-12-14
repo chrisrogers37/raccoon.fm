@@ -100,10 +100,10 @@ function ConsentRequest({ request, account }: { request: string; account: AgentA
                 <div><dt>Workspace</dt><dd>{account.workspace}</dd></div>
               </dl>
               <p>
-                This connection is read-only. {agentAccess.reads} {agentAccess.limits}
+                This connection is read-only. {agentAccess.reads} {agentAccess.privacy} {agentAccess.limits}
               </p>
               <p className="sh-field-help">
-                Access lasts 30 days. You can revoke it any time in <Link to="/settings/agent-connections">Agent connections</Link>.
+                Access lasts 30 days. Manage this connection and its confirmed changes permission in <Link to="/settings/agent-connections">Agent connections</Link>.
               </p>
               <p className="sh-field-help">After you answer, this browser returns to {destination}.</p>
               {consent.replaceable.length > 0 && (

@@ -5,7 +5,7 @@ import { useConfirm } from "../../../components/tasks/ConfirmDialog";
 import { ExecutionDetails } from "../../../components/results/ExecutionDetails";
 import type { JobExecution } from "../../../api/contracts";
 import type { WorkshopToolContext } from "../workspace";
-import { labels, safeAvailableDetail } from "../../routines/model";
+import { graphEditMessage, graphRunMessage, labels, safeAvailableDetail } from "../../routines/model";
 import {
   formatNextRun,
   legacyTimingNote,
@@ -99,7 +99,9 @@ export function RoutinesPanel(context: WorkshopToolContext) {
       {state.routines.value.map((row) => {
         const permission = c.permission("routine", String(row.schedule_id)),
           latest = state.latest[row.schedule_id],
-          history = state.histories[row.schedule_id];
+          history = state.histories[row.schedule_id],
+          graphRestrictions = `source-routine-${row.schedule_id}-graph-restrictions`,
+          graphRunBlocked = row.graph?.role === "linked";
         return (
           <article
             className="sh-sources-card"
@@ -128,20 +130,32 @@ export function RoutinesPanel(context: WorkshopToolContext) {
             ) : (
               <p>Latest result unavailable or never run.</p>
             )}
+            {row.graph && (
+              <div id={graphRestrictions}>
+                <p>{graphEditMessage}</p>
+                {graphRunBlocked && <p>{graphRunMessage}</p>}
+              </div>
+            )}
             <div
               className="sh-sources-actions"
               aria-describedby={`source-routine-${row.schedule_id}`}
             >
-              <Link
-                className="sh-button-secondary"
-                aria-disabled={!permission.allowed}
-                onClick={(e) => {
-                  if (!permission.allowed) e.preventDefault();
-                }}
-                to={`/playlist/${c.playlistId}/routines/new?schedule_id=${row.schedule_id}&from=playlist`}
-              >
-                Edit this routine
-              </Link>
+              {row.graph ? (
+                <Button variant="secondary" disabled aria-describedby={graphRestrictions}>
+                  Edit this routine
+                </Button>
+              ) : (
+                <Link
+                  className="sh-button-secondary"
+                  aria-disabled={!permission.allowed}
+                  onClick={(e) => {
+                    if (!permission.allowed) e.preventDefault();
+                  }}
+                  to={`/playlist/${c.playlistId}/routines/new?schedule_id=${row.schedule_id}&from=playlist`}
+                >
+                  Edit this routine
+                </Link>
+              )}
               <Button
                 variant="secondary"
                 aria-describedby={`source-routine-${row.schedule_id}`}
@@ -153,6 +167,8 @@ export function RoutinesPanel(context: WorkshopToolContext) {
               </Button>
               <Button
                 variant="secondary"
+                disabled={graphRunBlocked}
+                aria-describedby={graphRunBlocked ? graphRestrictions : undefined}
                 aria-disabled={!permission.allowed}
                 onClick={(e) => {
                   void run(
