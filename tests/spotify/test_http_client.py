@@ -805,9 +805,10 @@ class TestPagination:
         assert call_args[1].get("params") or call_args[0]
 
 
-def _strict_page(ids, offset, total, next_url="end"):
+def _strict_page(ids, offset, total, next_url="end", limit=1):
     return _mock_response(200, {
         "items": [{"id": i} for i in ids],
+        "limit": limit,
         "offset": offset,
         "total": total,
         "next": None if next_url == "end" else next_url,
@@ -850,6 +851,22 @@ class TestRequireCompletePagination:
         assert second[0][1] == f"{BASE_URL}/me/playlists"
         assert second[1]["params"] == {"limit": 1, "offset": 1}
 
+    @patch("shuffify.spotify.http_client.requests.Session")
+    def test_sparse_pages_follow_the_offset_window_and_keep_repeated_ids(self, mock_session_cls):
+        first = [f"p{i}" for i in range(49)]
+        second = [first[-1], "q1", "q2", "q3", "q4"]
+        client = self._client(mock_session_cls, [
+            _strict_page(first, 0, 55, f"{BASE_URL}/users/other/playlists?offset=50&limit=50", limit=50),
+            _strict_page(second, 50, 55, limit=50),
+        ])
+
+        items = client.get_all_pages("/me/playlists", require_complete=True)
+
+        assert [i["id"] for i in items] == first + second
+        calls = client._session.request.call_args_list
+        assert [c[0][1] for c in calls] == [f"{BASE_URL}/me/playlists"] * 2
+        assert calls[1][1]["params"] == {"limit": 50, "offset": 50}
+
     @pytest.mark.parametrize("pages, error", [
         # malformed items
         ([_mock_response(200, {"items": {}, "offset": 0, "total": 0, "next": None})], SpotifyAPIError),
@@ -864,13 +881,25 @@ class TestRequireCompletePagination:
         # offset gap
         ([_strict_page(["a"], 0, 3, f"{BASE_URL}/me/playlists?offset=1"), _strict_page(["b"], 2, 3)],
          SpotifyReadTransientError),
-        # no progress: empty page that still has next
-        ([_strict_page([], 0, 1, f"{BASE_URL}/me/playlists?offset=0")], SpotifyReadTransientError),
+        # no progress: next that does not advance the window
+        ([_strict_page([], 0, 2, f"{BASE_URL}/me/playlists?offset=0")], SpotifyReadTransientError),
+        # next offset is not the next window
+        ([_strict_page(["a"], 0, 3, f"{BASE_URL}/me/playlists?offset=2")], SpotifyReadTransientError),
+        ([_strict_page(["a"], 0, 3, f"{BASE_URL}/me/playlists")], SpotifyReadTransientError),
         # finished short of total
         ([_strict_page(["a"], 0, 2)], SpotifyReadTransientError),
-        # duplicate playlist id across pages
-        ([_strict_page(["a"], 0, 2, f"{BASE_URL}/me/playlists?offset=1"), _strict_page(["a"], 1, 2)],
+        # missing, zero or changing limit
+        ([_mock_response(200, {"items": [], "offset": 0, "total": 0, "next": None})], SpotifyReadTransientError),
+        ([_strict_page([], 0, 0, limit=0)], SpotifyReadTransientError),
+        ([_strict_page([], 0, 0, limit=51)], SpotifyReadTransientError),
+        ([_strict_page(["a"], 0, 2, f"{BASE_URL}/me/playlists?offset=1"), _strict_page(["b"], 1, 2, limit=2)],
          SpotifyReadTransientError),
+        # missing or blank playlist id
+        ([_strict_page([""], 0, 1)], SpotifyReadTransientError),
+        ([_mock_response(200, {"items": [{}], "limit": 1, "offset": 0, "total": 1, "next": None})],
+         SpotifyReadTransientError),
+        # more items than the page limit
+        ([_strict_page(["a", "b"], 0, 2)], SpotifyReadTransientError),
         # blank or non-string next
         ([_strict_page([], 0, 0, "  ")], SpotifyAPIError),
         ([_strict_page([], 0, 0, "")], SpotifyAPIError),

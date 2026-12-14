@@ -12,7 +12,7 @@ import threading
 import time
 from contextlib import nullcontext
 from typing import Any, Callable, Dict, List, Optional
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -237,11 +237,10 @@ class SpotifyHTTPClient:
             path: Initial API path (e.g. ``/me/playlists``).
             params: Optional query parameters for the first request.
             items_key: Key containing the list items (default ``items``).
-            require_complete: Only for ``/me/playlists``. Rejects any page
-                list that is malformed, inconsistent, repeated or short,
-                with a closed ``SpotifyAPIError``. ``next`` only signals
-                more pages. Each later page is read from ``path`` at the
-                calculated offset, never from the ``next`` URL.
+            require_complete: For ``/me/playlists``, require all Spotify
+                page windows. A window may contain fewer visible playlists
+                than its limit. Preserve repeated IDs for the caller. Check
+                the offset in ``next`` but always request the original path.
 
         Returns:
             Concatenated list of all items across pages.
@@ -253,16 +252,16 @@ class SpotifyHTTPClient:
         url: Optional[str] = f"{BASE_URL}{path}"
 
         is_first = True
-        seen_urls = {url}
         total: Optional[int] = None
-        seen_ids = set()
+        limit: Optional[int] = None
+        window = 0  # Advance by the requested page size even when Spotify omits rows.
 
         while url:
             if is_first:
                 data = self._request("GET", path, params=params)
                 is_first = False
             elif require_complete:
-                data = self._request("GET", path, params={**(params or {}), "offset": len(all_items)})
+                data = self._request("GET", path, params={**(params or {}), "limit": limit, "offset": window})
             else:
                 data = self._request_url("GET", url)
 
@@ -275,19 +274,25 @@ class SpotifyHTTPClient:
                 if type(page_total) is not int or page_total < 0 or total not in (None, page_total):
                     raise SpotifyReadTransientError("Spotify returned an inconsistent page list.")
                 total = page_total
-                if type(data.get("offset")) is not int or data["offset"] != len(all_items):
+                page_limit = data.get("limit")
+                if type(page_limit) is not int or not 1 <= page_limit <= 50 or limit not in (None, page_limit):
+                    raise SpotifyReadTransientError("Spotify returned an inconsistent page list.")
+                limit = page_limit
+                if type(data.get("offset")) is not int or data["offset"] != window:
                     raise SpotifyReadTransientError("Spotify returned an inconsistent page list.")
                 for item in page:
                     item_id = item.get("id") if isinstance(item, dict) else None
-                    if not isinstance(item_id, str) or not item_id or item_id in seen_ids:
+                    if not isinstance(item_id, str) or not item_id:
                         raise SpotifyReadTransientError("Spotify returned an inconsistent page list.")
-                    seen_ids.add(item_id)
-                end = len(all_items) + len(page)
-                if end > total or (next_url and (not page or end == total or next_url in seen_urls)):
+                if len(page) > limit or window + len(page) > total:
                     raise SpotifyReadTransientError("Spotify returned an inconsistent page list.")
-                if not next_url and end != total:
+                window += limit
+                if next_url:
+                    next_offset = parse_qs(urlsplit(next_url).query).get("offset")
+                    if window >= total or next_offset != [str(window)]:
+                        raise SpotifyReadTransientError("Spotify returned an inconsistent page list.")
+                elif window < total:
                     raise SpotifyReadTransientError("Spotify returned an incomplete page list.")
-                seen_urls.add(next_url)
 
             if data and items_key in data:
                 all_items.extend(data[items_key])
