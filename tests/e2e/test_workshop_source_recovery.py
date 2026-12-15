@@ -383,8 +383,9 @@ def test_stale_target_recovery_controls_remain_usable_in_phone_browser(alice, fa
         visit.close()
 
 
-@pytest.mark.parametrize("reject_removal", [False, True])
-def test_shared_collection_archive_browser_orders_all_source_effects(alice, fake, recovery_browser, reject_removal):
+@pytest.mark.parametrize("scenario", ["complete", "retry", "ambiguous"])
+def test_shared_collection_archive_browser_orders_all_source_effects(alice, fake, recovery_browser, scenario):
+    reject_removal = scenario == "retry"
     _pair(alice)
     alice.write(f"/playlist/{TARGET}/raid-link", json={"create_new": False, "raid_playlist_id": ARCHIVE})
     add_playlist_source(alice, TARGET, RAID_SOURCE)
@@ -392,7 +393,8 @@ def test_shared_collection_archive_browser_orders_all_source_effects(alice, fake
     pending = alice.ok("get", f"/playlist/{TARGET}/pending-raids")["tracks"]
     assert len(pending) == 5
     original, source = fake.uris(TARGET), fake.uris(ARCHIVE)
-    _save(alice, ARCHIVE, source, source + [source[0]])
+    if scenario == "ambiguous":
+        _save(alice, ARCHIVE, source, source + [source[0]])
     shared_baseline = fake.playlist(ARCHIVE)
     visit = RecoveryVisit(recovery_browser, "desktop")
     posts = []
@@ -404,6 +406,19 @@ def test_shared_collection_archive_browser_orders_all_source_effects(alice, fake
         expect(_ui()._panel(page).locator("[data-pending-id]")).to_have_count(5)
         _ui()._panel(page).get_by_role("button", name="Add all to draft", exact=True).click()
         _ui()._close_tool(page)
+        if scenario == "ambiguous":
+            # A shared source cannot remove a specific copy of a repeated song.
+            # Even the target must stay untouched until the user resolves this.
+            draft = _ui()._uris(page)
+            before_review = posts.copy()
+            page.get_by_role("button", name="Review changes", exact=True).click()
+            expect(page.get_by_role("alert").filter(has_text="multiple copies of a selected track")).to_be_visible()
+            expect(page.get_by_role("button", name="Save to Spotify", exact=True)).to_have_count(0)
+            assert posts == before_review and _ui()._uris(page) == draft
+            assert fake.uris(TARGET) == original and fake.playlist(ARCHIVE) == shared_baseline
+            assert alice.ok("get", f"/playlist/{TARGET}/pending-raids")["tracks"] == pending
+            assert visit.problems == []
+            return
         _ui()._review(page)
         assert fake.uris(TARGET) == original
         if reject_removal:
