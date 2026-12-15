@@ -274,7 +274,7 @@ def test_verified_partial_hold_survives_review_and_tuesday_restart(
     zero = writes(fake)
     owner_page.get_by_role("link", name="Review playlist in Workshop").click()
     owner_page.wait_for_url(f"{APP}/workshop/{LONG}")
-    owner_page.get_by_role("button", name="Tools", exact=True).click()
+    owner_page.get_by_role("button", name="Playlist tools", exact=True).click()
     owner_page.get_by_role("button", name="Review playlist hold").click()
     owner_page.get_by_role("button", name="Keep current playlist and release hold").click()
     owner_page.get_by_text("Released the reviewed hold on this playlist.").wait_for()

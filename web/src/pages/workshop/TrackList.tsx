@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import Sortable from "sortablejs";
+import { duration } from "./tools/model";
 import { Artwork } from "../../components/Artwork";
 import { Button, Field, Input } from "../../components/ui/controls";
 import { useAnnouncer } from "../../a11y/Announcer";
@@ -112,17 +113,17 @@ export function TrackList({
   }, [c]);
   return (
     <section aria-labelledby="workshop-tracks-heading">
-      <div className="sh-workshop-tracks-heading">
-        <h2 id="workshop-tracks-heading" ref={heading} tabIndex={-1}>
-          Tracks
-        </h2>
-        <span className="sh-caption">
-          {s.working.length} {s.working.length === 1 ? "track" : "tracks"}
-        </span>
-      </div>
-      <p className="sh-caption sh-text-muted">
-        Reorder tracks with the drag handle or Actions. Each repeated track is a
-        separate occurrence.
+      <h2
+        className="sh-workshop-hidden"
+        id="workshop-tracks-heading"
+        ref={heading}
+        tabIndex={-1}
+      >
+        Tracks
+      </h2>
+      <p id="workshop-track-help" className="sh-workshop-hidden">
+        Drag a song or choose Actions to move it. You can move each copy
+        separately.
       </p>
       {!s.working.length && (
         <p className="sh-empty">
@@ -133,6 +134,7 @@ export function TrackList({
         ref={list}
         className="sh-workshop-track-list"
         aria-label="Draft tracks"
+        aria-describedby="workshop-track-help"
       >
         {s.working.map((row, i) => (
           <TrackRow
@@ -199,6 +201,15 @@ function TrackRow({
       )?.focus({ preventScroll: true });
     previous.current = active;
   }, [active]);
+  const time =
+    row.track.duration_ms == null ? (
+      <>
+        <span aria-hidden="true">—</span>
+        <span className="sh-workshop-hidden">Duration unavailable</span>
+      </>
+    ) : (
+      duration(row.track.duration_ms)
+    );
   const title = row.track.name,
     trackURL = `https://open.spotify.com/track/${row.track.id}`;
   return (
@@ -220,45 +231,44 @@ function TrackRow({
           {position}
         </span>
         <Artwork
+          compact
           src={row.track.album_image_url}
           name={title}
           spotifyUrl={trackURL}
         />
         <div className="sh-workshop-track-copy">
-          <h3>{title}</h3>
+          <h3>
+            {title} {held && <span className="sh-workshop-held">Held</span>}
+          </h3>
           <p>
             {row.track.artists.filter(Boolean).join(", ") ||
               "Artist unavailable"}
-          </p>
-          <p className="sh-caption sh-text-muted">
-            {row.track.album_name ?? "Album unavailable"}
-            {held ? " · Held" : ""}
-            {row.track.duration_ms !== null
-              ? ` · ${Math.floor(row.track.duration_ms / 60000)}:${String(Math.floor(row.track.duration_ms / 1000) % 60).padStart(2, "0")}`
-              : ""}
+            <span data-duration="inline"> · {time}</span>
           </p>
         </div>
-        <div className="sh-workshop-row-controls">
-          <Button
-            className="sh-workshop-drag"
-            variant="secondary"
-            aria-label={`Drag ${title} occurrence ${position}`}
-            disabled={!permitted || held}
-            title="Use Actions for keyboard reordering"
-          >
-            Drag
-          </Button>
-          <Button
-            data-row-actions
-            variant="secondary"
-            aria-expanded={active}
-            aria-controls={`actions-${row.key}`}
-            aria-label={`Actions for ${title} occurrence ${position}`}
-            onClick={onOpen}
-          >
-            Actions
-          </Button>
-        </div>
+        <span className="sh-workshop-album">
+          {row.track.album_name ?? "Album unavailable"}
+        </span>
+        <span data-duration="column">{time}</span>
+        <Button
+          className="sh-workshop-drag"
+          variant="secondary"
+          aria-label={`Drag ${title} occurrence ${position}`}
+          disabled={!permitted || held}
+          title="Use Actions for keyboard reordering"
+        >
+          <span aria-hidden="true">⠿</span>
+        </Button>
+        <Button
+          data-row-actions
+          variant="secondary"
+          aria-expanded={active}
+          aria-controls={`actions-${row.key}`}
+          aria-label={`Actions for ${title} occurrence ${position}`}
+          onClick={onOpen}
+        >
+          Actions
+        </Button>
       </div>
       {active && (
         <div
@@ -277,6 +287,7 @@ function TrackRow({
               onDismiss();
           }}
         >
+          <p>Move this copy one place or enter a position.</p>
           <div className="sh-workshop-action-buttons">
             <Button
               ref={first}

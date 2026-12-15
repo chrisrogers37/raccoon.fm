@@ -4,7 +4,7 @@ import { TaskProvider } from "../../../components/tasks/TaskPanel";
 import { useWorkshopEntryController, WorkshopPage } from "../WorkshopPage";
 import type { WorkshopController } from "../core/controller";
 import { useWorkshop, type WorkshopTool } from "../workspace";
-import { AlgorithmTool } from "./AlgorithmTool";
+import { AlgorithmTool, QuickShuffle } from "./AlgorithmTool";
 import { LocksTool, LockRowAction } from "./LocksTool";
 import { CatalogTool, ExternalTool } from "./SearchTools";
 import { SnapshotsTool } from "./SnapshotsTool";
@@ -17,6 +17,7 @@ export const workshopTools: readonly WorkshopTool[] = [
   {
     id: "algorithms",
     title: "Shuffle options",
+    quickAction: context => <QuickShuffle {...context} />,
     render: (context) => <AlgorithmTool {...context} />,
   },
   {

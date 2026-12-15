@@ -350,7 +350,7 @@ for (const response of ["lost", 503] as const)
       .getByRole("button", { name: "Remove from draft", exact: true })
       .click();
     await expect(
-      page.getByRole("button", { name: "Review & save", exact: true }),
+      page.getByRole("button", { name: "Review changes", exact: true }),
     ).toBeDisabled();
     expect(state.calls).toHaveLength(1);
     await nav(page, "Library");
@@ -386,7 +386,7 @@ test("Workshop unknown admission blocks Library after Leave page without repeati
     .getByRole("button", { name: "Remove from draft", exact: true })
     .click();
   await page
-    .getByRole("button", { name: "Review & save", exact: true })
+    .getByRole("button", { name: "Review changes", exact: true })
     .click();
   await page
     .getByRole("button", { name: "Save to Spotify", exact: true })

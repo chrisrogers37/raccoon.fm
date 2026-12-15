@@ -24,7 +24,7 @@ test("a busy Workshop save displays refusal without the other operation's result
   });
   await page.locator("[data-occurrence]").first().getByRole("button", {name: /^Actions/}).click();
   await page.getByRole("button", {name: "Remove from draft", exact: true}).click();
-  await page.getByRole("button", {name: "Review & save", exact: true}).click();
+  await page.getByRole("button", {name: "Review changes", exact: true}).click();
   await page.getByRole("button", {name: "Save to Spotify", exact: true}).click();
   const receipt = page.getByRole("region", {name: "Retained operation", exact: true});
   await expect.poll(() => blockerObserved).toBe(true);
@@ -345,7 +345,8 @@ test("overlapping dated and legacy pins only offer removal by their own saved ID
     locks = [dated, unrelated];
     return route.fulfill({ json: { success: true, count: 1 } });
   });
-  await page.getByRole("button", { name: "Compare Spotify", exact: true }).click();
+  await page.getByRole("button", { name: "Playlist tools", exact: true }).click();
+  await page.getByRole("button", { name: "Compare draft with Spotify", exact: true }).click();
   await panel(page).getByRole("button", { name: "Check current Spotify", exact: true }).click();
   await panel(page).getByRole("button", { name: "Reload from Spotify", exact: true }).click();
   await page.getByRole("dialog", { name: "Reload from Spotify?" })
@@ -406,7 +407,8 @@ test("incomplete sibling dates preserve preview holds and disable an unanchored 
     pin = { ...pin, lock_tier: "super" };
     return route.fulfill({ json: { success: true, lock: pin } });
   });
-  await page.getByRole("button", { name: "Compare Spotify", exact: true }).click();
+  await page.getByRole("button", { name: "Playlist tools", exact: true }).click();
+  await page.getByRole("button", { name: "Compare draft with Spotify", exact: true }).click();
   await panel(page).getByRole("button", { name: "Check current Spotify", exact: true }).click();
   await panel(page).getByRole("button", { name: "Reload from Spotify", exact: true }).click();
   await page.getByRole("dialog", { name: "Reload from Spotify?" })
@@ -495,7 +497,8 @@ test("Reload and Newest First keep the pinned dated copy through save in the sam
     } } });
   });
 
-  await page.getByRole("button", { name: "Compare Spotify", exact: true }).click();
+  await page.getByRole("button", { name: "Playlist tools", exact: true }).click();
+  await page.getByRole("button", { name: "Compare draft with Spotify", exact: true }).click();
   await panel(page).getByRole("button", { name: "Check current Spotify", exact: true }).click();
   await panel(page).getByRole("button", { name: "Reload from Spotify", exact: true }).click();
   await page.getByRole("dialog", { name: "Reload from Spotify?" })
@@ -518,7 +521,7 @@ test("Reload and Newest First keep the pinned dated copy through save in the sam
   expect(preview.locked_positions).toEqual({ 1: original.uri });
   expect(preview.tracks.map((t: { added_at: string }) => t.added_at))
     .toEqual(reloaded.map((t) => t.added_at));
-  await page.getByRole("button", { name: "Review & save", exact: true }).click();
+  await page.getByRole("button", { name: "Review changes", exact: true }).click();
   await panel(page).getByRole("button", { name: "Save to Spotify", exact: true }).click();
   await expect(panel(page).getByRole("region", { name: "Retained operation" }))
     .toContainText("Playlist saved to Spotify.");
@@ -777,7 +780,7 @@ test("active lock read failure blocks editing until explicit retry and supports 
     { track_uri: workshopTrack(1).uri, position: 2, added_at: "2026-02-01T12:00:00Z" },
   ]);
   await open(page, "Shuffle options");
-  await page
+  await panel(page)
     .getByRole("button", { name: "Preview shuffle", exact: true })
     .click();
   await expect
@@ -796,7 +799,7 @@ test("late preview with changed options is discarded and panel closure restores 
 }) => {
   await start(page, "workshop-tools-preview-stale");
   await open(page, "Shuffle options");
-  await page
+  await panel(page)
     .getByRole("button", { name: "Preview shuffle", exact: true })
     .click();
   await page
@@ -822,7 +825,7 @@ test("invalid preview permutation is refused and snapshot view read failure has 
 }) => {
   await start(page, "workshop-tools-preview-invalid");
   await open(page, "Shuffle options");
-  await page
+  await panel(page)
     .getByRole("button", { name: "Preview shuffle", exact: true })
     .click();
   await expect(
@@ -1033,7 +1036,7 @@ test.describe("visual evidence", () => {
       path: new URL(`${info.project.name}-workshop.png`, root).pathname,
       fullPage: true,
     });
-    await page.getByRole("button", { name: "Tools", exact: true }).click();
+    await page.getByRole("button", { name: "Playlist tools", exact: true }).click();
     const options = page.getByRole("button", {
       name: "Shuffle options",
       exact: true,
@@ -1052,6 +1055,7 @@ test.describe("visual evidence", () => {
     await page.waitForTimeout(350);
     await page.keyboard.press("Escape");
     await expect(options).toBeFocused();
+    await close(page);
     await open(page, "Add tracks");
     await page
       .getByRole("searchbox", { name: "Track, artist or album" })
@@ -1088,4 +1092,14 @@ test.describe("visual evidence", () => {
     });
     await page.waitForTimeout(350);
   });
+});
+
+test("the direct shuffle shortcut previews once without saving", async ({page}) => {
+  const calls = await start(page);
+  const preview = page.getByRole("button", {name:"Preview shuffle", exact:true});
+  await expect(preview).toHaveAccessibleDescription(/Changes this draft only/);
+  await preview.click();
+  await expect.poll(() => calls.filter(c => c.path.endsWith("/preview-shuffle")).length).toBe(1);
+  await expect(page.getByRole("button", {name:"Review changes", exact:true})).toBeEnabled();
+  expect(calls.some(c => c.path.endsWith("/commit"))).toBe(false);
 });

@@ -41,7 +41,7 @@ export function LockRowAction({
     <div className="sh-tools-row-lock">
       <p>
         {lock ? lockLabel(lock) : s.phase === "ready" && !unresolved ? "Not held" : "Lock status unconfirmed"}.
-        {" "}A lock holds only the selected row.
+        {" "}A lock holds only the selected row. Lock changes take effect immediately in raccoon.fm.
       </p>
       <Button
         variant="secondary"

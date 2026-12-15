@@ -59,7 +59,7 @@ def _open_tool(page, name):
     }.get(name, name)
     button = page.get_by_role("button", name=name, exact=True)
     if not button.is_visible():
-        page.get_by_role("button", name="Tools", exact=True).click()
+        page.get_by_role("button", name="Playlist tools", exact=True).click()
     button.click()
     expect(_panel(page).get_by_role("heading", name=name, exact=True)).to_be_visible()
 
@@ -90,7 +90,7 @@ def _preview(page):
 
 
 def _review(page):
-    page.get_by_role("button", name="Review & save", exact=True).click()
+    page.get_by_role("button", name="Review changes", exact=True).click()
     expect(_panel(page).get_by_role("heading", name="Review save", exact=True)).to_be_visible()
     expect(_panel(page).get_by_role("button", name="Save to Spotify", exact=True)).to_be_visible()
     return _panel(page).inner_text()
@@ -267,7 +267,7 @@ def test_long_haul_scrolls_with_the_page_and_its_last_row_clears_the_footer(fake
     assert fake.playlist(LONG_HAUL) == unchanged
     _review(page)
     _close_tool(page)
-    expect(page.get_by_role("button", name="Review & save", exact=True)).to_be_focused()
+    expect(page.get_by_role("button", name="Review changes", exact=True)).to_be_focused()
     expect(_rows(page)).to_have_count(249)
     _review(page)
     _save_to_spotify(page, LONG_HAUL)
@@ -284,7 +284,7 @@ def test_setup_deep_links_open_their_task_and_return_focus_to_its_tool(fake, ope
     page.goto(f"{WORKSHOP}?setup={kind}", wait_until="networkidle")
     expect(_panel(page).get_by_role("heading", name=title, exact=True)).to_be_visible()
     page.keyboard.press("Escape")
-    expect(page.get_by_role("button", name="Tools", exact=True)).to_be_focused()
+    expect(page.get_by_role("button", name="Playlist tools", exact=True)).to_be_focused()
     assert s.sent == [] and fake.playlist(MORNING_MIX) == unchanged
     s.assert_clean()
 
@@ -317,13 +317,13 @@ def test_saved_draft_saves_loads_over_a_draft_after_asking_and_deletes_without_w
     page.goto(WORKSHOP, wait_until="networkidle")
     _remove_row(page)
     saved = _uris(page)
-    page.get_by_role("button", name="Named drafts", exact=True).click()
+    _open_tool(page, "Saved drafts")
     page.get_by_label("Draft name", exact=True).fill(DRAFT_NAME)
     page.get_by_role("button", name="Save named draft", exact=True).click()
     expect(_panel(page).get_by_role("heading", name=DRAFT_NAME, exact=True)).to_be_visible()
     _close_tool(page)
     _remove_row(page)
-    page.get_by_role("button", name="Named drafts", exact=True).click()
+    _open_tool(page, "Saved drafts")
     page.get_by_role("button", name=f"Load {DRAFT_NAME}", exact=True).click()
     dialog = page.get_by_role("dialog")
     expect(dialog).to_contain_text("Load saved draft?")

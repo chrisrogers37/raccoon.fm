@@ -37,11 +37,11 @@ test("one Tools chooser stacks named panels and restores exact keyboard focus", 
   expect(initialActions!.y + initialActions!.height).toBeLessThanOrEqual(
     initialFooter!.y,
   );
-  const tools = page.getByRole("button", { name: "Tools", exact: true });
+  const tools = page.getByRole("button", { name: "Playlist tools", exact: true });
   await tools.focus();
   await tools.press("Enter");
   await expect(
-    page.getByRole("heading", { name: "Workshop tools", exact: true }),
+    page.getByRole("heading", { name: "Playlist tools", exact: true }),
   ).toBeVisible();
   const chooser = page.getByRole("button", {
     name: "Algorithm preview",
@@ -58,7 +58,7 @@ test("one Tools chooser stacks named panels and restores exact keyboard focus", 
   await page.keyboard.press("Escape");
   await expect(chooser).toBeFocused();
   await expect(
-    page.getByRole("heading", { name: "Workshop tools", exact: true }),
+    page.getByRole("heading", { name: "Playlist tools", exact: true }),
   ).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(tools).toBeFocused();

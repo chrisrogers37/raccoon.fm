@@ -109,7 +109,7 @@ def _open_tool(page, tool):
         "details": "Playlist details",
     }
     _close_all_panels(page)
-    page.get_by_role("button", name="Tools", exact=True).click()
+    page.get_by_role("button", name="Playlist tools", exact=True).click()
     _panel(page).get_by_role("button", name=names.get(tool, tool), exact=True).click()
     expect(_panel(page).get_by_role("heading", name=names.get(tool, tool), exact=True)).to_be_visible()
     return _panel(page)
@@ -379,7 +379,7 @@ def test_archive_unlink_waits_for_staged_tracks_and_then_asks_before_it_unlinks(
     page.get_by_role("dialog", name="Discard local draft changes?", exact=True).get_by_role(
         "button", name="Discard draft", exact=True
     ).click()
-    expect(page.locator(".sh-workshop-draft-footer")).to_contain_text("Confirmed baseline")
+    expect(page.locator(".sh-workshop-draft-footer")).to_contain_text("No unsaved changes")
     assert fake.uris(TARGET) == original and fake.uris(ARCHIVE) == archived
     archive = _open_tool(page, "archive")
     expect(archive.locator("[data-archive-row]")).to_have_count(len(archived))
@@ -447,7 +447,7 @@ def test_dismiss_all_asks_first_and_dismisses_only_the_unstaged_rows(alice, fake
     assert [track["id"] for track in alice.ok("get", f"/playlist/{TARGET}/pending-raids")["tracks"]] == [staged_id]
     assert fake.uris(collection) == [staged["track_uri"]]
     _close_all_panels(page)
-    expect(page.locator(".sh-workshop-draft-footer")).to_contain_text("Local changes waiting for review")
+    expect(page.locator(".sh-workshop-draft-footer")).to_contain_text("Draft changes")
     assert (
         page.locator(".sh-workshop-track")
         .filter(has=page.locator(f'a[href="https://open.spotify.com/track/{staged["track_uri"].split(":")[-1]}"]'))

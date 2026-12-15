@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { workshopContext } from "../../src/fixtures/workshop";
+import { workshopContext, workshopTrack } from "../../src/fixtures/workshop";
 import { createWorkshopFixtures } from "../../src/fixtures/workshop";
 import signedIn from "../../fixtures/valid/session-signed-in.json" with { type: "json" };
 import type { Page } from "@playwright/test";
@@ -66,6 +66,7 @@ async function start(
   page: Page,
   scenario = "workshop-happy",
   path = "/workshop/target",
+  size = 0,
 ) {
   const handler = createWorkshopFixtures(scenario);
   const calls: {
@@ -89,6 +90,12 @@ async function start(
       body: req.postData(),
       key: req.headers()["idempotency-key"] ?? null,
     });
+    if (size && path === "/api/workshop/target") {
+      const context = workshopContext();
+      context.tracks = Array.from({ length: size }, (_, i) => workshopTrack(i + 1));
+      context.playlist.total_tracks = size;
+      return route.fulfill({ json: context });
+    }
     const r =
       (await handler(path, req.method(), init)) ??
       new Response(
@@ -144,7 +151,7 @@ test("one duplicate occurrence moves/removes by keyboard, review sends one froze
     .click();
   await expect(rows).toHaveCount(2);
   await page
-    .getByRole("button", { name: "Review & save", exact: true })
+    .getByRole("button", { name: "Review changes", exact: true })
     .click();
   await expect(
     page.getByRole("heading", { name: "Review save", exact: true }),
@@ -191,7 +198,8 @@ test("named drafts save/load/delete without a Spotify write and retain panel scr
   page,
 }) => {
   const calls = await start(page);
-  await page.getByRole("button", { name: "Named drafts", exact: true }).click();
+  await page.getByRole("button", { name: "Playlist tools", exact: true }).click();
+  await page.getByRole("button", { name: "Saved drafts", exact: true }).click();
   await page.getByLabel("Draft name", { exact: true }).fill("Evening draft");
   await page
     .getByRole("button", { name: "Save named draft", exact: true })
@@ -224,7 +232,7 @@ test("lost admission retains exact request; inspection match cannot authorize a 
     .getByRole("button", { name: "Remove from draft", exact: true })
     .click();
   await page
-    .getByRole("button", { name: "Review & save", exact: true })
+    .getByRole("button", { name: "Review changes", exact: true })
     .click();
   await page
     .getByRole("button", { name: "Save to Spotify", exact: true })
@@ -255,7 +263,7 @@ async function edit(page: Page) {
 }
 async function reviewSave(page: Page) {
   await page
-    .getByRole("button", { name: "Review & save", exact: true })
+    .getByRole("button", { name: "Review changes", exact: true })
     .click();
   await page
     .getByRole("button", { name: "Save to Spotify", exact: true })
@@ -437,7 +445,8 @@ test("named draft loading asks before replacing dirty work and preserves baselin
   page,
 }) => {
   const calls = await start(page);
-  await page.getByRole("button", { name: "Named drafts", exact: true }).click();
+  await page.getByRole("button", { name: "Playlist tools", exact: true }).click();
+  await page.getByRole("button", { name: "Saved drafts", exact: true }).click();
   await page
     .getByLabel("Draft name", { exact: true })
     .fill("Original arrangement");
@@ -449,7 +458,8 @@ test("named draft loading asks before replacing dirty work and preserves baselin
   ).toBeVisible();
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await edit(page);
-  await page.getByRole("button", { name: "Named drafts", exact: true }).click();
+  await page.getByRole("button", { name: "Playlist tools", exact: true }).click();
+  await page.getByRole("button", { name: "Saved drafts", exact: true }).click();
   await page
     .getByRole("button", { name: "Load Original arrangement", exact: true })
     .click();
@@ -477,7 +487,8 @@ test("long playlist clears sticky footer, has no overflow, and survives panel cl
   const row = await page.locator("[data-occurrence]").last().boundingBox(),
     footer = await page.locator(".sh-workshop-draft-footer").boundingBox();
   expect(row!.y + row!.height).toBeLessThanOrEqual(footer!.y + 1);
-  await page.getByRole("button", { name: "Named drafts", exact: true }).click();
+  await page.getByRole("button", { name: "Playlist tools", exact: true }).click();
+  await page.getByRole("button", { name: "Saved drafts", exact: true }).click();
   await page.getByLabel("Draft name", { exact: true }).fill("Retained note");
   await page.setViewportSize({ width: 960, height: 900 });
   await expect(page.getByLabel("Draft name", { exact: true })).toHaveValue(
@@ -563,7 +574,7 @@ test("empty playlist and signed-in missing playlist have explicit states", async
   await start(page, "workshop-empty");
   await expect(page.locator("[data-occurrence]")).toHaveCount(0);
   await expect(
-    page.getByRole("button", { name: "Review & save", exact: true }),
+    page.getByRole("button", { name: "Review changes", exact: true }),
   ).toBeDisabled();
   await start(page, "workshop-not-found");
   await expect(
@@ -741,7 +752,7 @@ test("a playlist hold is reviewed on demand and released only after confirmation
     if (request.method() === "POST") expect(request.postDataJSON()).toEqual({ review });
     await route.fulfill({ json: { success: true, review, message: "Released the reviewed hold on this playlist." } });
   });
-  await page.getByRole("button", { name: "Tools", exact: true }).click();
+  await page.getByRole("button", { name: "Playlist tools", exact: true }).click();
   await page.getByRole("button", { name: "Review playlist hold" }).click();
   await expect(page.getByRole("link", { name: "Open current playlist on Spotify" })).toHaveAttribute("href", "https://open.spotify.com/playlist/target");
   expect(methods).toEqual(["GET"]);
@@ -761,7 +772,7 @@ test("acknowledging a playlist hold unblocks a fresh save in the same Workshop",
   const receipt = await (await terminal).json();
   await expect(page.getByRole("region", { name: "Retained operation" })).toContainText("partial");
   await page.keyboard.press("Escape");
-  const save = page.getByRole("button", { name: "Review & save", exact: true });
+  const save = page.getByRole("button", { name: "Review changes", exact: true });
   await expect(save).toBeDisabled();
   let released = false;
   await page.route("**/api/playlist/target/operation-review", async (route) => {
@@ -776,7 +787,7 @@ test("acknowledging a playlist hold unblocks a fresh save in the same Workshop",
     if (released) receipt.operation.recovery.acknowledged_targets = ["target"];
     await route.fulfill({ json: receipt });
   });
-  await page.getByRole("button", { name: "Tools", exact: true }).click();
+  await page.getByRole("button", { name: "Playlist tools", exact: true }).click();
   await page.getByRole("button", { name: "Review playlist hold" }).click();
   await page.getByRole("button", { name: "Keep current playlist and release hold" }).click();
   await expect(page.getByText("Released the reviewed hold on this playlist.")).toBeVisible();
@@ -800,4 +811,21 @@ test("acknowledging a playlist hold unblocks a fresh save in the same Workshop",
   await expect(page.getByRole("region", { name: "Retained operation" })).toContainText("Second save completed.");
   expect(nextKey).toHaveLength(1);
   expect(nextKey[0]).not.toBe(calls.find((call) => call.path.endsWith("/commit"))?.key);
+});
+
+test("long drafts keep time, editing controls and neighboring songs visible", async ({page}) => {
+  const mobile = page.viewportSize()!.width < 600;
+  if (!mobile) await page.setViewportSize({width:1320,height:720});
+  const calls = await start(page, "workshop-happy", "/workshop/target", 555);
+  const rows = page.locator("[data-occurrence]");
+  await expect(rows).toHaveCount(555);
+  await page.evaluate(() => document.fonts.ready);
+  const last = await rows.nth(mobile ? 3 : 5).boundingBox();
+  expect(last!.y+last!.height).toBeLessThanOrEqual((await page.locator(".sh-workshop-draft-footer").boundingBox())!.y);
+  await expect(rows.first().locator("[data-duration]:visible")).toHaveText(mobile ? "· 3:03" : "3:03");
+  await page.getByRole("button", {name:"Playlist tools", exact:true}).click();
+  const chooser = page.locator("section.sh-task-panel:not([hidden])");
+  await expect(chooser.getByRole("button",{name:/^(Add tracks|Preview shuffle)$/})).toHaveCount(0);
+  await expect(chooser.getByRole("button",{name:"Compare draft with Spotify"})).toBeVisible();
+  expect(calls.filter(x=>x.method!=="GET")).toEqual([]);
 });

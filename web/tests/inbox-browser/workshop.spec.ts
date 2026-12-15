@@ -21,7 +21,7 @@ async function closeInbox(page: Page) {
   await page.keyboard.press("Escape");
   await expect(inboxPanel(page)).toHaveCount(0);
   await expect(
-    page.getByRole("button", { name: "Tools", exact: true }),
+    page.getByRole("button", { name: "Playlist tools", exact: true }),
   ).toBeFocused();
 }
 
@@ -126,11 +126,11 @@ test("same-target history handoff refreshes a surviving controller and preserves
     inboxPanel(page).getByText("Evening arrival", { exact: true }),
   ).toBeVisible();
   await closeInbox(page);
-  await page.getByRole("link", { name: /Next: Morning Collection/ }).click();
+  await page.getByRole("link", { name: /Next playlist: Morning Collection/ }).click();
   await page
-    .getByRole("link", { name: /Previous: Evening Collection/ })
+    .getByRole("link", { name: /Previous playlist: Evening Collection/ })
     .click();
-  const tools = page.getByRole("button", { name: "Tools", exact: true });
+  const tools = page.getByRole("button", { name: "Playlist tools", exact: true });
   await tools.click();
   await page.getByRole("button", { name: "Inbox", exact: true }).click();
   const panel = inboxPanel(page);
@@ -189,7 +189,7 @@ for (const timing of [
     ).toBeVisible();
     await closeInbox(page);
     await page
-      .getByRole("link", { name: /Previous: Evening Collection/ })
+      .getByRole("link", { name: /Previous playlist: Evening Collection/ })
       .click();
     const draft = page.getByRole("list", { name: "Draft tracks" });
     await draft
@@ -228,7 +228,7 @@ for (const timing of [
     expect(pendingReads(backend.calls, "morning")).toBe(before + 1);
     await closeInbox(page);
     await page
-      .getByRole("link", { name: /Previous: Evening Collection/ })
+      .getByRole("link", { name: /Previous playlist: Evening Collection/ })
       .click();
     await expect(draft.getByText("Night Drive", { exact: true })).toBeVisible();
   });

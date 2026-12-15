@@ -137,7 +137,7 @@ export async function start(
 export async function open(page: Page, name: string) {
   const target = page.getByRole("button", { name, exact: true });
   if (!(await target.isVisible()))
-    await page.getByRole("button", { name: "Tools", exact: true }).click();
+    await page.getByRole("button", { name: "Playlist tools", exact: true }).click();
   await target.click();
   await expect(
     page

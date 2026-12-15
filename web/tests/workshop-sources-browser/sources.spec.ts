@@ -12,7 +12,7 @@ test("one common Save freezes source review and finishes target before its exact
   expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
   await close(page);
   await page
-    .getByRole("button", { name: "Review & save", exact: true })
+    .getByRole("button", { name: "Review changes", exact: true })
     .click();
   await expect(
     panel(page).getByText("Finish pending tracks", { exact: false }),
@@ -96,7 +96,7 @@ test("explicit Finish review replaces only the failed source key and releases it
     .click();
   await close(page);
   await page
-    .getByRole("button", { name: "Review & save", exact: true })
+    .getByRole("button", { name: "Review changes", exact: true })
     .click();
   await expect(
     panel(page).getByText("Finish archiving removed tracks", { exact: false }),
@@ -189,7 +189,7 @@ test("archive Add all stages duplicate physical rows but appends missing target 
   await close(page);
   await expect(page.locator("[data-occurrence]")).toHaveCount(5);
   await page
-    .getByRole("button", { name: "Review & save", exact: true })
+    .getByRole("button", { name: "Review changes", exact: true })
     .click();
   await panel(page)
     .getByRole("button", { name: "Save to Spotify", exact: true })
@@ -232,7 +232,7 @@ test("staged archive keeps its old identity across relink and changes only after
   ).toBeVisible();
   await close(page);
   await page
-    .getByRole("button", { name: "Review & save", exact: true })
+    .getByRole("button", { name: "Review changes", exact: true })
     .click();
   await expect(
     panel(page)
@@ -258,7 +258,7 @@ test("staged archive keeps its old identity across relink and changes only after
     .click();
   await close(page);
   await page
-    .getByRole("button", { name: "Review & save", exact: true })
+    .getByRole("button", { name: "Review changes", exact: true })
     .click();
   await panel(page)
     .getByRole("button", { name: "Save to Spotify", exact: true })
@@ -283,7 +283,7 @@ test("unknown archive append keeps its saved target and separate inspection neve
     .getByRole("button", { name: "Remove from draft", exact: true })
     .click();
   await page
-    .getByRole("button", { name: "Review & save", exact: true })
+    .getByRole("button", { name: "Review changes", exact: true })
     .click();
   await panel(page)
     .getByRole("button", { name: "Save to Spotify", exact: true })
@@ -581,7 +581,7 @@ test("a proved unstarted source refusal retains its facts and needs fresh exact 
     .click();
   await close(page);
   await page
-    .getByRole("button", { name: "Review & save", exact: true })
+    .getByRole("button", { name: "Review changes", exact: true })
     .click();
   await panel(page)
     .getByRole("button", { name: "Save to Spotify", exact: true })
@@ -872,7 +872,7 @@ test("verified manual Add refreshes the displayed target only from matching fres
   await expect(page.locator("[data-occurrence] h3")).toHaveText(tracks.map((track) => track.name));
   expect(writes).toBe(1);
   expect(reads).toBe(1);
-  await expect(page.getByRole("button", {name: "Review & save", exact: true})).toBeDisabled();
+  await expect(page.getByRole("button", {name: "Review changes", exact: true})).toBeDisabled();
 });
 
 

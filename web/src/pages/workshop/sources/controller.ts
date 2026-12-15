@@ -638,7 +638,7 @@ export function createSourcesController(
     if (!unchanged()) return;
     if (!(await c.checkCurrent())) {
       update({
-        error: "The live action completed, but its current target could not be read. Compare Spotify before editing.",
+        error: "The live action completed, but its current target could not be read. Use Compare draft with Spotify before editing.",
       });
       return;
     }
@@ -1613,7 +1613,7 @@ export function createSourcesController(
     c.configurationChanged();
     update({
       message:
-        "Unsubmitted staging now names the explicitly reviewed source. Review & save again.",
+        "Unsubmitted staging now names the explicitly reviewed source. Review changes again.",
     });
     return true;
   }

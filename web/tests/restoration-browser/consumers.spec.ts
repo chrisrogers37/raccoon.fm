@@ -248,7 +248,7 @@ test("Workshop preserves its local duplicate draft while restoration uses the or
     .click();
   await expect(page.locator("[data-occurrence]")).toHaveCount(2);
   await page
-    .getByRole("button", { name: "Review & save", exact: true })
+    .getByRole("button", { name: "Review changes", exact: true })
     .click();
   await panel(page)
     .getByRole("button", { name: "Save to Spotify", exact: true })

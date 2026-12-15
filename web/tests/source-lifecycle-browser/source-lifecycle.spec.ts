@@ -162,7 +162,7 @@ async function start(page: Page) {
   await expect(page.getByTestId("source-child-context")).toHaveText(
     "Fixture child shares target target.",
   );
-  await page.getByRole("button", { name: "Tools", exact: true }).click();
+  await page.getByRole("button", { name: "Playlist tools", exact: true }).click();
   await page
     .getByRole("button", { name: "Source fixture", exact: true })
     .click();
@@ -171,7 +171,7 @@ async function start(page: Page) {
     .click();
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Review & save" }).click();
+  await page.getByRole("button", { name: "Review changes" }).click();
   await expect(
     page.getByRole("heading", { name: "Source changes after target save" }),
   ).toBeVisible();
@@ -289,7 +289,7 @@ test("unknown saved source work survives local discard/navigation and blocks Lib
   await expect(
     page.getByRole("heading", { name: "Evening Collection", exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Tools", exact: true }).click();
+  await page.getByRole("button", { name: "Playlist tools", exact: true }).click();
   await page
     .getByRole("button", { name: "Source fixture", exact: true })
     .click();

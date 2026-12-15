@@ -17,6 +17,7 @@ export interface WorkshopTool {
   id: ToolId;
   title: string;
   render: (context: WorkshopToolContext) => ReactNode;
+  quickAction?: (context: WorkshopToolContext) => ReactNode;
   rowActions?: (
     context: WorkshopToolContext,
     occurrence: Occurrence,
