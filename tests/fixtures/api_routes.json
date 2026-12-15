@@ -751,6 +751,13 @@
     "endpoint": "api.workshop_preview_shuffle"
   },
   {
+    "path": "/api/workshop/<playlist_id>/request-status",
+    "methods": [
+      "GET"
+    ],
+    "endpoint": "api.workshop_request_status"
+  },
+  {
     "path": "/api/workshop/<playlist_id>/sessions",
     "methods": [
       "GET"
