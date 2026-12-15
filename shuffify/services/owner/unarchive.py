@@ -11,7 +11,7 @@ from shuffify.services.agent_reorder_reader import read_preview_baseline
 from shuffify.services.live_review_bindings import fingerprint
 from shuffify.services.operations.commands.archive_move import ArchiveMoveRejected, capture_unarchive, order_digest
 from shuffify.services.operations.history import HistoryError, HistoryStore
-from shuffify.services.owner import direct, direct_order, selections
+from shuffify.services.owner import direct_order, selections
 from shuffify.services.owner.routines import parse
 from shuffify.services.playlist_lock import lock_configuration_targets
 from shuffify.services.workshop_commit_service import PlaylistChangedDuringRead, UnsupportedPlaylistItems
@@ -31,17 +31,23 @@ def _capture(storage, workspace_id, playlist_id, uris, orders):
 
 def prepare(context, args):
     request = parse(Unarchive, args)
-    scope = targets.current_binding(context)
-    workspace, _, binding = scope
+    workspace, owner, binding = targets.current_binding(context)
     target = targets.open_reference(context, binding, request.playlist_ref)
     pair = selections._archive(workspace.id, target)
     archive = pair["archive_playlist_id"]
     for resource in (target, archive):
         direct_order.check_available(context, resource)
-    # The list endpoint is a recent window. The provider removes *all* matches, including older copies.
-    before = {key: direct._baseline(context, key, scope).journal_observation() for key in (target, archive)}
     positions = {}
-    page = selections.list_archived_tracks(context, {"playlist_ref": request.playlist_ref}, selected=positions)
+
+    def read(api):
+        # Review both complete orders and the displayed window before the final grant lock.
+        orders = _orders(api, owner, target, archive)
+        window = selections.list_archived_tracks(
+            context, {"playlist_ref": request.playlist_ref}, selected=positions, guarded_api=api,
+        )
+        return orders, window
+
+    before, page = targets.guarded_read(context, workspace, binding, read, write=True)
     if (request.expected_revision != page["revision"] or selections._archive(workspace.id, target) != pair
             or page["total"] != len(before[archive]["track_uris"])):
         raise ToolError("review_changed")
@@ -67,19 +73,22 @@ def browser_review(context, api, workspace, target, selection):
     archive = pair["archive_playlist_id"]
     if archive != selection.archive_playlist_id:
         raise ToolError("review_changed")
-    before = {}
     for resource in (target, archive):
         direct_order.check_available(context, resource)
-        try:
-            observed = read_preview_baseline(api, resource, workspace.spotify_connection.spotify_id)
-        except PlaylistChangedDuringRead:
-            raise ToolError("review_changed") from None
-        except UnsupportedPlaylistItems:
-            raise ToolError("unsupported_order") from None
-        before[resource] = observed.journal_observation()
+    before = _orders(api, workspace.spotify_connection.spotify_id, target, archive)
     if len(before[archive]["track_uris"]) != selection.expected_total:
         raise ToolError("review_changed")
     return _review(context, target, pair, before, selection.positions, selection.track_uris)
+
+
+def _orders(api, owner, target, archive):
+    # Removal affects every matching copy, including those beyond the displayed window.
+    try:
+        return {key: read_preview_baseline(api, key, owner).journal_observation() for key in (target, archive)}
+    except PlaylistChangedDuringRead:
+        raise ToolError("review_changed") from None
+    except UnsupportedPlaylistItems:
+        raise ToolError("unsupported_order") from None
 
 
 def _review(context, target, pair, before, chosen, uris):

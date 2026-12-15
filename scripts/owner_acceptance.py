@@ -44,7 +44,7 @@ def check_harness(rows, reports, revision):
     expected = {}
     for journey, row in rows.items():
         if not row.get("case"):
-            continue  # Only unverified candidates may lack a named case.
+            raise ValueError(f"{journey} missing acceptance test")
         path, function = row["case"].split("::")
         module = ".".join(Path(path).with_suffix("").parts)
         proof = {"Q": "verified_effect", "H": "owner_handoff"}.get(row["grant"], "verified_result")

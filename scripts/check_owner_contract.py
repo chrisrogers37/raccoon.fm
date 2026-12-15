@@ -69,7 +69,7 @@ def check(rows, *, release=False, report=None, review=None):
             if (not fixture.startswith(("tests/", "cli/tests/", "web/tests/")) or ".." in path.parts
                     or not ((ROOT / path).is_file() and fixture.endswith((".py", ".spec.ts", ".test.mjs")))):
                 raise ValueError(f"{key} invalid fixture {fixture}")
-        if (state == "verified" or "case" in row) and not _has_harness_test(row.get("case"), fixtures):
+        if not _has_harness_test(row.get("case"), fixtures):
             raise ValueError(f"{key} missing acceptance test")
         if grant == "E" and set(pairs.values()) != {agent_writes.VISIT}:
             raise ValueError(f"{key} expected explicit starter visit")

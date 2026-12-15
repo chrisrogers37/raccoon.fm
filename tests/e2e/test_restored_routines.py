@@ -12,13 +12,9 @@ from tests.e2e.test_pages import browser as browser
 from tests.routine_flow import create_routine
 
 
-def test_restore_rebinds_exact_routine_then_requires_explicit_resume(fake, browser):
-    target = pid("alice-morning-mix")
+def restore_workspace(fake, target):
     alice = App("alice", fake.display_name("alice"))
-    bob = App("bob", fake.display_name("bob"))
-    bob_target = bob.ok("get", "/routines")["playlists"][0]["id"]
     original = create_routine(alice, target)
-    routine_id = original["id"]
     alice.ok("post", "/account/close", json={})
     alice.http.close()
 
@@ -32,6 +28,15 @@ def test_restore_rebinds_exact_routine_then_requires_explicit_resume(fake, brows
     assert returning.save_app(returning._session()["setup"]["redirect_url"]).status_code == 200
     assert returning.connect()["setup"]["spotify_connected"] is True
     assert returning.ok("get", "/account/status")["paused"] is True
+    return returning, original
+
+
+def test_restore_rebinds_exact_routine_then_requires_explicit_resume(fake, browser):
+    target = pid("alice-morning-mix")
+    bob = App("bob", fake.display_name("bob"))
+    bob_target = bob.ok("get", "/routines")["playlists"][0]["id"]
+    returning, original = restore_workspace(fake, target)
+    routine_id = original["id"]
 
     listing = returning.ok("get", "/routines")
     assert target in {playlist["id"] for playlist in listing["playlists"]}

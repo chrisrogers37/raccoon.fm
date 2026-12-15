@@ -18,6 +18,7 @@ def test_current_inventory_is_complete():
     ("unclassified", "Unclassified commands"),
     ("no_review", "missing review"),
     ("claim", "missing acceptance test"),
+    ("unmapped", "missing acceptance test"),
     ("empty", "missing acceptance test"),
     ("durable", "wrong admission class"),
     ("local_write", "wrong admission class"),
@@ -40,6 +41,8 @@ def test_inventory_rejects_drift(fault, message):
         rows["R01"]["bindings"] = rows["R02"]["bindings"]
     elif fault == "no_review":
         del rows["R03"]["bindings"]["routine run"]
+    elif fault == "unmapped":
+        del rows["S25"]["case"]
     elif fault == "claim":
         rows["R03"]["state"] = "verified"
         rows["R03"]["fixtures"] = ["tests/routes/test_owner_routines.py"]

@@ -5,6 +5,7 @@ from sqlalchemy import select
 
 from shuffify.models.db import JobExecution, PendingRaidTrack, RaidPlaylistLink, db
 from shuffify.schemas.owner import cleanup as schema
+from shuffify.schemas.workshop_finalize_requests import ReviewedSourceRemoval
 from shuffify.services import agent_grants, agent_read, agent_reorder
 from shuffify.services import agent_playlist_targets as targets
 from shuffify.services.agent_read import ToolError, make_ref, parse_ref, utc_text
@@ -115,9 +116,15 @@ def _selected(command):
     return command.track_uris
 
 
-def _matches(command, current):
+def _matching(command, current):
     selected = set(_selected(command))
-    return sum(uri in selected for uri in current)
+    return [uri for uri in current if uri in selected]
+
+
+def _ambiguous(command, matches):
+    requested = _selected(command)
+    return (len(set(requested)) != len(requested) or len(set(matches)) != len(matches)
+            or (not hasattr(command, "pending_rows") and len(matches) != len(requested)))
 
 
 def _task(storage, workspace, playlist, desired, task):
@@ -176,9 +183,12 @@ def build(context, body, observed, *, archive_removed, guarded_api):
         if task.kind == "promote" and any(
                 row.status != "pending" or pending[row.id]["uri"] != row.track_uri for row in command.pending_rows):
             raise ToolError("review_changed")
+        matches = _matching(command, before)
+        if task.kind != "append" and _ambiguous(command, matches):
+            raise ToolError("unsupported_change")
         tasks.append(task.model_copy(update={"identity": _identity(command)}))
         summaries.append({"kind": task.kind, "selected_count": len(_selected(command)),
-                          "matching_source_count": _matches(command, before),
+                          "matching_source_count": len(matches),
                           "affects_all_matching_copies": bool(source and task.kind != "append")})
         if source and task.kind != "append":
             selected = set(_selected(command))
@@ -271,7 +281,7 @@ def _status(command, last, source, target):
             return "complete"
         if source != command.baseline_track_uris:
             return "unknown"
-    elif not _matches(command, source) and all(
+    elif not _matching(command, source) and all(
             row.status == "promoted" for row in getattr(command, "pending_rows", ())):
         return "complete"
     return "unknown" if last and last.state == "succeeded" else "ready"
@@ -299,6 +309,10 @@ def _inspect(context, ref, *, write=False, browser_api=None, expected_parent=Non
     (target, target_snapshot), (source, source_snapshot) = orders
     last = _last(db.session, workspace, parent, index)
     status = _status(command, last, source, target)
+    matches = _matching(command, source)
+    if status == "ready" and task.kind != "append" and (
+            _ambiguous(command, matches) or (matches and not source_snapshot)):
+        status = "blocked"
     if status == "ready" and any(direct_order.blocked_reason(context, p) for p in command.reserved_targets):
         status = "blocked"
     summary = _summary(workspace, parent, index, task, last.id if last else None)
@@ -307,13 +321,19 @@ def _inspect(context, ref, *, write=False, browser_api=None, expected_parent=Non
     view = schema.CleanupView(
         **summary.model_dump(), revision=revision, status=status, retry_allowed=status == "ready",
         affects_all_matching_copies=bool(task.source_id and task.kind != "append"),
-        matching_source_count=_matches(command, source),
+        matching_source_count=len(matches),
     ).model_dump(mode="json")
     plan = dict(action="cleanup." + task.kind, task_ref=ref, parent=parent, index=index, revision=revision,
                 last=last.id if last else None,
                 order_hash=fingerprint([source, source_snapshot, target, target_snapshot]),
                 captured=fingerprint(command.model_dump(mode="json")),
                 connection=fingerprint(agent_reorder._connection_scope(db.session, workspace)))
+    # The order hash fences both playlists. The removal command additionally
+    # binds the selected copies in provider order to the reviewed source snapshot.
+    if status == "ready" and task.kind != "append" and matches:
+        plan["source_review"] = ReviewedSourceRemoval(
+            snapshot_id=source_snapshot, track_uris=matches,
+        ).model_dump(mode="json")
     return view, plan, command
 
 
@@ -387,4 +407,7 @@ def capture_review(storage, workspace, plan):
     command = _task(storage, workspace, saved.playlist_id, saved.track_uris, saved.cleanup[index])
     if fingerprint(command.model_dump(mode="json")) != plan["captured"]:
         raise ToolError("review_changed")
+    if "source_review" in plan:
+        review = ReviewedSourceRemoval.model_validate(plan["source_review"])
+        command = command.model_copy(update={"source_review": review})
     return command.model_copy(update={"reviewed_source": plan["order_hash"]})
