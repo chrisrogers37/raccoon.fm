@@ -306,8 +306,12 @@ establish schema compatibility, process exit, scheduler ownership or routing.
   checked by the release owner. For promotion, `applied` requires the candidate
   alias. `no_effect` requires positive proof the action ended without effect
   and the verified prior alias is still live. Seeing the prior alias by itself
-  leaves the action unresolved. A cleared action only returns to advisory
-  checks.
+  leaves the action unresolved. Conflicting terminal reports or a report that
+  disagrees with the observed route require reconciliation. Have the release
+  owner record a fresh, route-consistent outcome with a new `evidence_id`
+  and list the conflicting evidence IDs in `resolution.reconciles`. Include
+  the previously accepted receipt if there is one. A cleared action returns
+  to advisory checks.
 - Before marking the release complete, verify the serving artifacts, routing and
   compatible service state after policy restoration. Keep any unresolved hold
   visible with its owner and review deadline. Use `hold_resolutions` to record

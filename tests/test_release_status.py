@@ -428,3 +428,99 @@ def test_candidate_alias_seen_during_drift_blocks_promotion_review(handoff, scen
     ready = scenario["timeline"][9]["observation"]
     observe({**ready, "sequence": 14, "observed_at": "2026-12-15T14:25:14Z"}, 1)
     assert status()["next_action"] == "verify_routing"
+
+
+@pytest.mark.parametrize("kind", ["promotion", "migration", "worker", "restore"])
+@pytest.mark.parametrize("first", ["no_effect", "applied"])
+def test_conflicting_terminal_evidence_requires_explicit_reconciliation(handoff, scenario, kind, first):
+    run, observe, status = handoff
+    target = scenario["target"]
+    run("start", data=target)
+    lost = scenario["timeline"][10]["observation"]
+    observe({**lost, "action": {**lost["action"], "kind": kind}}, 0)
+    second = "applied" if first == "no_effect" else "no_effect"
+
+    def submit(revision, outcome, evidence_id, *, candidate_route=False, reconciles=None):
+        route = {**lost["serving"], "web": target["artifacts"]["web"]["deployment_id"]}
+        resolution = {"outcome": outcome, "evidence_id": evidence_id, "verified_by": target["owner"]}
+        if reconciles is not None:
+            resolution["reconciles"] = reconciles
+        observe({
+            **lost,
+            "serving": route if candidate_route else lost["serving"],
+            "sequence": 11 + revision,
+            "observed_at": f"2026-12-15T14:25:{11 + revision:02d}Z",
+            "action": {**lost["action"], "kind": kind, "state": "resolved", "resolution": resolution},
+        }, revision)
+
+    first_is_candidate = kind == "promotion" and first == "applied"
+    submit(1, first, "first-receipt", candidate_route=first_is_candidate)
+    assert status()["next_action"] != "reconcile_action"
+    submit(2, first, "first-receipt", candidate_route=first_is_candidate)
+    assert status()["next_action"] != "reconcile_action"
+    submit(3, second, "contradictory-receipt")
+    assert status()["next_action"] == "reconcile_action"
+
+    submit(4, first, "first-receipt", candidate_route=first_is_candidate)
+    assert status("resume", now="2026-12-15T14:40:00Z")["next_action"] == "reconcile_action"
+    submit(5, first, "incomplete-review", candidate_route=first_is_candidate,
+           reconciles=["first-receipt"])
+    assert status()["next_action"] == "reconcile_action"
+    submit(6, first, "superseding-review", candidate_route=first_is_candidate,
+           reconciles=["first-receipt", "contradictory-receipt"])
+    assert status()["next_action"] != "reconcile_action"
+
+
+def test_same_terminal_outcome_on_unverified_route_retains_an_obligation(handoff, scenario):
+    run, observe, status = handoff
+    target = scenario["target"]
+    run("start", data=target)
+    lost = scenario["timeline"][10]["observation"]
+    observe(lost, 0)
+    attested = {
+        **lost["action"],
+        "state": "resolved",
+        "resolution": {
+            "outcome": "no_effect",
+            "evidence_id": "route-receipt",
+            "verified_by": target["owner"],
+        },
+    }
+    observe({**lost, "sequence": 12, "observed_at": "2026-12-15T14:25:12Z", "action": attested}, 1)
+    assert status()["next_action"] == "review_promotion"
+    observe({
+        **lost, "sequence": 13, "observed_at": "2026-12-15T14:25:13Z", "action": attested,
+        "checks": {**lost["checks"], "previous_route_verified": False},
+    }, 2)
+    assert status()["next_action"] == "reconcile_action"
+    observe({**lost, "sequence": 14, "observed_at": "2026-12-15T14:25:14Z", "action": attested}, 3)
+    assert status()["next_action"] == "reconcile_action"
+    observe({
+        **_without(lost, "action"), "sequence": 15, "observed_at": "2026-12-15T14:25:15Z",
+    }, 4)
+    assert status("resume")["next_action"] == "reconcile_action"
+
+
+@pytest.mark.parametrize("intent_recorded", [True, False])
+def test_invalid_route_claim_followed_by_other_outcome_stays_held(handoff, scenario, intent_recorded):
+    run, observe, status = handoff
+    target = scenario["target"]
+    run("start", data=target)
+    lost = scenario["timeline"][10]["observation"]
+    if intent_recorded:
+        observe(lost, 0)
+
+    for revision, outcome in enumerate(("applied", "no_effect"), start=1):
+        observe({
+            **lost,
+            "sequence": 11 + revision,
+            "observed_at": f"2026-12-15T14:25:{11 + revision:02d}Z",
+            "action": {
+                **lost["action"],
+                "state": "resolved",
+                "resolution": {
+                    "outcome": outcome, "verified_by": target["owner"], "evidence_id": outcome,
+                },
+            },
+        }, revision if intent_recorded else revision - 1)
+        assert status()["next_action"] == "reconcile_action"

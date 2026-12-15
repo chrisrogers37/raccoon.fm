@@ -93,9 +93,10 @@ def _validate_target(target):
         raise ValueError("previous and candidate web deployments must be distinct")
 
 
-def _validate_attestation(value, fields=()):
-    _fields(value, (*fields, "verified_by", "evidence_id"))
-    for key in value:
+def _validate_attestation(value, fields=(), optional=()):
+    required = (*fields, "verified_by", "evidence_id")
+    _fields(value, required, optional)
+    for key in required:
         _string(value[key])
 
 
@@ -148,9 +149,15 @@ def _validate_observation(obs):
         if "resolution" in action:
             if action["state"] != "resolved":
                 raise ValueError("only resolved actions can include a resolution")
-            _validate_attestation(action["resolution"], ("outcome",))
-            if action["resolution"]["outcome"] not in ("applied", "no_effect"):
+            resolution = action["resolution"]
+            _validate_attestation(resolution, ("outcome",), ("reconciles",))
+            if resolution["outcome"] not in ("applied", "no_effect"):
                 raise ValueError("unknown resolution outcome")
+            reconciles = resolution.get("reconciles", [])
+            if not isinstance(reconciles, list):
+                raise ValueError("reconciles must be a list of evidence IDs")
+            for evidence_id in reconciles:
+                _string(evidence_id)
 
 
 def _matches_identity(target, obs):
@@ -196,13 +203,10 @@ def _previous_route(target, obs):
     )
 
 
-def _action_resolved(target, obs, action, target_alias):
-    resolution = action.get("resolution")
-    if not resolution or resolution["verified_by"] != target["owner"]:
-        return False
+def _resolution_matches_route(target, obs, action, target_alias):
     if action["kind"] != "promotion":
         return True
-    if resolution["outcome"] == "applied":
+    if action["resolution"]["outcome"] == "applied":
         return target_alias
     return _previous_route(target, obs)
 
@@ -211,7 +215,9 @@ def _remember(target, observations):
     """Replay adverse facts and attestations using the original recording clock."""
     holds = {}
     actions = {}
-    resolved_actions = set()
+    terminal = {}
+    conflicts = {}
+    seen_receipts = {}
     candidate_alias_seen = False
     for entry in observations:
         obs = entry["observation"]
@@ -234,13 +240,39 @@ def _remember(target, observations):
         key = action["id"], action["kind"]
         if action["state"] != "resolved":
             actions[key] = action
-            resolved_actions.discard(key)
-        elif key in actions and can_resolve and _action_resolved(target, obs, action, target_alias):
-            actions.pop(key, None)
-            resolved_actions.add(key)
-        elif key not in actions and key not in resolved_actions:
+            continue
+        resolution = action.get("resolution")
+        if not can_resolve or not resolution or resolution["verified_by"] != target["owner"]:
+            if key not in terminal:
+                actions.setdefault(key, {**action, "state": "unknown"})
+            continue
+
+        evidence_id = resolution["evidence_id"]
+        receipts = seen_receipts.setdefault(key, set())
+        new_receipt = evidence_id not in receipts
+        receipts.add(evidence_id)
+        route_matches = _resolution_matches_route(target, obs, action, target_alias)
+        if route_matches and key not in actions and key not in terminal:
             # A report of an unrecorded attempt still leaves an effect to reconcile.
             actions[key] = {**action, "state": "unknown"}
+            continue
+
+        previous = terminal.get(key)
+        outstanding = conflicts.get(key, set())
+        if outstanding and route_matches and new_receipt:
+            cited = set(resolution.get("reconciles", []))
+            if outstanding <= cited:
+                conflicts.pop(key)
+                actions.pop(key)
+                terminal[key] = resolution
+                continue
+        if not route_matches or (previous and resolution["outcome"] != previous["outcome"]):
+            terminal.setdefault(key, resolution)
+            conflicts.setdefault(key, {terminal[key]["evidence_id"]}).add(evidence_id)
+            actions[key] = {**action, "state": "unknown"}
+        elif route_matches and not outstanding:
+            actions.pop(key, None)
+            terminal.setdefault(key, resolution)
     return list(holds.values()), next(iter(actions.values()), None), candidate_alias_seen
 
 
