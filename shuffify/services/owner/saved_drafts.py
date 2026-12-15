@@ -14,6 +14,7 @@ from shuffify.services.agent_read import ToolError, make_ref, parse_ref, utc_tex
 from shuffify.services.owner import drafts, selections
 from shuffify.services.owner.routines import _next_cursor, _page_bounds, parse
 from shuffify.services.storage_limits import StorageLimitReached
+from shuffify.services.workshop_draft_identity import matches_map, valid_map
 from shuffify.services.workshop_session_service import (
     MAX_SESSIONS_PER_PLAYLIST,
     WorkshopSessionError,
@@ -31,7 +32,7 @@ def _summary(context, binding, row):
     return schema.Session(
         session_ref=make_ref("workshop.session", context.workspace_id, row.id),
         revision=selections._revision(context, binding, "session", row.id, row.playlist_id, row.session_name,
-                                      row.track_uris_json, utc_text(row.created_at), utc_text(row.updated_at)),
+                                      row.track_uris_json, row.version, row.occurrence_map, utc_text(row.created_at)),
         track_count=len(_tracks(row)), updated_at=utc_text(row.updated_at),
     )
 
@@ -91,8 +92,8 @@ def get_saved_draft(context, arguments):
     access = targets.guarded_read(context, workspace, binding, role)
     return schema.SessionDetail(
         **summary.model_dump(), playlist_ref=targets.seal_reference(context, binding, row.playlist_id, role=access),
-        removed_identity=True, items=drafts.items([drafts._row("saved", i, uri)
-                                                    for i, uri in enumerate(uris, 1)], start, end),
+        removed_identity=not valid_map(row.occurrence_map, uris),
+        items=drafts.items([drafts._row("saved", i, uri) for i, uri in enumerate(uris, 1)], start, end),
         next_cursor=_next_cursor(key, end, total) if end < total else None,
     ).model_dump(mode="json")
 
@@ -103,6 +104,11 @@ def restore_rows(context, edit, playlist, observed):
     if row.playlist_id != playlist or summary.revision != edit.expected_revision:
         raise ToolError("review_changed")
     desired = _tracks(row)
+    if row.occurrence_map is not None:
+        if not matches_map(row.occurrence_map, playlist, observed, desired):
+            raise ToolError("review_changed")
+        return [drafts._row("live", source + 1, uri) if source is not None else drafts._row("saved", i, uri)
+                for i, (uri, source) in enumerate(zip(desired, row.occurrence_map["sources"], strict=True), 1)]
     # Historical sessions contain URIs, no proof of which identical copy was meant.
     current, wanted = Counter(observed.track_uris), Counter(desired)
     if any(current[uri] > 1 or wanted[uri] > 1 for uri in current.keys() & wanted.keys()):
@@ -130,7 +136,11 @@ def _plan(context, tool, args, *, lock=False):
             raise ToolError("unsupported_change")
         uris = [item["uri"] for item in body["rows"]]
         playlist = body["playlist"]
+        mapping = body.get("occurrence_map")
+        if not valid_map(mapping, uris):
+            raise ToolError("review_changed")
     else:
+        mapping = session.occurrence_map
         playlist, uris = session.playlist_id, _tracks(session)
     if (tool == SAVE
             and len(WorkshopSessionService.list_sessions(context.workspace_id, playlist)) >= MAX_SESSIONS_PER_PLAYLIST):
@@ -139,19 +149,19 @@ def _plan(context, tool, args, *, lock=False):
         "action": {SAVE: "session.save", EDIT: "session.edit", DELETE: "session.delete"}[tool],
         "changes_spotify": False, "track_count": len(uris), "sets_name": bool(getattr(request, "name", None)),
         "permanent": tool == DELETE, "revision": request.expected_revision,
-        "duplicate_count": len(uris) - len(set(uris)), "saves_copy_identity": False,
+        "duplicate_count": len(uris) - len(set(uris)), "saves_copy_identity": tool != DELETE and mapping is not None,
     }
     if session:
         summary["session_ref"] = request.session_ref
     if draft:
         summary.update(draft_ref=request.draft_ref, draft_revision=body["revision"],
                        expires_at=utc_text(draft.expires_at))
-    return request, session, playlist, uris, summary
+    return request, session, playlist, uris, mapping, summary
 
 
 def prepare(context, tool, args):
     agent_grants.require_write(db.session, context)
-    request, _, _, _, public = _plan(context, tool, args)
+    request, _, _, _, _, public = _plan(context, tool, args)
     return {"tool": tool, "arguments": request.model_dump(exclude_unset=True)}, public
 
 
@@ -160,14 +170,17 @@ def apply(context, plan, *, prior_receipt):
     if receipt := prior_receipt():
         return receipt
     tool = plan["tool"]
-    request, row, playlist, uris, summary = _plan(context, tool, plan["arguments"], lock=True)
+    request, row, playlist, uris, mapping, summary = _plan(context, tool, plan["arguments"], lock=True)
     workspace = context.workspace_id
     try:
         if tool == SAVE:
             row = WorkshopSessionService.save_session(workspace, playlist, request.name, uris,
-                                                       record_activity=True, commit=False)
+                                                       occurrence_map=mapping, record_activity=True, commit=False)
         elif tool == EDIT:
-            row = WorkshopSessionService.update_session(row.id, workspace, uris, request.name, commit=False)
+            row = WorkshopSessionService.update_session(
+                row.id, workspace, uris, request.name, occurrence_map=mapping,
+                expected_revision=row.version, commit=False,
+            )
         else:
             WorkshopSessionService.delete_session(row.id, workspace, record_activity=True, commit=False)
     except (WorkshopSessionError, StorageLimitReached, SpotifyDispatchBlocked):

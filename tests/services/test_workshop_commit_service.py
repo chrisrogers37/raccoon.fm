@@ -51,7 +51,7 @@ class PlaylistAPI:
         )
 
     def get_playlist_items_raw(self, playlist_id, limit=100, offset=0):
-        assert 1 <= limit <= 100  # Get Playlist Items accepts up to 100 rows per page.
+        assert 1 <= limit <= 50  # Read limit differs from write batch size.
         self.reads.append(("items", offset))
         items = [
             {

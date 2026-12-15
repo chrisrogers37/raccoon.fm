@@ -4,6 +4,7 @@ import ast
 import pathlib
 
 from shuffify.services.live_review_scope import DIRECT_STEPS
+from shuffify.services.operations.commands.finalizers import HANDLERS as FINALIZERS
 from shuffify.services.operations.commands.registry import COMMAND_HANDLERS
 from shuffify.services.operations.commands.routine_capture import DIRECT_MODELS
 
@@ -48,15 +49,18 @@ def test_every_admitted_kind_has_a_worker_handler():
         (definition, name, _kinds(call, ADMISSIONS[name]) or set())
         for _, definition, name, call in _admission_calls()
     ]
-    # These admit a kind their caller chose, so the callers' kinds are read instead.
+    # Forwarded calls use their caller's kinds. Browser cleanup only accepts
+    # captured finalizer commands, including on recovery after a lost response.
     assert sorted(definition for definition, _, kinds in admissions if not kinds) == [
-        "admit_asset", "admit_direct", "admit_finalizer", "enqueue_command",
+        "admit_asset", "admit_direct", "admit_finalizer", "confirm_workshop_cleanup", "enqueue_command",
     ]
     direct = {kind for _, name, kinds in admissions if name == "admit_direct" for kind in kinds}
     assert direct - DIRECT_MODELS.keys() == set()
     admitted = {kind for _, name, kinds in admissions if name != "admit_direct" for kind in kinds}
     admitted |= {DIRECT_MODELS[kind].kind for kind in direct}
+    admitted.update(FINALIZERS)
     assert admitted - COMMAND_HANDLERS.keys() == set()
+    assert all(COMMAND_HANDLERS[kind] is handler for kind, handler in FINALIZERS.items())
 
 
 def test_only_interactive_and_scheduled_admission_call_enqueue():

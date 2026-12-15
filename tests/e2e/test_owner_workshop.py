@@ -79,3 +79,104 @@ def test_reviewed_workshop_move_keeps_one_target_execution(
     assert status == alice.ok("post", "/owner/web/v1/operations/get", json={"run_ref": run})["data"]
     assert status["effect"] == "target_verified" and call("list_cleanup", run_ref=run)["items"] == []
     record_property("owner.W13", "verified_effect")
+
+
+@pytest.mark.parametrize("surface", ["web", "cli", "mcp"])
+def test_shared_named_draft_lifecycle(alice, fake, connection, owner_cli, monkeypatch, surface, record_property):
+    """One writer at a time. Check every saved revision through the other two readers."""
+    from hashlib import sha256
+
+    call, _ = connection
+    before, previous = fake.uris(TARGET), _executions()
+    current = alice.ok("get", f"/workshop/{TARGET}/current-state")
+    dates = [row["added_at"] for row in current["current_tracks"]]
+    assert len(before) >= 3 and all(dates) and len(set(zip(before, dates, strict=True))) == len(before)
+    sources = [2, 0, 1, *range(3, len(before))]
+    order = [before[i] for i in sources]
+    baseline = list(zip(before, dates, strict=True))
+    payload = json.dumps([1, TARGET, baseline, order, sources, None], separators=(",", ":"))
+    mapping = {"version": 1, "baseline_count": len(before), "sources": sources, "snapshot_id": None,
+               "fingerprint": sha256(payload.encode()).hexdigest()}
+    web = f"/workshop/{TARGET}/sessions"
+    url = f"https://open.spotify.com/playlist/{TARGET}"
+    cli_ref = owner_cli("playlist", "resolve", "--url", url)["playlist_ref"]
+    mcp_ref = call("resolve_playlist", url=url)["playlist_ref"]
+
+    def confirm(verb, tool, **values):
+        if surface == "cli":
+            flags = [arg for key, value in values.items() for arg in ("--" + key.replace("_", "-"), value)]
+            preview = owner_cli("session", verb, *flags)
+            with monkeypatch.context() as streams:
+                streams.setattr(sys, "stdin", Terminal("yes\n"))
+                streams.setattr(sys, "stderr", Terminal())
+                receipt = owner_cli("preview", "apply", "--preview-ref", preview["preview_ref"])
+        else:
+            preview = call(tool, **values)
+            receipt = call("apply_preview", preview_ref=preview["preview_ref"], confirmed=True)
+        assert preview["requires_confirmation"] and not preview["changes_spotify"]
+        assert receipt["status"] == "applied"
+
+    def inventory():
+        return (alice.ok("get", web)["sessions"],
+                owner_cli("session", "list", "--playlist-ref", cli_ref)["items"],
+                call("list_saved_drafts", playlist_ref=mcp_ref)["items"])
+
+    assert inventory() == ([], [], [])
+    if surface == "web":
+        alice.ok("post", web, json={"session_name": "Night", "track_uris": order, "occurrence_map": mapping})
+    else:
+        edits = [{"op": "move", "position": 3, "to": 1}]
+        if surface == "cli":
+            base = owner_cli("workshop", "get", "--playlist-ref", cli_ref)
+            draft = owner_cli("draft", "stage", "--playlist-ref", cli_ref, "--expected-revision", base["revision"],
+                              "--edits", json.dumps(edits))
+        else:
+            base = call("get_workshop", playlist_ref=mcp_ref)
+            draft = call("stage_draft", playlist_ref=mcp_ref, expected_revision=base["revision"], edits=edits)
+        confirm("save", "preview_saved_draft", draft_ref=draft["draft_ref"],
+                expected_revision=draft["revision"], name="Night")
+
+    [saved], [local], [remote] = inventory()
+    assert saved["session_name"] == "Night" and saved["occurrence_map"] == mapping
+    assert saved["track_uris"] == order and local["track_count"] == remote["track_count"] == len(order)
+    record_property("owner.W10", "verified_result")
+    record_property("owner.W08", "verified_result")
+    web_row = f"/workshop/sessions/{saved['id']}"
+    assert alice.ok("get", web_row)["session"]["occurrence_map"] == mapping
+    for kind, summary in (("cli", local), ("mcp", remote)):
+        ref = summary["session_ref"]
+        load = [{"op": "load", "session_ref": ref, "expected_revision": summary["revision"]}]
+        if kind == "cli":
+            detail = owner_cli("session", "get", "--session-ref", ref)
+            base = owner_cli("workshop", "get", "--playlist-ref", cli_ref)
+            loaded = owner_cli("draft", "stage", "--playlist-ref", cli_ref, "--expected-revision", base["revision"],
+                               "--edits", json.dumps(load))
+        else:
+            detail = call("get_saved_draft", session_ref=ref)
+            base = call("get_workshop", playlist_ref=mcp_ref)
+            loaded = call("stage_draft", playlist_ref=mcp_ref, expected_revision=base["revision"], edits=load)
+        assert not detail["removed_identity"] and detail["revision"] == summary["revision"]
+        assert [row["source_position"] for row in loaded["items"][:3]] == [3, 1, 2]
+    record_property("owner.W09", "verified_result")
+
+    if surface == "web":
+        alice.ok("put", web_row, json={"session_name": "Day", "track_uris": order,
+                                       "occurrence_map": mapping, "expected_revision": saved["revision"]})
+    else:
+        selected = local if surface == "cli" else remote
+        confirm("edit", "preview_saved_draft_edit", session_ref=selected["session_ref"],
+                expected_revision=selected["revision"], name="Day")
+    [changed], [updated_cli], [updated_mcp] = inventory()
+    assert changed["session_name"] == "Day" and changed["occurrence_map"] == mapping
+    for old, new in ((saved, changed), (local, updated_cli), (remote, updated_mcp)):
+        assert old["revision"] != new["revision"]
+    record_property("owner.W11", "verified_result")
+    if surface == "web":
+        alice.ok("delete", web_row, json={"expected_revision": changed["revision"]})
+    else:
+        selected = updated_cli if surface == "cli" else updated_mcp
+        confirm("delete", "preview_saved_draft_delete", session_ref=selected["session_ref"],
+                expected_revision=selected["revision"])
+    assert inventory() == ([], [], [])
+    assert fake.uris(TARGET) == before and _executions() == previous
+    record_property("owner.W12", "verified_result")

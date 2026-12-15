@@ -71,10 +71,24 @@ def test_newer_edit_invalidates_confirmation_and_no_op_never_queues(agent, worke
     assert not agent.queued.world.requests and not JobExecution.query.count()
 
 
+def test_reviewed_unique_removal_preserves_the_remaining_dates(agent, worker):
+    worker["workshop_review_version"] = 1
+    world = agent.queued.world
+    before = world.rows()
+    app, token, _, args = _stage(agent, [{"op": "remove", "position": 4}])
+    review, approval = _confirm(app, token, args)
+    assert review["order_method"] == "remove" and not review["resets_add_dates"]
+    assert call(app, token, "apply_preview", approval)["ok"]
+    assert _dispatch(agent, JobExecution.query.one().id).state == "succeeded"
+    assert [method for method, _ in world.requests] == ["DELETE"]
+    assert world.rows() == before[:3] + before[4:]
+
+
 def test_membership_changes_require_compatible_worker_and_recheck_late_pins(agent, worker):
     app, token, _, args = _stage(agent, [{"op": "remove", "position": 4}])
     review, approval = _confirm(app, token, args)
-    assert review["resets_add_dates"] and review["removed_count"] == 1 and review["warning"]
+    assert review["order_method"] == "remove" and review["removed_count"] == 1
+    assert not review["resets_add_dates"] and "warning" not in review
     assert call(app, token, "apply_preview", approval)["error"]["code"] == "unavailable"
     assert not JobExecution.query.count()
     worker["workshop_review_version"] = 1

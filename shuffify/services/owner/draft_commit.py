@@ -15,7 +15,7 @@ from shuffify.services.owner import cleanup, direct_order, drafts
 from shuffify.services.owner.routines import parse
 from shuffify.services.playlist_lock import lock_configuration_targets
 from shuffify.services.state_service import StateError
-from shuffify.services.workshop_save_plan import large_workshop_order
+from shuffify.services.workshop_save_plan import large_workshop_order, plan_workshop_save
 
 ACTION = "workshop.commit"
 
@@ -39,12 +39,18 @@ def _review(context, request):
     changes = sources != list(range(count))
     replace_order = changes and not pins and large_workshop_order(observed.track_uris, sources)
     moves = 0
+    mode = "unchanged" if not changes else "replace" if replace_order else "move"
     if membership:
         # A replacement cannot prove the identity of a pinned copy or re-add the very same row.
         if pins:
             raise ToolError("pin_unresolved")
-        if [r["uri"] for r in rows] == list(observed.track_uris):
+        save = plan_workshop_save(
+            observed.track_uris, [r["uri"] for r in rows], sources,
+            observed.track_added_at, observed.snapshot_id, observed_pages=observed.read_pages,
+        )
+        if save.error:
             raise ToolError("ambiguous_copy")
+        mode = save.mode
     elif changes:
         _, locked = validated_occurrences(observed, pins)
         moves = None if replace_order else validated_moves(sources, count, locked, observed_pages=observed.read_pages)
@@ -53,7 +59,8 @@ def _review(context, request):
         "revision": body["revision"], "track_count": len(rows), "previous_count": count,
         "added_count": inserted, "removed_count": removed, "pinned_positions": body["pins"],
         "position_mapping": [s + 1 if s is not None else None for s in sources],
-        "move_count": moves, "changes_spotify": changes, "resets_add_dates": membership or replace_order,
+        "move_count": moves, "changes_spotify": changes, "resets_add_dates": mode == "replace",
+        "order_method": mode,
         "clears_playlist": bool(count and not rows),
     }
     if tasks:
@@ -63,7 +70,7 @@ def _review(context, request):
         )
     if not changes:
         return None, {**public, "status": "no_changes"}, None
-    if membership:
+    if membership and mode == "replace":
         public["warning"] = "Replacing membership can reset Spotify add dates. Null positions are new draft rows."
     elif replace_order:
         public["warning"] = "Replacing this large order can reset Spotify add dates used by Newest First."
@@ -71,6 +78,7 @@ def _review(context, request):
     plan = {
         "action": ACTION, "playlist_id": playlist, "draft_ref": request.draft_ref, "revision": body["revision"],
         "pin_revision": fingerprint(pin_evidence(pins)), "membership": membership, "draft_hash": fingerprint(body),
+        "order_method": mode,
         "tasks": fingerprint(summaries) if tasks else None, "archive_removed": request.archive_removed,
         "selection": fingerprint([task.model_dump(mode="json") for task in tasks]),
         "connection": fingerprint(agent_reorder._connection_scope(db.session, context.workspace_id)),
@@ -109,6 +117,7 @@ def apply(context, plan, digest, *, on_admit):
                 command = WorkshopCommitCommand(
                     playlist_id=playlist, baseline_track_uris=list(observed.track_uris), sources=sources,
                     baseline_added_at=observed.track_added_at, track_uris=[r["uri"] for r in body["rows"]],
+                    baseline_snapshot_id=observed.snapshot_id, reviewed_mode=plan["order_method"],
                     membership_pin_revision=plan["pin_revision"], triggered_by="agent", cleanup=tasks,
                 )
                 cleanup.validate_tasks(storage, context.workspace_id, command)

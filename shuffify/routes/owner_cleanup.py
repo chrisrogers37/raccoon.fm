@@ -89,6 +89,13 @@ def confirm_workshop_cleanup(operation_id, workspace=None):
         if saved.get("receipt_version") == 1:
             intent["cleanup_receipt"] = proof
 
+    # Both the pending review and a recovered receipt must name a registered
+    # source finalizer. A replay still has to match its original intent.
+    from shuffify.services.operations.commands.finalizers import HANDLERS
+
+    if kind not in HANDLERS:
+        return json_error(_CHANGED, 409)
+
     def build(storage):
         if saved is None or saved["expires"] <= time.time():
             raise AdmissionRejected(json_error(_CHANGED, 409))
@@ -96,7 +103,10 @@ def confirm_workshop_cleanup(operation_id, workspace=None):
         if not review_worker_ready(worker, "cleanup_review_version"):
             raise AdmissionRejected(json_error("Source recovery is temporarily unavailable.", 503))
         try:
-            return cleanup.capture_review(storage, workspace.id, saved["plan"]), None
+            command = cleanup.capture_review(storage, workspace.id, saved["plan"])
+            if kind != command.kind:
+                raise AdmissionRejected(json_error(_CHANGED, 409))
+            return command, None
         except ToolError:
             raise AdmissionRejected(json_error(_CHANGED, 409)) from None
 

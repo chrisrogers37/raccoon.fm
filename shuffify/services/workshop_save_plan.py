@@ -9,7 +9,7 @@ from typing import Literal
 from shuffify.services.occurrence_moves import positional_save_fits_budget
 
 WorkshopSaveMode = Literal["unchanged", "move", "add", "remove", "replace"]
-READ_PAGE_SIZE = 100
+READ_PAGE_SIZE = 50
 _ISO_STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$")
 
 

@@ -32,6 +32,7 @@ def _source(agent, worker):
     staged = _data(app, token, "stage_pending", {**request, "all": True})
     assert staged["pending_count"] == 1
     review, approval = _confirm(app, token, _which(staged))
+    assert review["order_method"] == "add" and not review["resets_add_dates"]
     assert review["source_tasks"] == [{
         "kind": "promote", "selected_count": 1, "matching_source_count": 0, "affects_all_matching_copies": False,
     }]

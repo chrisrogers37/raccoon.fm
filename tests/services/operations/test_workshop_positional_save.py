@@ -217,14 +217,14 @@ def test_registered_worker_moves_contiguous_blocks_with_snapshot_and_dated_dupli
         ("PUT", {"range_start": 0, "insert_before": size, "range_length": min(amount - index, 100),
                  "snapshot_id": str(index // 100 + 1)}) for index in range(0, amount, 100)
     ]
-    # Each scan has 10 item pages and 2 metadata reads. Include the paired
+    # Each scan has 20 item pages and 2 metadata reads. Include the paired
     # snapshot checks and the actual write, independent of the planner's estimate.
-    assert len(queued.world.reads) + len(queued.world.requests) == (175 if amount == 50 else 201)
+    assert len(queued.world.reads) + len(queued.world.requests) == (315 if amount == 50 else 361)
 
 
 @pytest.mark.usefixtures("fixed_lease_clock")
 def test_registered_worker_verifies_one_move_within_the_request_budget(queued):
-    before = _large_duplicate_playlist(queued.world, size=5_100)
+    before = _large_duplicate_playlist(queued.world, size=2_550)
     sources = [*range(1, len(before)), 0]
     desired = [before[source] for source in sources]
     operation, _ = queued.accept([uri for uri, _ in desired], sources, added_at=list(queued.world.stamps), claim=False)
@@ -311,11 +311,11 @@ def test_worker_waits_for_final_revision_without_resending_either_move(queued, m
 
 @pytest.mark.usefixtures("fixed_lease_clock")
 def test_short_pages_recheck_the_budget_before_the_first_move(queued):
-    before = _large_duplicate_playlist(queued.world, size=2_551)
+    before = _large_duplicate_playlist(queued.world, size=2_550)
     sources = [*range(1, len(before)), 0]
     desired = [before[source][0] for source in sources]
     queued.api.get_playlist_items_raw = lambda target, limit, offset: queued.world.get_playlist_items_raw(
-        target, limit=min(limit, 50), offset=offset,
+        target, limit=min(limit, 49), offset=offset,
     )
     _, lease = queued.accept(desired, sources, added_at=list(queued.world.stamps))
     runtime = queued.runtime(lease)

@@ -1,0 +1,12 @@
+[
+  {
+    "date": "2026-02-01T00:00:00Z",
+    "snapshot": null,
+    "expected": "cbcebf2e15c4824708b3c3e6c8fd51f4a7acaea6469a49e4e447c693edd254f8"
+  },
+  {
+    "date": "2025-12-31T19:00:00-05:00",
+    "snapshot": "snapshot-2",
+    "expected": "3138aad32f9f347780378385be994cfe7bbec52ea4c295de429669073d002bf8"
+  }
+]

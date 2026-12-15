@@ -23,6 +23,7 @@ from shuffify.services.owner.library import _COLLABORATION
 from shuffify.services.owner.pins import PinState
 from shuffify.services.owner.routines import _next_cursor, _page_bounds, parse
 from shuffify.services.shuffle_service import ShuffleError, ShuffleService
+from shuffify.services.workshop_draft_identity import occurrence_map
 from shuffify.spotify.api import MAX_PLAYLIST_TRACKS
 
 _KIND = "workshop_draft"
@@ -65,7 +66,7 @@ def load(context, ref, revision=None, *, lock=False, storage=None, binding=None)
     return row, body
 
 
-def _store(context, binding, body, request):
+def _store(context, binding, body, request, observed):
     grant = agent_grants.lock_current_grant(db.session, context)
     if grant.write_version != context.write_version:
         raise ToolError("review_changed")
@@ -85,6 +86,10 @@ def _store(context, binding, body, request):
         db.session.add(row)
         # Bracket the full draft lifetime even when its original picker link was close to expiry.
         body["playlist_ref"] = targets.seal_reference(context, binding, body["playlist"], role=body["role"])
+    body["occurrence_map"] = occurrence_map(
+        body["playlist"], observed, [item["uri"] for item in body["rows"]],
+        [item["position"] - 1 if item["source"] == "live" else None for item in body["rows"]],
+    )
     body["revision"] = secrets.token_hex(32)
     nonce = secrets.token_bytes(12)
     row.plan = nonce + _cipher().encrypt(nonce, json.dumps(body, separators=(",", ":")).encode(),
@@ -245,7 +250,7 @@ def stage_draft(context, arguments):
     for edit in request.edits:
         _edit(context, body, edit, observed, pages)
     _check(body)
-    return _store(context, binding, body, request)
+    return _store(context, binding, body, request, observed)
 
 
 def shuffle_draft(context, arguments):
@@ -268,12 +273,12 @@ def shuffle_draft(context, arguments):
         raise ToolError("unsupported_order") from None
     body["rows"] = [rows[i] for i in result.sources]
     _check(body)
-    return _store(context, binding, body, request)
+    return _store(context, binding, body, request, observed)
 
 
 def stage_pending(context, arguments):
     request = parse(schema.StagePending, arguments)
-    binding, _, body = _open(context, request)
+    binding, observed, body = _open(context, request)
     _, _, pending, revision = inbox._selection(context, InboxGet(playlist_ref=body["playlist_ref"]))
     if revision != request.inbox_revision:
         raise ToolError("review_changed")
@@ -288,12 +293,12 @@ def stage_pending(context, arguments):
         raise ToolError("invalid_input")
     body["rows"].extend(available[p] for p in selected)
     _check(body)
-    return _store(context, binding, body, request)
+    return _store(context, binding, body, request, observed)
 
 
 def stage_archived(context, arguments):
     request = parse(schema.StageArchive, arguments)
-    binding, _, body = _open(context, request)
+    binding, observed, body = _open(context, request)
     positions = {}
     page = selections.list_archived_tracks(context, {"playlist_ref": body["playlist_ref"]}, selected=positions)
     if request.archive_revision != page["revision"]:
@@ -305,4 +310,4 @@ def stage_archived(context, arguments):
     for row in _from_page(page, positions, refs, "archive"):
         body["rows"].append({**row, "archive_revision": request.archive_revision})
     _check(body)
-    return _store(context, binding, body, request)
+    return _store(context, binding, body, request, observed)

@@ -82,7 +82,7 @@ function fitsPositionalBudget(sources: readonly number[]) {
     tails[low] = source;
   }
   const moves = blocks - tails.length;
-  const scan = Math.max(1, Math.ceil(sources.length / 100)) + 2;
+  const scan = Math.max(1, Math.ceil(sources.length / 50)) + 2;
   return 2 * scan + (5 + moves) * (2 * scan + 1) + moves <= 750;
 }
 

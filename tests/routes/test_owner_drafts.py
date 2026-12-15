@@ -121,7 +121,7 @@ def test_session_lifecycle_preserves_exact_preview_and_quota(choices):
     assert created["status"] == "applied" and created["track_count"] == 2
     selected = {"session_ref": created["session_ref"]}
     first = _read(choices, "get_saved_draft", **selected)
-    assert first["removed_identity"] and first["track_count"] == 2 and "Night" not in json.dumps(first)
+    assert not first["removed_identity"] and first["track_count"] == 2 and "Night" not in json.dumps(first)
     assert len(_read(choices, "list_saved_drafts", **listing)["items"]) == 1
     renamed = _apply(choices, _write(choices, "preview_saved_draft_edit", **selected,
                                      expected_revision=created["revision"], name="Day"))
@@ -187,10 +187,38 @@ def test_late_picker_draft_has_its_own_expiry(choices, monkeypatch):
     assert after["revision"] != opened["revision"]
 
 
-def test_load_session_matches_only_unambiguous_copies_and_checks_revision(choices):
+def test_saved_draft_keeps_the_selected_duplicate_across_rename_and_rejects_a_changed_baseline(choices):
+    _grant(choices)
+    original = _stage(choices, [{"op": "remove", "position": 1}])
+    preview = _write(choices, "preview_saved_draft", **_which(original), name="Night")
+    assert preview["saves_copy_identity"]
+    receipt = _apply(choices, preview)
+    session = WorkshopSession.query.one()
+    mapping = session.occurrence_map
+    assert mapping["sources"] == [1, 2] and mapping["snapshot_id"] is None
+    selected = {"session_ref": receipt["session_ref"], "expected_revision": receipt["revision"]}
+    renamed = _apply(choices, _write(choices, "preview_saved_draft_edit", **selected, name="Day"))
+    assert WorkshopSession.query.one().occurrence_map == mapping
+    edit = {"op": "load", **selected, "expected_revision": renamed["revision"]}
+    loaded = _stage(choices, [edit])
+    assert [item["source_position"] for item in loaded["items"]] == [2, 3]
+    choices.api.rows["target"][2]["added_at"] = "2025-02-21T12:00:00Z"
+    live = _read(choices, "get_workshop", playlist_ref=choices.target)
+    _read(choices, "stage_draft", playlist_ref=choices.target, expected_revision=live["revision"],
+          edits=[edit], error="review_changed")
+
+
+def test_load_legacy_session_matches_only_unambiguous_copies_and_checks_revision(choices):
     _grant(choices)
     original = _stage(choices, [{"op": "remove", "position": 3}])
     receipt = _apply(choices, _write(choices, "preview_saved_draft", **_which(original), name="Night"))
+    from shuffify.models.db import db
+
+    # Simulate a saved browser session from before occurrence maps.
+    WorkshopSession.query.one().occurrence_map = None
+    db.session.commit()
+    item = _read(choices, "list_saved_drafts", playlist_ref=choices.target)["items"][0]
+    receipt = {**receipt, "revision": item["revision"]}
     edit = {"op": "load", "session_ref": receipt["session_ref"], "expected_revision": receipt["revision"]}
     workshop = _read(choices, "get_workshop", playlist_ref=choices.target)
     _read(choices, "stage_draft", playlist_ref=choices.target, expected_revision=workshop["revision"],
@@ -303,3 +331,26 @@ def test_unframed_request_cannot_exceed_wire_budget(choices):
             assert response.status_code == 413 and response.json["error"]["code"] == -32600
         else:
             assert response.status_code == 400 and response.json["error"]["code"] == "invalid_input"
+
+
+def test_named_session_copy_map_matches_the_browser_and_rejects_tampered_positions():
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from shuffify.services.workshop_draft_identity import matches_map, occurrence_map
+
+    vectors = Path(__file__).parents[1] / "fixtures/workshop_draft_identity.json"
+    for case in json.loads(vectors.read_text()):
+        observed = SimpleNamespace(
+            track_uris=[f"spotify:track:{i:022d}" for i in (1, 2, 1)],
+            track_added_at=["2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z", case["date"]],
+            snapshot_id="snapshot-2",
+        )
+        order = observed.track_uris[:2]
+        mapping = occurrence_map("p", observed, order, [2, 1])
+        assert mapping["fingerprint"] == case["expected"] and mapping["snapshot_id"] == case["snapshot"]
+        assert matches_map(mapping, "p", observed, order)
+        assert not matches_map({**mapping, "sources": [0, 1]}, "p", observed, order)
+        assert not matches_map({**mapping, "sources": [True, 1]}, "p", observed, order)
+        observed.snapshot_id = "another"
+        assert matches_map(mapping, "p", observed, order) == (case["snapshot"] is None)

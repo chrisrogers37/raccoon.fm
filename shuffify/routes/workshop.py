@@ -25,7 +25,7 @@ from shuffify.schemas import (
     WorkshopSearchRequest,
     parse_shuffle_request,
 )
-from shuffify.schemas.requests import TRACK_URI_RE, search_page_fits
+from shuffify.schemas.requests import search_page_fits
 from shuffify.services import (
     PlaylistAccessError,
     PlaylistError,
@@ -43,6 +43,7 @@ from shuffify.services.workshop_commit_service import (
     WorkshopCommitService,
     WorkshopTargetResult,
 )
+from shuffify.services.workshop_draft_identity import valid_map
 from shuffify.services.workshop_finalize_service import WorkshopFinalizeService
 from shuffify.services.workshop_recovery import capture_source_plan
 from shuffify.services.workshop_save_plan import large_workshop_order, plan_workshop_save
@@ -488,34 +489,6 @@ def _draft_revision(data):
     return revision, None
 
 
-def _valid_draft_label(value, limit):
-    return (
-        isinstance(value, str) and bool(value.strip()) and len(value) <= limit
-        and not any(character == "\x00" or 0xD800 <= ord(character) <= 0xDFFF for character in value)
-    )
-
-
-def _valid_draft_additions(additions, sources):
-    if not isinstance(additions, dict) or len(additions) > len(sources):
-        return False
-    for position, track in additions.items():
-        if not re.fullmatch(r"0|[1-9][0-9]{0,3}", position):
-            return False
-        index = int(position)
-        if index >= len(sources) or sources[index] is not None:
-            return False
-        if not isinstance(track, dict) or set(track) != {"name", "artists"}:
-            return False
-        name, artists = track["name"], track["artists"]
-        if not _valid_draft_label(name, 256):
-            return False
-        if not isinstance(artists, list) or len(artists) > 5 or any(
-            not _valid_draft_label(artist, 128) for artist in artists
-        ):
-            return False
-    return True
-
-
 def _draft_occurrence_map(data, track_uris):
     """Validate the optional copy references. They never authorize a Spotify write."""
     mapping = data.get("occurrence_map")
@@ -526,38 +499,8 @@ def _draft_occurrence_map(data, track_uris):
         return None, json_error("Invalid saved draft write ID.", 400)
     if mapping is None:
         return None, None
-    fields = {"version", "baseline_count", "fingerprint", "snapshot_id", "sources"}
-
-    def invalid():
+    if "track_uris" not in data or not valid_map(mapping, track_uris):
         return None, json_error("Invalid saved draft occurrence map.", 400)
-
-    if not isinstance(mapping, dict) or set(mapping).difference({"additions"}) != fields:
-        return invalid()
-    count = mapping["baseline_count"]
-    snapshot = mapping["snapshot_id"]
-    sources = mapping["sources"]
-    if (
-        type(mapping["version"]) is not int or mapping["version"] != 1
-        or type(count) is not int or not 0 <= count <= MAX_PLAYLIST_TRACKS
-        or not isinstance(mapping["fingerprint"], str)
-        or not re.fullmatch(r"[0-9a-f]{64}", mapping["fingerprint"])
-        or (snapshot is not None and (
-            not isinstance(snapshot, str) or not snapshot.strip() or len(snapshot) > 512
-        ))
-        or "track_uris" not in data or track_uris is None
-        or not all(isinstance(uri, str) and TRACK_URI_RE.fullmatch(uri) for uri in track_uris)
-        or not isinstance(sources, list) or len(sources) != len(track_uris)
-    ):
-        return invalid()
-    seen = set()
-    for position in sources:
-        if position is None:
-            continue
-        if type(position) is not int or not 0 <= position < count or position in seen:
-            return invalid()
-        seen.add(position)
-    if "additions" in mapping and not _valid_draft_additions(mapping["additions"], sources):
-        return invalid()
     return mapping, None
 
 

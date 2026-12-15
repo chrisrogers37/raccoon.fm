@@ -336,7 +336,7 @@ def test_private_search_skips_reads_and_writes_without_changing_default_cache(
     client = Mock(spec=redis.Redis)
     client.get.return_value = None
     mock_http.get.return_value = {key: {"items": [{"id": "fresh", "name": provider_label, "uri": "private-uri"}]}}
-    with patch("shuffify.spotify.api.SpotifyHTTPClient", return_value=mock_http):
+    with patch("shuffify.spotify.api.SpotifyHTTPClient", autospec=True, return_value=mock_http):
         search = getattr(SpotifyAPI(valid_token, auth_manager, cache=SpotifyCache(client)), method)
         assert search(query, limit=1, skip_cache=True)[0]["id"] == "fresh"
         client.get.assert_not_called()
