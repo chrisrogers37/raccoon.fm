@@ -346,7 +346,7 @@ class DurableJournal:
             raise OperationDeferred(max(deadlines))
         if resumed is not read_retry:
             self.doc["read_retry"] = resumed
-            self._save()
+            self._save(retry=resumed)
 
     @staticmethod
     def _rejected_batch_deadlines(steps, now):
@@ -380,13 +380,12 @@ class DurableJournal:
             due = max(due, datetime.fromisoformat(retry["next_attempt_at"]))
         raise OperationDeferred(due) from error
 
-    def _save(self, *, previous_retry=None, acknowledging=False):
+    def _save(self, *, retry=None, acknowledging=False):
         try:
             self._write_checkpoint()
         except SQLAlchemyError as error:
-            # Acknowledgements and retries can also occur outside the executor,
-            # during recovery. Leave proof publication to the runtime.
-            retry = previous_retry or self.doc.get("read_retry", {})
+            # Only the acknowledgement or retry checkpoint itself is eligible.
+            # An unrelated pending retry must not mask proof publication failure.
             if retry or acknowledging:
                 self.defer_verification_io(error, retry=retry)
             raise
@@ -461,7 +460,7 @@ class DurableJournal:
             paused = pause_read_retry_for_workspace(self.doc, busy.wait_started_at or datetime.now(timezone.utc))
             if paused is not self.doc:
                 self.doc = paused
-                self._save()
+                self._save(retry=paused.get("read_retry"))
             raise _wait_for_workspace(busy) from error
         delay = read_retry_delay(error)
         if delay is None:
@@ -514,7 +513,7 @@ class DurableJournal:
         if (attempts + 1 >= READ_DEFERRAL_LIMIT or deadlines >= READ_DEADLINE_LIMIT or now >= cutoff
                 or deferrals + 1 >= PHASE_DEFERRAL_LIMIT):
             self._exhaust_read_retry()
-        self._save()
+        self._save(retry=retry)
         raise OperationDeferred(due) from error
 
     def _release_read_budget(self, key):
@@ -540,7 +539,7 @@ class DurableJournal:
             self.doc.pop("read_retry")
         else:
             self.doc["read_retry"] = remaining
-        self._save(previous_retry=previous)
+        self._save(retry=previous)
 
     def _exhaust_read_retry(self):
         retry = self.doc["read_retry"]
@@ -554,7 +553,7 @@ class DurableJournal:
         # Final verification precedes the verified step checkpoint. Persist the hold
         # with the abort so a restart cannot mistake it for permission to roll back.
         if self._verifying():
-            self._attention("read_retry_exhausted")
+            self._attention("read_retry_exhausted", retry=retry)
         else:
             self._save()
         raise ReadRetryExhausted("read_retry_exhausted", result)
@@ -858,7 +857,7 @@ class DurableJournal:
         self._save()
         return plan_id
 
-    def _attention(self, reason, observations=None):
+    def _attention(self, reason, observations=None, *, retry=None):
         self.doc["status"] = "needs_attention"
         # Restoring a move by replacing URIs would assign new added_at values.
         available = (not any(step["kind"] == "move" for step in self.doc["plans"])
@@ -866,7 +865,7 @@ class DurableJournal:
         self.doc["recovery"] = {"available": available, "action": "restore" if available else None, "reason": reason}
         if observations:
             self.doc["observations"] = deepcopy(observations)
-        self._save()
+        self._save(retry=retry)
         return self.outcome()
 
     def outcome(self):

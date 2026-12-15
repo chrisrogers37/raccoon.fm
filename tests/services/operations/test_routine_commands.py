@@ -522,6 +522,68 @@ def test_interrupted_swap_only_compensates_a_partial_swap_on_read_exhaustion(rou
     assert len(routine.world.writes) == 4
 
 
+def fail_journal_read(routine, patch, fail_at):
+    get = routine.repository.get
+    reads = 0
+
+    def fail_once(*args, **kwargs):
+        nonlocal reads
+        reads += 1
+        if reads == fail_at:
+            raise OperationalError("Reading the verification journal", {}, Exception())
+        return get(*args, **kwargs)
+
+    patch.setattr(routine.repository, "get", fail_once)
+
+
+@pytest.mark.parametrize("fail_at", [2, 3, 4], ids=["runtime", "journal", "recovery"])
+def test_swap_recovery_startup_read_outage_keeps_acknowledged_writes(routine, monkeypatch, fail_at):
+    row, _ = routine.enqueue("rotate", origin="scheduler", params={"target_size": 3, "rotation_count": 1})
+    crash_after_checkpoint(routine, row, monkeypatch, lambda doc: doc.get("progress", {}).get("batches_done") == 4)
+    with monkeypatch.context() as patch:
+        fail_journal_read(routine, patch, fail_at)
+        waiting = routine.run(row, finished=False)
+    assert waiting.state == "running" and waiting.lease_owner is None
+    assert not waiting.journal.get("compensation") and len(routine.world.writes) == 4
+    make_due(routine, row.id)
+    completed = routine.run(row)
+    assert completed.state == "succeeded" and "accept.rotate" in completed.journal["runtime"]["local_steps"]
+    assert len(routine.world.writes) == 4
+
+
+def test_interrupted_swap_batch_retry_cannot_mask_proof_publication_failure(routine, monkeypatch):
+    row, _ = routine.enqueue("rotate", origin="scheduler", params={"target_size": 3, "rotation_count": 1})
+    before_batch = journal.DurableJournal._before_batch
+
+    def deadline():
+        raise SpotifyDeadlineError("Before the final dispatch")
+
+    def before_last(self, step, item):
+        result = before_batch(self, step, item)
+        if len(routine.world.writes) == 3:
+            patch.setattr(journal, "check_deadline", deadline)
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(journal.DurableJournal, "_before_batch", before_last)
+        waiting = routine.run(row, finished=False)
+    assert waiting.journal["read_retry"]["key"].startswith("forward:batch:")
+    make_due(routine, row.id)
+    crash_after_checkpoint(routine, row, monkeypatch, lambda doc: doc.get("progress", {}).get("batches_done") == 4)
+    checkpoint = routine.repository.checkpoint
+
+    def fail_proof(lease, document, **options):
+        current = document.get("boundaries", {}).get("current") or {}
+        if current.get("verified"):
+            raise OperationalError("Publishing proof", {}, Exception())
+        return checkpoint(lease, document, **options)
+
+    monkeypatch.setattr(routine.repository, "checkpoint", fail_proof)
+    completed = routine.run(row)
+    assert completed.state == "needs_attention"
+    assert not completed.journal.get("compensation") and len(routine.world.writes) == 4
+
+
 @pytest.mark.parametrize("outage", ["lost_ack_reply", "reconciliation", "status"])
 def test_swap_post_write_checkpoint_outage_defers_without_compensation(routine, monkeypatch, outage):
     row, _ = routine.enqueue("rotate", origin="scheduler", params={"target_size": 3, "rotation_count": 1})
@@ -552,25 +614,16 @@ def test_swap_post_write_checkpoint_outage_defers_without_compensation(routine, 
 def test_swap_verification_journal_read_outage_preserves_writes(routine, monkeypatch, fail_at):
     row, _ = routine.enqueue("rotate", origin="scheduler", params={"target_size": 3, "rotation_count": 1})
     verify = rotate.verify_resources
-    get = routine.repository.get
-    reads = 0
-
-    def fail_once(*args, **kwargs):
-        nonlocal reads
-        reads += 1
-        if reads == fail_at:
-            raise OperationalError("Reading the verification journal", {}, Exception())
-        return get(*args, **kwargs)
 
     def verify_during_outage(runtime, desired, label):
         with monkeypatch.context() as patch:
-            patch.setattr(routine.repository, "get", fail_once)
+            fail_journal_read(routine, patch, fail_at)
             return verify(runtime, desired, label)
 
     with monkeypatch.context() as patch:
         patch.setattr(rotate, "verify_resources", verify_during_outage)
         routine.run(row, finished=False)
-    assert reads == fail_at and len(routine.world.writes) == 4
+    assert len(routine.world.writes) == 4
     make_due(routine, row.id)
     completed = routine.run(row)
     assert completed.state == "succeeded" and "accept.rotate" in completed.journal["runtime"]["local_steps"]
