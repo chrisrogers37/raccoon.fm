@@ -497,7 +497,8 @@ class DurableJournal:
             self.doc.setdefault("abort", {"reason": "read_retry_exhausted", "result": deepcopy(result)})
         # Final verification precedes the verified step checkpoint. Persist the hold
         # with the abort so a restart cannot mistake it for permission to roll back.
-        if retry.get("key", "").startswith("forward:verify:") and self.compensation_has_effects():
+        verification = retry.get("key", "").startswith(self._read_key("verify", ""))
+        if verification and self._retry_phase() == "forward" and self.compensation_has_effects():
             self._attention("read_retry_exhausted")
         else:
             self._save()

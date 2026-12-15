@@ -29,7 +29,7 @@ from shuffify.schemas.playlist_setup_requests import DRIP_COUNT_RANGE
 from shuffify.services.operations.commands.routine_capture import capture_direct, capture_schedule
 from shuffify.services.operations.commands.routine_facts import input_key, plan_key
 from shuffify.services.operations.executors import rotate
-from shuffify.services.operations.journal import READ_DEADLINE_LIMIT
+from shuffify.services.operations.journal import READ_DEADLINE_LIMIT, READ_DEFERRAL_WINDOW_SECONDS
 from shuffify.services.operations.repository import OperationRepository
 from shuffify.services.operations.runtime import OperationRuntime
 from shuffify.services.source_resolver.base import ResolveResult
@@ -278,17 +278,21 @@ def test_resumed_swap_defers_final_read_without_repeating_writes(routine, resume
         assert following.state == "queued"
 
 
-@pytest.mark.parametrize("expiry", ["deadline", "restart", "elapsed"])
-def test_exhausted_swap_verification_keeps_acknowledged_writes(routine, resumed_swap, monkeypatch, expiry):
-    row = resumed_swap
+def defer_until_verification_limit(routine, row, monkeypatch, *, elapsed=False):
+    """Leave the next worker to exhaust the deadline count or the elapsed window."""
     timeout_verification(monkeypatch)
-    attempts = 1 if expiry == "elapsed" else READ_DEADLINE_LIMIT - 1
+    attempts = 1 if elapsed else READ_DEADLINE_LIMIT - 1
+    first = datetime.now(timezone.utc) - timedelta(seconds=READ_DEFERRAL_WINDOW_SECONDS + 1) if elapsed else None
     for attempt in range(1, attempts + 1):
         retry = routine.run(row, finished=False).journal["read_retry"]
         assert retry["deadline_expiries"] == attempt
-        first = datetime.now(timezone.utc) - timedelta(minutes=16) if expiry == "elapsed" else None
         make_due(routine, row.id, first_deferred_at=first)
 
+
+@pytest.mark.parametrize("expiry", ["deadline", "restart", "elapsed"])
+def test_exhausted_swap_verification_keeps_acknowledged_writes(routine, resumed_swap, monkeypatch, expiry):
+    row = resumed_swap
+    defer_until_verification_limit(routine, row, monkeypatch, elapsed=expiry == "elapsed")
     if expiry == "restart":
         checkpoint = routine.repository.checkpoint
 
@@ -315,10 +319,7 @@ def test_exhausted_swap_verification_keeps_acknowledged_writes(routine, resumed_
 def test_exhausted_verification_without_writes_does_not_hold_playlists(routine, monkeypatch):
     routine.world.playlists["archive"]["track_uris"] = []
     row, _ = routine.enqueue("rotate", origin="scheduler", params={"target_size": 3, "rotation_count": 1})
-    timeout_verification(monkeypatch)
-    for _ in range(READ_DEADLINE_LIMIT - 1):
-        routine.run(row, finished=False)
-        make_due(routine, row.id)
+    defer_until_verification_limit(routine, row, monkeypatch)
     completed = routine.run(row)
     assert completed.state == "failed"
     assert completed.journal["abort"]["reason"] == "read_retry_exhausted"
