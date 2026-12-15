@@ -39,6 +39,11 @@ FAKE_GOOGLE = os.environ.get("SHUFFIFY_E2E_FAKE_GOOGLE_URL", "")
 
 if not (APP and FAKE and FAKE_GOOGLE):
     collect_ignore_glob = ["test_*.py"]
+else:
+    from tests.e2e.owner_clients import connection as connection
+    from tests.e2e.owner_clients import owner as owner
+    from tests.e2e.owner_clients import owner_cli as owner_cli
+    from tests.e2e.owner_clients import terminal_cli as terminal_cli
 
 
 def pid(key: str) -> str:

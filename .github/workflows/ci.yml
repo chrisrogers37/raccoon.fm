@@ -484,16 +484,16 @@ jobs:
 
       # --fail-on-skip: every behaviour test must run, the browser pass included.
       - name: Owner parity through web, CLI and MCP
-        timeout-minutes: 8
+        timeout-minutes: 25
         run: |
-          scripts/harness.sh e2e tests/e2e/test_owner_run_now.py tests/e2e/test_owner_workshop.py --fail-on-skip \
+          scripts/harness.sh e2e tests/e2e/test_owner_*.py --fail-on-skip \
             --junitxml="$RUNNER_TEMP/owner-journeys.xml" -o junit_family=xunit1 -o junit_suite_name="owner-$GITHUB_SHA"
 
       - name: Behaviour tests
         timeout-minutes: 35
         run: |
           scripts/harness.sh e2e -m 'not starter_acceptance' --fail-on-skip \
-            --ignore=tests/e2e/test_owner_run_now.py --ignore=tests/e2e/test_owner_workshop.py \
+            --ignore-glob='*test_owner_*.py' \
             --junitxml="$RUNNER_TEMP/owner-results.xml" -o junit_family=xunit1 -o junit_suite_name="owner-$GITHUB_SHA"
 
       - name: Scheduled starter acceptance

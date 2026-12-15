@@ -2,63 +2,18 @@
 
 import sys
 from datetime import datetime
-from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
 import pytest
-import requests
 
 from tests.e2e.conftest import APP
 from tests.e2e.test_agent_writes import TARGET
-from tests.e2e.test_agent_writes import connection as connection
 from tests.e2e.test_live_operation_outcomes import _registration
+from tests.e2e.test_pages import Visit
+from tests.e2e.test_pages import browser as browser
 from tests.e2e.test_queued_routine_operations import _execution, _executions
-from tests.routes.test_agent_oauth import authorize_query, exchange
 from tests.routes.test_owner_routines import Terminal
 from tests.routine_flow import create_routine
-
-
-@pytest.fixture
-def owner_cli(alice, monkeypatch):
-    """Use the CLI parser and protocol with the harness's own sign-in and HTTP origin."""
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "cli/src"))
-    from raccoon_cli import main
-
-    assert urlsplit(APP).hostname in ("localhost", "127.0.0.1")
-    profile = {"client_id": "raccoon-cli", "resource": APP + "/api/owner/v1",
-               "redirect_uri": "http://127.0.0.1:49281/callback"}
-    start = alice.get("/api/agent-oauth/authorize?" + authorize_query(**profile), allow_redirects=False)
-    assert start.status_code == 302
-    ref, = parse_qs(urlsplit(start.headers["Location"]).query)["request"]
-    decision = alice.ok("post", "/agent-oauth/decision", json={"request": ref, "allow": True})
-    callback = parse_qs(urlsplit(decision["redirect_url"]).query)
-    assert callback["state"] == ["xyz"]
-    issued = requests.post(APP + "/api/agent-oauth/token", data=exchange(callback["code"][0], **profile),
-                           timeout=15, allow_redirects=False)
-    assert issued.status_code == 200
-    auth = issued.json()
-    alice.ok("post", f"/cli-sessions/grants/{auth['grant_ref']}/write-access", json={"write_enabled": True})
-
-    def post(path, body, *, token, timeout=30):
-        assert path.startswith("/api/owner/v1/")
-        reply = requests.post(APP + path, data=main.client.encode_arguments(body), timeout=timeout,
-                              allow_redirects=False,
-                              headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
-        return reply.status_code, reply.json()
-
-    def select(*args, **kwargs):
-        return "harness", {"grant_ref": auth["grant_ref"]}, auth["access_token"]
-
-    monkeypatch.setattr(main.profiles, "select", select)
-    monkeypatch.setattr(main.client, "post", post)
-
-    def run(*argv, expected=0):
-        result, code = main.execute(list(argv))
-        assert code == expected, result.get("status")
-        return result
-
-    return run
 
 
 @pytest.mark.parametrize("surface", ["web", "cli", "mcp"])
@@ -79,10 +34,17 @@ def test_saved_friday_run_keeps_registration(
         before, previous = fake.uris(TARGET), _executions()
         candidates = owner_cli("routine", "list", "--weekday", "fri")
         assert candidates == call("list_routines", weekday="fri")
+        assert candidates == _browser(alice, "routines/list", weekday="fri")
+        assert all(row["timing"]["weekday"] == "fri" for row in candidates["items"])
+        record_property("owner.R01", "verified_result")
         selected, = [item for item in candidates["items"] if item["schedule_id"] == sid]
         ref, revision = selected["routine_ref"], selected["revision"]
         saved = call("get_routine", routine_ref=ref)
         assert saved["enabled"] and saved["timing"] == timing
+        assert saved == owner_cli("routine", "get", "--schedule-id", str(sid))
+        assert saved == _browser(alice, "routines/get", routine_ref=ref)
+        assert saved["next_run_at"] and not saved["blocked_reason"] and saved["revision"] == revision
+        record_property("owner.R02", "verified_result")
         path = f"/api/schedules/{sid}/run"
         web = alice.ok("get", path + "-context", headers={"X-Run-Review-Version": "2"})["context"]
         preview = call("preview_routine_run", routine_ref=ref, expected_revision=revision)
@@ -117,12 +79,14 @@ def test_saved_friday_run_keeps_registration(
         operation_id, = _executions().keys() - previous.keys()
         if receipt is None:
             assert operation_id == first.json()["operation_id"]
+        record_property("owner.R07", "verified_result")
         finished = alice.wait_operation(f"/api/operations/{operation_id}", operation_id)
         assert finished["state"] == "succeeded"
         row = _execution(operation_id, previous)
         assert (row["kind"], row["schedule_id"], row["triggered_by"]) == ("schedule_run", sid, "manual")
         history = owner_cli("routine", "history", "--routine-ref", ref)
         assert history == call("list_routine_history", routine_ref=ref)
+        assert history == _browser(alice, "routines/history", routine_ref=ref)
         entry, = history["items"]
         run = entry["run_ref"]
         assert entry["trigger"] == "manual"
@@ -133,9 +97,81 @@ def test_saved_friday_run_keeps_registration(
         assert status == alice.ok("post", "/owner/web/v1/operations/get", json={"run_ref": run})["data"]
         assert status["effect"] == "target_verified"
         assert fake.uris(TARGET) == before[::-1] and before != before[::-1]
-        assert call("get_activity", run_ref=run)["run_ref"] == run
+        assert status["routine_detail"]["execution_record"] == "complete"
+        assert status["routine_detail"]["steps"] and status["routine_ref"] == ref
+        record_property("owner.R04", "verified_result")
+        record_property("owner.A01", "verified_result")
+        latest = call("list_routine_latest")
+        assert latest == owner_cli("routine", "latest") == _browser(alice, "routines/latest")
+        assert latest["items"] == [{"routine_ref": ref, "latest": entry}]
+        record_property("owner.R05", "verified_result")
+        _check_activity(alice, owner_cli, call, run, operation_id, record_property)
         assert _registration(sid) == timer
         assert call("get_routine", routine_ref=ref) == saved
         record_property("owner.R03", "verified_effect")
     finally:
         alice.delete_routine(sid)
+
+
+def _browser(alice, path, **fields):
+    return alice.ok("post", "/owner/web/v1/" + path, json=fields)["data"]
+
+
+def _check_activity(alice, cli, call, run, operation_id, record_property):
+    feed = alice.ok("get", "/activity/feed")
+    web = alice.ok("get", f"/activity/feed/run/{operation_id}")["entry"]
+    recent = call("list_recent_activity")
+    assert recent == cli("activity", "recent")
+    item, = [item for item in recent["items"] if item["run_ref"] == run]
+    assert item["state"] == "succeeded" and web["run"]["id"] == operation_id
+    record_property("owner.A02", "verified_result")
+
+    page = call("list_activity", origin="manual", type="schedule_run")
+    assert page == cli("activity", "list", "--origin", "manual", "--type", "schedule_run")
+    event, = page["items"]
+    assert event["run_ref"] == run and event["type"] == web["type"] == "schedule_run"
+    assert event["origin"] == "manual" and not page["next_cursor"]
+    assert any(row["id"] == web["id"] for row in feed["entries"])
+    record_property("owner.A03", "verified_result")
+    assert call("get_activity", run_ref=run) == cli("activity", "get", "--entry-ref", event["entry_ref"]) == event
+    assert alice.ok("get", f"/activity/runs/{run}")["operation"]["id"] == operation_id
+    record_property("owner.A04", "verified_result")
+    summary = call("get_activity_summary")
+    assert summary == cli("activity", "summary") == {"history_visible": True, **feed["stats"]}
+    assert summary["total_scheduled_runs"] == summary["active_schedule_count"] == 1
+    record_property("owner.A05", "verified_result")
+
+
+@pytest.mark.parametrize("surface", ["web", "cli", "mcp"])
+def test_reopen_and_cancel_run(alice, fake, owner, surface, request, record_property):
+    sid = create_routine(alice, TARGET, algorithm_name="NewestFirstShuffle", algorithm_params={"jitter": 1})["id"]
+    before, previous, timer = fake.uris(TARGET), _executions(), _registration(sid)
+    if surface == "web":
+        view = Visit(request.getfixturevalue("browser"), "desktop")
+        try:
+            view.context.add_cookies([{"name": c.name, "value": c.value, "url": APP} for c in alice.http.cookies])
+            page = view.page
+            page.goto(APP + "/routines")
+            reviews = []
+            for _ in range(2):
+                with page.expect_response(f"{APP}/api/schedules/{sid}/run-context") as response:
+                    page.locator(f"#routine-{sid}").get_by_role("button", name="Run now", exact=True).click()
+                reviews.append(response.value.json()["context"]["run_once"])
+                button = page.get_by_role("button", name="Run reviewed routine", exact=True)
+                button.wait_for()
+                page.keyboard.press("Escape")
+                button.wait_for(state="hidden")
+            assert reviews[0]["track_count"] == reviews[1]["track_count"] == len(before)
+            assert not view.problems
+        finally:
+            view.close()
+    else:
+        row = owner("routine get", schedule_id=sid)
+        preview = owner("routine run", routine_ref=row["routine_ref"], expected_revision=row["revision"])
+        args = {"preview_ref": preview["preview_ref"]}
+        assert owner("preview get", **args) == preview
+        assert owner("preview cancel", **args) == {"status": "cancelled"}
+        assert owner("preview get", **args) == {"status": "cancelled"}
+    assert _executions() == previous and fake.uris(TARGET) == before and _registration(sid) == timer
+    record_property("owner.R06", "verified_result")
+    record_property("owner.R08", "verified_result")

@@ -6,8 +6,6 @@ import sys
 import pytest
 
 from tests.e2e.test_agent_writes import TARGET
-from tests.e2e.test_agent_writes import connection as connection
-from tests.e2e.test_owner_run_now import owner_cli as owner_cli
 from tests.e2e.test_queued_routine_operations import _execution, _executions
 from tests.routes.test_owner_routines import Terminal
 
