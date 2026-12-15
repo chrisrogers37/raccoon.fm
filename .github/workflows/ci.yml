@@ -68,7 +68,7 @@ jobs:
 
   # The settings page's browser suite, in a job of its own: against the
   # production build with mocked responses and against the fixture build.
-  # Its screens are kept.
+  # Keep its screens and exercise responsive owner flows with the same browser.
   settings-screens:
     name: Settings screens
     runs-on: ubuntu-latest
@@ -94,6 +94,10 @@ jobs:
         run: |
           npm run test:settings-browser
           npm run test:settings-fixtures
+
+      - name: Starter routine exposure and activation on mobile and desktop
+        working-directory: web
+        run: npm run test:routines-browser -- --grep "the first offer enrolls|an expired offscreen offer"
 
       - name: Restoration across workspaces and screen sizes
         working-directory: web

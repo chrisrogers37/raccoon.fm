@@ -654,7 +654,7 @@ def _worker_refreshing_late(app, monkeypatch):
     ("resume", "active", "registered"),
 ])
 def test_reply_reports_the_state_the_worker_applied_when_its_refresh_lands_late(
-    db_app, monkeypatch, change, state, registration,
+    file_db_app, monkeypatch, change, state, registration,
 ):
     workspace = new_workspace(spotify_id="user123")
     db.session.add(workspace)
@@ -664,7 +664,8 @@ def test_reply_reports_the_state_the_worker_applied_when_its_refresh_lands_late(
         routine = add_routine(workspace, "shuffle", enabled=change == "pause")
         routine.algorithm_name = "BasicShuffle"
         db.session.commit()
-    with _worker_refreshing_late(db_app, monkeypatch):
+    # Scheduler refresh and graph polling must not share the request's SQLite connection.
+    with _worker_refreshing_late(file_db_app, monkeypatch):
         if change == "activate":
             request = _request("late-refresh")
             answer, status = _activate(workspace, api, request, _review(workspace, api, request))
