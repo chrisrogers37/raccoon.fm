@@ -82,7 +82,14 @@ def _rebind_in_browser(view, returning, bob, target, restored):
         **restored["definition"], "target_playlist_id": target,
         "target_playlist_name": reviewed["definition"]["target_playlist_name"],
     }
-    assert returning.ok("get", "/routines")["routines"] == [restored]
+    # Each listing signs a fresh, time-bound delete confirmation. Review must
+    # leave the entire saved routine, its revision and its registration intact.
+    after, = returning.ok("get", "/routines")["routines"]
+    intent = after["delete_intent"]
+    assert intent["version"] == restored["delete_intent"]["version"]
+    assert intent["issued_at"] >= restored["delete_intent"]["issued_at"]
+    assert len(intent["signature"]) == 64
+    assert after == {**restored, "delete_intent": intent}
     request = review_response.value.request.post_data_json
     submit = {
         **request,
