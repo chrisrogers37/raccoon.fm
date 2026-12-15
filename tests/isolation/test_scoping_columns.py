@@ -15,6 +15,7 @@ WORKSPACE_TABLES = {
     "activity_email_deliveries",
     "spotify_grant_erasures",
     "workshop_sessions",
+    "workshop_draft_writes",
     "upstream_sources",
     "schedules",
     "routine_activation_receipts",

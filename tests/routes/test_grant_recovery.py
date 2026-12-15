@@ -58,7 +58,15 @@ def test_fresh_consent_survives_retries_for_two_withdrawn_grants(backend, reques
             if url.path == "/v1/me":
                 body = {"id": owner, "display_name": grant}
             elif url.path == "/v1/playlists/same-playlist/items":
-                tracks = [{"track": {"id": uri.rsplit(":", 1)[-1], "name": uri, "uri": uri}} for uri in orders[grant]]
+                # Dated, distinct songs can reuse cached pages. Undated copies
+                # require another read to establish the Workshop snapshot.
+                tracks = [
+                    {
+                        "added_at": "2026-10-16T00:00:00Z",
+                        "track": {"id": uri.rsplit(":", 1)[-1], "name": uri, "uri": uri},
+                    }
+                    for uri in orders[grant]
+                ]
                 body = {"items": tracks, "next": None}
             else:
                 playlist = {"id": "same-playlist", "name": grant, "owner": {"id": owner}}

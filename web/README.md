@@ -77,7 +77,7 @@ Landing copy, five fictional sample tracks and the Raid/Drip/Rotate/Schedules wa
 
 `npm run test:public-browser` tests the production build on port 4174 in Chromium at 360/1440px, with a synthetic signed-out session supplied by the test runner. It checks actual raw HTML, no-JavaScript reading/navigation/native validation, hydration, legal copy, consent keyboard submission, exact login fields, route heading/title/current links, preview/undo, reduced motion, branding, artwork tokens, 44px targets and strict CSP. It writes public screenshots to `evidence/`. The separate foundation browser matrix still exercises its fixture build at 4173. Run them sequentially because both build the same `dist/` directory.
 
-Find in playlist matches song, artist or album. Use #555 for a position and Return to matches after a jump. Undo reverses just the last move or shuffle and keeps earlier edits.
+Find in playlist matches song, artist or album. Use #555 for a position and Return to matches after a jump. Undo reverses just the last move, removal or shuffle and keeps earlier edits.
 
 The Workshop picker searches names locally. Switching reuses summaries for this account and workspace. The hub rechecks on entry and Refresh playlists requests a fresh list. A failed refresh labels the previous list.
 
@@ -93,7 +93,7 @@ Review changes shows exact draft edits before saving. Compare draft with Spotify
 
 Saved drafts store a versioned occurrence map alongside the URI list. The map binds positions to an ordered baseline and the intended order. Ambiguous dates require a snapshot observed with the same tracks. Added songs keep their stored titles and artist names. Updates and deletions require the displayed draft revision. A write receipt lets the browser check or retry the same request after a lost reply, including after reload in the same tab. Older drafts remain viewable. Loading an older order requires confirmation and refuses ambiguous copies. Drafts exclude locks and pending source changes.
 
-For rollout, apply both additive migrations through `c85ca8307c16`, then roll out the API and drain older writers before deploying the web client. If reverting the release, revert the API and client together because earlier clients omit the required revision on update and delete. Keep the migrated schema to preserve saved occurrence evidence and write receipts.
+For rollout, apply both additive migrations through `c85ca8307c16`, then roll out the API and drain older writers before deploying the web client. Older clients omit the required revision on update and delete. Keep a compatible client and API together. The previous API refuses to start against a newer Alembic head. Prefer a forward fix that retains both migrations, since downgrading would discard occurrence maps and draft write receipts.
 
 Workshop Save freezes its target order and source continuations in one review. Verified target completion permits the first cleanup attempt. The queued target retains each reviewed Archive or Inbox request and its original key. Reopening the same playlist on the same account shows any unfinished steps under Review save results. Reopening never sends a write. Run reviewed cleanup continues the original request, and a fresh review after a confirmed failure links its new key to the same save. A source whose selection became ambiguous or changed version cannot be cleaned up automatically. When a replacement save is necessary, review explains that Spotify will reset added dates.
 
