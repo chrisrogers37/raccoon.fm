@@ -322,27 +322,26 @@ def fake(request):
     reset_harness()
     before = len(f.violations())
     yield f
-    new = f.violations()[before:]
+    # Release any held write before inspecting the attempt log or resetting the seed.
+    before_reset = f.before_reset
     try:
-        # A test that failed with a write held must not have it answered later, inside the next test's seed.
-        before_reset = f.before_reset
-        try:
-            f.release()
-            wait_for_queued_operations()
-            settled_calls = f.wait_for_playlist_mutations() if before_reset is not None else None
-        except Exception:
-            if before_reset is not None:
-                request.session.shouldfail = "Lost-reply observation incomplete: stop and tear down the harness"
-                before_reset(None)
-            raise
-        try:
-            if before_reset is not None:
-                before_reset(settled_calls)
-        finally:
-            new = f.violations()[before:]
-            reset_harness()
+        f.release()
+        wait_for_queued_operations()
+        settled_calls = f.wait_for_playlist_mutations() if before_reset is not None else None
+    except Exception:
+        if before_reset is not None:
+            request.session.shouldfail = "Lost-reply observation incomplete: stop and tear down the harness"
+            before_reset(None)
+        raise
+    try:
+        if before_reset is not None:
+            before_reset(settled_calls)
     finally:
-        assert new == [], "the app sent Spotify something it does not document"
+        try:
+            new = f.violations()[before:]
+            assert new == [], "the app sent Spotify something it does not document"
+        finally:
+            reset_harness()
 
 
 @pytest.fixture

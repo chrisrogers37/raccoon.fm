@@ -578,7 +578,7 @@ def test_reload_recovers_unsent_archive_step_after_lost_target_reply(
     target_delete = ("DELETE /playlists/{playlist_id}/items", "target")
     archive_post = ("POST /playlists/{playlist_id}/items", "archive")
 
-    def observe(name, calls, expected, playlists, expected_playlists, *, require_match=True):
+    def observe(name, calls, expected, playlists, expected_playlists, *, require_match=True, snapshot_advanced=True):
         nonlocal previous_attempt_count
         labels = {TARGET: "target", ARCHIVE: "archive"}
         attempts = [
@@ -586,7 +586,7 @@ def test_reload_recovers_unsent_archive_step_after_lost_target_reply(
             for call in calls[cursor:]
             if not call["operation"].startswith("GET ")
         ]
-        state_matches = None if expected_playlists is None else playlists == expected_playlists
+        state_matches = None if expected_playlists is None else playlists == expected_playlists and snapshot_advanced
         attempts_match = attempts == expected
         evidence["checkpoints"][name] = {
             "status": ("pass" if attempts_match and state_matches else "fail") if require_match else "partial",
@@ -650,8 +650,10 @@ def test_reload_recovers_unsent_archive_step_after_lost_target_reply(
         assert reply.value.status == 502
         saved, archive = snapshots()
         expected_saved = dict(target_before, uris=original[1:], snapshot_id=saved["snapshot_id"])
-        observe("lost_reply", fake.calls(), [target_delete], (saved, archive), (expected_saved, archive_before))
-        assert saved["snapshot_id"] != target_before["snapshot_id"]
+        observe(
+            "lost_reply", fake.calls(), [target_delete], (saved, archive), (expected_saved, archive_before),
+            snapshot_advanced=saved["snapshot_id"] != target_before["snapshot_id"],
+        )
 
         page.on("dialog", lambda dialog: dialog.accept())
         page.reload(wait_until="networkidle")
@@ -672,8 +674,10 @@ def test_reload_recovers_unsent_archive_step_after_lost_target_reply(
         assert evidence["archive_key_matches"] and evidence["archive_body_matches"]
         target, archived = snapshots()
         expected_archive = dict(archive_before, uris=[original[0]], snapshot_id=archived["snapshot_id"])
-        observe("archive", fake.calls(), [target_delete, archive_post], (target, archived), (saved, expected_archive))
-        assert archived["snapshot_id"] != archive_before["snapshot_id"]
+        observe(
+            "archive", fake.calls(), [target_delete, archive_post], (target, archived), (saved, expected_archive),
+            snapshot_advanced=archived["snapshot_id"] != archive_before["snapshot_id"],
+        )
 
         page.reload(wait_until="networkidle")
         expect(page.get_by_role("button", name="Review save results", exact=True)).to_have_count(0)
