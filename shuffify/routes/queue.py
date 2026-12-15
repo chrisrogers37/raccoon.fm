@@ -1,5 +1,7 @@
 """Session-authorized admission of immutable worker commands, without Spotify I/O."""
 
+from hashlib import sha256
+
 from flask import current_app, jsonify, request, session, url_for
 
 from shuffify.services.api_response import busy_error, error_payload
@@ -14,6 +16,7 @@ from shuffify.services.operations.repository import (
     RequestKeyConflict,
 )
 from shuffify.services.state_service import PLAYLIST_STATES_KEY, StateError
+from shuffify.services.workshop_request_status import REQUEST_PROOF_FIELD, build_request_proof
 from shuffify.services.workspace_control import WorkspaceAdmissionBlocked, require_current_grant
 from shuffify.spotify.dispatch_guard import SpotifyDispatchBlocked
 
@@ -62,7 +65,7 @@ def _blocking_operation(workspace, error):
     return {"operation_id": error.operation_id} if error.owner_id == workspace.id else {}
 
 
-def enqueue_command(workspace, kind, intent, build, *, schedule_id=None):
+def enqueue_command(workspace, kind, intent, build, *, schedule_id=None, record_workshop_request=False):
     """Reply with one owned operation, replaying the same key before local capture.
 
     ``build`` returns a validated Pydantic command and its optional scoped
@@ -86,6 +89,10 @@ def enqueue_command(workspace, kind, intent, build, *, schedule_id=None):
         payload = {"version": 1, "command": command.model_dump(mode="json")}
         if history is not None:
             payload["history"] = history
+        if record_workshop_request and kind == "workshop_commit" and key is not None:
+            # get_json cached the original bytes before parsing the browser body.
+            digest = sha256(request.get_data()).hexdigest()
+            payload[REQUEST_PROOF_FIELD] = build_request_proof(digest, grant)
         return getattr(command, "reserved_targets", [command.playlist_id]), payload
 
     repository = OperationRepository()
