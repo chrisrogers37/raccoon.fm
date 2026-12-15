@@ -26,6 +26,7 @@ from shuffify.services.playlist_setup_service import (
     source_is_complete,
 )
 from shuffify.services.routine_policy import (
+    NEWEST_FIRST_NOTICE,
     RoutinePolicyError,
     check_routine_definition_edit,
     check_routine_write,
@@ -55,6 +56,7 @@ from shuffify.services.workspace_control import (
     require_current_grant,
     require_retained_grant,
 )
+from shuffify.shuffle_algorithms.newest_first import exact_newest_first
 from shuffify.shuffle_algorithms.registry import ShuffleRegistry
 from shuffify.shuffle_algorithms.utils import split_locked_tracks
 from shuffify.spotify.dispatch_guard import SpotifyDispatchBlocked, SpotifyDispatchBusy, check_spotify_under_lock
@@ -139,8 +141,14 @@ def _payload_hash(workspace_id, target_id, request):
     })
 
 
+def _shows_date_notice(definition):
+    return exact_newest_first(definition.get("job_type"), definition.get("algorithm_name"),
+                              definition.get("algorithm_params"))
+
+
 def _intent_payload(workspace_id, target_id, request):
     return {
+        **({"date_notice": NEWEST_FIRST_NOTICE} if _shows_date_notice(request["definition"]) else {}),
         "workspace_id": workspace_id, "target_id": target_id,
         "request_key": request["request_key"],
         "payload_hash": _payload_hash(workspace_id, target_id, request),
@@ -667,6 +675,11 @@ class RoutineActivationService:
             [row.id for row in state.schedules if row.job_type == definition["job_type"]]
             if not existing else []
         )
+        warnings = []
+        if candidates and not request.get("create_another"):
+            warnings.append("Choose an exact routine or Create another routine before activation.")
+        if _shows_date_notice(definition):
+            warnings.append(NEWEST_FIRST_NOTICE)
         return {
             "success": True, "definition": definition,
             "resource_scope": {
@@ -678,8 +691,7 @@ class RoutineActivationService:
             "dependency_revision": revision,
             "schedule_revision": schedule_revision(existing) if existing else None,
             "candidate_schedule_ids": candidates,
-            "warnings": (["Choose an exact routine or Create another routine before activation."]
-                         if candidates and not request.get("create_another") else []),
+            "warnings": warnings,
             "intent": intent,
         }, 200
 

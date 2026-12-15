@@ -43,6 +43,12 @@ The Linux CI job checks declared cases against the owner, behavior, scheduled st
 Run the [Linux harness](../guides/testing-harness.md) for changes affecting sign-in, playlist writes, scheduling, Activity or email. The Friday test uses the real harness API and worker with fake providers. It exercises CLI sign-in against the harness, with a temporary profile, an isolated credential store and a loopback HTTP transport. Check the installed wheel and real browser consent separately.
 
 
+## Scheduled Newest First
+
+A standalone shuffle with jitter 1 uses the same dated order planner for a timer and for Run now. Setup and graph reviews explain that a playlist can grow beyond 100 tracks. The server binds the notice to the review. A timer needs no second confirmation. It freezes the method and dated row mapping on the worker when it reads the playlist. Only manual reviews supply a precomputed order digest at admission.
+
+Through 100 tracks the worker uses in-place moves or verifies that nothing needs moving. A larger playlist can still use a single range move. A larger rebuild resets Spotify Date Added, so the worker refuses a rebuild with pins or duplicate tracks. It never substitutes replacement when an in-place plan exceeds the request budget. A previously frozen replacement finishes under its original plan. Recover or drain pending operations with a compatible worker before rolling back.
+
 ## Workshop, receipts and source recovery
 
 The browser keeps its interactive draft locally. The other clients use encrypted, expiring draft rows bound to a connection, workspace, provider and permission generation. The Workshop view issues a revision for the observed order, add dates and pins. Each edit replaces that revision. Selected catalog and archive entries must resolve against their source. Named sessions share the browser’s versioned occurrence map, including the source positions and a fingerprint over the original order and add dates. Loading a changed baseline requires fresh review. Legacy sessions with only URIs reject ambiguous copies.

@@ -38,7 +38,7 @@ class ShuffleConfig:
     algorithm_params: dict
     locked_positions: dict[int, str]
     captured_config: RoutineConfig | None = None
-    reviewed_command: ScheduleRunCommand | None = None
+    command: ScheduleRunCommand | None = None
 
 
 def validate_frozen_legacy_shuffle(prepared, target, locks, *, anchor, plans):
@@ -77,6 +77,12 @@ def validate_frozen_exact_shuffle(prepared, command, plans):
     target = command.playlist_id
     method = command.exact_order_method
     digest = command.exact_order_digest
+    if command.triggered_by == "scheduler" and command.definition.exact_newest_first:
+        # Timers bind the dated permutation on the worker, never in an admission payload.
+        method = prepared["config"]["exact_order_method"]
+        digest = prepared["config"]["exact_order_digest"]
+        if method not in ("move", "no_change", "replace"):
+            raise ReviewChanged()
     baseline = prepared["before"][target]
     sources = prepared["sources"]
     desired = prepared["desired"][target]
@@ -110,8 +116,11 @@ def prepare_shuffle(runtime, config, *, prepare_key):
                 "algorithm_name": config.algorithm_name,
                 "algorithm_params": deepcopy(config.algorithm_params),
                 "locked_positions": sorted([position, uri] for position, uri in config.locked_positions.items())}
-    digest = config.reviewed_command.exact_order_digest if config.reviewed_command else None
-    method = config.reviewed_command.exact_order_method if config.reviewed_command else None
+    command = config.command
+    reviewed = command if command and command.reviewed else None
+    scheduled = command and command.triggered_by == "scheduler" and command.definition.exact_newest_first
+    digest = reviewed.exact_order_digest if reviewed else None
+    method = reviewed.exact_order_method if reviewed else None
     version = 2 if method else 1
     if digest:
         identity["exact_order_digest"] = digest
@@ -140,11 +149,11 @@ def prepare_shuffle(runtime, config, *, prepare_key):
             try:
                 pins = pin_rows.resolve_locks(captured.locks)
             except TrackLockConflict as error:
-                if config.reviewed_command:
+                if reviewed:
                     raise ReviewChanged() from None
                 raise CaptureRejected("configuration_changed", str(error)) from None
-            if config.reviewed_command:
-                require_review(config.reviewed_command, pins=pins, snapshot_id=observed.snapshot_id)
+            if reviewed:
+                require_review(reviewed, pins=pins, snapshot_id=observed.snapshot_id)
             locked_positions = {position: uri for position, (uri, _, _) in pins.items()}
         tracks = [
             {**deepcopy(track), "artists": [artist.get("name", "") if isinstance(artist, dict) else artist
@@ -154,21 +163,26 @@ def prepare_shuffle(runtime, config, *, prepare_key):
         result = {"tracks_added": 0, "tracks_total": len(tracks)}
         desired = list(observed.track_uris)
         sources = list(range(len(tracks)))
-        if digest:
+        frozen = identity
+        if digest or scheduled:
             if baseline_dates is None or captured is None:
                 raise ReviewChanged()
             try:
-                if method is None:
+                if not scheduled and method is None:
                     # Previously accepted exact commands were positional at every size.
                     sources, _ = preview_newest_first(observed, captured.locks)
                     if exact_order_digest(observed, sources) != digest:
                         raise ReviewChanged()
                 else:
                     order = preview_routine_order(observed, captured.locks)
-                    if order.method != method or order.digest != digest:
+                    if scheduled:
+                        frozen = {**identity, "exact_order_method": order.method, "exact_order_digest": order.digest}
+                    elif order.method != method or order.digest != digest:
                         raise ReviewChanged()
                     sources = order.sources
-            except ReorderRejected:
+            except ReorderRejected as error:
+                if scheduled:
+                    raise CaptureRejected(error.code, "Review the playlist and pins before the next run.") from None
                 raise ReviewChanged() from None
             desired = [observed.track_uris[index] for index in sources]
         elif tracks:
@@ -183,15 +197,22 @@ def prepare_shuffle(runtime, config, *, prepare_key):
         if len(sources) != len(tracks) or set(sources) != set(range(len(tracks))):
             raise JobExecutionError("The shuffle result must preserve every track occurrence")
         after = {**deepcopy(baseline), "track_uris": desired}
-        if preserves_reviewed_dates(identity):
+        if preserves_reviewed_dates(frozen):
             after[TRACK_ADDED_AT] = [baseline_dates[index] for index in sources]
         elif desired != baseline["track_uris"]:
             after.pop(TRACK_ADDED_AT, None)  # Spotify assigns new timestamps on replacement.
-        return {"version": version, "config": identity, "before": {target: baseline}, "desired": {target: after},
+        return {"version": 2 if scheduled else version, "config": frozen,
+                "before": {target: baseline}, "desired": {target: after},
                 "result": result, "sources": sources,
                 "choices": {"algorithm": config.algorithm_name, "params": deepcopy(config.algorithm_params)}}
 
     prepared = runtime.prepare(prepare_key, prepare)
+    # Retain pre-upgrade v1 timers as frozen, including any partially dispatched replacement.
+    if scheduled and prepared["version"] == 2:
+        validate_frozen_exact_shuffle(prepared, command, [])
+        version = 2
+        for key in ("exact_order_method", "exact_order_digest"):
+            identity[key] = prepared["config"][key]
     if prepared["version"] != version or prepared["config"] != identity:
         raise ValueError("The prepared shuffle configuration differs from its command")
     return prepared

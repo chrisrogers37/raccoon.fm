@@ -645,7 +645,7 @@ def test_exhausted_verification_without_writes_does_not_hold_playlists(routine, 
 @pytest.mark.parametrize("mode", [
     "fresh", "lost_reply", "legacy_lost_reply", "legacy_without_dates", "mapped_without_dates",
 ])
-def test_scheduled_shuffle_reconciles_duplicate_pin_dates_after_replacement(routine, monkeypatch, mode):
+def test_pre_upgrade_scheduled_shuffle_reconciles_duplicate_pin_dates_after_replacement(routine, monkeypatch, mode):
     from shuffify.services.operations.commands import routine_capture
     from shuffify.shuffle_algorithms.newest_first import NewestFirstShuffle
 
@@ -712,9 +712,16 @@ def test_scheduled_shuffle_reconciles_duplicate_pin_dates_after_replacement(rout
 
     monkeypatch.setattr(routine.world, "dispatch", replace)
     row, _ = routine.enqueue("shuffle", origin="scheduler", params={"jitter": 1}, algorithm="NewestFirstShuffle")
+    # Simulate a v1 worker freezing the original replacement. Recovery runs the current worker.
+    from shuffify.services.operations.commands.routine_schemas import RoutineDefinition
+    with monkeypatch.context() as old:
+        old.setattr(RoutineDefinition, "exact_newest_first", False)
+        if mode == "fresh":
+            completed = routine.run(row)
+        else:
+            with pytest.raises(Crash):
+                routine.run(row)
     if mode != "fresh":
-        with pytest.raises(Crash):
-            routine.run(row)
         expire_lease(routine.repository, row.id)
         if legacy:
             monkeypatch.setattr(routine_capture, "_config", capture_config)
@@ -722,7 +729,7 @@ def test_scheduled_shuffle_reconciles_duplicate_pin_dates_after_replacement(rout
             NewestFirstShuffle, "shuffle_indices", lambda *args, **kwargs: pytest.fail("Shuffle already frozen")
         )
 
-    completed = routine.run(row)
+        completed = routine.run(row)
     assert completed.state == "succeeded"
     assert target["track_uris"] == [duplicate, newest, duplicate, duplicate, other, uri(4)]
     assert len(routine.world.writes) == 1
@@ -748,10 +755,25 @@ def test_scheduled_shuffle_reconciles_duplicate_pin_dates_after_replacement(rout
         assert (other_pin.position, other_pin.occurrence_added_at) == (0, datetime.fromisoformat(after_dates[0]))
 
 
-def test_scheduled_shuffle_keeps_pin_identity_when_duplicate_uri_order_does_not_change(routine):
+@pytest.mark.parametrize("ordered", [False, True])
+def test_scheduled_shuffle_keeps_pin_identity_when_duplicate_uri_order_does_not_change(routine, monkeypatch, ordered):
+    from shuffify.services.operations.planner import advance
+
     duplicate = uri(1)
     dates = [f"2026-01-0{day}T00:00:00Z" for day in (1, 2, 3)]
-    routine.world.playlists["target"].update(track_uris=[duplicate] * 3, track_added_at=dates)
+    if ordered:
+        dates.reverse()
+    playlist = routine.world.playlists["target"]
+    playlist.update(track_uris=[duplicate] * 3, track_added_at=dates)
+
+    def move(method, path, body):
+        assert "range_start" in body and body["snapshot_id"] == playlist["snapshot_id"]
+        routine.world.writes.append((method, path, body))
+        playlist.update(advance(playlist, {"method": method, "path": path, "body": body}))
+        playlist["snapshot_id"] = f"snapshot-{len(routine.world.writes)}"
+        return {"snapshot_id": playlist["snapshot_id"]}
+
+    monkeypatch.setattr(routine.world, "dispatch", move)
     pin = TrackLock(
         workspace_id=routine.workspace.id,
         spotify_playlist_id="target",
@@ -765,7 +787,8 @@ def test_scheduled_shuffle_keeps_pin_identity_when_duplicate_uri_order_does_not_
 
     row, _ = routine.enqueue("shuffle", origin="scheduler", params={"jitter": 1}, algorithm="NewestFirstShuffle")
     assert routine.run(row).state == "succeeded"
-    assert routine.world.writes == []
+    assert len(routine.world.writes) == (0 if ordered else 2)
+    assert playlist["track_added_at"] == sorted(dates, reverse=True)
     with Session(db.engine) as storage:
         saved = storage.get(TrackLock, pin_id)
         assert (saved.position, saved.occurrence_added_at) == (1, datetime.fromisoformat(dates[1]))

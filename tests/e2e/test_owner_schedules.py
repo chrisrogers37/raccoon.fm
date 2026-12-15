@@ -23,6 +23,9 @@ def activate(alice, definition, **choices):
     key = str(uuid4())
     body = {"request_key": key, "definition": definition, **choices}
     review = alice.ok("post", BASE + "/review", json=body)
+    if definition.get("algorithm_name") == "NewestFirstShuffle":
+        exact = definition["algorithm_params"]["jitter"] == 1
+        assert any("Date Added" in warning and "100 tracks" in warning for warning in review["warnings"]) == exact
     accepted = alice.ok("post", BASE + "/activate", json={
         **body, "definition": review["definition"], "intent": review["intent"],
         "dependency_revision": review["dependency_revision"],
@@ -57,6 +60,7 @@ def test_schedule_lifecycle(alice, fake, owner, surface, record_property):
     else:
         review = owner("routine create", playlist_ref=owner.playlist(TARGET), **definition)
         assert review["desired_enabled"] and not review["runs_now"]
+        assert "Date Added" in review["date_warning"] and "100 tracks" in review["date_warning"]
         accepted = owner.apply(review)
         sid = accepted["schedule_id"]
         assert owner("preview get", preview_ref=review["preview_ref"]) == accepted
@@ -74,7 +78,9 @@ def test_schedule_lifecycle(alice, fake, owner, surface, record_property):
                              schedule_id=sid, expected_revision=row["schedule_revision"], desired_enabled=True)
         assert edited == sid
     else:
-        owner.apply(owner("routine edit", **selected(owner, sid), algorithm_params={"jitter": 2}))
+        changes = owner("routine edit", **selected(owner, sid), algorithm_params={"jitter": 2})
+        assert "date_warning" not in changes
+        owner.apply(changes)
     edited, = alice.ok("get", "/routines")["routines"]
     assert edited["schedule_revision"] != row["schedule_revision"]
     assert edited["definition"] == {**row["definition"], "algorithm_params": {"jitter": 2}}

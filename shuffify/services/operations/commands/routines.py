@@ -283,7 +283,7 @@ def _config(runtime, name, values, *, bound_command=None):
         workspace_id, target, definition.algorithm_name, params,
         {lock.position: lock.track_uri for lock in config.locks},
         captured_config=config,
-        reviewed_command=bound_command if bound_command is not None and bound_command.reviewed else None,
+        command=bound_command,
     )
 
 
@@ -446,7 +446,7 @@ class RoutineHandler:
         if frozen is None and not plans:
             return None
         command = self.schema.model_validate(prepared[BINDING_KEY]["command"])
-        if command.exact_order_digest is not None:
+        if command.exact_order_digest is not None or (frozen and frozen.get("version") == 2):
             try:
                 validate_frozen_exact_shuffle(frozen, command, plans)
                 if plans:

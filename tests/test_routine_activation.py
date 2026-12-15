@@ -119,6 +119,26 @@ def _activate(workspace, api, request, review):
     })
 
 
+def test_newest_first_notice_is_bound_to_activation_and_receipts_remain_replayable(world, monkeypatch):
+    workspace, api, _ = world
+    request = _request("exact-notice")
+    request["definition"].update(algorithm_name="NewestFirstShuffle", algorithm_params={"jitter": 1})
+    preview = _review(workspace, api, request)
+    notice, = preview["warnings"]
+    assert "100 tracks" in notice and "reset" in notice and "Date Added" in notice
+    with monkeypatch.context() as changed:
+        changed.setattr("shuffify.services.routine_activation_service.NEWEST_FIRST_NOTICE", "Changed notice")
+        refused, status = _activate(workspace, api, request, preview)
+        assert status == 409 and refused["error_code"] == "invalid_intent"
+        assert not Schedule.query.count()
+    accepted, status = _activate(workspace, api, request, preview)
+    assert status in (200, 201)
+    monkeypatch.setattr("shuffify.services.routine_activation_service.NEWEST_FIRST_NOTICE", "Changed notice")
+    replay, status = _activate(workspace, api, request, preview)
+    assert status == 200 and replay["schedule"]["id"] == accepted["schedule"]["id"]
+    assert Schedule.query.count() == 1
+
+
 def _resigned(workspace, request, review, params):
     """``review`` with ``params`` as its options, signed for ``request``, so that activate's own check decides."""
     definition = {**review["definition"], "algorithm_params": params}

@@ -1,4 +1,4 @@
-"""Manual Newest First reviews bind a single write path to their dated sources."""
+"""Manual and scheduled Newest First runs bind one write path to their dated sources."""
 
 import pytest
 import requests
@@ -74,10 +74,15 @@ def test_unprovable_replacement_and_protected_move_over_budget_fail_closed():
     assert refused.value.code == "too_many_moves"
 
 
-def _enqueue(routine, *, legacy=False, method=None, observed=None):
+def _enqueue(routine, *, legacy=False, method=None, observed=None, scheduled=False):
     observed = observed or _observed(101)
     routine.world.playlists["target"].update(track_uris=list(observed.track_uris),
                                              track_added_at=observed.track_added_at)
+    if scheduled:
+        row, command = routine.enqueue("shuffle", origin="scheduler", params={"jitter": 1},
+                                       algorithm="NewestFirstShuffle")
+        assert command.exact_order_digest is None and command.reviewed is None
+        return row
     schedule = Schedule(
         workspace_id=routine.workspace.id, target_playlist_id="target", target_playlist_name="Target",
         job_type="shuffle", algorithm_name="NewestFirstShuffle", algorithm_params={"jitter": 1},
@@ -102,11 +107,12 @@ def _enqueue(routine, *, legacy=False, method=None, observed=None):
     )
 
 
+@pytest.mark.parametrize("scheduled", [False, True])
 @pytest.mark.parametrize("interrupted", [None, 1, 2])
 def test_approved_replacement_survives_lost_response_without_replanning_or_duplicate_batch(
-    routine, monkeypatch, interrupted,
+    routine, monkeypatch, interrupted, scheduled,
 ):
-    row = _enqueue(routine)
+    row = _enqueue(routine, scheduled=scheduled)
     dispatch = routine.world.dispatch
     playlist = routine.world.playlists["target"]
 
@@ -135,6 +141,16 @@ def test_approved_replacement_survives_lost_response_without_replanning_or_dupli
     assert proves_playlist_write(row.id, completed.journal["result"], completed.journal)
 
 
+def test_timer_refuses_to_rebuild_duplicate_tracks(routine):
+    observed = _observed(101, duplicate=True)
+    row = _enqueue(routine, observed=observed, scheduled=True)
+    completed = routine.run(row)
+    assert completed.state == "failed"
+    assert completed.journal["result"]["error_code"] == "indistinguishable_copies"
+    assert routine.world.writes == []
+    assert routine.world.playlists["target"]["track_added_at"] == observed.track_added_at
+
+
 @pytest.mark.parametrize("change", ["method", "dates", "snapshot"])
 def test_changed_binding_cannot_authorize_a_different_write(routine, change):
     row = _enqueue(routine, method="move" if change == "method" else None)
@@ -155,14 +171,14 @@ def test_method_requires_an_exact_reviewed_manual_command(routine):
             ScheduleRunCommand.model_validate({**command, **altered})
 
 
-@pytest.mark.parametrize("legacy,size", [(True, 101), (False, 100)])
+@pytest.mark.parametrize("legacy,size,scheduled", [(True, 101, False), (False, 100, False), (False, 100, True)])
 @pytest.mark.parametrize("interrupted", [1, 2])
 @pytest.mark.parametrize("acknowledged", [True, False])
 def test_positional_recovery_uses_acknowledged_moves_only(
-    routine, monkeypatch, legacy, size, interrupted, acknowledged,
+    routine, monkeypatch, legacy, size, scheduled, interrupted, acknowledged,
 ):
     observed = _observed(size, duplicate=True)
-    row = _enqueue(routine, legacy=legacy, observed=observed)
+    row = _enqueue(routine, legacy=legacy, observed=observed, scheduled=scheduled)
     world = routine.world
     playlist = world.playlists["target"]
 
@@ -208,8 +224,9 @@ def test_positional_recovery_uses_acknowledged_moves_only(
     assert frozen["config"].get("exact_order_method") == (None if legacy else "move")
 
 
-def test_identity_above_100_is_a_verified_run_without_a_write(routine):
-    row = _enqueue(routine, observed=_observed(101, dates=[NEW, MID] + [OLD] * 99))
+@pytest.mark.parametrize("scheduled", [False, True])
+def test_identity_above_100_is_a_verified_run_without_a_write(routine, scheduled):
+    row = _enqueue(routine, scheduled=scheduled, observed=_observed(101, dates=[NEW, MID] + [OLD] * 99))
     completed = routine.run(row)
     assert completed.state == "succeeded"
     assert completed.journal["plans"] == [] and not routine.world.writes

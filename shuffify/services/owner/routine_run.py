@@ -15,7 +15,7 @@ from shuffify.services import agent_grants
 from shuffify.services import agent_playlist_targets as targets
 from shuffify.services.agent_read import ToolError, make_ref, parse_ref, utc_text
 from shuffify.services.agent_reorder import _connection_scope
-from shuffify.services.agent_reorder_preview import ALGORITHM, preview_routine_order
+from shuffify.services.agent_reorder_preview import preview_routine_order
 from shuffify.services.agent_reorder_reader import read_preview_baseline
 from shuffify.services.agent_reorder_review import pin_evidence
 from shuffify.services.live_executor_context_service import LiveExecutorContextService
@@ -98,10 +98,7 @@ def _review(api, workspace, command, pins):
 def _order_review(api, workspace, command, pins, review):
     extras, order = {}, {"exact_order_digest": None}
     definition = command.definition
-    if (definition.job_type == "shuffle" and definition.algorithm_name == ALGORITHM
-            and isinstance(definition.algorithm_params, dict)
-            and type(definition.algorithm_params.get("jitter")) is int
-            and definition.algorithm_params["jitter"] == 1):
+    if definition.exact_newest_first:
         observed = read_preview_baseline(api, command.playlist_id, workspace.spotify_connection.spotify_id)
         planned = preview_routine_order(observed, pins)
         # A separate sample for pin resolution must describe the same playlist revision.

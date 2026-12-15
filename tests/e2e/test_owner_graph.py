@@ -29,6 +29,7 @@ def test_graph(alice, fake, owner, surface, database, record_property):
     if web:
         proposal = {"routine": graph}
         review = alice.ok("post", BASE + "/graph/review", json=proposal)
+        assert any("Date Added" in msg for msg in review["preview"]["consequences"])
         decision = {"proposal": proposal, "approval": review["approval"], "confirmed": True}
         assert not alice.ok("get", "/routines")["routines"]
         receipt = alice.ok("post", BASE + "/graph/activate", json=decision)
@@ -36,6 +37,7 @@ def test_graph(alice, fake, owner, surface, database, record_property):
     else:
         preview = owner("playlist configure", playlist_ref=owner.playlist(TARGET), routine=graph)
         assert not preview["spotify_write_now"] and not alice.ok("get", "/routines")["routines"]
+        assert any("Date Added" in msg for msg in preview["consequences"])
         receipt = owner.apply(preview)
     assert receipt["routines"] == 3 and receipt["status"] == "activated"
     assert _executions() == existing and fake.uris(TARGET) == before

@@ -12,6 +12,11 @@ from shuffify.services.connection_incidents import lock_broken_grant
 from shuffify.services.workspace_control import lock_control
 from shuffify.spotify.dispatch_guard import SpotifyDispatchBlocked, check_spotify_under_lock
 
+NEWEST_FIRST_NOTICE = (
+    "Newest First preserves Spotify Date Added through 100 tracks. Above 100, a scheduled run may rebuild "
+    "the playlist and reset those dates without asking again. This also applies if the playlist grows."
+)
+
 MAX_PER_WORKSPACE = 20
 MAX_PER_TARGET = 6
 MIN_CRON_INTERVAL = timedelta(hours=1)

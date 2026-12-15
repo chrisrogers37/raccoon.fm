@@ -28,7 +28,12 @@ from shuffify.services.live_review_scope import drip_forced, fresh_reads
 from shuffify.services.playlist_lock import _playlist_lock_key, lock_configuration_targets, playlist_lock
 from shuffify.services.routine_graph_activation import GraphError, NewRoutine, accept_reviewed_graph, review_graph
 from shuffify.services.routine_graph_creation import ReadEvidence, TransientGraphError, review_new
-from shuffify.services.routine_policy import MAX_PER_WORKSPACE, RoutinePolicyError, check_routine_write
+from shuffify.services.routine_policy import (
+    MAX_PER_WORKSPACE,
+    NEWEST_FIRST_NOTICE,
+    RoutinePolicyError,
+    check_routine_write,
+)
 from shuffify.services.schedule_utils import DEFINITION_COLUMNS, serialize_timing
 from shuffify.services.track_lock_service import TrackLockService
 from shuffify.services.workshop_commit_service import WorkshopCommitService
@@ -180,6 +185,14 @@ def _routine_impacts(review, changes):
     return tuple(ids), tuple(details)
 
 
+def _date_notices(routine):
+    for node in routine.get("nodes", [routine]):
+        steps = node["steps"]
+        if len(steps) == 1 and steps[0].get("method") == "newest_first":
+            return [NEWEST_FIRST_NOTICE]
+    return []
+
+
 def _observe(api, workspace, owner, state, pins, plan):
     target_id = plan["target_id"]
     evidence = ReadEvidence(api)
@@ -195,19 +208,21 @@ def _observe(api, workspace, owner, state, pins, plan):
                 raise ToolError("setup_prerequisites")
             pin_evidence = [observed.snapshot_id, _pin_revision(pins)]
         bindings = _bindings(plan)
+        notices = _date_notices(plan["routine"])
         try:
             if len(bindings) == 1:
                 (node_id,) = bindings
                 routine = routine_graph.draft_routine_graph(plan["routine"], allow_single=True)
                 entries, definitions, _ = review_new(db.session, workspace.id, evidence, routine, bindings)
-                return _Observation(fingerprint([entries, pin_evidence]), definition=definitions[node_id]["definition"])
+                return _Observation(fingerprint([entries, pin_evidence, *notices]),
+                                    definition=definitions[node_id]["definition"])
             graph = review_graph(db.session, workspace.id, plan["routine"], bindings, api=evidence)
         except GraphError as error:
             if len(bindings) == 1 and error.code == "existing_candidates":
                 raise ToolError("existing_routine") from None
             raise _graph_failure(error) from None
         evidence.freeze()
-        return _Observation(fingerprint([graph["digest"], pin_evidence]), graph_digest=graph["digest"],
+        return _Observation(fingerprint([graph["digest"], pin_evidence, *notices]), graph_digest=graph["digest"],
                             evidence=evidence)
 
     for playlist_id in plan["owned_inputs"]:
@@ -283,6 +298,7 @@ def _safe_summary(playlist_ref, proposal, observation, *, create_another):
             public["consequences"] = ["Confirmation creates and enables a separate routine in Raccoon."]
         else:
             public["consequences"] = ["Confirmation saves and enables this recurring work in Raccoon."]
+        public["consequences"].extend(_date_notices(routine))
         if len(routine.get("nodes", [])) > 1:
             public["consequences"].extend([
                 "Each downstream routine waits for all its upstream routines to verify success in the same run.",

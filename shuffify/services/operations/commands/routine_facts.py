@@ -422,7 +422,8 @@ def build_result(runtime, command, state, *, error_code=None, message=None, http
         "retryable": operation.outcome()["retryable"],
         "http_status": http_status or (200 if complete else 502),
     }
-    if state == "rolled_back" and getattr(command, "exact_order_method", None) == "replace":
+    shuffle = prepared.get(plan_key("shuffle"), {}).get("config", {})
+    if state == "rolled_back" and shuffle.get("exact_order_method") == "replace":
         # Compensation can verify the original URIs, but Spotify creates new dated rows.
         result["rollback_scope"] = "track_order_only"
         message = "Rollback covers the track order only. Spotify may have reset Date Added."

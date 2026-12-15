@@ -34,7 +34,7 @@ from shuffify.services.routine_activation_service import (
     validate_resume,
 )
 from shuffify.services.routine_graph_registration import schedule_membership
-from shuffify.services.routine_policy import RoutinePolicyError, check_routine_write
+from shuffify.services.routine_policy import NEWEST_FIRST_NOTICE, RoutinePolicyError, check_routine_write
 from shuffify.services.schedule_utils import schedule_revision, serialize_timing, stored_definition
 from shuffify.services.scheduler_service import stage_reviewed_delete
 
@@ -271,6 +271,8 @@ def _prepare_definition(context, tool, args, workspace, owner, binding):
         "source_count": len(scope["source_ids"]) + len(scope["routine_only_source_playlist_ids"]),
         "has_collection": scope["collection_id"] is not None, "has_archive": scope["archive_id"] is not None,
     }
+    if NEWEST_FIRST_NOTICE in review["warnings"]:
+        public["date_warning"] = NEWEST_FIRST_NOTICE
     # The target-only repair path can contain unvalidated legacy options. Do not project them.
     if not rebind:
         public.update(algorithm_name=saved["algorithm_name"], algorithm_params=saved["algorithm_params"])

@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictBool, Strict
 from shuffify.enums import JOB_STEPS
 from shuffify.schemas.playlist_setup_requests import DripCount
 from shuffify.schemas.workshop_finalize_requests import PlaylistID
+from shuffify.shuffle_algorithms.newest_first import exact_newest_first
 
 from .schemas import ReviewedCommand
 
@@ -33,6 +34,10 @@ class RoutineDefinition(CapturedModel):
     algorithm_name: str | None
     algorithm_params: JsonValue
     source_playlist_ids: JsonValue
+
+    @property
+    def exact_newest_first(self):
+        return exact_newest_first(self.job_type, self.algorithm_name, self.algorithm_params)
 
 
 class CapturedLink(CapturedModel):
@@ -169,11 +174,7 @@ class ScheduleRunCommand(RoutineCommand):
         if self.exact_order_method and self.exact_order_digest is None:
             raise ValueError("The exact order method requires a reviewed permutation")
         if self.exact_order_digest is not None and not (
-            self.triggered_by == "manual" and self.definition.job_type == "shuffle"
-            and self.definition.algorithm_name == "NewestFirstShuffle"
-            and isinstance(self.definition.algorithm_params, dict)
-            and type(self.definition.algorithm_params.get("jitter")) is int
-            and self.definition.algorithm_params["jitter"] == 1 and self.reviewed is not None
+            self.triggered_by == "manual" and self.definition.exact_newest_first and self.reviewed is not None
         ):
             raise ValueError("Exact order requires a reviewed manual Newest First routine")
         if self.definition.schedule_id is None:

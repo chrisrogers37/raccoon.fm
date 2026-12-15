@@ -119,7 +119,7 @@ def validated_moves(sources, count, locked, *, observed_pages):
 
 
 def preview_routine_order(observed, pins):
-    """Choose and bind the write method before the owner confirms a manual saved run."""
+    """Bind a saved run to the dated occurrence order and its safe write method."""
     sources, locked = _newest_order(observed, pins)
     count = len(observed.tracks)
     moves = _permutation_moves(sources, count, locked)

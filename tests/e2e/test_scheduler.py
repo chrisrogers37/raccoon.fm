@@ -7,6 +7,8 @@ worker refreshes the stored login credentials before changing the local fake.
 import time
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from tests.e2e.conftest import pid
 from tests.routine_flow import create_routine
 
@@ -15,10 +17,19 @@ LONG_HAUL = pid("alice-long-haul")
 FIRE_WITHIN = 120
 
 
-def test_a_scheduled_shuffle_fires_and_reorders_the_playlist(alice, fake):
-    before = fake.uris(LONG_HAUL)
+@pytest.mark.parametrize("target,exact", [(LONG_HAUL, False), (pid("alice-morning-mix"), True)])
+def test_a_scheduled_shuffle_fires_and_reorders_the_playlist(alice, fake, target, exact):
+    def dated_rows():
+        state = alice.ok("get", f"/api/workshop/{target}/current-state")
+        return list(zip(state["current_track_uris"], (t["added_at"] for t in state["current_tracks"]), strict=True))
+
+    before = fake.uris(target)
+    if exact:
+        original = dated_rows()
+        assert len(original) == 40 and all(date for _, date in original)
+    options = {"algorithm_name": "NewestFirstShuffle", "algorithm_params": {"jitter": 1}} if exact else {}
     minute = (datetime.now(timezone.utc) + timedelta(seconds=90)).minute
-    schedule = create_routine(alice, LONG_HAUL, timing={
+    schedule = create_routine(alice, target, **options, timing={
         "kind": "advanced", "expression": f"{minute} * * * *", "timezone": "UTC",
     })
     try:
@@ -37,5 +48,8 @@ def test_a_scheduled_shuffle_fires_and_reorders_the_playlist(alice, fake):
         # The committed deletion notifies the worker before the next harness reset.
         alice.delete_routine(schedule['id'])
 
-    after = fake.uris(LONG_HAUL)
+    after = fake.uris(target)
+    if exact:
+        assert len(history) == 1 and after == before[::-1]
+        assert dated_rows() == original[::-1]
     assert sorted(after) == sorted(before) and after != before
