@@ -495,17 +495,27 @@ class DurableJournal:
                   "retryable": False}
         if self.doc["phase"] == "forward":
             self.doc.setdefault("abort", {"reason": "read_retry_exhausted", "result": deepcopy(result)})
-        self._save()
+        # Final verification precedes the verified step checkpoint. Persist the hold
+        # with the abort so a restart cannot mistake it for permission to roll back.
+        if retry.get("key", "").startswith("forward:verify:") and self.compensation_has_effects():
+            self._attention("read_retry_exhausted")
+        else:
+            self._save()
         raise ReadRetryExhausted("read_retry_exhausted", result)
 
-    def _read_call(self, read, resource):
+    def read_for_verification(self, resource, label):
+        """A successful reconciliation on resume must not reset this final read's budget."""
+        return self._read_call(self.read_resource, resource, key=self._read_key("verify", label, resource))
+
+    def _read_call(self, read, resource, *, key=None):
         self._defer_if_needed()
+        key = key or self._read_key("resource", resource)
         try:
             check_deadline()
             result = read(resource)
         except Exception as error:
-            self.defer_read(error, self._read_key("resource", resource))
-        self._release_read_budget(self._read_key("resource", resource))
+            self.defer_read(error, key)
+        self._release_read_budget(key)
         return result
 
     def _settle_lag(self, resource, reason, *, kind="stale"):

@@ -31,7 +31,7 @@ def verify_resources(runtime, desired, label):
     for resource, frozen in desired.items():
         runtime.check_pending_control()
         expected = expected_baseline(runtime, resource, frozen)
-        observed = runtime.read_resource(resource)
+        observed = runtime.journal.read_for_verification(resource, label)
         if not runtime.journal.observation_is_current(resource, observed, frozen, expected.get('snapshot_id')):
             raise NeedsAttention(label + '_verification_failed')
         after[resource] = observed

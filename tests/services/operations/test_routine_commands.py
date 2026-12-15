@@ -28,14 +28,18 @@ from shuffify.models.db import (
 from shuffify.schemas.playlist_setup_requests import DRIP_COUNT_RANGE
 from shuffify.services.operations.commands.routine_capture import capture_direct, capture_schedule
 from shuffify.services.operations.commands.routine_facts import input_key, plan_key
+from shuffify.services.operations.executors import rotate
+from shuffify.services.operations.journal import READ_DEADLINE_LIMIT
 from shuffify.services.operations.repository import OperationRepository
 from shuffify.services.operations.runtime import OperationRuntime
 from shuffify.services.source_resolver.base import ResolveResult
 from shuffify.spotify.api import SpotifyAPI
 from shuffify.spotify.auth import TokenInfo
+from shuffify.spotify.deadline import SpotifyDeadlineError
 from shuffify.worker import OperationWorker
 from tests.playlist_setup_fixtures import collect_sources
 from tests.services.operations.test_crash_recovery import Crash, World, expire_lease, uri
+from tests.services.operations.test_read_deferral_budget import make_due
 from tests.workspaces import new_workspace
 
 
@@ -174,11 +178,11 @@ def routine(db_app, sample_token, monkeypatch):
         )
         return row, command
 
-    def run(row):
+    def run(row, *, finished=True):
         worker = OperationWorker(
             db_app, repository=repository, handlers=handlers(), api_factory=factory, heartbeat_interval=0
         )
-        assert worker.run_once(row.id) is True
+        assert worker.run_once(row.id) is finished
         return repository.get(row.id)
 
     return SimpleNamespace(
@@ -211,6 +215,116 @@ def test_all_saved_routines_use_one_identity_and_explicit_terminal_receipts(rout
     assert len(completed.journal["boundaries"]["accepted"]) == len(command.steps)
     assert all(snapshot.job_execution_id == row.id for snapshot in PlaylistSnapshot.query.all())
     assert ActivityLog.query.filter_by(activity_type="schedule_run").count() == 1
+
+
+@pytest.fixture
+def resumed_swap(routine, monkeypatch):
+    row, _ = routine.enqueue("rotate", origin="scheduler", params={"target_size": 3, "rotation_count": 1})
+    read = routine.world.read
+
+    def pause_after_adds(resource):
+        if len(routine.world.writes) == 2:
+            raise SpotifyDeadlineError("Both adds landed")
+        return read(resource)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(routine.world, "read", pause_after_adds)
+        routine.run(row, finished=False)
+    assert len(routine.world.writes) == 2
+    make_due(routine, row.id)
+    return row
+
+
+def timeout_verification(monkeypatch):
+    verify = rotate.verify_resources
+
+    def timeout(*args, **kwargs):
+        raise SpotifyDeadlineError("Spotify retry would exceed the request deadline.")
+
+    def verify_after_writes(runtime, desired, label):
+        # Fail the extra GET only. Journal reconciliation on every resume still succeeds.
+        with monkeypatch.context() as patch:
+            patch.setattr(runtime.api, "get_playlist_items_raw", timeout)
+            return verify(runtime, desired, label)
+
+    monkeypatch.setattr(rotate, "verify_resources", verify_after_writes)
+
+
+@pytest.mark.parametrize("external_edit", [False, True])
+def test_resumed_swap_defers_final_read_without_repeating_writes(routine, resumed_swap, monkeypatch, external_edit):
+    row = resumed_swap
+    with monkeypatch.context() as patch:
+        timeout_verification(patch)
+        waiting = routine.run(row, finished=False)
+    assert waiting.state == "running" and waiting.lease_owner is None
+    assert "accept.rotate" not in waiting.journal["runtime"]["local_steps"]
+    assert [method for method, _, _ in routine.world.writes] == ["POST", "POST", "DELETE", "DELETE"]
+    if external_edit:
+        routine.world.playlists["target"].update(track_uris=[uri(99)], snapshot_id="external")
+    expected = deepcopy(routine.world.playlists)
+    make_due(routine, row.id)
+    completed = routine.run(row)
+    assert len(routine.world.writes) == 4 and routine.world.playlists == expected
+    if external_edit:
+        assert completed.state == "needs_attention"
+        assert "accept.rotate" not in completed.journal["runtime"]["local_steps"]
+    else:
+        assert completed.state == "succeeded"
+        assert "read_retry" not in completed.journal
+        assert [step["name"] for step in completed.journal["boundaries"]["accepted"]] == ["rotate"]
+        assert "accept.rotate" in completed.journal["runtime"]["local_steps"]
+        assert ActivityLog.query.filter_by(activity_type="schedule_run").count() == 1
+        following, _ = routine.enqueue("shuffle", origin="scheduler")
+        assert following.state == "queued"
+
+
+@pytest.mark.parametrize("expiry", ["deadline", "restart", "elapsed"])
+def test_exhausted_swap_verification_keeps_acknowledged_writes(routine, resumed_swap, monkeypatch, expiry):
+    row = resumed_swap
+    timeout_verification(monkeypatch)
+    attempts = 1 if expiry == "elapsed" else READ_DEADLINE_LIMIT - 1
+    for attempt in range(1, attempts + 1):
+        retry = routine.run(row, finished=False).journal["read_retry"]
+        assert retry["deadline_expiries"] == attempt
+        first = datetime.now(timezone.utc) - timedelta(minutes=16) if expiry == "elapsed" else None
+        make_due(routine, row.id, first_deferred_at=first)
+
+    if expiry == "restart":
+        checkpoint = routine.repository.checkpoint
+
+        def interrupt(lease, document, **options):
+            result = checkpoint(lease, document, **options)
+            if document.get("abort"):
+                raise Crash()
+            return result
+
+        with monkeypatch.context() as patch, pytest.raises(Crash):
+            patch.setattr(routine.repository, "checkpoint", interrupt)
+            routine.run(row)
+        expire_lease(routine.repository, row.id)
+
+    completed = routine.run(row)
+    assert completed.state == "needs_attention"
+    assert completed.journal["recovery"]["reason"] == "read_retry_exhausted"
+    assert completed.journal["result"]["error_code"] == "needs_attention"
+    assert "accept.rotate" not in completed.journal["runtime"]["local_steps"]
+    assert not completed.journal["compensation"]
+    assert len(routine.world.writes) == 4
+
+
+def test_exhausted_verification_without_writes_does_not_hold_playlists(routine, monkeypatch):
+    routine.world.playlists["archive"]["track_uris"] = []
+    row, _ = routine.enqueue("rotate", origin="scheduler", params={"target_size": 3, "rotation_count": 1})
+    timeout_verification(monkeypatch)
+    for _ in range(READ_DEADLINE_LIMIT - 1):
+        routine.run(row, finished=False)
+        make_due(routine, row.id)
+    completed = routine.run(row)
+    assert completed.state == "failed"
+    assert completed.journal["abort"]["reason"] == "read_retry_exhausted"
+    assert not routine.world.writes
+    following, _ = routine.enqueue("shuffle", origin="scheduler")
+    assert following.state == "queued"
 
 
 @pytest.mark.parametrize("mode", [
