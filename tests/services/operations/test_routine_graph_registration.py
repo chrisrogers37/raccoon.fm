@@ -14,6 +14,9 @@ from tests.services.operations.test_routine_graph_scheduler import (
     save,
     worker,
 )
+from tests.services.operations.test_routine_graph_scheduler import (
+    scheduler_database as scheduler_database,  # noqa: F401 - isolate worker and owner transactions
+)
 from tests.services.operations.test_scheduler_recovery import scheduler_clock as scheduler_clock  # noqa: F401
 
 SHAPE = [(1, []), (2, [1]), (3, [1, 2]), (4, [])]
