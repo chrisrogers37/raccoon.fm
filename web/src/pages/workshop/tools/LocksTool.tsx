@@ -64,7 +64,7 @@ export function LockRowAction({
         </p>
       )}
       {(needsReload || needsCompleteDates) && p.allowed && s.phase === "ready" && (
-        <Button variant="secondary" onClick={() => context.openReview()}>
+        <Button variant="secondary" onClick={() => context.openCompare()}>
           Open Spotify comparison
         </Button>
       )}
@@ -89,7 +89,7 @@ export function LockRowAction({
     </div>
   );
 }
-export function LocksTool({ controller: c, openReview }: WorkshopToolContext) {
+export function LocksTool({ controller: c, openCompare }: WorkshopToolContext) {
   const { t, state, workshop } = useTools(c),
     s = state.locks,
     p = c.permission("locks"),
@@ -210,7 +210,7 @@ export function LocksTool({ controller: c, openReview }: WorkshopToolContext) {
                   <p id={reloadHint} className="sh-tools-muted">
                     {needsCompleteDates ? pinCompleteDatesRequiredMessage : pinSnapshotRequiredMessage}
                   </p>
-                  <Button variant="secondary" onClick={() => openReview()}>
+                  <Button variant="secondary" onClick={() => openCompare()}>
                     Open Spotify comparison
                   </Button>
                 </>

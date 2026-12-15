@@ -160,7 +160,7 @@ test("one duplicate occurrence moves/removes by keyboard, review sends one froze
     .getByRole("button", { name: "Review changes", exact: true })
     .click();
   await expect(
-    page.getByRole("heading", { name: "Review save", exact: true }),
+    page.getByRole("heading", { name: "Review changes", exact: true }),
   ).toBeVisible();
   await page
     .getByRole("button", { name: "Save to Spotify", exact: true })
@@ -911,4 +911,33 @@ test("find, jump, move and undo keep the exact song and its control visible", as
   await expect(rows.last()).not.toHaveAttribute("data-occurrence",id!);
   await expect(rows.last()).toContainText("First Light");
   expect(calls.some(x=>x.method!=="GET")).toBe(false);
+});
+
+test("a single long move has a concise review, on-demand orders and an independent read-only comparison",async({page})=>{
+  if(page.viewportSize()!.width>600)await page.setViewportSize({width:1320,height:720});
+  const calls=await start(page,"workshop-happy","/workshop/target",555);
+  await page.locator("[data-row-actions]").first().click();
+  const move=page.getByLabel("Move to position",{exact:true});
+  await move.fill("555");
+  await move.press("Enter");
+  await expect(page.locator("[data-occurrence]").last()).toContainText("First Light");
+  await page.getByRole("button",{name:"Review changes",exact:true}).click();
+  const task=page.locator("section.sh-task-panel:not([hidden])");
+  await expect(task).toContainText("#1 → #555");
+  await expect(task.locator(".sh-workshop-order li")).toHaveCount(0);
+  const save=task.getByRole("button",{name:"Save to Spotify"});
+  await expect(save).toBeInViewport({ratio:1});
+  await task.getByText("View full orders").click();
+  await expect(task.locator(".sh-workshop-order li")).toHaveCount(555);
+  await expect(task.locator(".sh-workshop-order li").last()).toContainText("First Light");
+  await task.getByLabel("Order to show").selectOption("before");
+  await expect(task.locator(".sh-workshop-order li").first()).toContainText("First Light");
+  await task.getByRole("button",{name:"Close",exact:true}).click();
+  await page.getByRole("button",{name:"Playlist tools"}).click();
+  await task.getByRole("button",{name:"Compare draft with Spotify"}).click();
+  await expect(task).toContainText("First difference at #1");
+  await expect(save).toHaveCount(0);
+  await expect(task.getByRole("button",{name:/Retry this exact/})).toHaveCount(0);
+  expect(calls.filter(x=>x.path.endsWith("/current-state"))).toHaveLength(1);
+  expect(calls.filter(x=>x.method!=="GET")).toHaveLength(0);
 });

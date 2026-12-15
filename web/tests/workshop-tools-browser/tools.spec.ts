@@ -28,6 +28,7 @@ test("a busy Workshop save displays refusal without the other operation's result
   await page.getByRole("button", {name: "Save to Spotify", exact: true}).click();
   const receipt = page.getByRole("region", {name: "Retained operation", exact: true});
   await expect.poll(() => blockerObserved).toBe(true);
+  await receipt.getByText("Operation details", {exact:true}).click();
   await expect(receipt.getByText("refused", {exact: true})).toBeVisible();
   await expect(receipt.getByText("Blocking operation", {exact: true})).toBeVisible();
   await expect(receipt.getByText("Operation result details", {exact: true})).toHaveCount(0);
@@ -205,7 +206,6 @@ test("a stale same-date pin preserves the draft until same-tab Reload and uses t
   await expect(rows).toHaveCount(2);
 
   await rows.first().getByRole("button", { name: "Open Spotify comparison" }).click();
-  await panel(page).getByRole("button", { name: "Check current Spotify", exact: true }).click();
   const reload = panel(page).getByRole("button", { name: "Reload from Spotify", exact: true });
   await reload.click();
   const confirmation = page.getByRole("dialog", { name: "Reload from Spotify?" });
@@ -347,7 +347,6 @@ test("overlapping dated and legacy pins only offer removal by their own saved ID
   });
   await page.getByRole("button", { name: "Playlist tools", exact: true }).click();
   await page.getByRole("button", { name: "Compare draft with Spotify", exact: true }).click();
-  await panel(page).getByRole("button", { name: "Check current Spotify", exact: true }).click();
   await panel(page).getByRole("button", { name: "Reload from Spotify", exact: true }).click();
   await page.getByRole("dialog", { name: "Reload from Spotify?" })
     .getByRole("button", { name: "Discard edits and reload", exact: true }).click();
@@ -409,7 +408,6 @@ test("incomplete sibling dates preserve preview holds and disable an unanchored 
   });
   await page.getByRole("button", { name: "Playlist tools", exact: true }).click();
   await page.getByRole("button", { name: "Compare draft with Spotify", exact: true }).click();
-  await panel(page).getByRole("button", { name: "Check current Spotify", exact: true }).click();
   await panel(page).getByRole("button", { name: "Reload from Spotify", exact: true }).click();
   await page.getByRole("dialog", { name: "Reload from Spotify?" })
     .getByRole("button", { name: "Discard edits and reload", exact: true }).click();
@@ -499,7 +497,6 @@ test("Reload and Newest First keep the pinned dated copy through save in the sam
 
   await page.getByRole("button", { name: "Playlist tools", exact: true }).click();
   await page.getByRole("button", { name: "Compare draft with Spotify", exact: true }).click();
-  await panel(page).getByRole("button", { name: "Check current Spotify", exact: true }).click();
   await panel(page).getByRole("button", { name: "Reload from Spotify", exact: true }).click();
   await page.getByRole("dialog", { name: "Reload from Spotify?" })
     .getByRole("button", { name: "Discard edits and reload", exact: true }).click();

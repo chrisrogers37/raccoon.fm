@@ -27,7 +27,7 @@ import type { ReviewedAction, ToolId } from "./core/types";
 import { useWorkshop, WorkshopWorkspaceContext } from "./workspace";
 import type { WorkshopTool, WorkshopToolContext } from "./workspace";
 import { TrackList } from "./TrackList";
-import { ReviewPanel, ActorTask } from "./ReviewPanel";
+import { ReviewPanel, ActorTask, type ReviewIntent } from "./ReviewPanel";
 import { NamedDrafts } from "./NamedDrafts";
 import { PlaylistHold } from "./PlaylistHold";
 import { PlaylistPicker } from "./PlaylistPicker";
@@ -106,15 +106,14 @@ export function WorkshopPage({
     heading = useRef<HTMLHeadingElement>(null),
     toolsButton = useRef<HTMLButtonElement>(null),
     status = useRef<HTMLParagraphElement>(null),
-    reviewOpener = useRef<HTMLElement | null>(null),
     decision = useDraftDecision(),
     notice = useRef(""),
     events = useRef(0);
   const handlers = useRef<{
     review: () => Promise<void>;
-    openReview: (r?: ReviewedAction) => void;
+    openResults: () => void;
     ask: typeof decision.ask;
-  }>({ review: async () => {}, openReview: () => {}, ask: decision.ask });
+  }>({ review: async () => {}, openResults: () => {}, ask: decision.ask });
   const accessConfirmed = c.accessConfirmed();
   const Layout = accessConfirmed ? Workspace : Fragment;
   useEffect(() => {
@@ -124,31 +123,86 @@ export function WorkshopPage({
   useEffect(() => {
     if (!accessConfirmed) decision.cancel();
   }, [accessConfirmed]);
-  function openReview(_review?: ReviewedAction) {
+  function openIntent(
+    intent: ReviewIntent,
+    trigger: HTMLElement | null = toolsButton.current,
+  ) {
     if (!c.accessConfirmed()) return;
+    const id = JSON.stringify([
+      c.identityKey,
+      intent.mode,
+      "reviewId" in intent ? intent.reviewId : null,
+    ]);
+    if (tasks.stack.at(-1)?.id === id) {
+      document
+        .querySelector<HTMLElement>(".sh-task-panel:not([hidden]) h2")
+        ?.focus();
+      return;
+    }
     void tasks.openTask({
-      id: `workshop-review-${c.actor}-${c.playlistId}`,
-      scrollKey: `${c.actor}:${c.playlistId}:review`,
-      title: "Review save",
-      trigger: reviewOpener.current ?? (document.activeElement as HTMLElement),
+      id,
+      title:
+        intent.mode === "compare"
+          ? "Compare draft with Spotify"
+          : intent.mode === "result"
+            ? "Save result"
+            : intent.mode === "error"
+              ? "Review unavailable"
+              : "Review changes",
+      trigger,
       fallback: heading.current,
-      content: <ReviewPanel controller={c} />,
+      content: (
+        <ReviewPanel
+          controller={c}
+          taskId={id}
+          intent={intent}
+          openCompare={() => openIntent({ mode: "compare" }, trigger)}
+          openResults={() => openResults(trigger)}
+          review={review}
+          openTool={openTool}
+        />
+      ),
     });
   }
+  function openCompare() {
+    openIntent({ mode: "compare" });
+  }
+  function openResults(trigger: HTMLElement | null = toolsButton.current) {
+    openIntent(
+      { mode: "result", reviewId: c.getSnapshot().receipt?.review.id ?? null },
+      trigger,
+    );
+  }
+  function openReview(r: ReviewedAction) {
+    openIntent({ mode: "review", reviewId: r.id });
+  }
   async function review() {
+    const active = document.activeElement;
+    const trigger =
+      active instanceof HTMLElement &&
+      active.closest(".sh-workshop-draft-footer")
+        ? active
+        : toolsButton.current;
     try {
       const r = await c.prepareReview();
-      openReview(r);
+      openIntent({ mode: "review", reviewId: r.id }, trigger);
     } catch (e) {
       if (!c.accessConfirmed()) return;
       announce(
         e instanceof Error ? e.message : "The draft could not be reviewed.",
         `workshop-review-error-${++events.current}`,
       );
-      openReview();
+      openIntent(
+        {
+          mode: "error",
+          message:
+            e instanceof Error ? e.message : "The draft could not be reviewed.",
+        },
+        trigger,
+      );
     }
   }
-  handlers.current = { review, openReview, ask: decision.ask };
+  handlers.current = { review, openResults, ask: decision.ask };
   const resolveDraft = useCallback(
     async (action: string) => {
       if (!c.accessConfirmed() || !c.hasDraft()) return true;
@@ -165,7 +219,7 @@ export function WorkshopPage({
     if (!c.accessConfirmed()) return true;
     if (c.hasUnresolvedReceipt() || c.hasRetainedSourceWork()) {
       const choice = await handlers.current.ask("leave this playlist", true);
-      if (choice === "review") handlers.current.openReview();
+      if (choice === "review") handlers.current.openResults();
       return choice === "discard";
     }
     return resolveDraft("leave this playlist");
@@ -185,6 +239,7 @@ export function WorkshopPage({
   const toolContext: WorkshopToolContext = {
     controller: c,
     openReview,
+    openCompare,
     resolveDraft,
     openTool,
     fallback: heading.current,
@@ -275,15 +330,15 @@ export function WorkshopPage({
               <Button
                 variant="secondary"
                 onClick={() => {
-                  reviewOpener.current = toolsButton.current;
-                  openReview();
+                  openCompare();
                 }}
               >
                 Compare draft with Spotify
               </Button>
 
               <p className="sh-caption sh-text-muted">
-                Check how this draft differs from the playlist on Spotify.
+                Read the latest Spotify order and see what differs. Nothing is
+                saved.
               </p>
               {group(["snapshots", "details"])}
               <PlaylistHold
@@ -457,12 +512,11 @@ export function WorkshopPage({
                             : "Undo shuffle"}
                         </Button>
                       )}
-                      {receipt && (
+                      {(receipt || c.hasRetainedSourceWork()) && (
                         <Button
                           variant="secondary"
                           onClick={(e) => {
-                            reviewOpener.current = e.currentTarget;
-                            openReview();
+                            openResults(e.currentTarget);
                           }}
                         >
                           Review save results
@@ -496,8 +550,7 @@ export function WorkshopPage({
                         disabled={
                           !c.hasDraft() || !c.permission("review").allowed
                         }
-                        onClick={(e) => {
-                          reviewOpener.current = e.currentTarget;
+                        onClick={() => {
                           void review();
                         }}
                       >

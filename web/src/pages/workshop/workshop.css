@@ -259,9 +259,7 @@
 .sh-workshop-order ol {
   padding: 0;
   list-style: none;
-  max-height: 26rem;
-  overflow: auto;
-  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
 }
 .sh-workshop-order li {
   border-bottom: 1px solid var(--sh-border);
@@ -553,4 +551,20 @@
     padding-inline: 4px;
     font-size: 0.8125rem;
   }
+}
+
+.sh-workshop-panel-stack {
+  overflow-wrap: anywhere;
+}
+.sh-workshop-edits {
+  padding-left: 1.2rem;
+  margin: 0;
+}
+.sh-workshop-details > label {
+  display: grid;
+  gap: 6px;
+}
+.sh-workshop-panel-stack > section[aria-label="Retained operation"] {
+  display: grid;
+  gap: 10px;
 }

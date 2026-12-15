@@ -91,7 +91,7 @@ def _preview(page):
 
 def _review(page):
     page.get_by_role("button", name="Review changes", exact=True).click()
-    expect(_panel(page).get_by_role("heading", name="Review save", exact=True)).to_be_visible()
+    expect(_panel(page).get_by_role("heading", name="Review changes", exact=True)).to_be_visible()
     expect(_panel(page).get_by_role("button", name="Save to Spotify", exact=True)).to_be_visible()
     return _panel(page).inner_text()
 
@@ -183,7 +183,7 @@ def test_morning_mix_previews_keeps_options_adds_a_track_and_saves_once_after_re
     draft = _uris(page)
     assert fake.playlist(MORNING_MIX) == unchanged and s.writes("POST", _commit(MORNING_MIX)) == []
     summary = _review(page)
-    assert "Added occurrences" in summary and "Reviewed desired order" in summary
+    assert "added" in summary and "View full orders" in summary
     _close_tool(page)
     assert _uris(page) == draft and fake.playlist(MORNING_MIX) == unchanged
     _review(page)

@@ -99,3 +99,20 @@ test("the finder returns exact copies and absolute slots without filtering the d
   for(const q of ["#556","#0"," "])assert.deepEqual(findKeys(rows,q),[]);
   assert.deepEqual(rows.map(r=>r.key),keys);
 });
+
+test("review summarizes a rotation or swap by exact copy, independent of membership changes",async()=>{
+  const {describeEdits}=await import("../src/pages/workshop/core/review-diff.ts");
+  const {occurrences}=await import("../src/pages/workshop/core/occurrences.ts");
+  const [a,b,c,d,e]=occurrences([track(1),track(2),track(1),track(3),track(4)]);
+  const change=describeEdits([a,b,c,d],[e,b,c,a]);
+  assert.equal(change.kind,"move");
+  assert.deepEqual(change.reordered,[{row:a,from:1,to:4}]);
+  assert.deepEqual(change.added,[{row:e,from:null,to:1}]);
+  assert.deepEqual(change.removed,[{row:d,from:4,to:null}]);
+  assert.deepEqual(describeEdits([a,b,c],[c,a,b]).reordered,[{row:c,from:3,to:1}]);
+  assert.equal(describeEdits([a,c],[c,a]).kind,"swap");
+  assert.equal(describeEdits([a,b,c,d],[c,d,a,b]).reordered.length,4);
+  assert.equal(describeEdits([a,b,c],[]).removed.length,3);
+  const many=occurrences(Array.from({length:10000},(_,i)=>track(i)));
+  assert.equal(describeEdits(many,[...many.slice(1),many[0]]).reordered.length,1);
+});

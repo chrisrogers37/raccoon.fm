@@ -1,13 +1,21 @@
 import type { ReactNode } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useMemo, useEffect, useRef, useState } from "react";
 import { useSession } from "../../auth/SessionProvider";
-import { Button } from "../../components/ui/controls";
+import { Button, Select } from "../../components/ui/controls";
 import { State } from "../../components/ui/States";
 import { useConfirm } from "../../components/tasks/ConfirmDialog";
 import { useWorkshop } from "./workspace";
 import type { WorkshopController } from "./core/controller";
 import type { Occurrence } from "./core/types";
-import { sameObservedRows } from "./core/occurrences";
+import { useTasks } from "../../components/tasks/TaskPanel";
+import type { WorkshopToolContext } from "./workspace";
+import type { RowEdit } from "./core/review-diff";
+import { describeEdits } from "./core/review-diff";
+import type { ReviewedAction, Receipt } from "./core/types";
+import { receiptNeedsAttention } from "./core/permissions";
+import { refusedBeforePlaylistWrite } from "../../operations/admissions";
+import { record } from "../../api/guards";
+import { remap, sameObservedRows } from "./core/occurrences";
 import { OperationRestoration } from "../../components/results/OperationRestoration";
 import { useClock } from "../library/hooks";
 export function ActorTask({
@@ -46,7 +54,7 @@ export function OrderView({
           {rows.map((r, i) => (
             <li key={r.key}>
               <span>
-                {i + 1}. {r.track.name}
+                {i + 1}. {r.track.name === "Saved track" ? r.uri : r.track.name}
               </span>
               <small>
                 {r.track.artists.filter(Boolean).join(", ") ||
@@ -62,389 +70,678 @@ export function OrderView({
     </section>
   );
 }
-export function ReviewPanel({
-  controller: c,
+
+export type ReviewIntent =
+  | { mode: "compare" }
+  | { mode: "review"; reviewId: number }
+  | { mode: "result"; reviewId: number | null }
+  | { mode: "error"; message: string };
+
+function Orders({
+  before,
+  after,
+  labels = ["Confirmed baseline", "Reviewed desired order"],
+  title = "View full orders",
 }: {
-  controller: WorkshopController;
+  before: readonly Occurrence[];
+  after: readonly Occurrence[];
+  labels?: [string, string];
+  title?: string;
 }) {
+  const [open, setOpen] = useState(false),
+    [desired, setDesired] = useState(true);
+  return (
+    <details
+      className="sh-workshop-details"
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+    >
+      <summary>{title}</summary>
+      {open && (
+        <>
+          <label>
+            Order to show
+            <Select
+              value={desired ? "after" : "before"}
+              onChange={(e) => setDesired(e.currentTarget.value === "after")}
+            >
+              <option value="after">{labels[1]}</option>
+              <option value="before">{labels[0]}</option>
+            </Select>
+          </label>
+          <OrderView
+            title={labels[desired ? 1 : 0]}
+            rows={desired ? after : before}
+          />
+        </>
+      )}
+    </details>
+  );
+}
+
+function Edit({ edit: { row, from, to } }: { edit: RowEdit }) {
+  const artists = row.track.artists.filter(Boolean).join(", ");
+  return (
+    <li>
+      <strong>{row.track.name}</strong>
+      {artists && " by " + artists} ·{" "}
+      {from === null
+        ? `Added at #${to}`
+        : to === null
+          ? `Removed from #${from}`
+          : `#${from} → #${to}`}
+    </li>
+  );
+}
+
+function Summary({ r }: { r: ReviewedAction }) {
+  const changes = useMemo(
+    () => (r.kind === "commit" ? describeEdits(r.baseline, r.desired) : null),
+    [r],
+  );
+  const [all, setAll] = useState(false);
+  if (r.kind === "privacy")
+    return (
+      <p>
+        {r.target.name} · {r.context.current.public ? "Public" : "Private"} →{" "}
+        {r.public ? "Public" : "Private"}. Only playlist visibility will change.
+      </p>
+    );
+  if (r.kind === "snapshot_restore")
+    return (
+      <>
+        <p>
+          Restore snapshot {r.snapshotId} to {r.target.name}. This changes
+          Spotify now.
+        </p>
+        <p>
+          {r.context.current.track_count} → {r.desired.length} tracks ·{" "}
+          {r.summary.added_count} added · {r.summary.removed_count} removed
+          {r.summary.order_changed && " · Order changes"}
+        </p>
+        <Orders
+          before={remap(r.baseline, r.context.current.track_uris)}
+          after={r.desired}
+          labels={["Current at review", "Reviewed desired order"]}
+        />
+      </>
+    );
+  if (!changes) return null;
+  const { added, removed, reordered, kind } = changes;
+  const edits = [...added, ...removed, ...reordered];
+  return (
+    <>
+      <p>
+        <strong>{r.target.name}</strong> · {r.baseline.length} →{" "}
+        {r.desired.length} tracks
+      </p>
+      {!r.desired.length && !!removed.length && (
+        <strong>
+          Saving removes all {removed.length} tracks from this playlist.
+        </strong>
+      )}
+      {!edits.length ? (
+        <p>Playlist order unchanged.</p>
+      ) : (
+        <>
+          <p>
+            {[
+              added.length && `${added.length} added`,
+              removed.length && `${removed.length} removed`,
+              kind === "move"
+                ? "1 song moved"
+                : kind === "swap"
+                  ? "2 songs swapped"
+                  : reordered.length &&
+                    `${reordered.length} tracks changed relative order`,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+          <ul className="sh-workshop-edits">
+            {edits.slice(0, 3).map((edit) => (
+              <Edit key={edit.row.key} edit={edit} />
+            ))}
+          </ul>
+          {edits.length > 3 && (
+            <details
+              className="sh-workshop-details"
+              onToggle={(e) => setAll(e.currentTarget.open)}
+            >
+              <summary>View all {edits.length} edits</summary>
+              {all && (
+                <ol>
+                  {edits.map((edit) => (
+                    <Edit key={edit.row.key} edit={edit} />
+                  ))}
+                </ol>
+              )}
+            </details>
+          )}
+        </>
+      )}
+      <Orders before={r.baseline} after={r.desired} />
+    </>
+  );
+}
+
+function Comparison({ controller: c }: { controller: WorkshopController }) {
   const s = useWorkshop(c),
-    r = s.review,
-    receipt = s.receipt,
-    heading = useRef<HTMLHeadingElement>(null),
-    run = useRef<HTMLButtonElement>(null),
-    submitted = useRef(false),
+    now = useClock(s.retryUntil),
+    started = useRef(false),
+    previous = useRef(s.observation?.id),
     { confirm } = useConfirm(),
     [error, setError] = useState("");
-  const now = useClock(Math.max(s.retryUntil, receipt?.retryUntil ?? 0));
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    void c.checkCurrent();
+  }, [c]);
+  const current = s.observation?.id !== previous.current ? s.observation : null;
+  const matches = current && sameObservedRows(current.tracks, s.working);
+  const first =
+    current?.tracks.findIndex(
+      (t, i) =>
+        s.working[i]?.uri !== t.uri ||
+        (s.working[i]?.track.added_at ?? null) !== (t.added_at ?? null),
+    ) ?? -1;
+  const index = first < 0 ? (current?.tracks.length ?? 0) : first;
+  return (
+    <section className="sh-workshop-panel-stack">
+      <p>
+        Check the latest track order without saving. A match cannot confirm a
+        pending save or its history.
+      </p>
+      {s.checking && <p role="status">Reading Spotify…</p>}
+      {!current && !s.checking && (
+        <p role="status">
+          {now < s.retryUntil
+            ? `Try again in ${Math.ceil((s.retryUntil - now) / 1000)}s.`
+            : s.notice || "Check Spotify again to see the latest order."}
+        </p>
+      )}
+      {current && (
+        <>
+          <strong>
+            {matches
+              ? "Current order matches this draft."
+              : "Current order differs from this draft."}
+          </strong>
+          <p>
+            Current Spotify · {current.tracks.length} tracks
+            <br />
+            Local draft · {s.working.length} tracks
+          </p>
+          {!matches && (
+            <p>
+              First difference at #{index + 1}
+              <br />
+              Current Spotify · {current.tracks[index]?.name ?? "No track"}{" "}
+              {current.tracks[index]?.added_at}
+              <br />
+              Local draft · {s.working[index]?.track.name ?? "No track"}{" "}
+              {s.working[index]?.track.added_at}
+            </p>
+          )}
+          <p className="sh-caption">Checked {current.loaded_at}</p>
+          <Orders
+            before={current.tracks.map((track, i) => ({
+              key: String(i),
+              uri: track.uri,
+              track,
+            }))}
+            after={s.working}
+            labels={["Current Spotify", "Local draft"]}
+          />
+        </>
+      )}
+      <Button
+        variant="secondary"
+        busy={s.checking}
+        disabled={now < s.retryUntil}
+        onClick={() => {
+          setError("");
+          void c.checkCurrent();
+        }}
+      >
+        Check current Spotify
+      </Button>
+      {current && (
+        <Button
+          variant="secondary"
+          disabled={!c.permission("history").allowed || !!error}
+          onClick={async () => {
+            if (
+              !(await confirm({
+                title: "Reload from Spotify?",
+                message:
+                  "Discard unsaved edits and staged source changes and load the Spotify order shown here? This only changes your local draft.",
+                confirmLabel: "Discard edits and reload",
+                danger: true,
+              }))
+            )
+              return;
+            const latest = c.getSnapshot();
+            if (
+              latest.observation?.id !== current.id ||
+              s.revision !== latest.revision ||
+              s.sourceRevision !== latest.sourceRevision ||
+              !c.adoptCurrent(current.id)
+            )
+              setError(
+                "The draft or comparison changed. Check Spotify again before reloading.",
+              );
+          }}
+        >
+          Reload from Spotify
+        </Button>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </section>
+  );
+}
+
+function outcome(r: Receipt) {
+  if (r.restoredBy)
+    return "An earlier order was restored. Check Spotify before editing.";
+  if (r.holdAcknowledged)
+    return "Playlist hold released. Check Spotify before editing.";
+  if (r.status === "submitting") return "Saving…";
+  if (r.status === "accepted") return "Save in progress";
+  if (r.status === "unknown")
+    return "We couldn’t confirm whether saving started.";
+  if (r.status === "refused")
+    return "Request refused. Your draft is still here.";
+  if (
+    r.result?.target_status === "not_written" ||
+    refusedBeforePlaylistWrite(r.operation)
+  )
+    return "No playlist change was made. Check Spotify before trying again.";
+  if (r.result?.target_status === "partial")
+    return "Only part of the playlist was saved. Check Spotify before taking another action.";
+  if (receiptNeedsAttention(r)) {
+    const history = r.result?.facts.bookkeeping;
+    if (
+      r.result?.target_status === "saved" &&
+      record(history) &&
+      history.history === "failed"
+    )
+      return "Spotify saved the playlist, but history could not be confirmed.";
+    return "The outcome needs attention. Check Spotify and inspect the operation before trying again.";
+  }
+  return r.review.kind === "privacy"
+    ? "Visibility updated"
+    : r.review.kind === "snapshot_restore"
+      ? "Snapshot restored"
+      : "Saved to Spotify";
+}
+
+export function ReviewPanel({
+  controller: c,
+  intent,
+  taskId,
+  openCompare,
+  openResults,
+  review,
+  openTool,
+}: {
+  controller: WorkshopController;
+  intent: ReviewIntent;
+  taskId: string;
+  openCompare: () => void;
+  openResults: () => void;
+  review: () => Promise<void>;
+  openTool: WorkshopToolContext["openTool"];
+}) {
+  const s = useWorkshop(c),
+    tasks = useTasks(),
+    transitioned = useRef(false),
+    { confirm } = useConfirm(),
+    [error, setError] = useState("");
+  const now = useClock(Math.max(s.retryUntil, s.receipt?.retryUntil ?? 0));
+  const r =
+    intent.mode === "review" && intent.reviewId === s.review?.id
+      ? s.review
+      : null;
   const relevant =
-    receipt && (!r || receipt.review.id === r.id) ? receipt : null;
+    "reviewId" in intent && s.receipt?.review.id === intent.reviewId
+      ? s.receipt
+      : null;
   useEffect(() => {
     if (
-      submitted.current &&
-      relevant?.status !== "submitting" &&
-      (document.activeElement === run.current ||
-        document.activeElement === document.body)
+      intent.mode === "review" &&
+      relevant &&
+      !transitioned.current &&
+      tasks.stack.at(-1)?.id === taskId
     ) {
-      heading.current?.focus({ preventScroll: true });
-      submitted.current = false;
+      transitioned.current = true;
+      openResults();
     }
-  }, [relevant?.status]);
-  const canRun =
-    !!r &&
-    c.reviewIsCurrent() &&
-    c.permission(r.kind === "privacy" ? "metadata" : "save").allowed &&
-    !relevant;
-  async function submit() {
-    if (!r) return;
-    submitted.current = true;
-    setError("");
-    try {
-      await c.submitReviewed(r.id);
-    } catch (e) {
-      setError(
-        e instanceof Error ? e.message : "This request could not be submitted.",
-      );
-    }
-  }
+  }, [relevant, intent, taskId, tasks.stack, openResults]);
   if (!c.accessConfirmed()) return null;
-  const current = s.observation;
+  const valid = r && c.reviewIsCurrent();
+  const staleResult =
+    intent.mode === "result" &&
+    intent.reviewId !== (s.receipt?.review.id ?? null);
   return (
     <ActorTask actor={c.actor}>
       <div className="sh-workshop-panel-stack">
-        <h3 ref={heading} tabIndex={-1}>
-          {relevant
-            ? "Save result"
-            : r?.kind === "privacy"
-              ? "Review visibility"
-              : r?.kind === "snapshot_restore"
-                ? "Review snapshot restore"
-                : "Reviewed order"}
-        </h3>
-        {r && !relevant && (
+        {intent.mode === "compare" ? (
+          <Comparison controller={c} />
+        ) : staleResult ? (
+          <Button onClick={openResults}>View latest result</Button>
+        ) : intent.mode === "error" ||
+          (intent.mode === "review" && !relevant && !valid) ? (
           <>
-            <p>
-              {r.kind === "commit"
-                ? `Save the reviewed local draft to ${r.target.name}.`
-                : r.kind === "snapshot_restore"
-                  ? `Restore snapshot ${r.snapshotId} to ${r.target.name}. This changes Spotify now.`
-                  : `Make ${r.target.name} ${r.public ? "public" : "private"}. This changes playlist metadata only.`}
+            <p role="alert">
+              {intent.mode === "error"
+                ? intent.message
+                : "The draft or configuration changed. This review cannot be sent."}
             </p>
-            {r.kind !== "privacy" && (
-              <dl className="sh-workshop-summary">
-                <div>
-                  <dt>Added occurrences</dt>
-                  <dd>{r.summary.added_count}</dd>
-                </div>
-                <div>
-                  <dt>Removed occurrences</dt>
-                  <dd>{r.summary.removed_count}</dd>
-                </div>
-                <div>
-                  <dt>Shared order changes</dt>
-                  <dd>{r.summary.order_changed ? "Yes" : "No"}</dd>
-                </div>
-              </dl>
-            )}
-            {r.kind !== "privacy" && (
-              <div className="sh-workshop-compare">
-                <OrderView
-                  title={
-                    r.kind === "snapshot_restore"
-                      ? "Current at review"
-                      : "Confirmed baseline"
-                  }
-                  rows={
-                    r.kind === "snapshot_restore"
-                      ? r.context.current.track_uris.map((uri, i) => ({
-                          key: `review-current-${i}`,
-                          uri,
-                          track: c
-                            .getSnapshot()
-                            .working.find((row) => row.uri === uri)?.track ?? {
-                            id: uri.split(":")[2]!,
-                            uri,
-                            name: "Saved track",
-                            artists: [],
-                            artist_urls: [],
-                            duration_ms: null,
-                            is_local: false,
-                            added_at: null,
-                            album_name: null,
-                            album_image_url: null,
-                            track_url: null,
-                          },
-                        }))
-                      : r.baseline
-                  }
-                />
-                <OrderView title="Reviewed desired order" rows={r.desired} />
-              </div>
-            )}
-            {r.kind === "commit" && r.sourceReview.tasks.length > 0 && (
-              <section aria-labelledby="workshop-source-review-heading">
-                <h3 id="workshop-source-review-heading">
-                  Source changes after target save
-                </h3>
-                <p>
-                  Saving authorizes these exact source changes after this target
-                  order is verified. A failed or uncertain step remains
-                  available for review.
-                </p>
-                <ol>
-                  {r.sourceReview.tasks.map((task) => (
-                    <li key={task.id}>
-                      <strong>{task.label}</strong>
-                      <p>
-                        {task.selectedCount} selected{" "}
-                        {task.selectedCount === 1 ? "track" : "tracks"} ·{" "}
-                        {task.source?.name ?? "Pending inbox only"}
-                      </p>
-                      {task.dependsOn.length > 0 && (
-                        <p>
-                          After:{" "}
-                          {task.dependsOn
-                            .map(
-                              (id) =>
-                                r.sourceReview.tasks.find((t) => t.id === id)!
-                                  .label,
-                            )
-                            .join(", ")}
-                        </p>
-                      )}
-                      <details className="sh-workshop-details">
-                        <summary>Reviewed source request details</summary>
-                        <pre>{JSON.stringify(task.body, null, 2)}</pre>
-                      </details>
-                    </li>
-                  ))}
-                </ol>
-              </section>
-            )}
-            {!c.reviewIsCurrent() && (
-              <p role="status">
-                The draft or configuration changed. This review cannot be sent.
-                Close it and review again.
-              </p>
-            )}
-            <Button ref={run} onClick={() => void submit()} disabled={!canRun}>
-              {r.kind === "privacy"
-                ? "Change visibility"
-                : r.kind === "snapshot_restore"
-                  ? "Restore snapshot now"
-                  : "Save to Spotify"}
+            <Button
+              disabled={s.reviewing || now < s.retryUntil}
+              onClick={() => void review()}
+            >
+              Review again
             </Button>
-            <p className="sh-caption">
-              The request uses this frozen order and original request key.
-              Opening this review has changed nothing.
-            </p>
           </>
-        )}
-        {relevant && (
-          <section aria-label="Retained operation">
-            <p role="status">{relevant.message}</p>
-            <dl>
-              <div>
-                <dt>Request status</dt>
-                <dd>{relevant.status}</dd>
-              </div>
-              {relevant.operationId && (
-                <div>
-                  <dt>Operation</dt>
-                  <dd>
-                    {relevant.operationId} ·{" "}
-                    {relevant.operation?.state.replaceAll("_", " ") ??
-                      "Status unavailable"}
-                  </dd>
-                </div>
-              )}
-              {relevant.busyId && (
-                <div>
-                  <dt>Blocking operation</dt>
-                  <dd>{relevant.busyId}</dd>
-                </div>
-              )}
-              {relevant.result && (
-                <>
-                  <div>
-                    <dt>Target</dt>
-                    <dd>
-                      {relevant.result.target_status.replaceAll("_", " ")}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Confirmed batches</dt>
-                    <dd>
-                      {relevant.result.confirmed_batches} /{" "}
-                      {relevant.result.total_batches}
-                    </dd>
-                  </div>
-                </>
-              )}
-            </dl>
-            {relevant.review.kind !== "privacy" && (
-              <details className="sh-workshop-details">
-                <summary>Reviewed request orders</summary>
-                <OrderView
-                  title="Reviewed baseline"
-                  rows={relevant.review.baseline}
-                />
-                <OrderView
-                  title="Reviewed desired order"
-                  rows={relevant.review.desired}
-                />
-              </details>
-            )}
-            {relevant.status === "unknown" && (
+        ) : (
+          <>
+            {r && !relevant && (
               <>
-                <p>
-                  No new target save is safe until this receipt is reconciled.
-                  Retrying this exact request checks or reuses its accepted
-                  operation; it never selects a fresh action.
-                </p>
+                <h3>
+                  {r.kind === "privacy"
+                    ? "Review visibility"
+                    : r.kind === "snapshot_restore"
+                      ? "Review snapshot restore"
+                      : "Reviewed order"}
+                </h3>
+                <Summary r={r} />
+                {r.kind === "commit" && r.sourceReview.tasks.length > 0 && (
+                  <section aria-labelledby="workshop-source-review-heading">
+                    <h3 id="workshop-source-review-heading">
+                      Source changes after target save
+                    </h3>
+                    <p>
+                      Saving authorizes these exact source changes after this
+                      target order is verified. A failed or uncertain step
+                      remains available for review.
+                    </p>
+                    <ol>
+                      {r.sourceReview.tasks.map((task) => (
+                        <li key={task.id}>
+                          <strong>{task.label}</strong>
+                          <p>
+                            {task.selectedCount} selected{" "}
+                            {task.selectedCount === 1 ? "track" : "tracks"} ·{" "}
+                            {task.source?.name ?? "Pending inbox only"}
+                          </p>
+                          {task.dependsOn.length > 0 && (
+                            <p>
+                              After:{" "}
+                              {task.dependsOn
+                                .map(
+                                  (id) =>
+                                    r.sourceReview.tasks.find(
+                                      (t) => t.id === id,
+                                    )!.label,
+                                )
+                                .join(", ")}
+                            </p>
+                          )}
+                          <details className="sh-workshop-details">
+                            <summary>Reviewed source request details</summary>
+                            <pre>{JSON.stringify(task.body, null, 2)}</pre>
+                          </details>
+                        </li>
+                      ))}
+                    </ol>
+                  </section>
+                )}
+
+                {r.kind === "commit" && (
+                  <p>Spotify changes only when you save.</p>
+                )}
                 <Button
-                  variant="secondary"
                   disabled={
-                    now < relevant.retryUntil || !c.permission("pause").allowed
+                    !c.permission(r.kind === "privacy" ? "metadata" : "save")
+                      .allowed || s.reviewing
                   }
                   onClick={async () => {
-                    if (
-                      await confirm({
-                        title: "Retry this exact request?",
-                        message:
-                          "Send the identical frozen request with its original key to check or reuse its accepted operation. No new shuffle or draft is selected.",
-                        confirmLabel: "Retry exact request",
-                      })
-                    )
-                      void c.retryExactRequest();
+                    try {
+                      await c.submitReviewed(r.id);
+                    } catch (e) {
+                      setError(
+                        e instanceof Error
+                          ? e.message
+                          : "This request could not be submitted.",
+                      );
+                    }
                   }}
                 >
-                  Retry this exact request
+                  {r.kind === "privacy"
+                    ? "Change visibility"
+                    : r.kind === "snapshot_restore"
+                      ? "Restore snapshot now"
+                      : "Save to Spotify"}
                 </Button>
               </>
             )}
-            {relevant.status === "refused" && (
-              <Button
-                variant="secondary"
-                disabled={now < s.retryUntil}
-                onClick={() =>
-                  void c.prepareReview().catch((e) => setError(e.message))
-                }
-              >
-                Review current draft again
-              </Button>
-            )}
-            {relevant.operationId && (
-              <Button variant="secondary" onClick={() => c.observeReceipt()}>
-                Refresh operation status
-              </Button>
-            )}
-            {relevant.operation && (
-              <>
-                <details className="sh-workshop-details">
-                  <summary>Operation result details</summary>
-                  <pre>
-                    {JSON.stringify(relevant.operation.result, null, 2)}
-                  </pre>
-                </details>
-                <OperationRestoration
-                  operation={relevant.operation}
-                  requestKey={relevant.review.key}
-                  actor={c.actor}
-                />
-              </>
-            )}
-          </section>
-        )}
-        {(s.sourceError ||
-          s.retainedSourceWork.some((x) => x.status !== "complete")) && (
-          <section aria-labelledby="workshop-retained-sources-heading">
-            <h3 id="workshop-retained-sources-heading">Retained source work</h3>
-            {s.sourceError && <p role="status">{s.sourceError}</p>}
-            <ul aria-live="polite" aria-atomic="true">
-              {s.retainedSourceWork
-                .filter((x) => x.status !== "complete")
-                .map((x) => (
-                  <li key={x.id}>
-                    {x.label} · {x.source?.name ?? "This playlist"} ·{" "}
-                    {x.status.replaceAll("_", " ")}
-                    {x.operationId ? ` · Operation ${x.operationId}` : ""}
-                  </li>
-                ))}
-            </ul>
-            <p>
-              Open the original source tools to inspect or finish this work.
-              Discarding a local draft does not cancel saved or uncertain
-              changes.
-            </p>
-            {s.sourceHandoff && (
-              <Button
-                variant="secondary"
-                disabled={!c.permission("pause").allowed}
-                onClick={() => c.retrySourceHandoff()}
-              >
-                Finish reviewed source changes
-              </Button>
-            )}
-          </section>
-        )}
-        {error && <p role="alert">{error}</p>}
-        <section aria-labelledby="workshop-current-heading">
-          <h3 id="workshop-current-heading">Compare with current Spotify</h3>
-          <p>
-            Inspection is read-only. A matching order does not prove that an
-            unknown operation settled or that history was confirmed.
-          </p>
-          <Button
-            variant="secondary"
-            busy={s.checking}
-            disabled={now < s.retryUntil}
-            onClick={() => void c.checkCurrent()}
-          >
-            Check current Spotify
-          </Button>
-          {current && (
-            <>
-              <p>
-                Loaded {current.loaded_at}.{" "}
-                {sameObservedRows(current.tracks, s.working)
-                  ? "Current order matches this draft."
-                  : "Current order differs from this draft."}
-              </p>
-              <div className="sh-workshop-compare">
-                <OrderView title="Local draft" rows={s.working} />
-                <OrderView
-                  title="Current Spotify"
-                  rows={current.tracks.map((track, i) => ({
-                    key: `current-${i}`,
-                    uri: track.uri,
-                    track,
-                  }))}
-                />
-              </div>
-              <Button
-                variant="secondary"
-                disabled={!c.permission("history").allowed}
-                onClick={async () => {
-                  if (
-                    await confirm({
-                      title: "Reload from Spotify?",
-                      message:
-                        "This will discard your unsaved Workshop edits and load the track order shown under Current Spotify.",
-                      confirmLabel: "Discard edits and reload",
-                      danger: true,
-                    })
-                  )
-                    c.adoptCurrent(current.id);
+            {relevant && (
+              <section
+                aria-label="Retained operation"
+                onClickCapture={(e) => {
+                  // The second click on Save can land on a newly mounted recovery action.
+                  if (e.detail > 1) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                  }
                 }}
               >
-                Reload from Spotify
-              </Button>
-            </>
-          )}
-          {!current && !s.checking && s.notice && (
-            <p role="status">{s.notice}</p>
-          )}
-        </section>
+                <h3>{relevant.review.target.name}</h3>
+                <strong>{outcome(relevant)}</strong>
+                <p role="status">{relevant.message}</p>
+                <details className="sh-workshop-details">
+                  <summary>Operation details</summary>
+                  <dl>
+                    <div>
+                      <dt>Request status</dt>
+                      <dd>{relevant.status}</dd>
+                    </div>
+                    {relevant.operationId && (
+                      <div>
+                        <dt>Operation</dt>
+                        <dd>
+                          {relevant.operationId} ·{" "}
+                          {relevant.operation?.state.replaceAll("_", " ") ??
+                            "Status unavailable"}
+                        </dd>
+                      </div>
+                    )}
+                    {relevant.busyId && (
+                      <div>
+                        <dt>Blocking operation</dt>
+                        <dd>{relevant.busyId}</dd>
+                      </div>
+                    )}
+                    {relevant.result && (
+                      <>
+                        <div>
+                          <dt>Target</dt>
+                          <dd>
+                            {relevant.result.target_status.replaceAll("_", " ")}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>Confirmed batches</dt>
+                          <dd>
+                            {relevant.result.confirmed_batches} /{" "}
+                            {relevant.result.total_batches}
+                          </dd>
+                        </div>
+                      </>
+                    )}
+                  </dl>
+                </details>
+                {relevant.review.kind !== "privacy" && (
+                  <Orders
+                    title="Reviewed request orders"
+                    before={relevant.review.baseline}
+                    after={relevant.review.desired}
+                  />
+                )}
+                <Button variant="secondary" onClick={openCompare}>
+                  Check current Spotify
+                </Button>
+                {now < relevant.retryUntil && (
+                  <p>
+                    Try again in {Math.ceil((relevant.retryUntil - now) / 1000)}
+                    s.
+                  </p>
+                )}
+                {relevant.status === "unknown" && (
+                  <>
+                    <p>
+                      No new target save is safe until this receipt is
+                      reconciled. Retrying this exact request checks or reuses
+                      its accepted operation. It never selects a fresh action.
+                    </p>
+                    <Button
+                      variant="secondary"
+                      disabled={
+                        now < relevant.retryUntil ||
+                        !c.permission("pause").allowed
+                      }
+                      onClick={async () => {
+                        if (
+                          await confirm({
+                            title: "Retry this exact request?",
+                            message:
+                              "Send the identical frozen request with its original key to check or reuse its accepted operation. No new shuffle or draft is selected.",
+                            confirmLabel: "Retry exact request",
+                          })
+                        )
+                          void c.retryExactRequest();
+                      }}
+                    >
+                      Retry this exact request
+                    </Button>
+                  </>
+                )}
+                {relevant.status === "refused" &&
+                  (relevant.review.kind === "commit" ? (
+                    <Button
+                      variant="secondary"
+                      disabled={
+                        now < Math.max(s.retryUntil, relevant.retryUntil) ||
+                        s.reviewing
+                      }
+                      onClick={() => void review()}
+                    >
+                      Review current draft again
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="secondary"
+                      onClick={(e) =>
+                        openTool(
+                          relevant.review.kind === "privacy"
+                            ? "details"
+                            : "snapshots",
+                          e.currentTarget,
+                          "push",
+                        )
+                      }
+                    >
+                      {relevant.review.kind === "privacy"
+                        ? "Playlist details"
+                        : "Snapshots"}
+                    </Button>
+                  ))}
+                {relevant.operationId && (
+                  <Button
+                    variant="secondary"
+                    onClick={() => c.observeReceipt()}
+                  >
+                    Refresh operation status
+                  </Button>
+                )}
+                {relevant.operation && (
+                  <>
+                    <details className="sh-workshop-details">
+                      <summary>Operation result details</summary>
+                      <pre>
+                        {JSON.stringify(relevant.operation.result, null, 2)}
+                      </pre>
+                    </details>
+                    <OperationRestoration
+                      operation={relevant.operation}
+                      requestKey={relevant.review.key}
+                      actor={c.actor}
+                    />
+                  </>
+                )}
+              </section>
+            )}
+            {(s.sourceError ||
+              s.retainedSourceWork.some((x) => x.status !== "complete")) && (
+              <section aria-labelledby="workshop-retained-sources-heading">
+                <h3 id="workshop-retained-sources-heading">
+                  Retained source work
+                </h3>
+                {s.sourceError && <p role="status">{s.sourceError}</p>}
+                <ul aria-live="polite" aria-atomic="true">
+                  {s.retainedSourceWork
+                    .filter((x) => x.status !== "complete")
+                    .map((x) => (
+                      <li key={x.id}>
+                        <span>
+                          {x.label} · {x.source?.name ?? "This playlist"} ·{" "}
+                          {x.status.replaceAll("_", " ")}
+                          {x.operationId ? ` · Operation ${x.operationId}` : ""}
+                        </span>
+                        {x.kind === "raid_promotion" && (
+                          <Button
+                            variant="secondary"
+                            onClick={(e) =>
+                              openTool("sources", e.currentTarget, "push")
+                            }
+                          >
+                            Open Inbox
+                          </Button>
+                        )}
+                        {(x.kind === "archive_restore" ||
+                          x.kind === "archive_append") && (
+                          <Button
+                            variant="secondary"
+                            onClick={(e) =>
+                              openTool("archive", e.currentTarget, "push")
+                            }
+                          >
+                            Open Archive
+                          </Button>
+                        )}
+                      </li>
+                    ))}
+                </ul>
+                <p>
+                  Open the original source tools to inspect or finish this work.
+                  Discarding a local draft does not cancel saved or uncertain
+                  changes.
+                </p>
+                {s.sourceHandoff && (
+                  <Button
+                    variant="secondary"
+                    disabled={!c.permission("pause").allowed}
+                    onClick={() => c.retrySourceHandoff()}
+                  >
+                    Finish reviewed source changes
+                  </Button>
+                )}
+              </section>
+            )}
+            {error && <p role="alert">{error}</p>}
+          </>
+        )}
       </div>
     </ActorTask>
   );

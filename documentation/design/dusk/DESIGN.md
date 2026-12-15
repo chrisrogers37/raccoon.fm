@@ -217,6 +217,8 @@ Moving and removing act on individual copies. Lock changes take effect immediate
 raccoon.fm. The sticky footer offers **Review changes** and shows **Discard draft**
 only for a changed draft.
 
+Review changes starts with the exact changes and lists any dependent source work before confirmation. Full orders open one at a time. Compare draft with Spotify reads the current playlist. Reload requires confirmation and discards local work. Review save results keeps the original operation and its recovery actions separate.
+
 History keeps three named concepts apart: **Playlist snapshots** (saved
 playlist orders, with a read-only **View tracks**, reviewed restore and
 delete), **Saved drafts** (named app-only copies of the working order that are
