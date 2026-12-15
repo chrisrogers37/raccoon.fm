@@ -685,58 +685,56 @@ export function RoutinesPage({ authority, owner }: {
                 {context.routines.length > 0 && <StarterSetupLink surface="routines" />}
               </section>
               {context.routines.length > 0 && (
-                <>
-                  <div className="sh-routine-filters">
-                    <div>
-                      <label htmlFor="routine-playlist-filter">Playlist</label>
-                      <Select
-                        id="routine-playlist-filter"
-                        value={playlist}
-                        onChange={(event) => setPlaylist(event.currentTarget.value)}
-                      >
-                        <option value="">All playlists</option>
-                        {context.playlists.map((value) => (
-                          <option value={value.id} key={value.id}>
-                            {value.name}
-                          </option>
-                        ))}
-                      </Select>
-                    </div>
-                    <div>
-                      <label htmlFor="routine-type-filter">Operation</label>
-                      <Select
-                        id="routine-type-filter"
-                        value={kind}
-                        onChange={(event) => setKind(event.currentTarget.value)}
-                      >
-                        <option value="">All operations</option>
-                        {Object.entries(labels).map(([value, label]) => (
-                          <option value={value} key={value}>
-                            {label}
-                          </option>
-                        ))}
-                      </Select>
-                    </div>
-                    <div>
-                      <label htmlFor="routine-state-filter">State</label>
-                      <Select
-                        id="routine-state-filter"
-                        value={state}
-                        onChange={(event) => setState(event.currentTarget.value)}
-                      >
-                        <option value="">All states</option>
-                        <option value="active">Active</option>
-                        <option value="paused">Paused</option>
-                        <option value="workspace_paused">Workspace paused</option>
-                        <option value="needs_attention">Needs attention</option>
-                      </Select>
-                    </div>
+                <div className="sh-routine-filters">
+                  <div>
+                    <label htmlFor="routine-playlist-filter">Playlist</label>
+                    <Select
+                      id="routine-playlist-filter"
+                      value={playlist}
+                      onChange={(event) => setPlaylist(event.currentTarget.value)}
+                    >
+                      <option value="">All playlists</option>
+                      {context.playlists.map((value) => (
+                        <option value={value.id} key={value.id}>
+                          {value.name}
+                        </option>
+                      ))}
+                    </Select>
                   </div>
-                  <p className="sh-caption sh-text-muted">
-                    {rows.length} of {context.routines.length} routines shown
-                  </p>
-                </>
+                  <div>
+                    <label htmlFor="routine-type-filter">Operation</label>
+                    <Select
+                      id="routine-type-filter"
+                      value={kind}
+                      onChange={(event) => setKind(event.currentTarget.value)}
+                    >
+                      <option value="">All operations</option>
+                      {Object.entries(labels).map(([value, label]) => (
+                        <option value={value} key={value}>
+                          {label}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                  <div>
+                    <label htmlFor="routine-state-filter">State</label>
+                    <Select
+                      id="routine-state-filter"
+                      value={state}
+                      onChange={(event) => setState(event.currentTarget.value)}
+                    >
+                      <option value="">All states</option>
+                      <option value="active">Active</option>
+                      <option value="paused">Paused</option>
+                      <option value="workspace_paused">Workspace paused</option>
+                      <option value="needs_attention">Needs attention</option>
+                    </Select>
+                  </div>
+                </div>
               )}
+              <p className="sh-caption sh-text-muted">
+                {rows.length} of {context.routines.length} routines shown
+              </p>
               {!rows.length && (
                 <State
                   kind="empty"

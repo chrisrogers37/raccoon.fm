@@ -1130,6 +1130,7 @@ test("the first offer enrolls before click, and lost activation reconciles by th
 }) => {
   const state = await setup(page, "/routines", "starter-activation-unknown");
   const offer = page.getByRole("link", { name: "Schedule your first shuffle" });
+  await expect(page.getByText("0 of 0 routines shown", { exact: true })).toBeVisible();
   await expect(page.getByLabel("State", { exact: true })).toHaveCount(0);
   await expect(offer).toBeInViewport({ ratio: 1 });
   await expect.poll(() => state.calls.filter((call) => call.path === "/api/routines/starter/visit").length).toBe(1);
