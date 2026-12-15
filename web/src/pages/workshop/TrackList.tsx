@@ -21,6 +21,22 @@ export function TrackList({
     [active, setActive] = useState<string | null>(null),
     announce = useAnnouncer(),
     events = useRef(0);
+  // Collapsing on blur can move a footer button between pointerdown and click.
+  useEffect(() => {
+    if (!active) return;
+    function outside(event: Event) {
+      const target = event.target;
+      if (!(target instanceof Element) || target.closest("[data-occurrence]")?.getAttribute("data-occurrence") === active) return;
+      if (event.type === "focusin" && !target.matches(":focus-visible")) return;
+      setActive(null);
+    }
+    document.addEventListener("click", outside, true);
+    document.addEventListener("focusin", outside);
+    return () => {
+      document.removeEventListener("click", outside, true);
+      document.removeEventListener("focusin", outside);
+    };
+  }, [active]);
   const focus = (key: string | null) =>
     requestAnimationFrame(() => {
       const row = key
@@ -151,7 +167,6 @@ export function TrackList({
               setActive(null);
               focus(row.key);
             }}
-            onDismiss={() => setActive(null)}
             onMove={(n, trigger) => move(row.key, n, trigger)}
             onRemove={() => remove(row.key)}
           />
@@ -169,7 +184,6 @@ function TrackRow({
   permitted,
   onOpen,
   onClose,
-  onDismiss,
   onMove,
   onRemove,
   extraActions,
@@ -183,7 +197,6 @@ function TrackRow({
   permitted: boolean;
   onOpen: () => void;
   onClose: () => void;
-  onDismiss: () => void;
   onMove: (n: number, trigger?: HTMLElement | null) => void;
   onRemove: () => void;
 }) {
@@ -277,15 +290,6 @@ function TrackRow({
           id={`actions-${row.key}`}
           role="region"
           aria-label={`${title} occurrence ${position} actions`}
-          onBlur={(e) => {
-            if (
-              e.relatedTarget instanceof Node &&
-              !e.currentTarget
-                .closest("[data-occurrence]")
-                ?.contains(e.relatedTarget)
-            )
-              onDismiss();
-          }}
         >
           <p>Move this copy one place or enter a position.</p>
           <div className="sh-workshop-action-buttons">

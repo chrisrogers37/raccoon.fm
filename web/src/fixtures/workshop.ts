@@ -184,12 +184,12 @@ export function createWorkshopFixtures(scenario: string) {
               notice: null,
             },
       );
-    if (url === "/api/user-playlists" && method === "GET")
+    if ((url === "/api/user-playlists" || url === "/api/user-playlists?refresh=1") && method === "GET")
       return json({
         success: true,
         playlists: [
-          { id: "target", name: "Evening Collection" },
-          { id: "morning", name: "Morning Collection" },
+          { id: "target", name: "Evening Collection", image_url: "https://i.scdn.co/image/target", track_count: 3, spotify_url: "https://open.spotify.com/playlist/target" },
+          { id: "morning", name: "Morning Collection", image_url: "https://i.scdn.co/image/morning", track_count: 3, spotify_url: "https://open.spotify.com/playlist/morning" },
         ],
       });
     if (/^\/api\/workshop\/[^/]+\/locks$/u.test(url) && method === "GET")

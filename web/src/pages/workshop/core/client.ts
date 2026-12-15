@@ -3,12 +3,14 @@ import type { ApiClient } from "../../../api/client.ts";
 import type {
   JsonRecord,
   PlaylistRef,
+  PlaylistSummary,
+  UserPlaylistsContext,
   Operation,
   WorkshopContext,
   WorkshopTrack,
 } from "../../../api/contracts.ts";
 import { ProtocolError } from "../../../api/errors.ts";
-import { digest, record, trackURI } from "../../../api/guards.ts";
+import { count, digest, record, trackURI } from "../../../api/guards.ts";
 import type {
   CommitBody,
   CurrentObservation,
@@ -340,21 +342,25 @@ export function createWorkshopClient(api: ApiClient, target: string) {
   };
 }
 export type WorkshopClient = ReturnType<typeof createWorkshopClient>;
-export async function loadPicker(api: ApiClient): Promise<PlaylistRef[]> {
-  const r = await api.request<{ success: true; playlists: PlaylistRef[] }>(
-    "/api/user-playlists",
-    { cache: "no-store" },
+export type PickerPlaylist = Omit<PlaylistSummary, "track_count"> & { track_count: number | null };
+export async function loadPicker(api: ApiClient, refresh = false): Promise<PickerPlaylist[]> {
+  const r = await api.request<UserPlaylistsContext>(
+    refresh ? "/api/user-playlists?refresh=1" : "/api/user-playlists", { cache: "no-store" }
   );
-  if (
-    r.status !== "completed" ||
-    !Array.isArray(r.data.playlists) ||
-    !r.data.playlists.every(
-      (p) =>
-        record(p) && typeof p.id === "string" && typeof p.name === "string",
-    )
-  )
-    throw new ProtocolError("Your playlist list could not be loaded.");
-  return r.data.playlists;
+  const bad = () => new ProtocolError("The playlist list could not be loaded.");
+  if (r.status !== "completed" || !Array.isArray(r.data.playlists)) throw bad();
+  const seen = new Set<string>();
+  return r.data.playlists.map(p=>{
+    if(!record(p) || typeof p.id !== "string" || !/^[A-Za-z0-9_-]+$/.test(p.id) ||
+       seen.has(p.id) || typeof p.name !== "string") throw bad();
+    seen.add(p.id);
+    return {
+      id:p.id, name:p.name.trim() || "Untitled playlist",
+      image_url: typeof p.image_url === "string" && /^https:\/\/([\w-]+\.)+(scdn\.co|spotifycdn\.com)\//i.test(p.image_url) ? p.image_url : null,
+      track_count: count(p.track_count) ? p.track_count : null,
+      spotify_url:"https://open.spotify.com/playlist/"+encodeURIComponent(p.id)
+    };
+  });
 }
 
 /** Direct snapshot results expose observed resource order and playlist tracks, never Workshop batch counts. */

@@ -67,6 +67,7 @@ async function start(
   scenario = "workshop-happy",
   path = "/workshop/target",
   size = 0,
+  customPicker = false,
 ) {
   const handler = createWorkshopFixtures(scenario);
   const calls: {
@@ -90,6 +91,7 @@ async function start(
       body: req.postData(),
       key: req.headers()["idempotency-key"] ?? null,
     });
+    if (customPicker && path.startsWith("/api/user-playlists")) return route.fallback();
     if (size && path === "/api/workshop/target") {
       const context = workshopContext();
       context.tracks = Array.from({ length: size }, (_, i) => workshopTrack(i + 1));
@@ -125,6 +127,10 @@ async function start(
     });
   });
   await page.goto(path);
+  if(path==="/workshop"){
+    await expect(page.getByLabel("Find a playlist")).toBeFocused();
+    return calls;
+  }
   if (scenario === "workshop-read-error" || scenario === "workshop-not-found")
     return calls;
   await expect(
@@ -828,4 +834,46 @@ test("long drafts keep time, editing controls and neighboring songs visible", as
   await expect(chooser.getByRole("button",{name:/^(Add tracks|Preview shuffle)$/})).toHaveCount(0);
   await expect(chooser.getByRole("button",{name:"Compare draft with Spotify"})).toBeVisible();
   expect(calls.filter(x=>x.method!=="GET")).toEqual([]);
+});
+
+test("the picker fits three desktop columns and distinguishes duplicate names across refresh",async({page})=>{
+  const phone = page.viewportSize()!.width < 600;
+  if (!phone) await page.setViewportSize({ width:1320,height:720 });
+  const playlists=Array.from({length:100},(_,i)=>({id:"p"+i,name:"Mix "+i,track_count:i}));
+  playlists[16]={id:"x1234",name:"Sunset",track_count:0};
+  playlists[17]={id:"y1234",name:"Sunset",track_count:1};
+  playlists[18]={id:"foo",name:"🎧".repeat(40),track_count:99};
+  await page.route("**/api/user-playlists*", route=>route.request().url().includes("refresh=1")?
+    route.fulfill({status:503,json:{success:false,error_code:"busy",message:"Please wait",category:"error"}}):
+    route.fulfill({json:{success:true,playlists}}));
+  await start(page,"workshop-happy","/workshop",0,true);
+  const choices=page.locator(".sh-picker-choice");
+  await expect(choices).toHaveCount(100);
+  await page.evaluate(()=>document.fonts.ready);
+  const boxes=await choices.evaluateAll(els=>els.map(el=>el.getBoundingClientRect().toJSON()));
+  expect(boxes.filter(r=>r.top===boxes[0].top)).toHaveLength(phone?1:3);
+  if(!phone)expect(boxes[14].bottom).toBeLessThanOrEqual(720);
+  const search=page.getByLabel("Find a playlist");
+  await search.fill(" sunset ");
+  await expect(choices).toHaveCount(2);
+  await expect(choices.nth(1)).toContainText("ID ending y1234");
+  await expect(choices.nth(1).getByRole("link",{name:/Open Sunset/})).toHaveAttribute("href","https://open.spotify.com/playlist/y1234");
+  await page.getByRole("button",{name:"Refresh playlists"}).click();
+  await expect(page.getByText(/Showing previous results/)).toBeVisible();
+  await expect(search).toHaveValue(" sunset ");
+  await page.getByRole("button",{name:"Clear search"}).click();
+  await expect(search).toBeFocused();
+  await expect(choices).toHaveCount(100);
+});
+test("Stay preserves the filter and the exact choice in Switch playlist",async({page})=>{
+  await start(page);
+  await edit(page);
+  await page.getByRole("button",{name:"Switch playlist"}).click();
+  const search=page.getByLabel("Find a playlist");
+  await search.fill("morning");
+  const choice=page.locator(".sh-picker-choice > a").first();
+  await choice.press("Enter");
+  await page.getByRole("button",{name:"Stay",exact:true}).click();
+  await expect(search).toHaveValue("morning");
+  await expect(choice).toBeFocused();
 });

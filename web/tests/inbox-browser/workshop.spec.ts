@@ -126,7 +126,9 @@ test("same-target history handoff refreshes a surviving controller and preserves
     inboxPanel(page).getByText("Evening arrival", { exact: true }),
   ).toBeVisible();
   await closeInbox(page);
+  await page.getByRole("button", { name: "Switch playlist", exact: true }).click();
   await page.getByRole("link", { name: /Next playlist: Morning Collection/ }).click();
+  await page.getByRole("button", { name: "Switch playlist", exact: true }).click();
   await page
     .getByRole("link", { name: /Previous playlist: Evening Collection/ })
     .click();
@@ -188,6 +190,7 @@ for (const timing of [
       inboxPanel(page).getByText("Morning arrival", { exact: true }),
     ).toBeVisible();
     await closeInbox(page);
+    await page.getByRole("button", { name: "Switch playlist", exact: true }).click();
     await page
       .getByRole("link", { name: /Previous playlist: Evening Collection/ })
       .click();
@@ -227,6 +230,7 @@ for (const timing of [
     ).toHaveCount(0);
     expect(pendingReads(backend.calls, "morning")).toBe(before + 1);
     await closeInbox(page);
+    await page.getByRole("button", { name: "Switch playlist", exact: true }).click();
     await page
       .getByRole("link", { name: /Previous playlist: Evening Collection/ })
       .click();

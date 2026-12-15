@@ -78,7 +78,7 @@ export function WorkshopHub() {
       ? JSON.stringify([s.session.user.id, s.session.workspace.id])
       : null;
   return (
-    <div className="sh-container sh-foundation-page">
+    <div className="sh-container sh-workshop-hub">
       <h1 className="sh-heading">Workshop</h1>
       <p>
         Choose a playlist to arrange its draft and review changes before saving.
@@ -317,12 +317,20 @@ export function WorkshopPage({
                     : "Workshop could not be loaded"
                 }
                 action={
-                  <Button
-                    disabled={now < s.retryUntil}
-                    onClick={() => void c.load()}
-                  >
-                    Try again
-                  </Button>
+                  <div className="sh-workshop-action-buttons">
+                    <Button
+                      disabled={now < s.retryUntil}
+                      onClick={() => void c.load()}
+                    >
+                      Try again
+                    </Button>
+                    {s.error instanceof ApiRequestError &&
+                      s.error.status === 404 && (
+                        <Link className="sh-workshop-text" to="/workshop">
+                          Choose another playlist
+                        </Link>
+                      )}
+                  </div>
                 }
               >
                 {s.error?.message}
@@ -353,7 +361,6 @@ export function WorkshopPage({
                               content: (
                                 <ActorTask actor={c.actor}>
                                   <PlaylistPicker
-                                    close={() => void tasks.closeTask()}
                                     api={c.api}
                                     actor={JSON.stringify([
                                       c.actor,
@@ -399,27 +406,6 @@ export function WorkshopPage({
                         Playlist tools
                       </Button>
                     </div>
-                    <nav
-                      className="sh-workshop-neighbors"
-                      aria-label="Playlist navigation"
-                    >
-                      {ctx.previous && (
-                        <Link
-                          className="sh-workshop-text"
-                          to={`/workshop/${encodeURIComponent(ctx.previous.id)}`}
-                        >
-                          Previous playlist: {ctx.previous.name}
-                        </Link>
-                      )}
-                      {ctx.next && (
-                        <Link
-                          className="sh-workshop-text"
-                          to={`/workshop/${encodeURIComponent(ctx.next.id)}`}
-                        >
-                          Next playlist: {ctx.next.name}
-                        </Link>
-                      )}
-                    </nav>
                   </header>
                   {!c.permission("review").allowed && !busy && !attention && (
                     <p role="status" className="sh-workshop-notice">
