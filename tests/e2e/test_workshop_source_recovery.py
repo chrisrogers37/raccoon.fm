@@ -3,6 +3,7 @@
 Run only through the canonical harness. Every playlist/account is fictional.
 """
 
+import json
 import time
 
 import pytest
@@ -546,10 +547,11 @@ def test_security_rejection_keeps_archive_retry_known_unchanged(alice, fake, rec
         visit.close()
 
 
-def test_reload_recovers_unsent_archive_step_after_lost_target_reply(alice, fake, recovery_browser):
+def test_reload_recovers_unsent_archive_step_after_lost_target_reply(
+    alice, fake, recovery_browser, record_property,
+):
     """The worker finishes, but this browser never receives its target operation ID."""
     _pair(alice)
-    original = fake.uris(TARGET)
     visit = RecoveryVisit(recovery_browser, "desktop")
     commit_url = APP + api_path(f"/workshop/{TARGET}/commit")
     archive_url = APP + api_path(f"/playlist/{TARGET}/pair/archive")
@@ -558,22 +560,99 @@ def test_reload_recovers_unsent_archive_step_after_lost_target_reply(alice, fake
     page = visit.page
     page.on("request", lambda request: posts.append(request) if request.method == "POST" else None)
 
+    evidence = {
+        "viewport": "1440x900",
+        "app_commit_status": "unobserved",
+        "worker_state": "unobserved",
+        "browser_commit_status": "unobserved",
+        "archive_key_matches": "unobserved",
+        "archive_body_matches": "unobserved",
+        "checkpoints": {
+            name: {"status": "unobserved"}
+            for name in ("review", "lost_reply", "first_reload", "archive", "second_reload", "pre_reset")
+        },
+    }
+    cursor = None
+    previous_attempt_count = 0
+    final_playlists = None
+    target_delete = ("DELETE /playlists/{playlist_id}/items", "target")
+    archive_post = ("POST /playlists/{playlist_id}/items", "archive")
+
+    def observe(name, calls, expected, playlists, expected_playlists, *, require_match=True):
+        nonlocal previous_attempt_count
+        labels = {TARGET: "target", ARCHIVE: "archive"}
+        attempts = [
+            (call["operation"], labels.get(call.get("playlist_id"), "other"))
+            for call in calls[cursor:]
+            if not call["operation"].startswith("GET ")
+        ]
+        state_matches = None if expected_playlists is None else playlists == expected_playlists
+        attempts_match = expected is not None and attempts == expected
+        evidence["checkpoints"][name] = {
+            "status": ("pass" if attempts_match and state_matches else "fail") if require_match else "partial",
+            "attempt_count": len(attempts),
+            "additional_attempt_count": len(attempts) - previous_attempt_count,
+            "attempts": attempts,
+            "playlist_states_match": state_matches,
+        }
+        previous_attempt_count = len(attempts)
+        if require_match:
+            assert attempts_match, f"{name}: unexpected fake Spotify mutations: {attempts}"
+            assert state_matches, f"{name}: unexpected fake Spotify playlist state"
+
+    def snapshots():
+        return fake.playlist(TARGET), fake.playlist(ARCHIVE)
+
+    def before_reset(settled_calls):
+        try:
+            if settled_calls is None:
+                evidence["checkpoints"]["pre_reset"] = {
+                    "status": "incomplete",
+                    "last_observed_attempt_count": previous_attempt_count,
+                }
+            elif cursor is not None:
+                observe(
+                    "pre_reset", settled_calls, [target_delete, archive_post], snapshots(), final_playlists,
+                    require_match=final_playlists is not None,
+                )
+        finally:
+            record_property("lost_reply_evidence", json.dumps(evidence))
+
+    fake.before_reset = before_reset
+
     def lose_target_reply(route):
         actual = route.fetch(max_redirects=0)
+        evidence["app_commit_status"] = actual.status
         assert actual.status == 202
         settled = alice.wait_operation(actual.headers["location"], actual.json()["operation_id"])
+        evidence["worker_state"] = settled["state"]
         assert settled["state"] == "succeeded"
         route.fulfill(status=502, content_type="text/plain", body="Local proxy lost acknowledgement")
 
     try:
         page.route(commit_url, lose_target_reply)
         _start(visit, archive=False)
+        posts.clear()
+        cursor = len(fake.calls())
+        target_before, archive_before = snapshots()
+        original = target_before["uris"]
+        assert len(original) == 40 and archive_before["uris"] == []
         _ui()._remove_row(page)
         _ui()._review(page)
-        with page.expect_response(commit_url, timeout=60000):
+        assert not posts
+        observe("review", fake.calls(), [], snapshots(), (target_before, archive_before))
+
+        with page.expect_response(
+            lambda response: response.url == commit_url and response.request.method == "POST", timeout=60000,
+        ) as reply:
             _ui()._panel(page).get_by_role("button", name="Save to Spotify", exact=True).click()
-        saved = fake.playlist(TARGET)
-        assert saved["uris"] == original[1:] and fake.uris(ARCHIVE) == []
+        evidence["browser_commit_status"] = reply.value.status
+        assert reply.value.status == 502
+        saved, archive = snapshots()
+        expected_saved = dict(target_before, uris=original[1:], snapshot_id=saved["snapshot_id"])
+        observe("lost_reply", fake.calls(), [target_delete], (saved, archive), (expected_saved, archive_before))
+        assert saved["snapshot_id"] != target_before["snapshot_id"]
+
         page.on("dialog", lambda dialog: dialog.accept())
         page.reload(wait_until="networkidle")
         expect(_ui()._rows(page)).to_have_count(len(original) - 1)
@@ -581,16 +660,25 @@ def test_reload_recovers_unsent_archive_step_after_lost_target_reply(alice, fake
         resume = card.get_by_role("button", name="Run reviewed cleanup", exact=True)
         expect(resume).to_be_visible()
         assert [request.url for request in posts] == [commit_url]
+        observe("first_reload", fake.calls(), [target_delete], snapshots(), (saved, archive_before))
         step, = posts[0].post_data_json["source_plan"]["steps"]
         assert step["kind"] == "archive_append" and step["body"]["track_uris"] == [original[0]]
+
         resume.click()
         expect(card).to_contain_text("1 selected · complete", timeout=45000)
         assert [request.url for request in posts] == [commit_url, archive_url]
-        assert posts[1].headers["idempotency-key"] == step["key"]
-        assert posts[1].post_data_json == dict(step["body"], target_track_uris=original[1:])
-        assert fake.uris(ARCHIVE) == [original[0]] and fake.playlist(TARGET) == saved
+        evidence["archive_key_matches"] = posts[1].headers["idempotency-key"] == step["key"]
+        evidence["archive_body_matches"] = posts[1].post_data_json == dict(step["body"], target_track_uris=original[1:])
+        assert evidence["archive_key_matches"] and evidence["archive_body_matches"]
+        target, archived = snapshots()
+        expected_archive = dict(archive_before, uris=[original[0]], snapshot_id=archived["snapshot_id"])
+        observe("archive", fake.calls(), [target_delete, archive_post], (target, archived), (saved, expected_archive))
+        assert archived["snapshot_id"] != archive_before["snapshot_id"]
+
         page.reload(wait_until="networkidle")
         expect(page.get_by_role("button", name="Review save results", exact=True)).to_have_count(0)
         assert len(posts) == 2 and visit.problems == []
+        final_playlists = saved, archived
+        observe("second_reload", fake.calls(), [target_delete, archive_post], snapshots(), final_playlists)
     finally:
         visit.close()

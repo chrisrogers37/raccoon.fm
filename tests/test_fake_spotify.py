@@ -861,6 +861,60 @@ def call_in_thread(client, path, headers):
     return thread, statuses
 
 
+class TestPlaylistAttempts:
+    def test_rejected_request_is_recorded_as_complete(self, client, alice):
+        playlist_id = pid("alice-on-repeat")
+        response = client.delete(f"/v1/playlists/{playlist_id}/items", headers=alice)
+
+        assert response.status_code == 400
+        assert client.get("/_fake/calls").get_json() == [{
+            "operation": "DELETE /playlists/{playlist_id}/items",
+            "user": "alice",
+            "client_id": CLIENT_ID,
+            "playlist_id": playlist_id,
+            "attempt_id": 1,
+            "completed": True,
+        }]
+        client.post("/_fake/reset")
+        assert client.get("/_fake/calls").get_json() == []
+
+    def test_held_duplicate_is_visible_before_and_after_completion(self, client, store, alice):
+        playlist = store.playlists[pid("alice-on-repeat")]
+        target = playlist.uris[0]
+        expected_order = [uri for uri in playlist.uris if uri != target]
+        path = f"/v1/playlists/{playlist.id}/items"
+        body = {"items": [{"uri": target}]}
+        operation = "DELETE /playlists/{playlist_id}/items"
+
+        assert client.delete(path, headers=alice, json=body).status_code == 200
+        assert playlist.uris == expected_order
+        first, = client.get("/_fake/calls").get_json()
+        assert first["completed"] is True
+        arm(client, operation=operation, kind="slow", delay=30, playlist_id=playlist.id)
+
+        statuses = []
+
+        def repeat_delete():
+            duplicate_client = client.application.test_client()
+            statuses.append(duplicate_client.delete(path, headers=alice, json=body).status_code)
+
+        thread = threading.Thread(target=repeat_delete, daemon=True)
+        thread.start()
+        try:
+            wait_until("duplicate to reach the fault", lambda: fired(client) == [1])
+            original, duplicate = client.get("/_fake/calls").get_json()
+            assert original == first
+            assert duplicate == dict(first, attempt_id=first["attempt_id"] + 1, completed=False)
+        finally:
+            client.post("/_fake/faults/release")
+            thread.join(10)
+
+        assert not thread.is_alive()
+        assert statuses == [200]
+        assert client.get("/_fake/calls").get_json() == [first, dict(duplicate, completed=True)]
+        assert playlist.uris == expected_order
+
+
 class TestFaults:
     def test_a_rate_limit_is_a_429_with_retry_after_then_service_resumes(self, client, alice):
         arm(client, operation="GET /me", kind="rate_limit", retry_after=7)

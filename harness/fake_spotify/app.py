@@ -67,6 +67,7 @@ def create_app(origin: Optional[str] = None) -> Flask:
     app.register_error_handler(OAuthError, lambda e: (jsonify(error=e.code, error_description=e.description), 400))
     app.before_request(_check_request)
     app.after_request(_check_response)
+    app.teardown_request(_complete_attempt)
     _register_accounts(app)
     _register_api(app)
     _register_web(app)
@@ -151,7 +152,14 @@ def _check_request():
         _record(f"{request.method} {request.path}: not an operation the fake serves")
         raise APIError(404, "Service not found")
     g.user, g.scopes, client_id = _authenticated_user()
-    _store().calls.append({"operation": operation, "user": g.user.id, "client_id": client_id})
+    store = _store()
+    call = {"operation": operation, "user": g.user.id, "client_id": client_id}
+    playlist_id = request.view_args.get("playlist_id")
+    with store.lock:
+        if request.method in {"POST", "PUT", "DELETE"} and playlist_id is not None:
+            call.update(playlist_id=playlist_id, attempt_id=len(store.calls) + 1, completed=False)
+            request.environ["fake_spotify.attempt"] = call
+        store.calls.append(call)
     body = None
     raw = request.get_data()
     if raw:
@@ -171,10 +179,17 @@ def _check_request():
     if invalid:
         raise APIError(400, "; ".join(invalid))
     g.body = body if isinstance(body, dict) else {}
-    fault = current_app.config["FAULTS"].take(operation, request.view_args.get("playlist_id"))
+    fault = current_app.config["FAULTS"].take(operation, playlist_id)
     if fault is not None:
         _answer_with(fault)
     return None
+
+
+def _complete_attempt(_error) -> None:
+    attempt = request.environ.pop("fake_spotify.attempt", None)
+    if attempt is not None:
+        with _store().lock:
+            attempt["completed"] = True
 
 
 def _hold(fault) -> None:
@@ -680,7 +695,10 @@ def _register_control(app: Flask) -> None:
 
     @app.get("/_fake/calls")
     def calls():
-        return jsonify(_store().calls)
+        store = _store()
+        with store.lock:
+            snapshot = [call.copy() for call in store.calls]
+        return jsonify(snapshot)
 
     @app.post("/_fake/reset")
     def reset():

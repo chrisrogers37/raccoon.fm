@@ -55,6 +55,8 @@ def greets(html: str, display_name: str) -> bool:
 class Fake:
     """The fake Spotify's control routes: its state, as the tests check it."""
 
+    before_reset = None
+
     def _get(self, path: str):
         resp = requests.get(f"{FAKE}/_fake/{path}", timeout=10)
         resp.raise_for_status()
@@ -78,6 +80,15 @@ class Fake:
     def calls(self) -> list:
         """Each Web API call the fake let in since its reset, with the app its token was issued to."""
         return self._get("calls")
+
+    def wait_for_playlist_mutations(self, *, timeout=10):
+        deadline = time.monotonic() + timeout
+        while True:
+            calls = self.calls()
+            if all(call["completed"] for call in calls if "attempt_id" in call):
+                return calls
+            assert time.monotonic() < deadline, "Fake Spotify still has outstanding playlist mutations"
+            time.sleep(.05)
 
     def arm(self, **spec) -> None:
         """Arm a fault (harness/fake_spotify/faults.py); the reset clears it."""
@@ -302,7 +313,7 @@ def wait_for_queued_operations(*, timeout=45):
 
 
 @pytest.fixture
-def fake():
+def fake(request):
     """The fake, with the harness reset to its seed before and after. A test
     fails if the app made any call that departs from Spotify's documentation
     while it ran."""
@@ -314,10 +325,21 @@ def fake():
     new = f.violations()[before:]
     try:
         # A test that failed with a write held must not have it answered later, inside the next test's seed.
-        f.release()
-        wait_for_queued_operations()
-        new = f.violations()[before:]
-        reset_harness()
+        try:
+            f.release()
+            wait_for_queued_operations()
+            settled_calls = f.wait_for_playlist_mutations() if f.before_reset is not None else None
+        except Exception:
+            if f.before_reset is not None:
+                request.session.shouldfail = "Lost-reply observation incomplete: stop and tear down the harness"
+                f.before_reset(None)
+            raise
+        try:
+            if f.before_reset is not None:
+                f.before_reset(settled_calls)
+        finally:
+            new = f.violations()[before:]
+            reset_harness()
     finally:
         assert new == [], "the app sent Spotify something it does not document"
 
