@@ -241,6 +241,14 @@ export type ToolId =
   | "archive"
   | "routines";
 export interface WorkshopState {
+  readonly orderUndo: null | {
+    readonly kind: "move" | "shuffle";
+    readonly before: readonly Occurrence[];
+    readonly revision: number;
+    readonly configRevision: number;
+    readonly lockRevision: number;
+    readonly sourceRevision: number;
+  };
   readonly phase: "idle" | "loading" | "ready" | "error";
   readonly context: WorkshopContext | null;
   readonly error: Error | null;

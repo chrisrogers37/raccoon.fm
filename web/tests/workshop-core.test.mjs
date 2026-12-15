@@ -87,3 +87,15 @@ test("a swap of two copies of one URI is a draft change, a summary change and a 
   assert.equal(m.sameObservedRows(spotify, rows), true);
   assert.equal(m.sameObservedRows(spotify, swapped), false);
 });
+
+test("the finder returns exact copies and absolute slots without filtering the draft",async()=>{
+  const {findKeys}=await import("../src/pages/workshop/core/find.ts");
+  const {occurrences}=await import("../src/pages/workshop/core/occurrences.ts");
+  const rows=occurrences(Array.from({length:555},(_,i)=>({...track(i===554?1:i+1),name:i===0||i===554?"Café #1":"Title",artists:i?[null]:["DJ 42"],album_name:i?null:"One."})));
+  const keys=rows.map(r=>r.key);
+  assert.deepEqual(findKeys(rows," CAFÉ "),[keys[0],keys[554]]);
+  for(const q of ["#1","42","one."])assert.deepEqual(findKeys(rows,q),[keys[0]]);
+  assert.deepEqual(findKeys(rows,"#555"),[keys[554]]);
+  for(const q of ["#556","#0"," "])assert.deepEqual(findKeys(rows,q),[]);
+  assert.deepEqual(rows.map(r=>r.key),keys);
+});

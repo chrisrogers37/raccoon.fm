@@ -99,6 +99,7 @@ export function createWorkshopController(
     retainedSourceWork: [],
     sourceHandoff: null,
     sourceError: "",
+    orderUndo: null,
     reviewing: false,
     review: null,
     receipt: null,
@@ -130,6 +131,8 @@ export function createWorkshopController(
   let resolveHeldRows: ResolveHeldRows | null = null;
   const update = (patch: Partial<WorkshopState>) => {
     const next = { ...state, ...patch };
+    if(next.orderUndo && (patch.baseline || next.phase!=="ready" || !authenticated() ||
+       next.receipt?.status==="submitting" || !undoMatches(next))) next.orderUndo=null;
     // Publish the new rows and their holds together. An observation can reuse a
     // draft key for a different occurrence of the same Spotify track.
     if (
@@ -253,8 +256,39 @@ export function createWorkshopController(
     receiptNeedsAttention(state.receipt);
   const hasRetainedWork = () =>
     hasDraft() || hasRetainedSourceWork() || hasUnresolvedReceipt();
-  const changed = (rows: readonly Occurrence[]) =>
+  function undoMatches(s:WorkshopState) {
+    const token=s.orderUndo;
+    return token && token.revision===s.revision && token.configRevision===s.configRevision &&
+      token.lockRevision===s.lockRevision && token.sourceRevision===s.sourceRevision;
+  }
+  function clearOrderUndo() {
+    if(state.orderUndo) update({orderUndo:null});
+  }
+  function canUndoOrder() {
+    return !!undoMatches(state) && accessConfirmed() && permission("draft").allowed &&
+      !state.reviewing && !hasUnresolvedReceipt() && !hasRetainedSourceWork();
+  }
+  function undoOrder(){
+    const token=state.orderUndo;
+    if(!token || !canUndoOrder()) return false;
+    // Only undo permutations. Inverting additions or removals would also require
+    // restoring source staging, which belongs to its own coordinator.
+    const remaining=new Map(state.working.map(row=>[row.key,row.uri]));
+    if(remaining.size!==state.working.length || token.before.length!==remaining.size) return false;
+    for(const row of token.before){
+      if(remaining.get(row.key)!==row.uri) return false;
+      remaining.delete(row.key);
+    }
+    atomic(()=>{
+      changed(token.before);
+      update({review:null,notice:"Last reorder undone."});
+    });
+    return true;
+  }
+  const changed = (rows: readonly Occurrence[],kind?:"move"|"shuffle") =>
     update({
+      orderUndo:kind?{kind,before:state.working,revision:state.revision+1,
+        configRevision:state.configRevision,lockRevision:state.lockRevision,sourceRevision:state.sourceRevision}:null,
       working: [...rows],
       revision: state.revision + 1,
       notice: "Draft changes are local until you review and save.",
@@ -365,7 +399,7 @@ export function createWorkshopController(
       return false;
     }
     const next = moveOccurrence(rows, key, position);
-    changed(next);
+    if (!sameRows(rows,next)) changed(next,"move");
     return true;
   }
   function remove(key: string) {
@@ -391,6 +425,7 @@ export function createWorkshopController(
     args: {
       expectedRevision: number;
       expectedLockRevision?: number;
+      undoKind?: "shuffle";
       tracks?: readonly DeepReadonly<WorkshopTrack>[];
       discardStaging?: boolean;
       /** Rows already matched to `next` by identity; skips URI matching. */
@@ -416,7 +451,8 @@ export function createWorkshopController(
       return false;
     }
     if (args.discardStaging) discardStaging();
-    changed(args.rows ? [...args.rows] : remap(state.working, next, args.tracks));
+    const replacement = args.rows ? [...args.rows] : remap(state.working, next, args.tracks);
+    if(!args.undoKind || !sameRows(state.working,replacement)) changed(replacement,args.undoKind);
     return true;
   }
   function append(
@@ -524,6 +560,7 @@ export function createWorkshopController(
     return replace(next, {
       expectedRevision: input.draftRevision,
       expectedLockRevision: input.lockRevision,
+      undoKind: "shuffle",
       ...(rows ? { rows } : {}),
     });
   }
@@ -1344,6 +1381,7 @@ export function createWorkshopController(
     retrySourceHandoff,
     refreshPlaylistHolds: () => admissions.refreshPlaylistHolds(playlistId, () => authenticated() ? actor : null),
     moveOccurrence: move,
+    clearOrderUndo,canUndoOrder,undoOrder,
     removeOccurrence: remove,
     appendTracks: append,
     replaceDraftOrder: replace,

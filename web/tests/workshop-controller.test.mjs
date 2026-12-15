@@ -749,3 +749,34 @@ test("a settled blocking ID cannot adopt another action as this refused Workshop
   assert.equal(t.c.getSnapshot().receipt.status, "refused");
   assert.equal(t.c.permission("review").allowed, true);
 });
+
+test("undo restores the exact pre-shuffle copies and keeps preceding changes",async()=>{
+  const {c,calls}=await harness();
+  const size=calls.length, original=c.getSnapshot().working;
+  c.moveOccurrence(original[2].key,2);
+  const prior=c.getSnapshot().working;
+  const input=c.getPreviewInput();
+  assert.equal(c.applyPreview(input,[uri(2),uri(1),uri(1)],[2,1,0]),true);
+  assert.equal(c.getSnapshot().orderUndo.kind,"shuffle");
+  c.moveOccurrence(prior[2].key,1);
+  assert.equal(c.undoOrder(),true);
+  assert.deepEqual(c.getSnapshot().working,prior);
+  assert.equal(c.undoOrder(),false);
+  assert.equal(c.hasDraft(),true);
+  assert.equal(calls.length,size);
+});
+test("undo ends at changes to locks, configuration, source, draft content, session or submission",async()=>{
+  for(const mutate of [
+    c=>c.setLocks({}), c=>c.configurationChanged(), c=>c.removeOccurrence(c.getSnapshot().working[0].key),
+    c=>c.discardLocal(), c=>c.clearOrderUndo(), (_,change)=>change("another"),
+    c=>c.registerSourceCoordinator({snapshot:()=>[{kind:"raid_promotion",source_playlist_id:null,pending_rows:[{id:91,track_uri:uri(1)}]}],subscribe:()=>()=>{},discard:()=>{}}),
+    async c=>{const r=await c.prepareReview(); await c.submitReviewed(r.id);}
+  ]){
+    const {c,changeActor}=await harness();
+    c.moveOccurrence(c.getSnapshot().working[2].key,1);
+    assert.equal(c.canUndoOrder(),true);
+    await mutate(c,changeActor);
+    assert.equal(c.undoOrder(),false);
+    assert.equal(c.getSnapshot().orderUndo,null);
+  }
+});

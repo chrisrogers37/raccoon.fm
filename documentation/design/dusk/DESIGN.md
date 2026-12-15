@@ -208,6 +208,8 @@ full-width task below them; multi-step setup (Source setup, Archive setup) uses
 `task_panel(full=true)` at every width. Panels load once, keep their inputs,
 results and scroll position, and return focus to their trigger.
 
+Find in playlist highlights one copy in the full draft. A search like #12 addresses a position. Return to matches brings focus back to search. After a move, keep the focused control between the navigation and footer. Undo restores only the most recent move or shuffle.
+
 The ordered list scrolls with the page. A compact row shows the position, 40 px
 artwork, title, artist, duration, held status, Spotify link, drag grip and **Actions**.
 The album gives way to an inline time next to the artist on narrow screens.

@@ -500,3 +500,57 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
+
+.sh-workshop-find {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.sh-workshop-find input {
+  max-width: 100%;
+  width: 340px;
+}
+.sh-workshop-find button {
+  padding-inline: 9px;
+}
+.sh-workshop-track[aria-current="true"] {
+  background: var(--sh-raised);
+  box-shadow: inset 3px 0 var(--sh-accent);
+}
+.sh-workshop-track:not([aria-current]) .sh-workshop-return {
+  display: none;
+}
+.sh-workshop-row-actions {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 10px;
+}
+.sh-workshop-row-actions p,
+.sh-workshop-move-form {
+  margin: 0;
+}
+.sh-workshop-movement {
+  color: var(--sh-accent);
+  margin: 0 8px 6px;
+  overflow-wrap: anywhere;
+}
+@container (width < 570px) {
+  .sh-workshop-find span:empty {
+    display: none;
+  }
+  .sh-workshop-find input {
+    width: 100%;
+  }
+  .sh-workshop-draft-footer:has(button:nth-child(3))
+    .sh-workshop-action-buttons {
+    flex-basis: 100%;
+    justify-content: space-between;
+  }
+  .sh-workshop-draft-footer:has(button:nth-child(3)) button {
+    padding-inline: 4px;
+    font-size: 0.8125rem;
+  }
+}

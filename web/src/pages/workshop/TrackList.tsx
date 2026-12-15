@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { findKeys } from "./core/find";
+import type { ReactNode, RefObject } from "react";
 import Sortable from "sortablejs";
 import { duration } from "./tools/model";
 import { Artwork } from "../../components/Artwork";
@@ -8,6 +9,142 @@ import { useAnnouncer } from "../../a11y/Announcer";
 import { useWorkshop } from "./workspace";
 import type { WorkshopController } from "./core/controller";
 import type { Occurrence } from "./core/types";
+function reveal(target: HTMLElement) {
+  if (
+    !target.isConnected ||
+    target !== document.activeElement ||
+    target.closest("[hidden],[inert]") ||
+    !target.getClientRects().length
+  )
+    return;
+  const page = target.closest(".sh-workshop-content");
+  const nav = document.querySelector(".sh-app-nav")?.getBoundingClientRect();
+  const footer = page
+    ?.querySelector(".sh-workshop-draft-footer")
+    ?.getBoundingClientRect();
+  const view = window.visualViewport;
+  const top = Math.max(view?.offsetTop ?? 0, nav?.bottom ?? 0) + 6;
+  const bottom =
+    Math.min(
+      view ? view.offsetTop + view.height : innerHeight,
+      footer?.top ?? innerHeight,
+    ) - 6;
+  const row = target.closest("[data-occurrence]")?.getBoundingClientRect();
+  const box =
+    row && row.height <= bottom - top ? row : target.getBoundingClientRect();
+  const dy = box.top < top ? box.top - top : Math.max(0, box.bottom - bottom);
+  if (dy) window.scrollBy({ top: dy, behavior: "instant" });
+}
+
+function focusControl(target?: HTMLElement | null) {
+  if (
+    !target?.isConnected ||
+    target.closest("[hidden],[inert]") ||
+    document.activeElement?.closest(".sh-task-panel,[role=dialog]")
+  )
+    return;
+  target.focus({ preventScroll: true });
+  reveal(target);
+}
+
+// Keep typing independent of the sortable list. Mark just one mounted copy.
+function Finder({
+  rows,
+  list,
+  input,
+  go,
+}: {
+  rows: readonly Occurrence[];
+  list: RefObject<HTMLOListElement | null>;
+  input: RefObject<HTMLInputElement | null>;
+  go: (key: string) => void;
+}) {
+  const [query, setQuery] = useState(""),
+    [selected, setSelected] = useState<string | null>(null);
+  const matches = useMemo(() => findKeys(rows, query), [rows, query]);
+  const last = useRef(0);
+  const index =
+    selected && matches.includes(selected)
+      ? matches.indexOf(selected)
+      : Math.min(last.current, matches.length - 1);
+  const key = matches[index];
+  const position = key ? rows.findIndex((row) => row.key === key) + 1 : 0;
+  useLayoutEffect(() => {
+    last.current = Math.max(index, 0);
+    if (selected !== (key ?? null)) setSelected(key ?? null);
+    if (!key) return;
+    const row = list.current?.querySelector(
+      `[data-occurrence="${CSS.escape(key)}"]`,
+    );
+    row?.setAttribute("aria-current", "true");
+    return () => row?.removeAttribute("aria-current");
+  }, [index, key, selected, list]);
+  function search(value: string) {
+    last.current = 0;
+    setQuery(value);
+    setSelected(null);
+  }
+  function cycle(direction: number) {
+    setSelected(
+      matches[(index + direction + matches.length) % matches.length] ?? null,
+    );
+  }
+  return (
+    <form
+      className="sh-workshop-find"
+      role="search"
+      aria-label="Find in playlist"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (key) go(key);
+      }}
+    >
+      <Input
+        ref={input}
+        type="search"
+        value={query}
+        placeholder="Find song, artist or # position"
+        aria-label="Find song, artist or # position"
+        onChange={(e) => search(e.currentTarget.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            search("");
+          }
+        }}
+      />
+      <span role="status" className="sh-caption">
+        {query.trim() &&
+          (key
+            ? `${index + 1} of ${matches.length} · Track ${position}`
+            : "No matching songs")}
+      </span>
+      {query && (
+        <>
+          <Button variant="secondary" disabled={!key} onClick={() => cycle(-1)}>
+            Previous match
+          </Button>
+          <Button variant="secondary" disabled={!key} onClick={() => cycle(1)}>
+            Next match
+          </Button>
+          <Button variant="secondary" type="submit" disabled={!key}>
+            Go to track
+          </Button>
+          <Button
+            variant="secondary"
+            onClick={() => {
+              search("");
+              input.current?.focus();
+            }}
+          >
+            Clear
+          </Button>
+        </>
+      )}
+    </form>
+  );
+}
+
 export function TrackList({
   controller: c,
   renderActions,
@@ -16,6 +153,13 @@ export function TrackList({
   renderActions?: (row: Occurrence) => ReactNode;
 }) {
   const s = useWorkshop(c),
+    input = useRef<HTMLInputElement>(null),
+    frame = useRef(0),
+    [moved, setMoved] = useState<{
+      key: string;
+      text: string;
+      revision: number;
+    } | null>(null),
     list = useRef<HTMLOListElement>(null),
     heading = useRef<HTMLHeadingElement>(null),
     [active, setActive] = useState<string | null>(null),
@@ -26,7 +170,12 @@ export function TrackList({
     if (!active) return;
     function outside(event: Event) {
       const target = event.target;
-      if (!(target instanceof Element) || target.closest("[data-occurrence]")?.getAttribute("data-occurrence") === active) return;
+      if (
+        !(target instanceof Element) ||
+        target.closest("[data-occurrence]")?.getAttribute("data-occurrence") ===
+          active
+      )
+        return;
       if (event.type === "focusin" && !target.matches(":focus-visible")) return;
       setActive(null);
     }
@@ -37,39 +186,71 @@ export function TrackList({
       document.removeEventListener("focusin", outside);
     };
   }, [active]);
-  const focus = (key: string | null) =>
-    requestAnimationFrame(() => {
-      const row = key
-        ? list.current?.querySelector<HTMLElement>(
-            `[data-occurrence="${CSS.escape(key)}"]`,
-          )
-        : null;
-      (
-        row?.querySelector<HTMLElement>("[data-row-actions]") ?? heading.current
-      )?.focus({ preventScroll: true });
+  function scheduleReveal() {
+    cancelAnimationFrame(frame.current);
+    frame.current = requestAnimationFrame(() => {
+      const target = document.activeElement;
+      if (
+        target instanceof HTMLElement &&
+        list.current?.parentElement?.contains(target)
+      )
+        reveal(target);
     });
+  }
+  useEffect(() => {
+    const observer = new ResizeObserver(scheduleReveal);
+    for (const node of [
+      document.querySelector(".sh-app-nav"),
+      list.current
+        ?.closest(".sh-workshop-content")
+        ?.querySelector(".sh-workshop-draft-footer"),
+    ])
+      if (node) observer.observe(node);
+    const view = window.visualViewport;
+    view?.addEventListener("resize", scheduleReveal);
+    return () => {
+      observer.disconnect();
+      view?.removeEventListener("resize", scheduleReveal);
+      cancelAnimationFrame(frame.current);
+    };
+  }, []);
+  const rowFor = (key: string) =>
+    list.current?.querySelector<HTMLElement>(
+      `[data-occurrence="${CSS.escape(key)}"]`,
+    );
+  const focus = (key: string | null) =>
+    requestAnimationFrame(() =>
+      focusControl(
+        (key &&
+          rowFor(key)?.querySelector<HTMLElement>("[data-row-actions]")) ||
+          heading.current,
+      ),
+    );
   function move(key: string, n: number, trigger?: HTMLElement | null) {
-    const row = c.getSnapshot().working.find((r) => r.key === key);
+    const before = c.getSnapshot().working;
+    const from = before.findIndex((row) => row.key === key);
     if (c.moveOccurrence(key, n)) {
-      announce(
-        `${row?.track.name} moved to position ${c.getSnapshot().working.findIndex((r) => r.key === key) + 1}.`,
-        `workshop-move-${++events.current}`,
-      );
+      const { working, revision } = c.getSnapshot();
+      const to = working.findIndex((row) => row.key === key);
+      const text =
+        from === to
+          ? `${before[from]?.track.name} is already at position ${to + 1}.`
+          : `${before[from]?.track.name} moved from ${from + 1} to ${to + 1}.`;
+      setMoved({ key, text, revision });
+      announce(text, `workshop-move-${++events.current}`);
       requestAnimationFrame(() => {
-        if (trigger?.isConnected && !(trigger as HTMLButtonElement).disabled) {
-          trigger.focus({ preventScroll: true });
-          return;
-        }
-        const panel = list.current?.querySelector<HTMLElement>(
-          `[data-occurrence="${CSS.escape(key)}"] [data-action-first]`,
-        );
-        const first = panel
-          ?.closest("[role=region]")
-          ?.querySelector<HTMLElement>("button:not(:disabled)");
-        first?.focus({ preventScroll: true });
+        const row = rowFor(key);
+        const target =
+          trigger && row?.contains(trigger) && !trigger.matches(":disabled")
+            ? trigger
+            : (row?.querySelector<HTMLElement>(
+                "[role=region] button:not(:disabled)",
+              ) ?? row?.querySelector<HTMLElement>("[data-row-actions]"));
+        focusControl(target);
       });
-    } else
-      announce(c.getSnapshot().notice, `workshop-refused-${++events.current}`);
+      return true;
+    }
+    return false;
   }
   function remove(key: string) {
     const rows = c.getSnapshot().working,
@@ -128,7 +309,11 @@ export function TrackList({
     return () => sortable.destroy();
   }, [c]);
   return (
-    <section aria-labelledby="workshop-tracks-heading">
+    <section
+      aria-labelledby="workshop-tracks-heading"
+      onFocusCapture={scheduleReveal}
+    >
+      <Finder rows={s.working} input={input} list={list} go={focus} />
       <h2
         className="sh-workshop-hidden"
         id="workshop-tracks-heading"
@@ -155,7 +340,13 @@ export function TrackList({
         {s.working.map((row, i) => (
           <TrackRow
             key={row.key}
-            extraActions={renderActions?.(row)}
+            extraActions={active === row.key ? renderActions?.(row) : null}
+            movement={
+              moved?.key === row.key && moved.revision === s.revision
+                ? moved.text
+                : ""
+            }
+            onReturn={() => focusControl(input.current)}
             row={row}
             position={i + 1}
             total={s.working.length}
@@ -187,7 +378,11 @@ function TrackRow({
   onMove,
   onRemove,
   extraActions,
+  movement,
+  onReturn,
 }: {
+  movement: string;
+  onReturn: () => void;
   extraActions?: ReactNode;
   row: Occurrence;
   position: number;
@@ -197,7 +392,7 @@ function TrackRow({
   permitted: boolean;
   onOpen: () => void;
   onClose: () => void;
-  onMove: (n: number, trigger?: HTMLElement | null) => void;
+  onMove: (n: number, trigger?: HTMLElement | null) => boolean;
   onRemove: () => void;
 }) {
   const [value, setValue] = useState(String(position)),
@@ -283,6 +478,7 @@ function TrackRow({
           Actions
         </Button>
       </div>
+      {movement && <p className="sh-workshop-movement">{movement}</p>}
       {active && (
         <div
           ref={region}
@@ -291,7 +487,7 @@ function TrackRow({
           role="region"
           aria-label={`${title} occurrence ${position} actions`}
         >
-          <p>Move this copy one place or enter a position.</p>
+          <p>Move this copy one place or enter a position (1–{total}).</p>
           <div className="sh-workshop-action-buttons">
             <Button
               ref={first}
@@ -309,14 +505,7 @@ function TrackRow({
             >
               Move down
             </Button>
-            <Button variant="danger" disabled={!permitted} onClick={onRemove}>
-              Remove from draft
-            </Button>
-            <Button variant="secondary" onClick={onClose}>
-              Close actions
-            </Button>
           </div>
-          {extraActions}
           <form
             noValidate
             className="sh-workshop-move-form"
@@ -328,10 +517,9 @@ function TrackRow({
                 return;
               }
               setError("");
-              onMove(
-                Math.max(1, Math.min(total, Math.trunc(n))),
-                (e.nativeEvent as SubmitEvent).submitter,
-              );
+              const destination = Math.max(1, Math.min(total, Math.trunc(n)));
+              if (onMove(destination, (e.nativeEvent as SubmitEvent).submitter))
+                setValue(String(destination));
             }}
           >
             <Field
@@ -359,6 +547,22 @@ function TrackRow({
               Move
             </Button>
           </form>
+          <div className="sh-workshop-action-buttons">
+            <Button
+              className="sh-workshop-return"
+              variant="secondary"
+              onClick={onReturn}
+            >
+              Return to matches
+            </Button>
+            <Button variant="danger" disabled={!permitted} onClick={onRemove}>
+              Remove from draft
+            </Button>
+            <Button variant="secondary" onClick={onClose}>
+              Close actions
+            </Button>
+          </div>
+          {extraActions}
         </div>
       )}
     </li>

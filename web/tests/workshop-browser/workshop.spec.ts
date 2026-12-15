@@ -877,3 +877,38 @@ test("Stay preserves the filter and the exact choice in Switch playlist",async({
   await expect(search).toHaveValue("morning");
   await expect(choice).toBeFocused();
 });
+
+test("find, jump, move and undo keep the exact song and its control visible", async({page})=>{
+  const calls=await start(page,"workshop-happy","/workshop/target",555);
+  const search=page.getByRole("searchbox",{name:/Find song/});
+  await search.fill("#555");
+  await search.press("Enter");
+  const rows=page.locator("[data-occurrence]");
+  await expect(rows).toHaveCount(555);
+  await expect(rows.last().locator("[data-row-actions]")).toBeFocused();
+  const id=await rows.last().getAttribute("data-occurrence");
+  await page.keyboard.press("Enter");
+  await page.getByRole("button",{name:"Return to matches"}).click();
+  await expect(search).toBeFocused();
+  await search.fill("#1");
+  await search.press("Enter");
+  await expect(rows.first().locator("[data-row-actions]")).toBeFocused();
+  await page.keyboard.press("Enter");
+  const input=page.getByLabel("Move to position",{exact:true});
+  for (const position of [555,1]){
+    await input.fill(String(position));
+    await input.press("Enter");
+    await expect(rows.nth(position-1).getByRole("button",{name:"Move",exact:true})).toBeFocused();
+    await expect.poll(()=>page.evaluate(()=>{
+      const target=document.activeElement!;
+      const box=target.getBoundingClientRect();
+      return box.top>=document.querySelector(".sh-app-nav")!.getBoundingClientRect().bottom &&
+        box.bottom<=document.querySelector(".sh-workshop-draft-footer")!.getBoundingClientRect().top &&
+        target.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));
+    })).toBe(true);
+  }
+  await page.getByRole("button",{name:"Undo move"}).click();
+  await expect(rows.last()).not.toHaveAttribute("data-occurrence",id!);
+  await expect(rows.last()).toContainText("First Light");
+  expect(calls.some(x=>x.method!=="GET")).toBe(false);
+});

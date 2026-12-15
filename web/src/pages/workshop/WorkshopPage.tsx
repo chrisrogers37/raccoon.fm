@@ -105,6 +105,7 @@ export function WorkshopPage({
     announce = useAnnouncer(),
     heading = useRef<HTMLHeadingElement>(null),
     toolsButton = useRef<HTMLButtonElement>(null),
+    status = useRef<HTMLParagraphElement>(null),
     reviewOpener = useRef<HTMLElement | null>(null),
     decision = useDraftDecision(),
     notice = useRef(""),
@@ -118,6 +119,7 @@ export function WorkshopPage({
   const Layout = accessConfirmed ? Workspace : Fragment;
   useEffect(() => {
     if (c.getSnapshot().phase === "idle") void c.load();
+    return c.clearOrderUndo;
   }, [c]);
   useEffect(() => {
     if (!accessConfirmed) decision.cancel();
@@ -430,7 +432,7 @@ export function WorkshopPage({
                     }
                   />
                   <footer className="sh-workshop-draft-footer">
-                    <p tabIndex={-1}>
+                    <p ref={status} tabIndex={-1}>
                       <strong>
                         {attention
                           ? "Attention"
@@ -442,6 +444,19 @@ export function WorkshopPage({
                       </strong>
                     </p>
                     <div className="sh-workshop-action-buttons">
+                      {s.orderUndo && c.canUndoOrder() && (
+                        <Button
+                          variant="secondary"
+                          onClick={() => {
+                            if (c.undoOrder())
+                              status.current?.focus({ preventScroll: true });
+                          }}
+                        >
+                          {s.orderUndo.kind === "move"
+                            ? "Undo move"
+                            : "Undo shuffle"}
+                        </Button>
+                      )}
                       {receipt && (
                         <Button
                           variant="secondary"
