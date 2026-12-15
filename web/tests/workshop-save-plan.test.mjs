@@ -8,6 +8,13 @@ const vectors = JSON.parse(
   readFileSync(new URL("../../tests/fixtures/workshop_save_preflight.json", import.meta.url), "utf8"),
 );
 const modes = new Set(["unchanged", "move", "add", "remove", "replace"]);
+// The fixture describes the date consequence of the decision, outside the response shape.
+const dateScopeByOutcome = {
+  unchanged: "keep",
+  move: "keep",
+  replace: "reset_all",
+  positional_save_too_large: "blocked",
+};
 
 function expandRecipe({ size, duplicate, order, left }) {
   assert.equal(size, 555);
@@ -67,11 +74,9 @@ for (const entry of vectors) {
     }
 
     if (generated) {
-      // The fixture describes the date consequence of the decision, outside the response shape.
-      const dateScopeByMode = { unchanged: "keep", move: "keep", replace: "reset_all" };
-      const dateScope = Object.hasOwn(plan, "error") ? "blocked" : dateScopeByMode[plan.mode];
-      assert.ok(Object.values(dateScopeByMode).includes(entry.date_scope) || entry.date_scope === "blocked");
-      assert.equal(dateScope, entry.date_scope);
+      const outcome = plan.mode ?? plan.error;
+      assert.ok(Object.hasOwn(dateScopeByOutcome, outcome));
+      assert.equal(dateScopeByOutcome[outcome], entry.date_scope);
     }
   });
 }
