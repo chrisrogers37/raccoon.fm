@@ -270,9 +270,10 @@ def _remember(target, observations):
             terminal.setdefault(key, resolution)
             conflicts.setdefault(key, {terminal[key]["evidence_id"]}).add(evidence_id)
             actions[key] = {**action, "state": "unknown"}
-        elif route_matches and not outstanding:
-            actions.pop(key, None)
-            terminal.setdefault(key, resolution)
+        elif key in actions and not outstanding and new_receipt:
+            # A later pending or unknown report must be resolved with unused evidence.
+            actions.pop(key)
+            terminal[key] = resolution
     return list(holds.values()), next(iter(actions.values()), None), candidate_alias_seen
 
 

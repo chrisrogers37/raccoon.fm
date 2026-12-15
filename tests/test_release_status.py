@@ -524,3 +524,46 @@ def test_invalid_route_claim_followed_by_other_outcome_stays_held(handoff, scena
             },
         }, revision if intent_recorded else revision - 1)
         assert status()["next_action"] == "reconcile_action"
+
+
+@pytest.mark.parametrize("reopened_state", ["pending", "unknown"])
+def test_reopened_promotion_requires_an_unused_verified_receipt(handoff, scenario, reopened_state):
+    run, observe, status = handoff
+    target = scenario["target"]
+    run("start", data=target)
+    lost = scenario["timeline"][10]["observation"]
+    observe(lost, 0)
+
+    def submit(revision, evidence_id=None, *, outcome="no_effect", reconciles=None):
+        action = {**lost["action"], "state": reopened_state}
+        if evidence_id is not None:
+            resolution = {"outcome": outcome, "verified_by": target["owner"], "evidence_id": evidence_id}
+            if reconciles is not None:
+                resolution["reconciles"] = reconciles
+            action.update(state="resolved", resolution=resolution)
+        observe({
+            **lost, "sequence": 11 + revision, "observed_at": f"2026-12-15T14:25:{11 + revision:02d}Z",
+            "action": action,
+        }, revision)
+
+    submit(1, "original")
+    submit(2, "original")
+    assert status()["next_action"] == "review_promotion"
+    submit(3)
+    submit(4, "original")
+    assert status("resume")["next_action"] == "reconcile_action"
+    submit(5, "second")
+    assert status()["next_action"] == "review_promotion"
+
+    submit(6)
+    for revision, evidence_id in enumerate(("original", "second", "original"), start=7):
+        submit(revision, evidence_id)
+        assert status("resume")["next_action"] == "reconcile_action"
+
+    submit(10, "conflict", outcome="applied")
+    submit(11, "second")
+    assert status()["next_action"] == "reconcile_action"
+    submit(12, "incomplete-review", reconciles=["original", "conflict"])
+    assert status()["next_action"] == "reconcile_action"
+    submit(13, "superseding-review", reconciles=["second", "conflict"])
+    assert status()["next_action"] == "review_promotion"
