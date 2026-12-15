@@ -30,6 +30,7 @@ import {
   confirmedDismissal,
   createSourceAction,
   freeze,
+  matchPendingRows,
   pendingTrack,
   prepareTasks,
   records,
@@ -323,8 +324,12 @@ export function createSourcesController(
       state.configurationUnknown
     )
       return false;
-    const ready = visiblePending().filter((x) => ids.includes(x.id));
-    if (ready.length !== new Set(ids).size) {
+    const requestedIds = new Set(ids);
+    const reviewed = state.pending.value.filter((row) =>
+      requestedIds.has(row.id),
+    );
+    const ready = matchPendingRows(visiblePending(), reviewed);
+    if (!ready || ready.length !== requestedIds.size) {
       update({
         error:
           "One of these rows is held by another action or no longer pending.",

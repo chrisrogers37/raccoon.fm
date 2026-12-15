@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  matchPendingRows,
   prepareTasks,
   removeArchiveCopy,
   cancelArchiveCopies,
@@ -8,6 +9,29 @@ import {
   sourceResult,
 } from "../src/pages/workshop/sources/model.ts";
 import { uri } from "./workshop-data.mjs";
+test("matching reviewed pending rows preserves display order and deduplicates repeated requests", () => {
+  const first = { id: 7, track_uri: uri(1) };
+  const second = { id: 8, track_uri: uri(1) };
+  const other = { id: 9, track_uri: uri(2) };
+  assert.deepEqual(
+    matchPendingRows([first, other, second], [second, first, { ...first }]),
+    [first, second],
+  );
+  assert.deepEqual(matchPendingRows([first], []), []);
+});
+
+test("matching reviewed pending rows rejects stale and ambiguous identities", () => {
+  const first = { id: 7, track_uri: uri(1) };
+  const second = { id: 8, track_uri: uri(2) };
+  const changed = { ...second, track_uri: uri(3) };
+  assert.equal(matchPendingRows([first], [first, second]), null);
+  assert.equal(matchPendingRows([first, first], [first, second]), null);
+  assert.equal(matchPendingRows([first, first], [first]), null);
+  assert.equal(matchPendingRows([first, changed], [first, second]), null);
+  assert.equal(matchPendingRows([second, changed], [second]), null);
+  assert.equal(matchPendingRows([second], [second, changed]), null);
+});
+
 const staging = [
   {
     kind: "raid_promotion",

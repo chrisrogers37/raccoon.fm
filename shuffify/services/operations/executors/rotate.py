@@ -159,6 +159,7 @@ def execute_rotate(runtime, config, *, prepare_key):
     if current_observer() is not runtime.journal:
         raise JobExecutionError("Rotation requires the operation's outer journal observer")
     prepared = prepare_rotate(runtime, config, prepare_key=prepare_key)
+    runtime.journal.expect_verification(len(prepared["actions"]))
     observe_resources(runtime, prepared["before"])
     for action in prepared["actions"]:
         runtime.check_pending_control()

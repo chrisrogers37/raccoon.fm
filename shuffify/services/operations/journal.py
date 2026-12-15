@@ -6,6 +6,8 @@ from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from shuffify.spotify.deadline import SpotifyDeadlineError, check_deadline
 from shuffify.spotify.dispatch_guard import (
     SpotifyDispatchBlocked,
@@ -109,7 +111,10 @@ def _resume_read_retry(retry, now):
     return retry
 
 
-def _read_retry_cutoff(first, budget):
+def _read_retry_cutoff(budget):
+    first = datetime.fromisoformat(budget["first_deferred_at"])
+    if first.tzinfo is None:
+        raise JournalError("A retry start must include its timezone")
     return first + timedelta(seconds=READ_DEFERRAL_WINDOW_SECONDS + budget.get("workspace_wait_seconds", 0))
 
 
@@ -194,6 +199,29 @@ class DurableJournal:
                            "baselines": current["baselines"],
                            "local_before": current["local_before"]})
 
+    def expect_verification(self, action_count):
+        """Persist the end of a frozen action list with its plans, before any dispatch.
+
+        Each action creates one plan, possibly with multiple batches. A crash after
+        the last acknowledgement must be distinguishable from a completed prefix.
+        """
+        current = self.doc.get("boundaries", {}).get("current")
+        if not current or not action_count:
+            return
+        end = current["start"] + action_count
+        if "verification_end" not in current:
+            current["verification_end"] = end
+            self.doc["boundaries"]["revision"] += 1
+        elif current["verification_end"] != end:
+            raise NeedsAttention("prepared_intent_changed")
+
+    def _verifying(self):
+        current = self.doc.get("boundaries", {}).get("current")
+        if self._retry_phase() != "forward" or not current or current.get("verification_end") != len(self.doc["plans"]):
+            return False
+        batches = [item for step in self.doc["plans"][current["start"]:] for item in step["batches"]]
+        return bool(batches) and all(item["state"] == "acknowledged" for item in batches)
+
     def verify_step(self, name, *, on_verified=None):
         """Freshly reconcile the complete ledger without dispatching forward work."""
         self.check_pending_control()
@@ -230,6 +258,7 @@ class DurableJournal:
         accepted = {**current, "state": "accepted", "end": len(document["plans"]), "result": deepcopy(result),
                     "local_steps": sorted(set(receipts) - set(current["local_before"]))}
         accepted.pop("verified", None)
+        accepted.pop("verification_end", None)
         boundaries["accepted"].append(accepted)
         boundaries["current"] = None
         boundaries["revision"] += 1
@@ -298,12 +327,9 @@ class DurableJournal:
         deadlines = []
         read_retry = self.doc.get("read_retry", {})
         resumed = _resume_read_retry(read_retry, now)
-        first = resumed.get("first_deferred_at")
-        if first and not resumed.get("exhausted"):
-            started = datetime.fromisoformat(first)
-            if started.tzinfo is None:
-                raise JournalError("A retry start must include its timezone")
-            if now >= _read_retry_cutoff(started, resumed):
+        if resumed and not resumed.get("exhausted"):
+            cutoff = self._retry_cutoff(resumed)
+            if cutoff is not None and now >= cutoff:
                 self.doc["read_retry"] = resumed
                 self._exhaust_read_retry()
         retry = read_retry.get("next_attempt_at")
@@ -320,7 +346,7 @@ class DurableJournal:
             raise OperationDeferred(max(deadlines))
         if resumed is not read_retry:
             self.doc["read_retry"] = resumed
-            self._save()
+            self._save(retry=resumed)
 
     @staticmethod
     def _rejected_batch_deadlines(steps, now):
@@ -344,7 +370,27 @@ class DurableJournal:
         for step in self._plans():
             step["batches_done"] = sum(item["state"] == "acknowledged" for item in step["batches"])
 
-    def _save(self):
+    def defer_verification_io(self, error, *, retry=None):
+        """Resume from the last committed checkpoint, never undo a completed write set for a DB outage."""
+        if not self._verifying():
+            return
+        retry = retry or self.doc.get("read_retry", {})
+        due = datetime.now(timezone.utc) + timedelta(seconds=5)
+        if retry.get("next_attempt_at"):
+            due = max(due, datetime.fromisoformat(retry["next_attempt_at"]))
+        raise OperationDeferred(due) from error
+
+    def _save(self, *, retry=None, acknowledging=False):
+        try:
+            self._write_checkpoint()
+        except SQLAlchemyError as error:
+            # Only the acknowledgement or retry checkpoint itself is eligible.
+            # An unrelated pending retry must not mask proof publication failure.
+            if retry or acknowledging:
+                self.defer_verification_io(error, retry=retry)
+            raise
+
+    def _write_checkpoint(self):
         self._progress()
         owned = {"version", "phase", "status", "resources", "plans", "compensation", "compensation_resources",
                  "choices", "recovery", "observations", "progress", "abort", "boundaries",
@@ -388,6 +434,16 @@ class DurableJournal:
     def _read_key(self, kind, *parts):
         return ":".join([self._retry_phase(), kind, *map(str, parts)])
 
+    def _parked_verifications(self, retry):
+        prefix = self._read_key("verify", "")
+        return (budget for key, budget in retry.get("parked", {}).items() if key.startswith(prefix))
+
+    def _retry_cutoff(self, retry):
+        # Another read can temporarily own the retry while verification is still
+        # pending. Its Retry-After must not extend that verification's window.
+        budgets = (retry, *self._parked_verifications(retry))
+        return min((_read_retry_cutoff(b) for b in budgets if b.get("first_deferred_at")), default=None)
+
     def defer_read(self, error, key=None):
         """Persist a safe read's retry deadline without changing the mutation direction.
 
@@ -404,7 +460,7 @@ class DurableJournal:
             paused = pause_read_retry_for_workspace(self.doc, busy.wait_started_at or datetime.now(timezone.utc))
             if paused is not self.doc:
                 self.doc = paused
-                self._save()
+                self._save(retry=paused.get("read_retry"))
             raise _wait_for_workspace(busy) from error
         delay = read_retry_delay(error)
         if delay is None:
@@ -420,9 +476,6 @@ class DurableJournal:
             parked[holder] = held
             held = {}
         budget = held or parked.pop(key, {})
-        first = datetime.fromisoformat(budget["first_deferred_at"]) if budget.get("first_deferred_at") else now
-        if first.tzinfo is None:
-            raise JournalError("A retry start must include its timezone")
         attempts, deadlines = budget.get("attempts", 0), budget.get("deadline_expiries", 0)
         if type(attempts) is not int or attempts < 0 or type(deadlines) is not int or deadlines < 0:
             raise JournalError("A retry counter must be a nonnegative integer")
@@ -439,26 +492,28 @@ class DurableJournal:
                 deadlines += 1
                 break
             current = current.__cause__ or current.__context__ or getattr(current, "cause", None)
-        cutoff = _read_retry_cutoff(first, budget)
+        retry = {"key": key, "phase": self.doc["phase"], "attempts": attempts + 1,
+                 "first_deferred_at": budget.get("first_deferred_at") or now.isoformat(),
+                 "deadline_expiries": deadlines,
+                 "error_code": "read_rate_limited" if isinstance(error, SpotifyRateLimitError)
+                 else "read_temporarily_unavailable"}
+        if "workspace_wait_seconds" in budget:
+            retry["workspace_wait_seconds"] = budget["workspace_wait_seconds"]
+        if parked:
+            retry["parked"] = parked
+        cutoff = self._retry_cutoff(retry)
         # Clamp before constructing a timedelta: even an enormous Retry-After
         # must not overflow or reserve this target beyond its durable window.
         due = now + timedelta(seconds=min(delay, max(0, (cutoff - now).total_seconds())))
         if previous.get("next_attempt_at"):
             due = min(cutoff, max(due, datetime.fromisoformat(previous["next_attempt_at"])))
-        self.doc["read_retry"] = {"key": key, "next_attempt_at": due.isoformat(), "phase": self.doc["phase"],
-                                  "attempts": attempts + 1, "first_deferred_at": first.isoformat(),
-                                  "deadline_expiries": deadlines,
-                                  "error_code": "read_rate_limited" if isinstance(error, SpotifyRateLimitError)
-                                  else "read_temporarily_unavailable"}
-        if "workspace_wait_seconds" in budget:
-            self.doc["read_retry"]["workspace_wait_seconds"] = budget["workspace_wait_seconds"]
-        if parked:
-            self.doc["read_retry"]["parked"] = parked
+        retry["next_attempt_at"] = due.isoformat()
+        self.doc["read_retry"] = retry
         self.doc["read_deferrals"] = {"phase": self._retry_phase(), "count": deferrals + 1}
         if (attempts + 1 >= READ_DEFERRAL_LIMIT or deadlines >= READ_DEADLINE_LIMIT or now >= cutoff
                 or deferrals + 1 >= PHASE_DEFERRAL_LIMIT):
             self._exhaust_read_retry()
-        self._save()
+        self._save(retry=retry)
         raise OperationDeferred(due) from error
 
     def _release_read_budget(self, key):
@@ -484,7 +539,7 @@ class DurableJournal:
             self.doc.pop("read_retry")
         else:
             self.doc["read_retry"] = remaining
-        self._save()
+        self._save(retry=previous)
 
     def _exhaust_read_retry(self):
         retry = self.doc["read_retry"]
@@ -495,17 +550,36 @@ class DurableJournal:
                   "retryable": False}
         if self.doc["phase"] == "forward":
             self.doc.setdefault("abort", {"reason": "read_retry_exhausted", "result": deepcopy(result)})
-        self._save()
+        # Final verification precedes the verified step checkpoint. Persist the hold
+        # with the abort so a restart cannot mistake it for permission to roll back.
+        if self._verifying():
+            self._attention("read_retry_exhausted", retry=retry)
+        else:
+            self._save()
         raise ReadRetryExhausted("read_retry_exhausted", result)
 
-    def _read_call(self, read, resource):
+    def read_for_verification(self, resource, label, expected):
+        """Only a fresh final observation clears this budget, never a successful reconciliation."""
+        def read_current(playlist):
+            observed = self.read_resource(playlist)
+            verdict = self._expected_verdict(playlist, observed, expected, expected.get("snapshot_id"))
+            if verdict == STALE:
+                raise SpotifyPlaylistReadUnsettled("The playlist read lags the last acknowledged write")
+            if verdict != CURRENT:
+                raise NeedsAttention(label + "_verification_failed")
+            return observed
+
+        return self._read_call(read_current, resource, key=self._read_key("verify", label, resource))
+
+    def _read_call(self, read, resource, *, key=None):
         self._defer_if_needed()
+        key = key or self._read_key("resource", resource)
         try:
             check_deadline()
             result = read(resource)
         except Exception as error:
-            self.defer_read(error, self._read_key("resource", resource))
-        self._release_read_budget(self._read_key("resource", resource))
+            self.defer_read(error, key)
+        self._release_read_budget(key)
         return result
 
     def _settle_lag(self, resource, reason, *, kind="stale"):
@@ -526,30 +600,38 @@ class DurableJournal:
             _, reason = reconcile_resource(*self._resource_ledger(resource), observed)
         self._settle_lag(resource, reason, kind="move-readback")
 
-    def _verdict(self, resource, observed, expected, snapshot=None, *, chain_snapshot=True):
+    def _compare(self, resource, observed, expected, snapshot=None, *, chain_snapshot=True):
         """Judge an observation against `expected` using the resource's own known snapshot chain.
 
-        A stale read defers within the read budget. `snapshot` overrides the chain's expected
-        snapshot for callers that carry their own frozen expectation.
+        `snapshot` overrides the chain's expected snapshot for callers with a frozen expectation.
         """
         base, batches = self._resource_ledger(resource)
         chain_expected, chain, earlier, _ = walk(base, batches)
         if not chain_snapshot and chain:
             # The caller's snapshot may predate an acknowledged write; the latest one is as good.
             earlier = earlier + [(chain_expected, chain)]
-        verdict = observation_verdict(observed, expected, chain if chain_snapshot else snapshot, earlier)
+        return observation_verdict(observed, expected, chain if chain_snapshot else snapshot, earlier)
+
+    def _verdict(self, resource, observed, expected):
+        verdict = self._compare(resource, observed, expected)
         self._settle_lag(resource, STALE_READ if verdict == STALE else None)
         return verdict
 
+    def _expected_verdict(self, resource, observed, expected, snapshot):
+        if resource not in self.doc["resources"]:
+            current = content(observed) == content(expected) and (
+                not snapshot or observed.get("snapshot_id") == snapshot)
+            return CURRENT if current else CHANGED
+        occurrences = TRACK_ADDED_AT in self.doc["resources"][resource]["baseline"]
+        return self._compare(
+            resource, observed, content(expected, occurrences=occurrences), snapshot, chain_snapshot=False,
+        )
+
     def observation_is_current(self, resource, observed, expected, snapshot):
         """True when `observed` is the expected state of a resource this run wrote; defers a stale read."""
-        if resource not in self.doc["resources"]:
-            return content(observed) == content(expected) and (
-                not snapshot or observed.get("snapshot_id") == snapshot)
-        occurrences = TRACK_ADDED_AT in self.doc["resources"][resource]["baseline"]
-        return self._verdict(
-            resource, observed, content(expected, occurrences=occurrences), snapshot, chain_snapshot=False,
-        ) == CURRENT
+        verdict = self._expected_verdict(resource, observed, expected, snapshot)
+        self._settle_lag(resource, STALE_READ if verdict == STALE else None)
+        return verdict == CURRENT
 
     def _read(self, resource, *, scope=None):
         scope = scope or self.doc["resources"].get(resource, {}).get("scope", "tracks")
@@ -775,7 +857,7 @@ class DurableJournal:
         self._save()
         return plan_id
 
-    def _attention(self, reason, observations=None):
+    def _attention(self, reason, observations=None, *, retry=None):
         self.doc["status"] = "needs_attention"
         # Restoring a move by replacing URIs would assign new added_at values.
         available = (not any(step["kind"] == "move" for step in self.doc["plans"])
@@ -783,7 +865,7 @@ class DurableJournal:
         self.doc["recovery"] = {"available": available, "action": "restore" if available else None, "reason": reason}
         if observations:
             self.doc["observations"] = deepcopy(observations)
-        self._save()
+        self._save(retry=retry)
         return self.outcome()
 
     def outcome(self):
@@ -886,7 +968,7 @@ class DurableJournal:
         item.update(state="acknowledged", snapshot_id=snapshot)
         if direct:
             item["direct_ack"] = True
-        self._save()
+        self._save(acknowledging=True)
 
     def resume(self, *, on_verified=None):
         if self.doc["status"] in {"needs_attention", "failed"}:

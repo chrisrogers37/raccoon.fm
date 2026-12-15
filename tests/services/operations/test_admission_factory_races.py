@@ -80,3 +80,44 @@ def test_conflicting_concurrent_intent_never_calls_the_losing_factory(postgres_r
                            intent={'version': 1, 'choice': 'changed'}, command_factory=factory)
     assert calls == before
     assert repository.get(accepted.id).payload['command']['captured_revision'] == 1
+
+
+@pytest.mark.integration
+def test_workshop_status_is_unresolved_until_the_original_admission_commits(postgres_repository):
+    from hashlib import sha256
+
+    from shuffify.models.db import Workspace
+    from shuffify.services.workshop_request_status import (
+        REQUEST_PROOF_FIELD,
+        build_request_proof,
+        lookup_request_status,
+    )
+    from shuffify.services.workspace_control import require_current_grant
+
+    repository = postgres_repository
+    workspace_id = seed_workspace(repository)
+    digest = sha256(b'{"track_uris":[]}').hexdigest()
+    key = "before-reply"
+
+    def build(storage):
+        owner = storage.get(Workspace, workspace_id)
+        connection = owner.spotify_connection
+        grant = (connection.id, connection.credential_generation, connection.control_generation)
+        require_current_grant(*grant, storage=storage, workspace_id=workspace_id)
+        return ["target"], {"version": 1, "command": {"playlist_id": "target"},
+                            REQUEST_PROOF_FIELD: build_request_proof(digest, grant)}
+
+    def read():
+        with Session(repository.engine) as reader:
+            reader.connection().exec_driver_sql("SET LOCAL statement_timeout = '2s'")
+            owner = reader.get(Workspace, workspace_id)
+            return lookup_request_status(reader, owner, "target", key, digest)
+
+    with Session(repository.engine) as writer, writer.begin():
+        admitted = repository.enqueue(
+            kind="workshop_commit", workspace_id=workspace_id, request_key=key,
+            intent={"version": 1, "playlist_id": "target"}, command_factory=build, storage=writer,
+        )
+        assert read() == {"success": True, "status": "unresolved"}
+
+    assert read() == {"success": True, "status": "accepted", "operation_id": admitted.id, "state": "queued"}

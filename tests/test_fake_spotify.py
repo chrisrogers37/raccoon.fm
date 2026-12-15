@@ -849,16 +849,64 @@ def wait_until(what, condition, timeout=10):
         time.sleep(0.005)
 
 
-def call_in_thread(client, path, headers):
-    """GET ``path`` from a thread of its own, so the test can act while the fake holds the call: the thread,
-    and a list that gains the status the call is answered with."""
+def call_in_thread(client, path, headers, method="GET", **kwargs):
+    """Call ``path`` (GET unless ``method`` says otherwise) from a thread of its own, so the test can act while
+    the fake holds the call: the thread, and a list that gains the status the call is answered with."""
     statuses = []
     thread = threading.Thread(
-        target=lambda: statuses.append(client.application.test_client().get(path, headers=headers).status_code),
+        target=lambda: statuses.append(
+            client.application.test_client().open(path, method=method, headers=headers, **kwargs).status_code),
         daemon=True,  # a test that fails with the call held must not make the run wait out the delay
     )
     thread.start()
     return thread, statuses
+
+
+class TestPlaylistAttempts:
+    def test_rejected_request_is_recorded_as_complete(self, client, alice):
+        playlist_id = pid("alice-on-repeat")
+        response = client.delete(f"/v1/playlists/{playlist_id}/items", headers=alice)
+
+        assert response.status_code == 400
+        assert client.get("/_fake/calls").get_json() == [{
+            "operation": "DELETE /playlists/{playlist_id}/items",
+            "user": "alice",
+            "client_id": CLIENT_ID,
+            "playlist_id": playlist_id,
+            "attempt_id": 1,
+            "completed": True,
+        }]
+        client.post("/_fake/reset")
+        assert client.get("/_fake/calls").get_json() == []
+
+    def test_held_duplicate_is_visible_before_and_after_completion(self, client, store, alice):
+        playlist = store.playlists[pid("alice-on-repeat")]
+        target = playlist.uris[0]
+        expected_order = [uri for uri in playlist.uris if uri != target]
+        path = f"/v1/playlists/{playlist.id}/items"
+        body = {"items": [{"uri": target}]}
+        operation = "DELETE /playlists/{playlist_id}/items"
+
+        assert client.delete(path, headers=alice, json=body).status_code == 200
+        assert playlist.uris == expected_order
+        first, = client.get("/_fake/calls").get_json()
+        assert first["completed"] is True
+        arm(client, operation=operation, kind="slow", delay=30, playlist_id=playlist.id)
+
+        thread, statuses = call_in_thread(client, path, alice, method="DELETE", json=body)
+        try:
+            wait_until("duplicate to reach the fault", lambda: fired(client) == [1])
+            original, duplicate = client.get("/_fake/calls").get_json()
+            assert original == first
+            assert duplicate == dict(first, attempt_id=first["attempt_id"] + 1, completed=False)
+        finally:
+            client.post("/_fake/faults/release")
+            thread.join(10)
+
+        assert not thread.is_alive()
+        assert statuses == [200]
+        assert client.get("/_fake/calls").get_json() == [first, dict(duplicate, completed=True)]
+        assert playlist.uris == expected_order
 
 
 class TestFaults:

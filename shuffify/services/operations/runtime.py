@@ -1,8 +1,11 @@
 """Fenced operation state and authenticated resources supplied to command handlers."""
 
 import json
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
+
+from sqlalchemy.exc import SQLAlchemyError
 
 from shuffify.models.db import Workspace, db
 from shuffify.services.operations.repository import TERMINAL_STATES, LeaseLost
@@ -175,15 +178,27 @@ class OperationRuntime:
                 self._api = self._api_factory(self.workspace)
         return self._api
 
-    def get_journal(self):
+    @contextmanager
+    def _journal_io(self):
+        """A DB outage before verification must not undo a complete set of writes."""
         self.ensure_lease()
-        # get() returns a private detached row even for repeated reads.
-        return self.repository.get(self.lease.operation_id).journal or {}
+        try:
+            yield
+        except SQLAlchemyError as error:
+            # Once verified, keep the existing local publication failure policy.
+            if self._journal is not None and self._verified_step is None:
+                self._journal.defer_verification_io(error)
+            raise
+
+    def get_journal(self):
+        with self._journal_io():
+            # The repository already returns a detached, private row.
+            return self.repository.get(self.lease.operation_id).journal or {}
 
     def checkpoint(self, document):
-        self.ensure_lease()
         state = "compensating" if document.get("phase") == "compensating" else None
-        return self.repository.checkpoint(self.lease, document, state=state).journal
+        with self._journal_io():
+            return self.repository.checkpoint(self.lease, document, state=state).journal
 
     def prepare(self, name, calculate):
         """Freeze JSON command choices; a resumed command reuses the stored value."""
@@ -441,6 +456,10 @@ class OperationRuntime:
                 self.get_journal, self.checkpoint, self.read_resource, self.dispatch,
                 read_metadata=self.read_metadata_resource, read_snapshot=self.read_snapshot,
             )
+            if self._journal.doc.get("boundaries", {}).get("current"):
+                from shuffify.services.operations.executors.resources import recover_verification_boundary
+
+                recover_verification_boundary(self._journal)
         return self._journal
 
     def close(self):
