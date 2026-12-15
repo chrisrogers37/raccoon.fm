@@ -370,14 +370,14 @@ class DurableJournal:
         for step in self._plans():
             step["batches_done"] = sum(item["state"] == "acknowledged" for item in step["batches"])
 
-    def _save(self, *, previous_retry=None):
+    def _save(self, *, previous_retry=None, acknowledging=False):
         try:
             self._write_checkpoint()
         except SQLAlchemyError as error:
             # A failed save (including clearing the last retry) cannot authorize
             # rollback. Resume from whichever checkpoint actually committed.
             retry = previous_retry or self.doc.get("read_retry", {})
-            if not retry or not self._verifying():
+            if not (retry or acknowledging) or not self._verifying():
                 raise
             due = datetime.now(timezone.utc) + timedelta(seconds=5)
             if retry.get("next_attempt_at"):
@@ -962,7 +962,7 @@ class DurableJournal:
         item.update(state="acknowledged", snapshot_id=snapshot)
         if direct:
             item["direct_ack"] = True
-        self._save()
+        self._save(acknowledging=True)
 
     def resume(self, *, on_verified=None):
         if self.doc["status"] in {"needs_attention", "failed"}:

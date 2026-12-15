@@ -440,6 +440,10 @@ class OperationRuntime:
                 self.get_journal, self.checkpoint, self.read_resource, self.dispatch,
                 read_metadata=self.read_metadata_resource, read_snapshot=self.read_snapshot,
             )
+            if self._journal.doc.get("boundaries", {}).get("current"):
+                from shuffify.services.operations.executors.resources import recover_verification_boundary
+
+                recover_verification_boundary(self._journal)
         return self._journal
 
     def close(self):

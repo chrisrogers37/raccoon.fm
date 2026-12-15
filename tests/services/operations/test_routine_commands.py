@@ -483,19 +483,28 @@ def test_swap_retry_checkpoint_outage_preserves_writes_until_acceptance(routine,
     assert len(routine.world.writes) == 4
 
 
-@pytest.mark.parametrize("interruption", ["initial", "lost_release_reply", "prefix", "last_ack", "proof"])
+@pytest.mark.parametrize("interruption", [
+    "initial", "lost_release_reply", "prefix", "last_ack", "proof", "legacy_prefix", "legacy_last_ack",
+])
 def test_interrupted_swap_only_compensates_a_partial_swap_on_read_exhaustion(routine, monkeypatch, interruption):
     if interruption in ("initial", "lost_release_reply"):
         row = swap_with_failed_checkpoint(routine, monkeypatch, interruption)
     else:
         row, _ = routine.enqueue("rotate", origin="scheduler", params={"target_size": 3, "rotation_count": 1})
 
+        boundary = interruption.removeprefix("legacy_")
+
         def stop(document):
             current = document.get("boundaries", {}).get("current") or {}
             count = document.get("progress", {}).get("batches_done", 0)
-            return {"prefix": count == 2, "last_ack": count == 4, "proof": current.get("verified")}[interruption]
+            return {"prefix": count == 2, "last_ack": count == 4, "proof": current.get("verified")}[boundary]
 
         crash_after_checkpoint(routine, row, monkeypatch, stop)
+        if interruption.startswith("legacy_"):
+            document = deepcopy(routine.repository.get(row.id).journal)
+            document["boundaries"]["current"].pop("verification_end")
+            with routine.repository.engine.begin() as connection:
+                connection.execute(update(JobExecution).where(JobExecution.id == row.id).values(journal=document))
 
     # Recovery cannot read, but Spotify would be healthy again for compensation.
     fail_reads(routine, monkeypatch, READ_DEADLINE_LIMIT, lambda: SpotifyDeadlineError("Recovery read deadline"))
@@ -503,13 +512,34 @@ def test_interrupted_swap_only_compensates_a_partial_swap_on_read_exhaustion(rou
         routine.run(row, finished=False)
         make_due(routine, row.id)
     completed = routine.run(row)
-    if interruption == "prefix":
+    if interruption in ("prefix", "legacy_prefix"):
         assert completed.state == "rolled_back"
         assert routine.world.playlists["target"]["track_uris"] == [uri(1), uri(2), uri(3)]
         assert routine.world.playlists["archive"]["track_uris"] == [uri(6)]
         return
     assert completed.state == "needs_attention"
     assert completed.journal["recovery"]["reason"] == "read_retry_exhausted"
+    assert len(routine.world.writes) == 4
+
+
+def test_swap_lost_last_ack_checkpoint_reply_defers_without_compensation(routine, monkeypatch):
+    row, _ = routine.enqueue("rotate", origin="scheduler", params={"target_size": 3, "rotation_count": 1})
+    checkpoint = routine.repository.checkpoint
+    failed = False
+
+    def lose_reply(lease, document, **options):
+        nonlocal failed
+        result = checkpoint(lease, document, **options)
+        if not failed and document.get("progress", {}).get("batches_done") == 4:
+            failed = True
+            raise OperationalError("Lost acknowledgement checkpoint reply", {}, Exception())
+        return result
+
+    monkeypatch.setattr(routine.repository, "checkpoint", lose_reply)
+    routine.run(row, finished=False)
+    assert failed and len(routine.world.writes) == 4
+    make_due(routine, row.id)
+    assert routine.run(row).state == "succeeded"
     assert len(routine.world.writes) == 4
 
 
