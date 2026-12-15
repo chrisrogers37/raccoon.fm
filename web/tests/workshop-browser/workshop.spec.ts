@@ -408,7 +408,9 @@ test("a move keeps focus on the control used and falls back when it is disabled"
         ),
     );
   const control = (name: string) =>
-    rows.nth(1).getByRole("button", { name, exact: true });
+    page
+      .locator("#workshop-selection")
+      .getByRole("button", { name, exact: true });
   await rows
     .first()
     .getByRole("button", { name: /^Actions/ })
@@ -423,11 +425,15 @@ test("a move keeps focus on the control used and falls back when it is disabled"
   await page.keyboard.press("Enter");
   await expect(rows.nth(2)).toHaveAttribute("data-occurrence", moving);
   await expect(
-    rows.nth(2).getByRole("button", { name: "Move down", exact: true }),
+    page
+      .locator("#workshop-selection")
+      .getByRole("button", { name: "Move down", exact: true }),
   ).toBeDisabled();
   await settle();
   await expect(
-    rows.nth(2).getByRole("button", { name: "Move up", exact: true }),
+    page
+      .locator("#workshop-selection")
+      .getByRole("button", { name: "Move up", exact: true }),
   ).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(rows.nth(1)).toHaveAttribute("data-occurrence", moving);
@@ -436,20 +442,31 @@ test("a move keeps focus on the control used and falls back when it is disabled"
   await page.keyboard.press("Enter");
   await expect(rows.first()).toHaveAttribute("data-occurrence", moving);
   await expect(
-    rows.first().getByRole("button", { name: "Move up", exact: true }),
+    page
+      .locator("#workshop-selection")
+      .getByRole("button", { name: "Move up", exact: true }),
   ).toBeDisabled();
   await settle();
   await expect(
-    rows.first().getByRole("button", { name: "Move down", exact: true }),
+    page
+      .locator("#workshop-selection")
+      .getByRole("button", { name: "Move down", exact: true }),
   ).toBeFocused();
-  const form = rows.first().getByLabel("Move to position", { exact: true });
+  const form = page
+    .locator("#workshop-selection")
+    .getByLabel("Move to position", { exact: true });
   await expect(form).toHaveValue("1");
   await form.fill("2");
-  await rows.first().getByRole("button", { name: "Move", exact: true }).click();
+  await page
+    .locator("#workshop-selection")
+    .getByRole("button", { name: "Move", exact: true })
+    .click();
   await expect(rows.nth(1)).toHaveAttribute("data-occurrence", moving);
   await settle();
   await expect(
-    rows.nth(1).getByRole("button", { name: "Move", exact: true }),
+    page
+      .locator("#workshop-selection")
+      .getByRole("button", { name: "Move", exact: true }),
   ).toBeFocused();
 });
 test("named draft loading asks before replacing dirty work and preserves baseline", async ({
@@ -897,6 +914,37 @@ test("long drafts keep time, editing controls and neighboring songs visible", as
   expect(last!.y + last!.height).toBeLessThanOrEqual(
     (await page.locator(".sh-workshop-draft-footer").boundingBox())!.y,
   );
+  const visible = () =>
+    rows.evaluateAll((elements) => {
+      const top = document
+        .querySelector(".sh-app-nav")!
+        .getBoundingClientRect().bottom;
+      const bottom = document
+        .querySelector(".sh-workshop-draft-footer")!
+        .getBoundingClientRect().top;
+      return elements.flatMap((el) => {
+        const { y, height } = el.getBoundingClientRect();
+        return y >= top && y + height <= bottom
+          ? [[el.getAttribute("data-occurrence"), y, height]]
+          : [];
+      });
+    });
+  const before = await visible();
+  const required = mobile ? 5 : 8;
+  expect(before.length).toBeGreaterThanOrEqual(required);
+  for (const index of [1, required - 1]) {
+    await rows.nth(index).locator("[data-row-actions]").click();
+    await expect(
+      page.getByRole("button", { name: "Move up", exact: true }),
+    ).toBeFocused();
+    await expect(rows.nth(index)).toHaveAttribute("data-selected", "true");
+    await expect(page.locator("#workshop-selection")).toHaveCount(1);
+    expect((await visible()).slice(0, required)).toEqual(
+      before.slice(0, required),
+    );
+    await page.keyboard.press("Escape");
+    await expect(rows.nth(index).locator("[data-row-actions]")).toBeFocused();
+  }
   await expect(rows.first().locator("[data-duration]:visible")).toHaveText(
     mobile ? "· 3:03" : "3:03",
   );
@@ -1002,21 +1050,28 @@ test("find, jump, move and undo keep the exact song and its control visible", as
     await input.fill(String(position));
     await input.press("Enter");
     await expect(
-      rows.nth(position - 1).getByRole("button", { name: "Move", exact: true }),
+      page
+        .locator("#workshop-selection")
+        .getByRole("button", { name: "Move", exact: true }),
     ).toBeFocused();
     await expect
       .poll(() =>
         page.evaluate(() => {
           const target = document.activeElement!;
           const box = target.getBoundingClientRect();
+          const selected = document
+            .querySelector("[data-selected]")!
+            .getBoundingClientRect();
+          const footer = document
+            .querySelector(".sh-workshop-draft-footer")!
+            .getBoundingClientRect();
           return (
-            box.top >=
+            selected.top >=
               document.querySelector(".sh-app-nav")!.getBoundingClientRect()
                 .bottom &&
-            box.bottom <=
-              document
-                .querySelector(".sh-workshop-draft-footer")!
-                .getBoundingClientRect().top &&
+            selected.bottom <= footer.top &&
+            box.top >= footer.top &&
+            box.bottom <= innerHeight &&
             target.contains(
               document.elementFromPoint(
                 box.x + box.width / 2,
@@ -1031,6 +1086,10 @@ test("find, jump, move and undo keep the exact song and its control visible", as
   await page.getByRole("button", { name: "Undo move" }).click();
   await expect(rows.last()).not.toHaveAttribute("data-occurrence", id!);
   await expect(rows.last()).toContainText("First Light");
+  await expect(
+    page.getByRole("button", { name: "Move up", exact: true }),
+  ).toBeFocused();
+  await expect(rows.last()).toBeInViewport({ ratio: 1 });
   expect(calls.some((x) => x.method !== "GET")).toBe(false);
 });
 
@@ -1109,4 +1168,42 @@ test("a saved draft survives reload with the second repeated song intact", async
   expect(
     JSON.parse(calls.find((c) => c.path.endsWith("/commit"))!.body!).sources,
   ).toEqual([1, 2]);
+});
+
+test("comparison qualifies tied copies and never shows a stale match after a failed refresh", async ({
+  page,
+}) => {
+  const calls = await start(page);
+  await page.route("**/api/workshop/target", (route) => {
+    const ctx = workshopContext();
+    ctx.tracks[2] = workshopTrack(1);
+    return route.fulfill({ json: ctx });
+  });
+  await page.reload();
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await click("Playlist tools");
+  await click("Compare draft with Spotify");
+  const task = page.locator("section.sh-task-panel:not([hidden])");
+  await expect(task).toContainText(
+    "Spotify cannot distinguish identical copies",
+  );
+  await page.route("**/api/workshop/target/current-state", (route) =>
+    route.fulfill({
+      status: 503,
+      json: {
+        success: false,
+        error_code: "upstream_unavailable",
+        message: "The current order could not be read.",
+        category: "error",
+      },
+    }),
+  );
+  await click("Check current Spotify");
+  await expect(task).toContainText("The current order could not be read.");
+  await expect(task).not.toContainText("order matches");
+  await expect(
+    task.getByRole("button", { name: /Save to Spotify|Reload from Spotify/ }),
+  ).toHaveCount(0);
+  expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
 });

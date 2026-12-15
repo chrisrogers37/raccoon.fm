@@ -38,7 +38,7 @@ export function QuickShuffle({ controller: c, openTool }: WorkshopToolContext) {
       </Button>
       <span
         className={
-          reason || invalid ? "sh-workshop-quick-info" : "sh-workshop-hidden"
+          reason || (selected && invalid) ? "sh-workshop-quick-info" : "sh-workshop-hidden"
         }
         id="workshop-method"
       >

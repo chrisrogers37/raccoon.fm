@@ -93,7 +93,9 @@ export function NamedDrafts({
               <SavedOrder uris={d.track_uris} />
               {d.mapUnavailable && (
                 <p>
-                  This version or its track references could not be verified.
+                  {d.mapUnavailable === "version"
+                    ? "This saved draft uses an unsupported version."
+                    : "The saved track references are invalid."}{" "}
                   You can still view the saved order.
                 </p>
               )}
@@ -110,7 +112,7 @@ export function NamedDrafts({
                   disabled={
                     now < s.retryUntil ||
                     s.draftsBusy ||
-                    d.mapUnavailable ||
+                    !!d.mapUnavailable ||
                     s.draftsUnknown ||
                     c.hasUnresolvedReceipt() ||
                     c.hasRetainedSourceWork() ||

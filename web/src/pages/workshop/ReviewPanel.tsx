@@ -15,6 +15,7 @@ import type { ReviewedAction, Receipt } from "./core/types";
 import { receiptNeedsAttention } from "./core/permissions";
 import { refusedBeforePlaylistWrite } from "../../operations/admissions";
 import { record } from "../../api/guards";
+import { hasIndistinguishableCopies } from "./core/draft-identity";
 import { remap, sameObservedRows } from "./core/occurrences";
 import { OperationRestoration } from "../../components/results/OperationRestoration";
 import { useClock } from "../library/hooks";
@@ -263,7 +264,9 @@ function Comparison({ controller: c }: { controller: WorkshopController }) {
         <>
           <strong>
             {matches
-              ? "Current order matches this draft."
+              ? hasIndistinguishableCopies(s.working)
+                ? "The song order matches. Spotify cannot distinguish identical copies."
+                : "Current order matches this draft."
               : "Current order differs from this draft."}
           </strong>
           <p>

@@ -83,6 +83,8 @@ The Workshop picker searches names locally. Switching reuses summaries for this 
 
 The Workshop hub and playlist workspace share one occurrence draft, reviewed save pipeline and retained operation receipt. Named drafts, current-state inspection, snapshot restoration and visibility use the same task and navigation controls.
 
+Select a song or choose Actions to use the shared editing bar. Move by one or enter a destination. Escape returns to that song. A lock takes effect immediately in raccoon.fm. The count and total time reflect the draft, with the total hidden if a duration is unavailable.
+
 Use Add tracks and Preview shuffle directly in Workshop. Playlist tools groups shuffle options, track locks, imports, Inbox, Archive, routines, saved drafts, comparison, snapshots and playlist details. All draft changes return through the shared reviewed save pipeline.
 
 Spotify requests reserve shared actor and playlist claims before admission. Uncertain replies retain their exact request body and key across page navigation; only an explicit retry resends that request.

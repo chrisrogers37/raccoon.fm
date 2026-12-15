@@ -243,8 +243,7 @@ test("Workshop preserves its local duplicate draft while restoration uses the or
   const state = await setup(page, "workshop");
   const first = page.locator("[data-occurrence]").first();
   await first.getByRole("button", { name: /^Actions for / }).click();
-  await first
-    .getByRole("button", { name: "Remove from draft", exact: true })
+  await page.locator("#workshop-selection").getByRole("button", { name: "Remove from draft", exact: true })
     .click();
   await expect(page.locator("[data-occurrence]")).toHaveCount(2);
   await page
@@ -258,8 +257,7 @@ test("Workshop preserves its local duplicate draft while restoration uses the or
   await expect(page.locator("[data-occurrence]")).toHaveCount(2);
   const retained = page.locator("[data-occurrence]").first();
   await retained.getByRole("button", { name: /^Actions for / }).click();
-  await retained
-    .getByRole("button", { name: "Remove from draft", exact: true })
+  await page.locator("#workshop-selection").getByRole("button", { name: "Remove from draft", exact: true })
     .click();
   await expect(page.locator("[data-occurrence]")).toHaveCount(1);
   expect(state.posts).toHaveLength(1);

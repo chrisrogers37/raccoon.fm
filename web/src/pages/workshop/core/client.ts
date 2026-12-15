@@ -196,7 +196,10 @@ function draft(
     return {
       ...v,
       occurrence_map: null,
-      mapUnavailable: true,
+      mapUnavailable:
+        record(v.occurrence_map) && v.occurrence_map.version !== 1
+          ? "version"
+          : "references",
     } as unknown as NamedDraft;
   }
   return v as unknown as NamedDraft;
@@ -393,15 +396,15 @@ export async function loadPicker(
   const bad = () => new ProtocolError("The playlist list could not be loaded.");
   if (r.status !== "completed" || !Array.isArray(r.data.playlists)) throw bad();
   const seen = new Set<string>();
-  return r.data.playlists.map((p) => {
+  return r.data.playlists.flatMap((p) => {
     if (
       !record(p) ||
       typeof p.id !== "string" ||
       !/^[A-Za-z0-9_-]+$/.test(p.id) ||
-      seen.has(p.id) ||
       typeof p.name !== "string"
     )
       throw bad();
+    if (seen.has(p.id)) return [];
     seen.add(p.id);
     return {
       id: p.id,

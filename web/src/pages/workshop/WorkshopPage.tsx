@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
 } from "react";
 import { Link, useParams } from "react-router";
@@ -109,6 +110,21 @@ export function WorkshopPage({
     decision = useDraftDecision(),
     notice = useRef(""),
     events = useRef(0);
+  const totalTime = useMemo(() => {
+    let ms = 0;
+    for (const row of s.working) {
+      if (row.track.duration_ms == null) return null;
+      ms += row.track.duration_ms;
+    }
+    const minutes = Math.floor(ms / 60000);
+    if (!s.working.length) return null;
+    if (minutes < 1) return Math.floor(ms / 1000) + " sec";
+    return (
+      (minutes >= 60 ? Math.floor(minutes / 60) + " hr " : "") +
+      (minutes % 60) +
+      " min"
+    );
+  }, [s.working]);
   const handlers = useRef<{
     review: () => Promise<void>;
     openResults: () => void;
@@ -405,6 +421,11 @@ export function WorkshopPage({
                         <span>
                           {s.working.length}{" "}
                           {s.working.length === 1 ? "track" : "tracks"}
+                          {totalTime && (
+                            <span className="sh-workshop-time">
+                              {totalTime}
+                            </span>
+                          )}
                         </span>
                         <Button
                           variant="secondary"
@@ -438,7 +459,10 @@ export function WorkshopPage({
                           target="_blank"
                           rel="noopener noreferrer"
                         >
-                          Open on Spotify
+                          <span className="sh-workshop-open">
+                            Open on&nbsp;
+                          </span>
+                          Spotify
                         </a>
                       </div>
                     </div>
@@ -470,7 +494,15 @@ export function WorkshopPage({
                     </p>
                   )}
                   {s.notice && (
-                    <p className="sh-workshop-notice" role="status">
+                    <p
+                      className={
+                        s.notice ===
+                        "Draft changes are local until you review and save."
+                          ? "sh-workshop-hidden"
+                          : "sh-workshop-notice"
+                      }
+                      role="status"
+                    >
                       {s.notice}
                     </p>
                   )}
@@ -479,14 +511,13 @@ export function WorkshopPage({
                     renderActions={(row) =>
                       tools.map((tool) =>
                         tool.rowActions ? (
-                          <div key={tool.id}>
+                          <Fragment key={tool.id}>
                             {tool.rowActions(toolContext, row)}
-                          </div>
+                          </Fragment>
                         ) : null,
                       )
                     }
-                  />
-                  <footer className="sh-workshop-draft-footer">
+                  >
                     <p ref={status} tabIndex={-1}>
                       <strong>
                         {attention
@@ -503,8 +534,17 @@ export function WorkshopPage({
                         <Button
                           variant="secondary"
                           onClick={() => {
-                            if (c.undoOrder())
-                              status.current?.focus({ preventScroll: true });
+                            if (!c.undoOrder()) return;
+                            requestAnimationFrame(() => {
+                              const footer = status.current?.closest("footer");
+                              const control =
+                                footer?.querySelector<HTMLElement>(
+                                  ".sh-workshop-selection button:not(:disabled)",
+                                );
+                              (control ?? status.current)?.focus({
+                                preventScroll: true,
+                              });
+                            });
                           }}
                         >
                           {s.orderUndo.kind === "move"
@@ -540,6 +580,7 @@ export function WorkshopPage({
                             )
                               c.discardLocal();
                           }}
+                          className="sh-workshop-discard"
                           aria-label="Discard draft changes"
                         >
                           Discard draft
@@ -557,7 +598,7 @@ export function WorkshopPage({
                         Review changes
                       </Button>
                     </div>
-                  </footer>
+                  </TrackList>
                 </>
               )
             )}

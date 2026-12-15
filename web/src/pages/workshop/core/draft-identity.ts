@@ -55,7 +55,7 @@ export function isDraftMap(
 
 // Only referenced original copies need version proof. Dates with different offsets
 // may name the same instant even though their raw strings differ.
-function needsVersion(baseline: Rows, sources: readonly (number | null)[]) {
+function uncertainDates(baseline: Rows) {
   const dates = new Map<string, Set<number>>(),
     uncertain = new Set<string>();
   for (const { uri, track } of baseline) {
@@ -65,6 +65,19 @@ function needsVersion(baseline: Rows, sources: readonly (number | null)[]) {
     group.add(time);
     dates.set(uri, group);
   }
+  return uncertain;
+}
+export function hasIndistinguishableCopies(rows: Rows) {
+  const uncertain = uncertainDates(rows);
+  const seen = new Set<string>();
+  for (const { uri } of rows) {
+    if (seen.has(uri) && uncertain.has(uri)) return true;
+    seen.add(uri);
+  }
+  return false;
+}
+function needsVersion(baseline: Rows, sources: readonly (number | null)[]) {
+  const uncertain = uncertainDates(baseline);
   return sources.some((index) => {
     if (index === null) return false;
     const uri = baseline[index]!.uri;

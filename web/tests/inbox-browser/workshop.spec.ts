@@ -145,7 +145,7 @@ test("same-target history handoff refreshes a surviving controller and preserves
   await page.keyboard.press("Escape");
   const draft = page.getByRole("list", { name: "Draft tracks" });
   await draft.getByRole("button", { name: /Actions for Night Drive/ }).click();
-  await draft.getByRole("button", { name: "Remove from draft" }).click();
+  await page.locator("#workshop-selection").getByRole("button", { name: "Remove from draft" }).click();
   await expect(draft.getByText("Night Drive", { exact: true })).toHaveCount(0);
 
   const overview = await context.newPage();
@@ -199,7 +199,7 @@ for (const timing of [
       .getByRole("button", { name: /Actions for Night Drive/ })
       .click();
     const before = pendingReads(backend.calls, "morning");
-    await draft.getByRole("button", { name: "Remove from draft" }).click();
+    await page.locator("#workshop-selection").getByRole("button", { name: "Remove from draft" }).click();
     if (timing === "after row focus returns") {
       await expect(
         draft.getByRole("button", {

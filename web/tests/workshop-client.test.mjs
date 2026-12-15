@@ -120,7 +120,7 @@ test("running Workshop fixture has no completed result or timestamp", async () =
   assert.equal(next.result.success, true);
 });
 
-test("picker rejects unsafe and duplicate routes and uses only trusted display metadata", async () => {
+test("picker rejects unsafe routes, deduplicates IDs and uses only trusted display metadata", async () => {
   const {loadPicker}=await import("../src/pages/workshop/core/client.ts");
   let playlists=[{id:"one",name:" A ",track_count:0,image_url:"https://i.scdn.co/image/art"},
     {id:"two",name:"",track_count:1,image_url:"https://i.scdn.co.invalid/image",spotify_url:"https://example.org/"},
@@ -134,7 +134,9 @@ test("picker rejects unsafe and duplicate routes and uses only trusted display m
   assert.equal(rows[1].name,"Untitled playlist");
   await loadPicker(api,true);
   assert.deepEqual(calls,["/api/user-playlists","/api/user-playlists?refresh=1"]);
-  for (const id of ["","x/y","..","one"]) {
+  playlists.push({...playlists[0],name:"Same ID"});
+  assert.deepEqual(await loadPicker(api),rows);
+  for (const id of ["","x/y",".."]) {
     playlists=[playlists[0],{id,name:"D"}];
     await assert.rejects(loadPicker(api),/could not be loaded/);
   }

@@ -222,7 +222,7 @@ export interface DraftOccurrenceMap {
 }
 export interface NamedDraft {
   occurrence_map?: DraftOccurrenceMap | null;
-  mapUnavailable?: true;
+  mapUnavailable?: "version" | "references";
   draft_write_id?: string;
   id: number;
   playlist_id: string;

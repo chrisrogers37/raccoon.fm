@@ -126,14 +126,14 @@ def _row_actions(page, uri=None):
     action = row.locator("[data-row-actions]")
     if action.get_attribute("aria-expanded") != "true":
         action.click()
-    return row.get_by_role("region")
+    return page.locator("#workshop-selection")
 
 
 def _remove_row(page, index=0):
     _close_all_panels(page)
     row = page.locator(".sh-workshop-track").nth(index)
     row.locator("[data-row-actions]").click()
-    row.get_by_role("button", name="Remove from draft", exact=True).click()
+    page.locator("#workshop-selection").get_by_role("button", name="Remove from draft", exact=True).click()
 
 
 def _described(locator):

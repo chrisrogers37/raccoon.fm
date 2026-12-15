@@ -86,8 +86,7 @@ test("explicit Finish review replaces only the failed source key and releases it
   const calls = await start(page, "workshop-sources-finalize-failed");
   const row = page.locator("[data-occurrence]").first();
   await row.getByRole("button", { name: /^Actions for / }).click();
-  await row
-    .getByRole("button", { name: "Remove from draft", exact: true })
+  await page.locator("#workshop-selection").getByRole("button", { name: "Remove from draft", exact: true })
     .click();
   await open(page, "Archive");
   await panel(page)
@@ -159,7 +158,7 @@ test("archive bootstrap failure holds manual editing until explicit settings rea
   const row = page.locator("[data-occurrence]").first();
   await row.getByRole("button", { name: /^Actions/ }).click();
   await expect(
-    row.getByRole("button", { name: "Remove from draft", exact: true }),
+    page.locator("#workshop-selection").getByRole("button", { name: "Remove from draft", exact: true }),
   ).toBeDisabled();
   await page
     .getByRole("button", { name: "Retry archive settings read", exact: true })
@@ -172,7 +171,7 @@ test("archive bootstrap failure holds manual editing until explicit settings rea
   ).toHaveCount(0);
   await row.getByRole("button", { name: /^Actions/ }).click();
   await expect(
-    row.getByRole("button", { name: "Remove from draft", exact: true }),
+    page.locator("#workshop-selection").getByRole("button", { name: "Remove from draft", exact: true }),
   ).toBeEnabled();
   expect(calls.filter((x) => x.method === "POST")).toHaveLength(0);
 });
@@ -279,8 +278,7 @@ test("unknown archive append keeps its saved target and separate inspection neve
   const calls = await start(page, "workshop-sources-append-unknown");
   const row = page.locator("[data-occurrence]").first();
   await row.getByRole("button", { name: /^Actions/ }).click();
-  await row
-    .getByRole("button", { name: "Remove from draft", exact: true })
+  await page.locator("#workshop-selection").getByRole("button", { name: "Remove from draft", exact: true })
     .click();
   await page
     .getByRole("button", { name: "Review changes", exact: true })

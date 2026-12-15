@@ -74,7 +74,11 @@
   flex-basis: 100%;
   font-size: 0.875rem;
 }
+.sh-workshop-time::before {
+  content: " · ";
+}
 .sh-workshop-commands {
+  max-width: 100%;
   justify-content: flex-end;
 }
 .sh-workshop-quick-info {
@@ -97,6 +101,7 @@
   margin: 0;
 }
 .sh-workshop-track {
+  cursor: pointer;
   border-top: 1px solid var(--sh-border);
   min-width: 0;
 }
@@ -111,7 +116,7 @@
     6ch 104px auto;
   column-gap: 12px;
   align-items: center;
-  min-height: 62px;
+  min-height: 52px;
   padding-right: 8px;
 }
 .sh-workshop-track-main > * {
@@ -203,25 +208,10 @@
   color: var(--sh-accent);
   background: var(--sh-raised);
 }
-.sh-workshop-row-actions {
-  border-top: 1px solid var(--sh-border);
-  margin-top: var(--sh-space-4);
-  padding-top: var(--sh-space-4);
-}
-.sh-workshop-move-form {
-  display: flex;
-  gap: var(--sh-space-3);
-  align-items: end;
-  flex-wrap: wrap;
-  margin-top: var(--sh-space-4);
-}
-.sh-workshop-move-form .sh-field {
-  flex: 1;
-  min-width: 120px;
-  max-width: 260px;
-}
 .sh-workshop-draft-footer {
   position: sticky;
+  max-height: min(50dvh, 22rem);
+  overflow-y: auto;
   bottom: 0;
   z-index: 5;
   display: flex;
@@ -230,7 +220,7 @@
   gap: var(--sh-space-4);
   background: var(--sh-base);
   border-top: 1px solid var(--sh-border);
-  padding: 8px 0;
+  padding: 6px 0;
   margin-top: 0;
 }
 .sh-workshop-draft-footer p {
@@ -357,6 +347,13 @@
     grid-column: 1 / -1;
     text-align: left;
   }
+  .sh-workshop-time::before {
+    content: "";
+  }
+  .sh-workshop-time {
+    display: block;
+    font-size: 0.75rem;
+  }
   .sh-workshop-links {
     gap: 8px;
     font-size: 0.8125rem;
@@ -366,8 +363,8 @@
     gap: 0;
   }
   .sh-workshop-track-main {
-    grid-template-columns: 44px 40px 1fr auto;
-    padding: 3px 0 0;
+    grid-template-columns: 44px 36px 1fr auto;
+    padding: 1px 0 0;
     column-gap: 8px;
   }
   .sh-workshop-position {
@@ -377,7 +374,14 @@
   .sh-workshop-track .sh-artwork-frame {
     grid-column: 2;
   }
+  .sh-workshop-track .sh-artwork-frame,
+  .sh-workshop-track .sh-artwork-image {
+    width: 36px;
+    height: 36px;
+  }
   .sh-workshop-track-copy {
+    font-size: 0.9375rem;
+    line-height: 1.2;
     grid-column: 3/-1;
   }
   .sh-workshop-track-main .sh-workshop-drag {
@@ -517,37 +521,31 @@
   background: var(--sh-raised);
   box-shadow: inset 3px 0 var(--sh-accent);
 }
-.sh-workshop-track:not([aria-current]) .sh-workshop-return {
-  display: none;
-}
-.sh-workshop-row-actions {
-  display: grid;
-  gap: 8px;
-  margin: 0;
-  padding: 10px;
-}
-.sh-workshop-row-actions p,
-.sh-workshop-move-form {
-  margin: 0;
-}
-.sh-workshop-movement {
-  color: var(--sh-accent);
-  margin: 0 8px 6px;
-  overflow-wrap: anywhere;
-}
 @container (width < 570px) {
   .sh-workshop-find span:empty {
     display: none;
   }
+  .sh-workshop-header,
+  .sh-workshop-find {
+    margin-bottom: 5px;
+  }
+  .sh-workshop-track-copy p {
+    line-height: 1.2;
+  }
   .sh-workshop-find input {
     width: 100%;
   }
-  .sh-workshop-draft-footer:has(button:nth-child(3))
+  .sh-workshop-draft-footer:not(:has(.sh-workshop-selection)):has(
+      button:nth-child(3)
+    )
     .sh-workshop-action-buttons {
     flex-basis: 100%;
     justify-content: space-between;
   }
-  .sh-workshop-draft-footer:has(button:nth-child(3)) button {
+  .sh-workshop-draft-footer:not(:has(.sh-workshop-selection)):has(
+      button:nth-child(3)
+    )
+    button {
     padding-inline: 4px;
     font-size: 0.8125rem;
   }
@@ -569,5 +567,187 @@
   gap: 10px;
 }
 
-.sh-workshop-saved-order { list-style:none; margin:0; padding:0; }
-.sh-workshop-saved-order a { overflow-wrap:anywhere; }
+.sh-workshop-saved-order {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.sh-workshop-saved-order a {
+  overflow-wrap: anywhere;
+}
+
+.sh-workshop-track[data-selected] {
+  box-shadow: inset 3px 0 var(--sh-accent);
+  background: var(--sh-raised);
+}
+.sh-workshop-track[data-selected] [data-row-actions] {
+  color: var(--sh-accent);
+}
+[data-row-actions][aria-expanded="true"]::after {
+  transform: translateY(2px) rotate(225deg);
+}
+.sh-workshop-draft-footer:has(.sh-workshop-selection) {
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  background: var(--sh-surface);
+  padding: 6px;
+  border-color: var(--sh-accent);
+}
+.sh-workshop-draft-footer:has(.sh-workshop-selection) > p,
+.sh-workshop-draft-footer:has(.sh-workshop-selection) .sh-workshop-discard,
+.sh-workshop-content:not(:has([data-selected][aria-current]))
+  .sh-workshop-return {
+  display: none;
+}
+.sh-workshop-selection,
+.sh-workshop-movers,
+.sh-workshop-move-form,
+.sh-workshop-move-form label,
+.sh-workshop-selection .sh-tools-row-lock {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  min-width: 0;
+}
+.sh-workshop-selection {
+  flex: 1 1 auto;
+  font-size: 0.875rem;
+}
+.sh-workshop-selected-title {
+  flex: 1 1 110px;
+  min-width: 0;
+  padding-inline: 6px;
+}
+.sh-workshop-selected-title > * {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sh-workshop-selected-title span,
+.sh-workshop-lock-hint {
+  color: var(--sh-muted);
+  font-size: 0.8125rem;
+}
+.sh-workshop-selection button {
+  padding-inline: 9px;
+}
+.sh-workshop-movers > button {
+  width: 44px;
+  min-width: 44px;
+  font-size: 1.25rem;
+  line-height: 1;
+  padding: 0;
+}
+.sh-workshop-move-form label {
+  position: relative;
+}
+.sh-workshop-move-form label > span {
+  position: absolute;
+  left: 8px;
+  pointer-events: none;
+  color: var(--sh-muted);
+}
+.sh-workshop-move-form input {
+  width: 80px;
+  min-width: 0;
+  padding: 0 4px 0 20px;
+  font-variant-numeric: tabular-nums;
+  appearance: textfield;
+}
+.sh-workshop-move-form input::-webkit-inner-spin-button,
+.sh-workshop-move-form input::-webkit-outer-spin-button {
+  appearance: none;
+}
+.sh-workshop-selection .sh-tools-row-lock {
+  margin-inline: 4px;
+}
+.sh-workshop-lock-hint {
+  max-width: 4.5em;
+  text-align: center;
+}
+.sh-workshop-draft-footer:has(.sh-workshop-selection)
+  .sh-workshop-action-buttons {
+  margin-left: auto;
+  gap: 4px;
+}
+@container (width < 910px) {
+  .sh-workshop-selection {
+    display: contents;
+  }
+  .sh-workshop-selected-title {
+    flex: 1 1 20%;
+  }
+  .sh-workshop-draft-footer:has(.sh-workshop-selection) button {
+    padding-inline: 6px;
+    font-size: 0.8125rem;
+  }
+}
+@container (width < 600px) {
+  .sh-workshop-selected-title {
+    flex-basis: 100%;
+    padding: 0;
+    font-size: 0.8125rem;
+  }
+  .sh-workshop-selected-title span {
+    display: none;
+  }
+  .sh-workshop-movers {
+    flex: 1 1 100%;
+    justify-content: space-between;
+    gap: 2px;
+  }
+  .sh-workshop-move-form {
+    flex: 1;
+    gap: 2px;
+    flex-wrap: nowrap;
+  }
+  .sh-workshop-move-form label {
+    flex: 1;
+  }
+  .sh-workshop-move-form input {
+    width: 100%;
+    min-width: 44px;
+    padding-left: 13px;
+    font-size: 1rem;
+  }
+  .sh-workshop-move-form label > span {
+    left: 3px;
+  }
+  .sh-workshop-selection .sh-tools-row-lock {
+    margin: 0;
+    gap: 0;
+  }
+  .sh-workshop-lock-hint {
+    font-size: 0.75rem;
+  }
+  .sh-workshop-draft-footer:has(.sh-workshop-selection) {
+    gap: 3px;
+    padding: 4px 0;
+  }
+  .sh-workshop-draft-footer:has(.sh-workshop-selection)
+    .sh-workshop-action-buttons {
+    flex: 1 1 auto;
+  }
+  .sh-workshop-draft-footer:has(.sh-workshop-selection)
+    .sh-workshop-movers
+    > button {
+    font-size: 1.125rem;
+  }
+}
+
+@container (width < 320px) {
+  .sh-workshop-links .sh-workshop-open,
+  .sh-workshop-selection .sh-workshop-lock-hint {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .sh-workshop-draft-footer:has(.sh-workshop-selection) button {
+    padding-inline: 3px;
+  }
+}

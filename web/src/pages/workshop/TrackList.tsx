@@ -4,7 +4,7 @@ import type { ReactNode, RefObject } from "react";
 import Sortable from "sortablejs";
 import { duration } from "./tools/model";
 import { Artwork } from "../../components/Artwork";
-import { Button, Field, Input } from "../../components/ui/controls";
+import { Button, Input } from "../../components/ui/controls";
 import { useAnnouncer } from "../../a11y/Announcer";
 import { useWorkshop } from "./workspace";
 import type { WorkshopController } from "./core/controller";
@@ -29,9 +29,18 @@ function reveal(target: HTMLElement) {
       view ? view.offsetTop + view.height : innerHeight,
       footer?.top ?? innerHeight,
     ) - 6;
-  const row = target.closest("[data-occurrence]")?.getBoundingClientRect();
+  const editing = target.closest(".sh-workshop-selection");
+  if (!editing && target.closest(".sh-workshop-draft-footer")) return;
+  const row = (
+    editing
+      ? page?.querySelector("[data-occurrence][data-selected]")
+      : target.closest("[data-occurrence]")
+  )?.getBoundingClientRect();
+  if (editing && (!row || row.height > bottom - top)) return;
   const box =
     row && row.height <= bottom - top ? row : target.getBoundingClientRect();
+  // A fully visible neighbor needs no adjustment just to create extra padding.
+  if (row && box.top >= top - 6 && box.bottom <= bottom + 6) return;
   const dy = box.top < top ? box.top - top : Math.max(0, box.bottom - bottom);
   if (dy) window.scrollBy({ top: dy, behavior: "instant" });
 }
@@ -148,11 +157,14 @@ function Finder({
 export function TrackList({
   controller: c,
   renderActions,
+  children,
 }: {
+  children: ReactNode;
   controller: WorkshopController;
   renderActions?: (row: Occurrence) => ReactNode;
 }) {
   const s = useWorkshop(c),
+    dock = useRef<HTMLElement>(null),
     input = useRef<HTMLInputElement>(null),
     frame = useRef(0),
     [moved, setMoved] = useState<{
@@ -172,6 +184,7 @@ export function TrackList({
       const target = event.target;
       if (
         !(target instanceof Element) ||
+        dock.current?.contains(target) ||
         target.closest("[data-occurrence]")?.getAttribute("data-occurrence") ===
           active
       )
@@ -192,7 +205,8 @@ export function TrackList({
       const target = document.activeElement;
       if (
         target instanceof HTMLElement &&
-        list.current?.parentElement?.contains(target)
+        (list.current?.parentElement?.contains(target) ||
+          dock.current?.contains(target))
       )
         reveal(target);
     });
@@ -241,11 +255,15 @@ export function TrackList({
       requestAnimationFrame(() => {
         const row = rowFor(key);
         const target =
-          trigger && row?.contains(trigger) && !trigger.matches(":disabled")
+          trigger &&
+          dock.current?.contains(trigger) &&
+          !trigger.matches(":disabled")
             ? trigger
-            : (row?.querySelector<HTMLElement>(
-                "[role=region] button:not(:disabled)",
-              ) ?? row?.querySelector<HTMLElement>("[data-row-actions]"));
+            : (trigger &&
+                dock.current?.querySelector<HTMLElement>(
+                  ".sh-workshop-selection button:not(:disabled)",
+                )) ||
+              row?.querySelector<HTMLElement>("[data-row-actions]");
         focusControl(target);
       });
       return true;
@@ -308,107 +326,114 @@ export function TrackList({
     });
     return () => sortable.destroy();
   }, [c]);
+  const index = active ? s.working.findIndex((row) => row.key === active) : -1;
+  const selected = s.working[index];
+  const permitted = c.permission("draft").allowed;
+  const close = () => {
+    setActive(null);
+    focus(active);
+  };
+  useEffect(() => {
+    if (active && !selected) setActive(null);
+  }, [active, selected]);
   return (
-    <section
-      aria-labelledby="workshop-tracks-heading"
-      onFocusCapture={scheduleReveal}
-    >
-      <Finder rows={s.working} input={input} list={list} go={focus} />
-      <h2
-        className="sh-workshop-hidden"
-        id="workshop-tracks-heading"
-        ref={heading}
-        tabIndex={-1}
+    <>
+      <section
+        aria-labelledby="workshop-tracks-heading"
+        onFocusCapture={scheduleReveal}
       >
-        Tracks
-      </h2>
-      <p id="workshop-track-help" className="sh-workshop-hidden">
-        Drag a song or choose Actions to move it. You can move each copy
-        separately.
-      </p>
-      {!s.working.length && (
-        <p className="sh-empty">
-          This draft is empty. Saving it removes every track from this playlist.
+        <Finder rows={s.working} input={input} list={list} go={focus} />
+        <h2
+          className="sh-workshop-hidden"
+          id="workshop-tracks-heading"
+          ref={heading}
+          tabIndex={-1}
+        >
+          Tracks
+        </h2>
+        <p id="workshop-track-help" className="sh-workshop-hidden">
+          Drag a song or choose Actions to move it. You can move each copy
+          separately.
         </p>
-      )}
-      <ol
-        ref={list}
-        className="sh-workshop-track-list"
-        aria-label="Draft tracks"
-        aria-describedby="workshop-track-help"
+        {!s.working.length && (
+          <p className="sh-empty">
+            This draft is empty. Saving it removes every track from this
+            playlist.
+          </p>
+        )}
+        <ol
+          ref={list}
+          className="sh-workshop-track-list"
+          aria-label="Draft tracks"
+          aria-describedby="workshop-track-help"
+        >
+          {s.working.map((row, i) => (
+            <TrackRow
+              key={row.key}
+              row={row}
+              position={i + 1}
+              held={s.locks[row.key] === true}
+              active={active === row.key}
+              permitted={permitted}
+              onOpen={() => setActive(active === row.key ? null : row.key)}
+              onClose={close}
+            />
+          ))}
+        </ol>
+      </section>
+      <footer
+        ref={dock}
+        className="sh-workshop-draft-footer"
+        onFocusCapture={scheduleReveal}
       >
-        {s.working.map((row, i) => (
-          <TrackRow
-            key={row.key}
-            extraActions={active === row.key ? renderActions?.(row) : null}
+        {selected && (
+          <TrackActions
+            key={selected.key}
+            row={selected}
+            position={index + 1}
+            total={s.working.length}
+            held={!!s.locks[selected.key]}
+            permitted={permitted}
+            onClose={close}
+            onReturn={() => {
+              setActive(null);
+              focusControl(input.current);
+            }}
+            onMove={(n, trigger) => move(selected.key, n, trigger)}
+            onRemove={() => remove(selected.key)}
             movement={
-              moved?.key === row.key && moved.revision === s.revision
+              moved?.key === selected.key && moved.revision === s.revision
                 ? moved.text
                 : ""
             }
-            onReturn={() => focusControl(input.current)}
-            row={row}
-            position={i + 1}
-            total={s.working.length}
-            held={s.locks[row.key] === true}
-            active={active === row.key}
-            permitted={c.permission("draft").allowed}
-            onOpen={() => setActive(active === row.key ? null : row.key)}
-            onClose={() => {
-              setActive(null);
-              focus(row.key);
-            }}
-            onMove={(n, trigger) => move(row.key, n, trigger)}
-            onRemove={() => remove(row.key)}
-          />
-        ))}
-      </ol>
-    </section>
+          >
+            {renderActions?.(selected)}
+          </TrackActions>
+        )}
+        {children}
+      </footer>
+    </>
   );
+}
+interface TrackProps {
+  row: Occurrence;
+  position: number;
+  held: boolean;
+  permitted: boolean;
+  onClose: () => void;
 }
 function TrackRow({
   row,
   position,
-  total,
   held,
   active,
   permitted,
   onOpen,
   onClose,
-  onMove,
-  onRemove,
-  extraActions,
-  movement,
-  onReturn,
-}: {
-  movement: string;
-  onReturn: () => void;
-  extraActions?: ReactNode;
-  row: Occurrence;
-  position: number;
-  total: number;
-  held: boolean;
+}: TrackProps & {
   active: boolean;
-  permitted: boolean;
   onOpen: () => void;
-  onClose: () => void;
-  onMove: (n: number, trigger?: HTMLElement | null) => boolean;
-  onRemove: () => void;
 }) {
-  const [value, setValue] = useState(String(position)),
-    [error, setError] = useState(""),
-    region = useRef<HTMLDivElement>(null),
-    first = useRef<HTMLButtonElement>(null),
-    previous = useRef(false);
-  useEffect(() => setValue(String(position)), [position]);
-  useEffect(() => {
-    if (active && !previous.current)
-      (
-        region.current?.querySelector<HTMLElement>("button:not(:disabled)") ??
-        first.current
-      )?.focus({ preventScroll: true });
-    previous.current = active;
-  }, [active]);
   const time =
     row.track.duration_ms == null ? (
       <>
@@ -423,7 +448,18 @@ function TrackRow({
   return (
     <li
       data-occurrence={row.key}
+      data-selected={active || undefined}
       className="sh-workshop-track"
+      onClick={(event) => {
+        if (
+          event.target instanceof Element &&
+          !event.target.closest("a,button") &&
+          !window.getSelection()?.toString()
+        ) {
+          if (active) onClose();
+          else onOpen();
+        }
+      }}
       onKeyDown={(e) => {
         if (e.key === "Escape" && active) {
           e.preventDefault();
@@ -471,100 +507,176 @@ function TrackRow({
           data-row-actions
           variant="secondary"
           aria-expanded={active}
-          aria-controls={`actions-${row.key}`}
+          aria-controls={active ? "workshop-selection" : undefined}
           aria-label={`Actions for ${title} occurrence ${position}`}
           onClick={onOpen}
         >
           Actions
         </Button>
       </div>
-      {movement && <p className="sh-workshop-movement">{movement}</p>}
-      {active && (
-        <div
-          ref={region}
-          className="sh-workshop-row-actions"
-          id={`actions-${row.key}`}
-          role="region"
-          aria-label={`${title} occurrence ${position} actions`}
-        >
-          <p>Move this copy one place or enter a position (1–{total}).</p>
-          <div className="sh-workshop-action-buttons">
-            <Button
-              ref={first}
-              data-action-first
-              variant="secondary"
-              disabled={!permitted || held || position === 1}
-              onClick={(e) => onMove(position - 1, e.currentTarget)}
-            >
-              Move up
-            </Button>
-            <Button
-              variant="secondary"
-              disabled={!permitted || held || position === total}
-              onClick={(e) => onMove(position + 1, e.currentTarget)}
-            >
-              Move down
-            </Button>
-          </div>
-          <form
-            noValidate
-            className="sh-workshop-move-form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const n = Number(value);
-              if (!value.trim() || !Number.isFinite(n)) {
-                setError(`Enter a position from 1 to ${total}.`);
-                return;
-              }
-              setError("");
-              const destination = Math.max(1, Math.min(total, Math.trunc(n)));
-              if (onMove(destination, (e.nativeEvent as SubmitEvent).submitter))
-                setValue(String(destination));
-            }}
-          >
-            <Field
-              id={`position-${row.key}`}
-              label="Move to position"
-              error={error}
-            >
-              {(props) => (
-                <Input
-                  {...props}
-                  type="number"
-                  min={1}
-                  step={1}
-                  inputMode="numeric"
-                  value={value}
-                  onChange={(e) => setValue(e.currentTarget.value)}
-                />
-              )}
-            </Field>
-            <Button
-              variant="secondary"
-              type="submit"
-              disabled={!permitted || held}
-            >
-              Move
-            </Button>
-          </form>
-          <div className="sh-workshop-action-buttons">
-            <Button
-              className="sh-workshop-return"
-              variant="secondary"
-              onClick={onReturn}
-            >
-              Return to matches
-            </Button>
-            <Button variant="danger" disabled={!permitted} onClick={onRemove}>
-              Remove from draft
-            </Button>
-            <Button variant="secondary" onClick={onClose}>
-              Close actions
-            </Button>
-          </div>
-          {extraActions}
-        </div>
-      )}
     </li>
+  );
+}
+
+// One editing surface for the entire playlist. The row and its neighbors keep
+// their places while the selected occurrence moves through the sequence.
+function TrackActions({
+  row,
+  position,
+  held,
+  permitted,
+  onClose,
+  onReturn,
+  onMove,
+  onRemove,
+  total,
+  children,
+  movement,
+}: TrackProps & {
+  total: number;
+  children: ReactNode;
+  movement: string;
+  onReturn: () => void;
+  onMove: (n: number, trigger?: HTMLElement | null) => boolean;
+  onRemove: () => void;
+}) {
+  const [value, setValue] = useState(String(position)),
+    [error, setError] = useState(""),
+    region = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    setValue(String(position));
+    setError("");
+  }, [position]);
+  useLayoutEffect(() => {
+    focusControl(
+      region.current?.querySelector<HTMLElement>("button:not(:disabled)"),
+    );
+  }, []);
+  const disabled = !permitted || held;
+  return (
+    <div
+      ref={region}
+      className="sh-workshop-selection"
+      role="region"
+      id="workshop-selection"
+      aria-label={`${row.track.name} occurrence ${position} actions`}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          onClose();
+        }
+      }}
+    >
+      <div
+        className="sh-workshop-selected-title"
+        title={movement || row.track.name}
+      >
+        <strong>
+          #{position} of {total} · {row.track.name}
+        </strong>
+        <span>
+          {movement || row.track.album_name || row.track.artists.join(", ")}
+        </span>
+      </div>
+      <div className="sh-workshop-movers">
+        <Button
+          variant="secondary"
+          aria-label="Move up"
+          title="Move up"
+          disabled={disabled || position === 1}
+          onClick={(e) => onMove(position - 1, e.currentTarget)}
+        >
+          ↑
+        </Button>
+        <Button
+          variant="secondary"
+          aria-label="Move down"
+          title="Move down"
+          disabled={disabled || position === total}
+          onClick={(e) => onMove(position + 1, e.currentTarget)}
+        >
+          ↓
+        </Button>
+        <form
+          noValidate
+          className="sh-workshop-move-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const n = Number(value);
+            if (!value.trim() || !Number.isFinite(n)) {
+              setError(`Enter a position from 1 to ${total}.`);
+              return;
+            }
+            setError("");
+            const destination = Math.max(1, Math.min(total, Math.trunc(n)));
+            if (onMove(destination, (e.nativeEvent as SubmitEvent).submitter))
+              setValue(String(destination));
+          }}
+        >
+          <label>
+            <span aria-hidden="true">#</span>
+            <Input
+              aria-label="Move to position"
+              aria-invalid={!!error}
+              aria-describedby={error ? "position-error" : undefined}
+              title={`Move to position (1–${total})`}
+              type="number"
+              min={1}
+              max={total}
+              step={1}
+              disabled={disabled}
+              inputMode="numeric"
+              value={value}
+              onChange={(e) => setValue(e.currentTarget.value)}
+            />
+          </label>
+          <Button variant="secondary" type="submit" disabled={disabled}>
+            Move
+          </Button>
+        </form>
+        <Button
+          variant="danger"
+          aria-label="Remove from draft"
+          title="Remove from draft"
+          disabled={!permitted}
+          onClick={onRemove}
+        >
+          <svg
+            aria-hidden="true"
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinejoin="round"
+            strokeLinecap="round"
+          >
+            <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" />
+          </svg>
+        </Button>
+        <Button
+          variant="secondary"
+          aria-label="Close actions"
+          title="Close actions"
+          onClick={onClose}
+        >
+          ×
+        </Button>
+      </div>
+      {error && (
+        <p id="position-error" role="alert">
+          {error}
+        </p>
+      )}
+      {children}
+      <Button
+        className="sh-workshop-return"
+        variant="secondary"
+        onClick={onReturn}
+      >
+        Return to matches
+      </Button>
+    </div>
   );
 }

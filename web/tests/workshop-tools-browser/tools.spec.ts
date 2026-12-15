@@ -111,17 +111,15 @@ test("distinct-date copies use ordinary lock cycling and an unknown reply requir
   const sibling = page.locator("[data-occurrence]").nth(2);
   await expect(sibling).toContainText("First Light");
   await first.getByRole("button", { name: /^Actions for / }).click();
-  await first
-    .getByRole("button", { name: "Lock for 30 days", exact: true })
+  await page.locator("#workshop-selection").getByRole("button", { name: "Lock for 30 days", exact: true })
     .click();
   await expect(
-    first.getByText("The lock change may have completed.", { exact: false }),
+    page.locator("#workshop-selection").getByText("The lock change may have completed.", { exact: false }),
   ).toBeVisible();
   await expect(
-    first.getByRole("button", { name: "Refresh locks", exact: true }),
+    page.locator("#workshop-selection").getByRole("button", { name: "Refresh locks", exact: true }),
   ).toBeVisible();
-  await first
-    .getByRole("button", { name: "Lock for 30 days", exact: true })
+  await page.locator("#workshop-selection").getByRole("button", { name: "Lock for 30 days", exact: true })
     .dispatchEvent("click");
   expect(calls.filter((c) => c.path.endsWith("/locks/toggle"))).toHaveLength(1);
   const sent = JSON.parse(
@@ -130,24 +128,22 @@ test("distinct-date copies use ordinary lock cycling and an unknown reply requir
   expect(sent.position).toBe(0);
   expect(sent.added_at).toBe("2026-01-01T12:00:00Z");
   expect(sent).not.toHaveProperty("expected_snapshot_id");
-  await first
-    .getByRole("button", { name: "Refresh locks", exact: true })
+  await page.locator("#workshop-selection").getByRole("button", { name: "Refresh locks", exact: true })
     .click();
   await expect(
-    first.getByRole("button", { name: "Lock permanently", exact: true }),
+    page.locator("#workshop-selection").getByRole("button", { name: "Lock permanently", exact: true }),
   ).toBeVisible();
   // The original row alone is held; the sibling copy stays movable.
   await expect(first.getByRole("button", { name: /^Drag / })).toBeDisabled();
   await expect(sibling.getByRole("button", { name: /^Drag / })).toBeEnabled();
-  await first
-    .getByRole("button", { name: "Lock permanently", exact: true })
+  await page.locator("#workshop-selection").getByRole("button", { name: "Lock permanently", exact: true })
     .click();
   await expect(
-    first.getByRole("button", { name: "Unlock", exact: true }),
+    page.locator("#workshop-selection").getByRole("button", { name: "Unlock", exact: true }),
   ).toBeVisible();
-  await first.getByRole("button", { name: "Unlock", exact: true }).click();
+  await page.locator("#workshop-selection").getByRole("button", { name: "Unlock", exact: true }).click();
   await expect(
-    first.getByRole("button", { name: "Lock for 30 days", exact: true }),
+    page.locator("#workshop-selection").getByRole("button", { name: "Lock for 30 days", exact: true }),
   ).toBeVisible();
   expect(calls.filter((c) => c.path.endsWith("/locks/toggle"))).toHaveLength(3);
 });
@@ -188,16 +184,16 @@ test("a stale same-date pin preserves the draft until same-tab Reload and uses t
 
   const rows = page.locator("[data-occurrence]");
   await rows.nth(1).getByRole("button", { name: /^Actions/ }).click();
-  await rows.nth(1).getByRole("button", { name: "Remove from draft", exact: true }).click();
+  await page.locator("#workshop-selection").getByRole("button", { name: "Remove from draft", exact: true }).click();
   const openRow = async (position: number) => {
     const row = rows.nth(position);
     await row.getByRole("button", { name: /^Actions/ }).click();
-    return row.getByRole("button", { name: "Lock for 30 days", exact: true });
+    return page.locator("#workshop-selection").getByRole("button", { name: "Lock for 30 days", exact: true });
   };
   const stale = await openRow(0);
   await stale.click();
   await expect(stale).toBeDisabled();
-  await expect(rows.first()).toContainText("Check current Spotify, then Reload from Spotify");
+  await expect(page.locator("#workshop-selection")).toContainText("Check current Spotify, then Reload from Spotify");
   await stale.dispatchEvent("click");
   expect(sent).toEqual([{
     track_uri: original.uri, position: 0, added_at: original.added_at,
@@ -205,7 +201,7 @@ test("a stale same-date pin preserves the draft until same-tab Reload and uses t
   }]);
   await expect(rows).toHaveCount(2);
 
-  await rows.first().getByRole("button", { name: "Open Spotify comparison" }).click();
+  await page.locator("#workshop-selection").getByRole("button", { name: "Open Spotify comparison" }).click();
   const reload = panel(page).getByRole("button", { name: "Reload from Spotify", exact: true });
   await reload.click();
   const confirmation = page.getByRole("dialog", { name: "Reload from Spotify?" });
@@ -269,8 +265,8 @@ test("Refresh locks cannot make a stale same-date pin safe to change by ID", asy
   await close(page);
   const oldRow = page.locator("[data-occurrence]").nth(2);
   await oldRow.getByRole("button", { name: /^Actions/ }).click();
-  await expect(oldRow.getByRole("button", { name: "Lock for 30 days", exact: true })).toBeDisabled();
-  await expect(oldRow.getByRole("button", { name: "Open Spotify comparison" })).toBeEnabled();
+  await expect(page.locator("#workshop-selection").getByRole("button", { name: "Lock for 30 days", exact: true })).toBeDisabled();
+  await expect(page.locator("#workshop-selection").getByRole("button", { name: "Open Spotify comparison" })).toBeEnabled();
   expect(sent).toHaveLength(1);
 });
 test("an unresolved dated lock can be removed without unlocking the other lock", async ({ page }) => {
@@ -355,7 +351,7 @@ test("overlapping dated and legacy pins only offer removal by their own saved ID
   const disputedRow = page.locator("[data-occurrence]").nth(2);
   await expect(disputedRow.getByRole("button", { name: /^Drag/ })).toBeEnabled();
   await disputedRow.getByRole("button", { name: /^Actions/ }).click();
-  const rowAction = disputedRow.getByRole("button", { name: "Lock for 30 days", exact: true });
+  const rowAction = page.locator("#workshop-selection").getByRole("button", { name: "Lock for 30 days", exact: true });
   await expect(rowAction).toBeDisabled();
   await rowAction.dispatchEvent("click");
   await open(page, "Track locks");
@@ -416,9 +412,9 @@ test("incomplete sibling dates preserve preview holds and disable an unanchored 
   const row = page.locator("[data-occurrence]").first();
   await expect(row).toContainText("Held");
   await row.getByRole("button", { name: /^Actions/ }).click();
-  const rowAction = row.getByRole("button", { name: "Lock permanently", exact: true });
+  const rowAction = page.locator("#workshop-selection").getByRole("button", { name: "Lock permanently", exact: true });
   await expect(rowAction).toBeDisabled();
-  await expect(row).toContainText("Reload from Spotify to refresh the dates");
+  await expect(page.locator("#workshop-selection")).toContainText("Reload from Spotify to refresh the dates");
   await rowAction.dispatchEvent("click");
   await open(page, "Track locks");
   const cardAction = panel(page).getByRole("button", { name: "Lock permanently", exact: true });
@@ -458,8 +454,8 @@ test("Reload and Newest First keep the pinned dated copy through save in the sam
   const rows = page.locator("[data-occurrence]");
   const originalActions = rows.first();
   await originalActions.getByRole("button", { name: /^Actions/ }).click();
-  await originalActions.getByRole("button", { name: "Lock for 30 days", exact: true }).click();
-  await expect(originalActions.getByRole("button", { name: "Lock permanently", exact: true })).toBeEnabled();
+  await page.locator("#workshop-selection").getByRole("button", { name: "Lock for 30 days", exact: true }).click();
+  await expect(page.locator("#workshop-selection").getByRole("button", { name: "Lock permanently", exact: true })).toBeEnabled();
   await expect(originalActions.getByRole("button", { name: /^Drag/ })).toBeDisabled();
 
   let current = reloaded;
@@ -564,9 +560,9 @@ test("catalog pagination preserves exact IDs and adding twice never duplicates o
   const added = page.locator("[data-occurrence]").last();
   await added.getByRole("button", { name: /^Actions for / }).click();
   await expect(
-    added.getByRole("button", { name: "Lock for 30 days", exact: true }),
+    page.locator("#workshop-selection").getByRole("button", { name: "Lock for 30 days", exact: true }),
   ).toBeDisabled();
-  await expect(added.getByText("Save this track to the playlist first.")).toBeVisible();
+  await expect(page.locator("#workshop-selection").getByText("Save this track to the playlist first.")).toBeVisible();
   expect(calls.filter((c) => c.path.endsWith("/locks/toggle"))).toHaveLength(0);
   expect(calls.filter((c) => c.path.endsWith("/commit"))).toHaveLength(0);
   expect(
@@ -750,10 +746,7 @@ test("active lock read failure blocks editing until explicit retry and supports 
     .getByRole("button", { name: /^Actions for / });
   await actions.focus();
   await page.keyboard.press("Enter");
-  const lock = page
-    .locator("[data-occurrence]")
-    .first()
-    .getByRole("button", { name: "Lock for 30 days", exact: true });
+  const lock = page.locator("#workshop-selection").getByRole("button", { name: "Lock for 30 days", exact: true });
   await lock.focus();
   await page.keyboard.press("Enter");
   const rows = page.locator("[data-occurrence]");
@@ -764,7 +757,7 @@ test("active lock read failure blocks editing until explicit retry and supports 
   const siblingActions = rows.nth(2).getByRole("button", { name: /^Actions for / });
   await siblingActions.focus();
   await page.keyboard.press("Enter");
-  const siblingLock = rows.nth(2).getByRole("button", { name: "Lock for 30 days", exact: true });
+  const siblingLock = page.locator("#workshop-selection").getByRole("button", { name: "Lock for 30 days", exact: true });
   await expect(siblingLock).toBeEnabled();
   await siblingLock.focus();
   await page.keyboard.press("Enter");
@@ -844,8 +837,7 @@ test("manual snapshot preserves an empty draft rather than substituting Spotify 
   for (let i = 0; i < 3; i++) {
     const row = page.locator("[data-occurrence]").first();
     await row.getByRole("button", { name: /^Actions for / }).click();
-    await row
-      .getByRole("button", { name: "Remove from draft", exact: true })
+    await page.locator("#workshop-selection").getByRole("button", { name: "Remove from draft", exact: true })
       .click();
   }
   await expect(page.locator("[data-occurrence]")).toHaveCount(0);
@@ -873,8 +865,7 @@ test("restore resolves dirty draft with Stay, Review-and-save, or Discard before
   const calls = await start(page);
   const row = page.locator("[data-occurrence]").first();
   await row.getByRole("button", { name: /^Actions for / }).click();
-  await row
-    .getByRole("button", { name: "Remove from draft", exact: true })
+  await page.locator("#workshop-selection").getByRole("button", { name: "Remove from draft", exact: true })
     .click();
   await open(page, "Snapshots");
   const restore = () =>
@@ -975,8 +966,7 @@ test("privacy uses the shared metadata review and leaves an edited local track d
   const calls = await start(page);
   const row = page.locator("[data-occurrence]").first();
   await row.getByRole("button", { name: /^Actions for / }).click();
-  await row
-    .getByRole("button", { name: "Remove from draft", exact: true })
+  await page.locator("#workshop-selection").getByRole("button", { name: "Remove from draft", exact: true })
     .click();
   await open(page, "Playlist details");
   await page

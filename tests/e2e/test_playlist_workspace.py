@@ -78,7 +78,7 @@ def _open_inbox(page):
 def _remove_row(page, index=0):
     row = _rows(page).nth(index)
     row.get_by_role("button", name=re.compile("^Actions for ")).click()
-    row.get_by_role("button", name="Remove from draft", exact=True).click()
+    page.locator("#workshop-selection").get_by_role("button", name="Remove from draft", exact=True).click()
 
 
 def _preview(page):
@@ -212,9 +212,9 @@ def test_on_repeat_moves_and_removes_one_occurrence_by_keyboard(fake, open_sessi
     row = _rows(page).nth(1)
     row.get_by_role("button", name=re.compile("^Actions for ")).focus()
     page.keyboard.press("Enter")
-    expect(row.get_by_role("button", name="Move up", exact=True)).to_be_focused()
+    expect(page.locator("#workshop-selection").get_by_role("button", name="Move up", exact=True)).to_be_focused()
     page.keyboard.press("Tab")
-    expect(row.get_by_role("button", name="Move down", exact=True)).to_be_focused()
+    expect(page.locator("#workshop-selection").get_by_role("button", name="Move down", exact=True)).to_be_focused()
     page.keyboard.press("Enter")
     row = page.locator(f'[data-occurrence="{key}"]')
     expect(_rows(page).nth(2)).to_have_attribute("data-occurrence", key)
@@ -224,21 +224,21 @@ def test_on_repeat_moves_and_removes_one_occurrence_by_keyboard(fake, open_sessi
     # selecting its text and typing, so the 1 follows the 3 and the row goes last. Two frames pass before each focus
     # check so it proves the handoff rather than the focus the keypress already left on the control.
     _settle(page)
-    expect(row.get_by_role("button", name="Move down", exact=True)).to_be_focused()
-    expect(row.get_by_label("Move to position", exact=True)).to_have_value("3")
+    expect(page.locator("#workshop-selection").get_by_role("button", name="Move down", exact=True)).to_be_focused()
+    expect(page.locator("#workshop-selection").get_by_label("Move to position", exact=True)).to_have_value("3")
     assert _shown(page)[2] == [key, uri]
     page.keyboard.press("Enter")
     expect(_rows(page).nth(3)).to_have_attribute("data-occurrence", key)
     _settle(page)
-    expect(row.get_by_role("button", name="Move down", exact=True)).to_be_focused()
-    expect(row.get_by_label("Move to position", exact=True)).to_have_value("4")
-    row.get_by_label("Move to position", exact=True).fill("1")
-    row.get_by_role("button", name="Move", exact=True).press("Enter")
+    expect(page.locator("#workshop-selection").get_by_role("button", name="Move down", exact=True)).to_be_focused()
+    expect(page.locator("#workshop-selection").get_by_label("Move to position", exact=True)).to_have_value("4")
+    page.locator("#workshop-selection").get_by_label("Move to position", exact=True).fill("1")
+    page.locator("#workshop-selection").get_by_role("button", name="Move", exact=True).press("Enter")
     expect(_rows(page).nth(0)).to_have_attribute("data-occurrence", key)
     _settle(page)
-    expect(row.get_by_role("button", name="Move", exact=True)).to_be_focused()
+    expect(page.locator("#workshop-selection").get_by_role("button", name="Move", exact=True)).to_be_focused()
     assert _shown(page)[0] == [key, uri]
-    row.get_by_role("button", name="Remove from draft", exact=True).click()
+    page.locator("#workshop-selection").get_by_role("button", name="Remove from draft", exact=True).click()
     expect(_rows(page)).to_have_count(9)
     assert key not in [value[0] for value in _shown(page)]
     assert Counter(_uris(page)) == Counter(before) - Counter([uri])

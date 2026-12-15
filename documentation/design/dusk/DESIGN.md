@@ -199,7 +199,7 @@ the next scheduled action, and leave.
 
 ### Playlist workspace
 
-Workshop shows the playlist name, working count, **Switch playlist** and a Spotify link.
+Workshop shows the playlist name, working count, total time when all durations are known, **Switch playlist** and a Spotify link.
 **Add tracks** and **Preview shuffle** act on the draft. **Playlist tools** groups
 arrangement, collection, history and settings. Configure a preview under **Shuffle options**.
 
@@ -208,14 +208,18 @@ full-width task below them; multi-step setup (Source setup, Archive setup) uses
 `task_panel(full=true)` at every width. Panels load once, keep their inputs,
 results and scroll position, and return focus to their trigger.
 
-Find in playlist highlights one copy in the full draft. A search like #12 addresses a position. Return to matches brings focus back to search. After a move, keep the focused control between the navigation and footer. Undo restores only the most recent move or shuffle.
+Find in playlist highlights one copy in the full draft. A search like #12 addresses a position. Return to matches brings focus back to search. After a move, keep the selected song between the navigation and footer. Focus stays on the action in the footer. Undo restores only the most recent move or shuffle.
 
 The ordered list scrolls with the page. A compact row shows the position, 40 px
-artwork, title, artist, duration, held status, Spotify link, drag grip and **Actions**.
+artwork (36 px on phones), title, artist, duration, held status, Spotify link, drag grip and **Actions**.
 The album gives way to an inline time next to the artist on narrow screens.
 Moving and removing act on individual copies. Lock changes take effect immediately in
-raccoon.fm. The sticky footer offers **Review changes** and shows **Discard draft**
-only for a changed draft.
+raccoon.fm. Selecting a song highlights its row. One sticky footer holds the
+move, remove and lock controls for that copy alongside **Review changes**.
+Escape returns to the selected song. Closing the controls reveals draft status and
+**Discard draft** for a changed draft. Keep neighboring rows at their original
+height during selection. At 100% zoom, test at least six full short songs at
+1320 × 720 and four at 360 × 800 with the controls both closed and open.
 
 Review changes starts with the exact changes and lists any dependent source work before confirmation. Full orders open one at a time. Compare draft with Spotify reads the current playlist. Reload requires confirmation and discards local work. Review save results keeps the original operation and its recovery actions separate.
 
