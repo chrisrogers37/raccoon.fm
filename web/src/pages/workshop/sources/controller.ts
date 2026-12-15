@@ -2,6 +2,7 @@ import { terminalOperationStates } from "../../../api/contracts.ts";
 import type {
   JsonRecord,
   Operation,
+  RoutineRow,
   WorkshopTrack,
 } from "../../../api/contracts.ts";
 import {
@@ -27,6 +28,7 @@ import { createSourcesClient } from "./client.ts";
 import {
   cancelArchiveCopies,
   confirmedDismissal,
+  createSourceAction,
   freeze,
   pendingTrack,
   prepareTasks,
@@ -512,33 +514,8 @@ export function createSourcesController(
       values.push({ resource: `playlist:${source}`, access: "write" });
     return values;
   }
-  const newAction = (
-    values: Pick<
-      QueuedAction,
-      "label" | "kind" | "path" | "body" | "resources"
-    > & {
-      key?: string;
-      id?: string;
-      requestedIds?: readonly number[];
-      declaredSteps?: readonly string[];
-    },
-  ): QueuedAction => {
-    const token = values.key ?? key();
-    return freeze({
-      ...values,
-      id: values.id ?? token,
-      key: token,
-      phase: "ready",
-      operationId: null,
-      blockingOperationId: null,
-      operation: null,
-      error: "",
-      retryUntil: 0,
-      result: null,
-      requestedIds: values.requestedIds ?? [],
-      declaredSteps: values.declaredSteps ?? [],
-    });
-  };
+  const newAction = (values: Parameters<typeof createSourceAction>[1]) =>
+    createSourceAction(key, values);
   function retain(action: QueuedAction) {
     if (!actionFor(action.id)) update({ actions: [...state.actions, action] });
     stagingListeners.forEach((fn) => fn());
@@ -619,7 +596,8 @@ export function createSourcesController(
   const seenOperations = new Map<number, Operation>();
   const liveTargetBases = new Map<
     string,
-    { revision: number; configRevision: number; sourceRevision: number; lockRevision: number }
+    { revision: number; configRevision: number; sourceRevision: number; lockRevision: number;
+      returnOrder?: string[] }
   >();
   const refreshedLiveTargets = new Set<number>();
   async function refreshLiveTarget(action: QueuedAction) {
@@ -629,18 +607,22 @@ export function createSourcesController(
     if (
       !original || !op || refreshedLiveTargets.has(op.id) || action.phase !== "complete" ||
       op.state !== "succeeded" || op.result?.success !== true || !op.targets.includes(c.playlistId) ||
-      admission?.relation !== "original" || admission.operationId !== op.id ||
-      !record(op.result.operation) || op.result.operation.aggregate_status !== "complete"
+      admission?.relation !== "original" || admission.operationId !== op.id
     ) return;
-    const facts = records(op.result.operation.resources),
-      target = facts.findLast((resource) => resource.resource === c.playlistId);
-    if (
-      !target || !["complete", "not_required"].includes(String(target.status)) ||
-      target.verification !== "ordered" || !Array.isArray(target.current_track_uris) ||
-      !target.current_track_uris.every((uri) => typeof uri === "string") ||
-      !Array.isArray(target.desired_track_uris) ||
-      JSON.stringify(target.current_track_uris) !== JSON.stringify(target.desired_track_uris)
-    ) return;
+    let expected = original.returnOrder;
+    if (!expected) {
+      if (!record(op.result.operation) || op.result.operation.aggregate_status !== "complete") return;
+      const facts = records(op.result.operation.resources),
+        target = facts.findLast((resource) => resource.resource === c.playlistId);
+      if (
+        !target || !["complete", "not_required"].includes(String(target.status)) ||
+        target.verification !== "ordered" || !Array.isArray(target.current_track_uris) ||
+        !target.current_track_uris.every((uri) => typeof uri === "string") ||
+        !Array.isArray(target.desired_track_uris) ||
+        JSON.stringify(target.current_track_uris) !== JSON.stringify(target.desired_track_uris)
+      ) return;
+      expected = target.current_track_uris;
+    }
     refreshedLiveTargets.add(op.id);
     const unchanged = () => {
       const current = c.getSnapshot();
@@ -657,7 +639,7 @@ export function createSourcesController(
     }
     const observation = c.getSnapshot().observation;
     if (!unchanged() || !observation) return;
-    if (JSON.stringify(observation.track_uris) !== JSON.stringify(target.current_track_uris)) {
+    if (JSON.stringify(observation.track_uris) !== JSON.stringify(expected)) {
       update({
         error: "The live action completed, but Spotify has changed again. Compare its current order before editing.",
       });
@@ -692,6 +674,14 @@ export function createSourcesController(
         op.state === "succeeded" &&
         op.result?.success === true
       ) {
+        const review = a.archiveReturn;
+        if (review && (
+          op.targets.length !== 2 || !op.targets.includes(review.archiveId) ||
+          op.result.playlist_id !== c.playlistId || op.result.archive_playlist_id !== review.archiveId ||
+          op.result.status !== "complete" || op.result.unarchived_count !== review.tracksAdded ||
+          op.result.tracks_added !== review.tracksAdded || op.result.removed_count !== review.removed ||
+          op.result.tracks_total !== review.totalAfter
+        )) receiptError = "The return receipt does not confirm both playlists. Check Activity before retrying.";
         if (a.kind === "pending_dismiss") {
           try {
             if (confirmedDismissal(op.result, a.requestedIds) === null)
@@ -735,7 +725,11 @@ export function createSourcesController(
           queueMicrotask(() => {
             void refreshLiveTarget(a);
           });
-          if (a.kind === "pair_create")
+          if (a.kind === "unarchive")
+            queueMicrotask(() => {
+              void loadArchive();
+            });
+          else if (a.kind === "pair_create")
             queueMicrotask(() => {
               void loadPair();
             });
@@ -780,6 +774,7 @@ export function createSourcesController(
   }
   const actionClaims = new Map<string, () => void>();
   const liveKinds = new Set([
+    "unarchive",
     "raid_now",
     "drip_now",
     "raid_and_drip",
@@ -1229,6 +1224,58 @@ export function createSourcesController(
       c.configurationChanged();
     }
   }
+  function returnSelection(positions: number[]) {
+    const pair = state.pair.value;
+    if (!active() || cooling() || state.busy || state.configurationUnknown || !pair ||
+        state.pair.phase !== "ready" || state.archive.phase !== "ready" || !positions.length ||
+        positions.length > 25 || new Set(positions).size !== positions.length ||
+        c.hasDraft() || !c.permission("review").allowed) return;
+    const visible = visibleArchive();
+    const rows = positions.map((position) => visible.find((track) => track.archive_position === position));
+    if (rows.some((row) => !row)) return;
+    return { archiveId: pair.archive_playlist_id, uris: rows.map((row) => row!.uri) };
+  }
+  async function reviewReturn(positions: number[]) {
+    const selection = returnSelection(positions);
+    if (!selection) return;
+    const current = c.getSnapshot(), listed = reading.get("archive");
+    update({ busy: true, error: "" });
+    try {
+      const review = await client.previewReturn(selection.archiveId, state.archive.value.total, positions, selection.uris);
+      assertActor();
+      return { review, current, listed };
+    } catch (e) {
+      update(errorPatch(e));
+      return;
+    } finally {
+      update({ busy: false });
+    }
+  }
+  async function returnReviewed(saved: NonNullable<Awaited<ReturnType<typeof reviewReturn>>>) {
+    const { review, current, listed } = saved;
+    const selection = returnSelection(review.positions), now = c.getSnapshot();
+    if (!selection || selection.archiveId !== review.archiveId || listed !== reading.get("archive") ||
+        now.revision !== current.revision || now.configRevision !== current.configRevision ||
+        now.lockRevision !== current.lockRevision || now.sourceRevision !== current.sourceRevision ||
+        actionFor(review.key)) {
+      update({ error: "The playlist or archive changed. Review these tracks again." });
+      return false;
+    }
+    const action = retain(newAction({
+      key: review.key,
+      label: "Return archived tracks now",
+      kind: "unarchive",
+      path: `/api/playlist/${encodeURIComponent(c.playlistId)}/pair/unarchive/confirm`,
+      body: { preview_ref: review.previewRef, confirmed: true },
+      archiveReturn: review,
+      resources: actionResources(review.archiveId),
+    }));
+    liveTargetBases.set(action.id, {
+      revision: current.revision, configRevision: current.configRevision, lockRevision: current.lockRevision,
+      sourceRevision: current.sourceRevision, returnOrder: [...current.baseline.map((row) => row.uri), ...selection.uris],
+    });
+    return submit(action.id);
+  }
   async function dismiss(ids: readonly number[]) {
     const visible = new Set(visiblePending().map((x) => x.id)),
       selected = [...new Set(ids)];
@@ -1467,9 +1514,9 @@ export function createSourcesController(
       );
     }, loadRoutines);
   }
-  async function deleteRoutine(id: number) {
-    if (!c.permission("routine", String(id)).allowed) return false;
-    return local(() => routineClient.remove(id), loadRoutines);
+  async function deleteRoutine(row: RoutineRow) {
+    if (!c.permission("routine", String(row.schedule_id)).allowed) return false;
+    return local(() => routineClient.remove(row), loadRoutines);
   }
   async function prepareRun(
     kind: "raid" | "drip" | "raid_and_drip" | "schedule",
@@ -1701,6 +1748,7 @@ export function createSourcesController(
     snapshot,
     visiblePending,
     visibleArchive,
+    archiveVersion: () => reading.get("archive"),
     stagePending,
     stageArchive,
     discard,
@@ -1708,6 +1756,8 @@ export function createSourcesController(
     prepareReview,
     targetConfirmed,
     retainedWork,
+    reviewReturn,
+    returnReviewed,
     dismiss,
     dismissMany,
     createAsset,

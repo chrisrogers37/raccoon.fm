@@ -233,6 +233,8 @@ function Summary({ r }: { r: ReviewedAction }) {
           added dates to all {r.desired.length} entries, including songs kept in
           the draft. The dates below are from before this save.
         </p>
+      ) : r.preflight.mode === "move" ? (
+        <p role="status">Move tracks in place to keep their Spotify add dates. If the moves cannot be verified, the save will stop.</p>
       ) : null}
       <Orders before={r.baseline} after={r.desired} />
     </>

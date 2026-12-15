@@ -82,6 +82,22 @@ def is_routine_run(row):
     )
 
 
+def manual_collect_failure(kind, origin):
+    return kind == ActivityType.RAID_SOURCE_RESOLVE_FAILED and origin == "manual"
+
+
+def manual_run_completed(run):
+    """Only a final receipt from this manual run can offer completion mail."""
+    if run.completed_at is None or run.state != "succeeded" or run.status != "success":
+        return False
+    result = run.journal.get("result") if isinstance(run.journal, dict) else None
+    return (
+        isinstance(result, dict) and result.get("triggered_by") == "manual"
+        and type(result.get("execution_id")) is int and result["execution_id"] == run.id
+        and result.get("success") is True and not result.get("error_code")
+    )
+
+
 # Each owner-visible command has one typed feed representation. Other commands
 # remain private unless their producer explicitly joins this catalog.
 OPERATION_TYPES = {
@@ -94,7 +110,7 @@ OPERATION_TYPES = {
     "workshop_finalize_restore": "unarchive_tracks",
 }
 _KNOWN_ACTIVITY_TYPES = frozenset(ActivityType) | frozenset(OPERATION_TYPES.values())
-_RUN_LOG_TYPES = {ActivityType.SCHEDULE_RUN, ActivityType.SCHEDULE_RUN_ROLLED_BACK}
+RUN_LOG_TYPES = {ActivityType.SCHEDULE_RUN, ActivityType.SCHEDULE_RUN_ROLLED_BACK}
 
 
 def _execution_values(row):
@@ -108,13 +124,13 @@ def _execution_values(row):
 def linked_run_id(activity_type, metadata):
     """Read the run an Activity log names, or None when its retained link is absent or malformed."""
     metadata = metadata if isinstance(metadata, dict) else {}
-    linked_id = metadata.get("execution_id" if activity_type in _RUN_LOG_TYPES else "operation_id")
+    linked_id = metadata.get("execution_id" if activity_type in RUN_LOG_TYPES else "operation_id")
     return linked_id if type(linked_id) is int and 0 < linked_id <= 2_147_483_647 else None
 
 
 def summarizes_run(activity_type, run):
     """Whether this kind of Activity log is an owner-visible summary of the linked run."""
-    run_log = activity_type in _RUN_LOG_TYPES and (
+    run_log = activity_type in RUN_LOG_TYPES and (
         is_routine_run(run) or run.kind in ("raid_now", "drip_now", "raid_and_drip"))
     return run_log or OPERATION_TYPES.get(run.kind) == activity_type
 
@@ -141,7 +157,7 @@ def _link_summary(connection, activity, kind, linked_id):
     update = {"summary_activity_id": activity.id}
     if is_routine_run(run):
         # An incident projector can give this row a more specific type later.
-        update["type"] = case((table.c.type.in_(_RUN_LOG_TYPES), kind), else_=table.c.type)
+        update["type"] = case((table.c.type.in_(RUN_LOG_TYPES), kind), else_=table.c.type)
     connection.execute(statement.values(**update))
     # A legacy log may have been indexed before the run's durable journal
     # receipt was reconciled. Keep its old link as an alias, not another opening.
@@ -189,8 +205,10 @@ def project_source(connection, row, *, historical):
             WorkspaceFeedEvent.workspace_id == row.workspace_id, WorkspaceFeedEvent.summary_activity_id == row.id,
         ).limit(1)) is not None:
             return 0
+        metadata = row.metadata_json if isinstance(row.metadata_json, dict) else {}
         values.update(source_kind="activity", source_id=str(row.id), activity_id=row.id, type=kind,
-                      occurred_at=row.created_at, local_only=kind == ActivityType.SPOTIFY_APP_BROKEN)
+                      occurred_at=row.created_at, local_only=kind == ActivityType.SPOTIFY_APP_BROKEN,
+                      offer_email=not manual_collect_failure(kind, metadata.get("triggered_by")))
     elif isinstance(row, JobExecution):
         values = _execution_values(row)
         if values is None:
@@ -198,7 +216,9 @@ def project_source(connection, row, *, historical):
         # The routine projector decides whether a scheduled result is an ordinary
         # completion, a grouped repeat, or a new incident with its own opening.
         scheduled = row.scheduled_for is not None or (row.schedule_id is not None and row.status == "skipped")
-        inserted = insert_feed_event(connection, **values, historical=historical, offer_email=not scheduled)
+        # Run now appears in Activity at admission. Its outcome is still unknown then.
+        offer = not historical and not scheduled and (not is_routine_run(row) or manual_run_completed(row))
+        inserted = insert_feed_event(connection, **values, historical=historical, offer_email=offer)
         if row.schedule_id is not None:
             from shuffify.services.routine_slot_evidence import capture_slot
 
@@ -228,6 +248,15 @@ def _capture_terminal(_mapper, connection, run):
         from shuffify.services.routine_slot_evidence import capture_verified_restoration
 
         capture_verified_restoration(connection, run)
+    if (run.kind == "schedule_run" and run.scheduled_for is None
+            and inspect(run).attrs.completed_at.history.has_changes() and email_enabled()
+            and manual_run_completed(run)):
+        table = WorkspaceFeedEvent.__table__
+        connection.execute(table.update().where(
+            table.c.workspace_id == run.workspace_id, table.c.execution_id == run.id,
+            table.c.source_kind == "execution", table.c.transition == "recorded",
+            table.c.type == ActivityType.SCHEDULE_RUN, table.c.historical.is_(False),
+        ).values(email_pending=True))
     if (run.kind == "schedule_run" and run.scheduled_for is not None and run.completed_at is not None
             and any(inspect(run).attrs[key].history.has_changes() for key in
                     ("state", "completed_at", "result_json", "journal"))):

@@ -1,5 +1,6 @@
 import type { ApiClient } from "../../api/client.ts";
 import { isOperation } from "../../api/client.ts";
+import type { OwnerResultClass, OwnerTool } from "../../api/owner.ts";
 import type { Operation } from "../../api/contracts.ts";
 import { ProtocolError } from "../../api/errors.ts";
 import { count, record } from "../../api/guards.ts";
@@ -133,10 +134,22 @@ async function write(api: ApiClient, path: string, json: unknown) {
   return result.data;
 }
 
+export type Audience = "mcp" | "cli";
+const connectionPath = (audience: Audience) => audience === "cli" ? "/api/cli-sessions" : "/api/agent-connections";
 export const readOverview = async (api: ApiClient, signal?: AbortSignal) =>
   parseOverview(await read(api, "/api/agent-connections", signal));
-export const readHistory = async (api: ApiClient, before: string | null, signal?: AbortSignal) =>
-  parseHistory(await read(api, `/api/agent-connections/history?limit=25${before ? `&before=${encodeURIComponent(before)}` : ""}`, signal));
+export const readHistory = async (api: ApiClient, before: string | null, signal?: AbortSignal, limit = 25) =>
+  parseHistory(await read(api, `/api/agent-connections/history?limit=${limit}${before ? `&before=${encodeURIComponent(before)}` : ""}`, signal));
+
+export async function readCliSessions(api: ApiClient, signal: AbortSignal): Promise<Grant[]> {
+  const data = await read(api, connectionPath("cli"), signal);
+  if (!record(data) || data.success !== true || !Array.isArray(data.grants)) throw bad("CLI sessions");
+  const sessions = data.grants.map(parseGrant);
+  if (sessions.some(item => item.state !== "active" || item.token_class !== "oauth" || item.ended_at !== null) ||
+      new Set(sessions.map(item => item.ref)).size !== sessions.length) throw bad("CLI sessions");
+  return sessions;
+}
+
 export async function setAccess(api: ApiClient, enabled: boolean): Promise<boolean> {
   const data = await write(api, `/api/agent-connections/${enabled ? "enable" : "disable"}`, {});
   if (!record(data) || data.enabled !== enabled) throw bad("agent access");
@@ -148,9 +161,9 @@ export async function rotateGrant(api: ApiClient, ref: string, days: number) {
   if (!grantRef.test(ref)) throw new TypeError("Invalid connection reference.");
   return parseIssued(await write(api, `/api/agent-connections/grants/${ref}/rotate`, { expires_in_days: days }));
 }
-export async function setWriteAccess(api: ApiClient, ref: string, enabled: boolean): Promise<Grant> {
+export async function setWriteAccess(api: ApiClient, ref: string, enabled: boolean, audience: Audience = "mcp"): Promise<Grant> {
   if (!grantRef.test(ref)) throw new TypeError("Invalid connection reference.");
-  const data = await write(api, `/api/agent-connections/grants/${ref}/write-access`, { write_enabled: enabled });
+  const data = await write(api, `${connectionPath(audience)}/grants/${ref}/write-access`, { write_enabled: enabled });
   if (!record(data) || data.success !== true || !record(data.grant) || data.grant.write_enabled !== enabled) {
     throw bad("confirmed changes permission");
   }
@@ -158,9 +171,9 @@ export async function setWriteAccess(api: ApiClient, ref: string, enabled: boole
   if (grant.ref !== ref || grant.state !== "active") throw bad("confirmed changes permission");
   return grant;
 }
-export async function revokeGrant(api: ApiClient, ref: string) {
+export async function revokeGrant(api: ApiClient, ref: string, audience: Audience = "mcp") {
   if (!grantRef.test(ref)) throw new TypeError("Invalid connection reference.");
-  const data = await write(api, `/api/agent-connections/grants/${ref}/revoke`, {});
+  const data = await write(api, `${connectionPath(audience)}/grants/${ref}/revoke`, {});
   if (!record(data) || data.success !== true) throw bad("revocation");
   const grant = parseGrant(data.grant);
   if (grant.ref !== ref || grant.state !== "revoked") throw bad("revocation");
@@ -228,6 +241,7 @@ export function parseConsent(value: unknown): Consent {
     if (!record(row) || !text(row.ref) || !grantRef.test(row.ref) || !text(row.label)) throw bad("consent");
     return { ref: row.ref, label: row.label };
   });
+  if (value.client_name === "Raccoon CLI" && replaceable.length) throw bad("CLI consent");
   return { client_name: value.client_name, expires_at: value.expires_at, replaceable };
 }
 export async function readConsent(api: ApiClient, request: string, signal?: AbortSignal) {
@@ -266,16 +280,111 @@ export const codexCommand = (url: string) =>
 
 /** What every authorized connection can do, shown before access is granted. Both sign-in and manual tokens get all of it. */
 export const agentAccess = {
-  reads: "Your agent can check setup progress, recent activity and run status. It can draft routines with dependencies and look up a Spotify playlist you own by name or link. It can check pins, sources and schedules, and preview changes to sources, collections, pins and automatic additions.",
+  reads: "Your agent can check setup progress, recent activity and run status. It can also read Library preferences, workspace status, email preferences, saved snapshot details and its own playlist history. It can draft routines with dependencies and look up a Spotify playlist you own by name or link. It can inspect pending collections, holds, archives, pins, sources and schedules, and preview changes to sources, collections, pins and automatic additions.",
   privacy: "Raccoon won’t send playlist titles or track lists.",
   limits: "Your agent can’t activate routines or change playlists or settings.",
 } as const;
 
 const toolLabels: Record<string, string> = {
+  get_setup: "Inspect playlist links and sources",
+  preview_source_watch: "Preview watching a playlist source",
+  preview_setup: "Preview playlist links and sources",
+  get_playlist_hold: "Check playlist hold",
+  preview_hold_keep: "Preview keeping the current order",
+  preview_operation_restore: "Preview restoring an operation",
+  get_account_status: "Check workspace and connection status",
+  preview_workspace_pause: "Preview pausing or resuming the workspace",
+  list_playlists: "Choose a playlist",
+  inspect_playlist: "Inspect a playlist and its saved result",
+  list_library: "Browse Library",
+  get_activation_receipt: "Check saved routine receipt",
+  get_asset_result: "Check playlist creation",
+  manage_email_recipient: "Open email address settings",
+  start_spotify_setup: "Open Spotify app setup",
+  start_spotify_connect: "Open Spotify connection",
+  start_spotify_disconnect: "Review disconnecting Spotify",
+  start_account_change: "Review account changes",
+  manage_connections: "Open connections",
+  manage_connection_access: "Review agent access",
+  manage_connection_create: "Open connection setup",
+  manage_connection_rotate: "Review replacing a connection",
+  manage_connection_write: "Review change permissions",
+  manage_connection_revoke: "Review revoking a connection",
+  manage_connection_history: "Open connection history",
+  manage_connection_consent: "Open connection consent",
+  stage_draft: "Edit a temporary Workshop draft",
+  shuffle_draft: "Shuffle a temporary draft",
+  get_draft: "Inspect a temporary draft",
+  discard_draft: "Discard a temporary draft",
+  stage_pending: "Stage Inbox tracks",
+  stage_archived: "Stage archived tracks",
+  list_saved_drafts: "List saved Workshop sessions",
+  get_saved_draft: "Inspect a saved session",
+  preview_saved_draft: "Preview saving a session",
+  preview_saved_draft_edit: "Preview updating a session",
+  preview_saved_draft_delete: "Preview deleting a session",
+  list_cleanup: "List pending Workshop cleanup",
+  inspect_cleanup: "Inspect a cleanup task",
+  preview_cleanup_retry: "Review a pending source task",
+  preview_unarchive: "Preview unarchiving selected tracks",
+  preview_workshop_commit: "Preview saving Workshop order",
+  preview_asset_create: "Preview creating a playlist",
+  preview_archive_link: "Preview linking an archive",
+  preview_collection_link: "Preview linking a collection",
+  get_workshop: "Inspect Workshop order",
+  search_tracks: "Search the catalog",
+  find_external_playlist: "Look up an external playlist",
+  list_archived_tracks: "Inspect archived tracks",
+  list_snapshot_tracks: "Inspect snapshot order",
+  get_playlist: "Check playlist details",
+  preview_library_update: "Preview Library preferences",
+  preview_library_move: "Preview moving a playlist",
+  preview_library_reset: "Preview resetting Library preferences",
+  list_pins: "List pins",
+  get_pin: "Inspect a pin",
+  preview_pin_update: "Preview a pin change",
+  preview_pin_clear: "Preview clearing playlist pins",
+  list_snapshots: "List snapshots",
+  get_snapshot: "Inspect a snapshot",
+  preview_snapshot_create: "Preview saving a snapshot",
+  preview_snapshot_delete: "Preview deleting a snapshot",
+  preview_snapshot_restore: "Preview restoring a snapshot",
+  get_playlist_history: "Read this connection’s playlist history",
+  preview_collection_run: "Preview a one-time collection action",
+  preview_playlist_undo: "Preview undoing a playlist change",
+  preview_playlist_visibility: "Preview playlist visibility",
+  preview_playlist_shuffle: "Preview a shuffle",
+  list_inbox: "List pending collections",
+  get_inbox: "Read pending items",
+  preview_inbox_dismiss: "Preview dismissing pending items",
+  get_starter: "Check starter routine",
+  record_starter_visit: "Record starter visit",
+  preview_starter: "Preview creating a starter routine",
+  get_settings: "Read preferences",
+  preview_settings: "Preview preferences",
+  get_activity_email: "Read Activity email settings",
+  preview_activity_email: "Preview Activity email settings",
+  list_routines: "List saved routines",
+  get_routine: "Read a saved routine",
+  preview_routine_run: "Preview a manual run",
+  preview_routine_create: "Preview creating a routine",
+  preview_routine_edit: "Preview editing a routine",
+  preview_routine_state: "Preview pausing or resuming a routine",
+  preview_routine_delete: "Preview deleting a routine",
+  get_graph: "Inspect routine dependencies",
+  list_graph_history: "Read dependency graph history",
+  get_preview: "Check preview",
+  list_routine_history: "Read routine history",
+  list_routine_latest: "Read latest routine results",
+  get_run: "Read run details",
   resolve_playlist: "Look up playlist",
   get_playlist_setup: "Check playlist setup",
   get_setup_status: "Read setup status",
   list_recent_activity: "Read recent activity",
+  list_activity: "Read Activity",
+  get_activity: "Inspect an Activity entry",
+  get_activity_summary: "Read Activity summary",
+  preview_activity_review: "Preview marking an entry reviewed",
   get_operation_status: "Read run status",
   draft_routine: "Draft routine",
   draft_routine_graph: "Draft routine graph",
@@ -284,7 +393,7 @@ const toolLabels: Record<string, string> = {
   preview_playlist_setup: "Preview playlist setup",
   apply_preview: "Apply confirmed preview",
   cancel_preview: "Cancel preview",
-};
+} satisfies Record<OwnerTool, string>;
 const kindLabels: Record<string, string> = {
   access_enabled: "Agent access turned on",
   access_disabled: "Agent access turned off",
@@ -309,9 +418,14 @@ const resultLabels: Record<string, string> = {
   setup_prerequisites: "Setup incomplete",
   unsupported_change: "Change unavailable",
   existing_routine: "Similar routine already exists",
-};
+  routine_graph_linked: "Run through its routine graph",
+  workspace_paused: "Workspace paused",
+} satisfies Record<OwnerResultClass, string>;
 export function describeHistory(item: HistoryItem): string {
   if (item.kind === "call") {
+    if (item.tool === "apply_preview" && item.result_class === "ok") {
+      return "Confirmation received. Check Activity for the outcome.";
+    }
     const tool = item.tool ? (toolLabels[item.tool] ?? "Unknown tool") : "Tool call";
     const result = item.result_class ? (resultLabels[item.result_class] ?? "Unknown result") : "No result";
     return `${tool}: ${result}`;

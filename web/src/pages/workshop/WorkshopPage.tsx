@@ -7,7 +7,7 @@ import {
   useMemo,
   useRef,
 } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { ApiRequestError } from "../../api/errors";
 import { useServices, useSession } from "../../auth/SessionProvider";
 import { useAnnouncer } from "../../a11y/Announcer";
@@ -35,7 +35,7 @@ import {
   type ReviewIntent,
 } from "./ReviewPanel";
 import { NamedDrafts } from "./NamedDrafts";
-import { PlaylistHold } from "./PlaylistHold";
+import { HoldReviewLink, PlaylistHold } from "./PlaylistHold";
 import { PlaylistPicker } from "./PlaylistPicker";
 import { useDraftDecision } from "./DraftDecision";
 import "./workshop.css";
@@ -79,10 +79,13 @@ export function WorkshopEntry({
 export function WorkshopHub() {
   const { api } = useServices(),
     s = useSession();
-  const pickerScope =
-    s.status === "ready" && s.session.signed_in
-      ? JSON.stringify([s.session.user.id, s.session.workspace.id])
-      : null;
+  const { hash } = useLocation();
+  const pickerScope = s.status === "ready" && s.session.signed_in
+    ? JSON.stringify([s.session.user.id, s.session.workspace.id])
+    : null;
+  if (pickerScope && hash.startsWith("#hold=")) {
+    return <HoldReviewLink key={pickerScope + hash} ticket={hash.slice(6)} />;
+  }
   return (
     <div className="sh-container sh-workshop-hub">
       <h1 className="sh-heading">Workshop</h1>

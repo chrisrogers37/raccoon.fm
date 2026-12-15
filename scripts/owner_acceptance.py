@@ -1,0 +1,82 @@
+"""Correlate declared journeys to completed pytest cases and independent owner sign-off."""
+
+import subprocess
+from pathlib import Path
+from xml.etree import ElementTree
+
+CLIENTS = {"claude-desktop", "claude-code", "codex-desktop", "codex-cli", "raccoon-cli"}
+SURFACES = ("web", "cli", "mcp")
+
+
+def candidate_revision(root):
+    """Evidence belongs to the tested checkout, including its inventory and assertion code."""
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
+
+    if git("status", "--porcelain", "--untracked-files=normal"):
+        raise ValueError("Owner acceptance requires a clean candidate checkout")
+    return git("rev-parse", "HEAD")
+
+
+def _passing_cases(report, revision):
+    try:
+        xml = ElementTree.parse(report)
+    except ElementTree.ParseError as exc:
+        raise ValueError("Invalid owner harness results") from exc
+    suites = xml.findall("./testsuite")
+    if len(suites) != 1 or suites[0].get("name") != f"owner-{revision}":
+        raise ValueError("Wrong owner harness revision")
+    suite = suites[0]
+    cases = suite.findall("testcase")
+    if (not cases or suite.get("tests") != str(len(cases))
+            or any(suite.get(field) != "0" for field in ("failures", "errors", "skipped"))):
+        raise ValueError("Owner harness report must be complete and green")
+    for case in cases:
+        if any(case.find(tag) is not None for tag in ("skipped", "failure", "error")):
+            raise ValueError("Owner harness contains a non-passing case")
+        yield case
+
+
+def check_harness(rows, reports, revision):
+    """Correlate exactly one executed assertion per declared journey and surface."""
+    if not reports:
+        raise ValueError("Missing owner harness results")
+    expected = {}
+    for journey, row in rows.items():
+        if not row.get("case"):
+            continue  # Only unverified candidates may lack a named case.
+        path, function = row["case"].split("::")
+        module = ".".join(Path(path).with_suffix("").parts)
+        proof = {"Q": "verified_effect", "H": "owner_handoff"}.get(row["grant"], "verified_result")
+        for surface in (("cli",) if not row.get("bindings") else SURFACES):
+            expected[module, f"{function}[{surface}]", f"owner.{journey}"] = proof
+    if not expected:
+        raise ValueError("Owner harness has no declared cases")
+    seen = set()
+    for report in reports:
+        for case in _passing_cases(report, revision):
+            node = case.get("classname"), case.get("name")
+            if node in seen:
+                raise ValueError(f"Duplicate owner harness result {node}")
+            seen.add(node)
+            for prop in case.findall("properties/property"):
+                name = prop.get("name", "")
+                if not name.startswith("owner."):
+                    continue
+                key = (*node, name)
+                if key not in expected or expected.pop(key) != prop.get("value"):
+                    raise ValueError(f"Unexpected owner assertion {key}")
+    if expected:
+        raise ValueError(f"Missing passing owner assertion {next(iter(expected))}")
+
+
+def check_review(rows, review, revision):
+    """Review references stay private. The operator must inspect the referenced evidence."""
+    if not isinstance(review, dict) or review.get("revision") != revision:
+        raise ValueError("Missing or stale private owner review")
+    for field, keys in (("clients", CLIENTS), ("journeys", set(rows))):
+        refs = review.get(field)
+        if not isinstance(refs, dict) or set(refs) != keys or not all(
+            isinstance(value, str) and value.strip() for value in refs.values()
+        ):
+            raise ValueError(f"Incomplete private review for {field}")

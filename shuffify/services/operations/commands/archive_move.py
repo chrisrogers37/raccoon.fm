@@ -8,8 +8,9 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import PlaylistPair, Workspace
+from shuffify.models.db import PlaylistPair, TrackLock, Workspace
 from shuffify.schemas.workshop_finalize_requests import PlaylistID, TrackURI
+from shuffify.services.live_review_bindings import fingerprint
 from shuffify.services.operations.bookkeeping import OperationBookkeeping, verified_lock_rows
 from shuffify.services.operations.control import propagate_control
 from shuffify.services.operations.executors.unarchive import UnarchiveConfig, execute_unarchive, prepare_unarchive
@@ -28,6 +29,28 @@ class ArchiveMoveRejected(ValueError):
         super().__init__(message)
 
 
+def order_digest(resources):
+    """Compare both snapshot identities, orders and per-copy dates without storing another full copy."""
+    return fingerprint([
+        [key, row["snapshot_id"], row["track_uris"], row["track_added_at"]]
+        for key, row in sorted(resources.items())
+    ])
+
+
+def review_scope(storage, workspace_id, pair, target):
+    from shuffify.services.agent_read import utc_text
+    from shuffify.services.agent_reorder_review import pin_evidence
+    from shuffify.services.track_lock_service import TrackLockService
+
+    archive = pair["archive_playlist_id"]
+    pins = storage.scalars(select(TrackLock).where(
+        TrackLock.workspace_id == workspace_id,
+        TrackLock.spotify_playlist_id.in_([target, archive]),
+        TrackLockService._active_filter(),
+    )).all()
+    return fingerprint([pair["id"], target, archive, utc_text(pair["created_at"]), pin_evidence(pins)])
+
+
 class UnarchiveCommand(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True, allow_inf_nan=False)
     kind: ClassVar[str] = "unarchive"
@@ -35,6 +58,8 @@ class UnarchiveCommand(BaseModel):
     playlist_id: PlaylistID
     archive_playlist_id: PlaylistID
     track_uris: Annotated[list[TrackURI], Field(min_length=1)]
+    reviewed_orders: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$", exclude_if=lambda v: v is None)
+    reviewed_scope: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$", exclude_if=lambda v: v is None)
 
     @property
     def reserved_targets(self):
@@ -42,12 +67,14 @@ class UnarchiveCommand(BaseModel):
 
     @model_validator(mode="after")
     def distinct(self):
+        if (self.reviewed_scope is None) != (self.reviewed_orders is None):
+            raise ValueError("Both local and provider evidence are required for a reviewed move")
         if self.playlist_id == self.archive_playlist_id:
             raise ValueError("The archive must be distinct from its target")
         return self
 
 
-def capture_unarchive(storage, workspace_id, playlist_id, track_uris):
+def capture_unarchive(storage, workspace_id, playlist_id, track_uris, *, reviewed_orders=None):
     try:
         with storage.no_autoflush:
             if (
@@ -73,6 +100,8 @@ def capture_unarchive(storage, workspace_id, playlist_id, track_uris):
                 playlist_id=playlist_id,
                 archive_playlist_id=pair["archive_playlist_id"],
                 track_uris=track_uris,
+                reviewed_orders=reviewed_orders,
+                reviewed_scope=review_scope(storage, workspace_id, pair, playlist_id) if reviewed_orders else None,
             )
     except SQLAlchemyError as error:
         propagate_control(error)
@@ -82,7 +111,8 @@ def capture_unarchive(storage, workspace_id, playlist_id, track_uris):
 
 
 def recapture(storage, workspace_id, command):
-    current = capture_unarchive(storage, workspace_id, command.playlist_id, command.track_uris)
+    current = capture_unarchive(storage, workspace_id, command.playlist_id, command.track_uris,
+                                reviewed_orders=command.reviewed_orders)
     if current != command:
         raise ArchiveMoveRejected("configuration_changed", "The archive pair changed. Review it before moving tracks.")
     return current
@@ -130,7 +160,15 @@ class UnarchiveHandler:
 
             def apply():
                 nonlocal applied
-                prepare_unarchive(runtime, config, prepare_key="unarchive.plan.v1")
+                plan = prepare_unarchive(runtime, config, prepare_key="unarchive.plan.v1")
+                if command.reviewed_orders:
+                    if order_digest(plan["before"]) != command.reviewed_orders:
+                        raise ArchiveMoveRejected("review_changed", "The reviewed playlist contents changed.")
+                    for resource in command.reserved_targets:
+                        meta = runtime.api.get_playlist(resource, skip_cache=True)
+                        if ((meta.get("owner") or {}).get("id") != runtime.workspace.spotify_connection.spotify_id
+                                or meta.get("snapshot_id") != plan["before"][resource]["snapshot_id"]):
+                            raise ArchiveMoveRejected("review_changed", "Playlist access or revision changed.")
                 with Session(runtime.repository.engine) as storage:
                     recapture(storage, runtime.workspace.id, command)
                 applied = execute_unarchive(runtime, config, prepare_key="unarchive.plan.v1")

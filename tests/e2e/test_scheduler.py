@@ -35,7 +35,7 @@ def test_a_scheduled_shuffle_fires_and_reorders_the_playlist(alice, fake):
         assert operation["result"]["triggered_by"] == "scheduler"
     finally:
         # The committed deletion notifies the worker before the next harness reset.
-        alice.ok("delete", f"/schedules/{schedule['id']}")
+        alice.delete_routine(schedule['id'])
 
     after = fake.uris(LONG_HAUL)
     assert sorted(after) == sorted(before) and after != before

@@ -3,7 +3,7 @@
 from flask import abort, request
 from pydantic import ValidationError
 
-from shuffify.error_handlers import format_validation_error
+from shuffify.error_handlers import format_validation_error, json_error_response
 from shuffify.models.db import db
 from shuffify.routes import (
     api_bp,
@@ -14,12 +14,15 @@ from shuffify.routes import (
     no_store,
     require_auth_and_db,
 )
+from shuffify.routes.proof_scope import proof_read_scope_changed, proof_read_scope_error, spotify_grant_scope
 from shuffify.schemas.playlist_setup_requests import is_playlist_id
 from shuffify.schemas.routine_requests import (
     RoutineActivateRequest,
     RoutineReviewRequest,
     RoutineStateRequest,
 )
+from shuffify.services.agent_read import ToolError
+from shuffify.services.owner import graph_authoring
 from shuffify.services.routine_activation_service import RoutineActivationService
 from shuffify.services.routine_starter_eligibility import starter_available, starter_grant
 from shuffify.services.routine_starter_preview import starter_preview
@@ -125,3 +128,58 @@ def routine_activation_receipt(playlist_id):
     if not 1 <= len(key) <= 128 or len(playlist_id) > 255:
         return json_error("Use the original activation request key and playlist.", 400)
     return json_reply(RoutineActivationService.lookup_receipt(workspace, playlist_id, key))
+
+
+def _authoring_input():
+    workspace = get_db_workspace()
+    if workspace is None or "Authorization" in request.headers:
+        return None, json_error("Sign in to your workspace.", 401)
+    if proof_read_scope_changed(workspace):
+        return None, proof_read_scope_error()
+    if request.args or len(request.get_data()) > 16384:
+        return None, json_error("Check the routine proposal.", 400)
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return None, json_error("Send a routine proposal.", 400)
+    return body, None
+
+
+@api_bp.post("/routines/draft")
+@no_store
+def routine_draft():
+    """Draft without requiring a provider connection or reading any playlist."""
+    body, error = _authoring_input()
+    if error:
+        return error
+    try:
+        return json_reply(({"success": True, "routine": graph_authoring.draft(body)}, 200))
+    except ToolError as problem:
+        return json_error_response("Check your steps, timing and dependencies.", 400, error_code=problem.code)
+
+
+def _graph_response(api, workspace, playlist_id, action, body):
+    try:
+        result = graph_authoring.handle(api, workspace, spotify_grant_scope(workspace), playlist_id, action, body)
+        return json_reply(({"success": True, **result}, 200))
+    except ToolError as problem:
+        db.session.rollback()
+        status = 400 if problem.code == "invalid_input" else 503 if problem.retryable else 409
+        return json_error_response("Review this sequence again.", status, error_code=problem.code)
+
+
+@api_bp.post("/playlist/<playlist_id>/routines/graph/review", defaults={"action": "review"})
+@api_bp.post("/playlist/<playlist_id>/routines/graph/activate", defaults={"action": "activate"})
+@no_store
+@require_auth_and_db(parse_body=_authoring_input)
+def routine_graph_review(playlist_id, action, api=None, workspace=None, body=None):
+    return _graph_response(api, workspace, playlist_id, action, body)
+
+
+@api_bp.post("/playlist/<playlist_id>/routines/graph/receipt")
+@no_store
+def routine_graph_receipt(playlist_id):
+    """A receipt lookup never contacts Spotify, replays the write or queues a run."""
+    body, error = _authoring_input()
+    if error:
+        return error
+    return _graph_response(None, get_db_workspace(), playlist_id, "receipt", body)

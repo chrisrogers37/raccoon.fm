@@ -247,7 +247,7 @@ def test_an_added_source_is_reviewed_against_every_collecting_routine_and_saved_
         s.assert_clean()
     finally:
         for sid in ids:
-            alice.ok("delete", f"/schedules/{sid}")
+            alice.delete_routine(sid)
 
 
 @pytest.mark.parametrize("width,height", SIZES)

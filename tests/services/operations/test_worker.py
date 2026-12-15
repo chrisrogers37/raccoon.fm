@@ -11,6 +11,15 @@ from shuffify.models.db import JobExecution, db
 from tests.workspaces import new_workspace
 
 
+@pytest.fixture(autouse=True)
+def independent_worker_connections(tmp_path, monkeypatch):
+    from config import TestConfig
+
+    # The queue and account maintenance open independent transactions in
+    # separate threads. In-memory SQLite would share one driver connection.
+    monkeypatch.setattr(TestConfig, "SQLALCHEMY_DATABASE_URI", f"sqlite:///{tmp_path / 'worker.sqlite'}")
+
+
 @pytest.fixture
 def queue(db_app):
     from shuffify.services.operations.repository import OperationRepository
@@ -362,16 +371,12 @@ def test_a_worker_whose_first_claim_query_fails_ends_at_once(db_app, queue, monk
     assert "fake-private-dsn" not in caplog.text
 
 
-def test_health_is_ready_once_the_first_claim_query_returns(tmp_path, monkeypatch):
+def test_health_is_ready_once_the_first_claim_query_returns(monkeypatch):
     import requests
 
-    from config import TestConfig
     from shuffify import create_app
     from shuffify.services.operations.repository import OperationRepository
 
-    # The queue and account maintenance open independent transactions in
-    # separate threads. In-memory SQLite would share one driver connection.
-    monkeypatch.setattr(TestConfig, "SQLALCHEMY_DATABASE_URI", f"sqlite:///{tmp_path / 'worker.sqlite'}")
     db_app = create_app("testing")
     with db_app.app_context():
         db.create_all()

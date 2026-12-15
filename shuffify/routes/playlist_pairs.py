@@ -20,6 +20,7 @@ from shuffify.routes import (
     require_session_and_db,
     validate_json,
 )
+from shuffify.routes import unarchive as archive_reviews
 from shuffify.routes.asset_queue import admit_asset
 from shuffify.routes.finalizer_queue import admit_finalizer
 from shuffify.routes.queue import AdmissionRejected, enqueue_command
@@ -197,6 +198,18 @@ def archive_tracks(playlist_id, workspace=None):
     return _finalize_archive_task(playlist_id, workspace, restore=False)
 
 
+@api_bp.post("/playlist/<playlist_id>/pair/unarchive/preview")
+@require_auth_and_db(parse_body=lambda: archive_reviews.parse(archive_reviews.Review))
+def preview_unarchive(playlist_id, api=None, workspace=None, body=None):
+    return archive_reviews.review(playlist_id, body, workspace, api)
+
+
+@api_bp.post("/playlist/<playlist_id>/pair/unarchive/confirm")
+@require_session_and_db
+def confirm_unarchive(playlist_id, workspace=None):
+    return archive_reviews.confirm(playlist_id, workspace)
+
+
 @api_bp.route(
     "/playlist/<playlist_id>/pair/unarchive",
     methods=["POST"],
@@ -274,7 +287,7 @@ def list_archive_tracks(
         )
 
         tracks = []
-        for item in results.get("items", []):
+        for position, item in enumerate(results.get("items", []), offset + 1):
             track = (
                 item.get("track") or item.get("item")
             )
@@ -287,6 +300,7 @@ def list_archive_tracks(
             album = track.get("album", {})
             images = album.get("images", [])
             tracks.append({
+                "archive_position": position,
                 "id": track.get("id"),
                 "name": track.get("name"),
                 "uri": track.get("uri"),

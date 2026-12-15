@@ -62,9 +62,16 @@ function crossesIdenticalRows(
 }
 
 function fitsPositionalBudget(sources: readonly number[]) {
-  // Same longest increasing subsequence and read/write estimate as occurrence_moves.py.
+  // Match occurrence_moves.py. One contiguous run of up to 100 rows is one
+  // Spotify range. Its first source orders it relative to the other ranges.
   const tails: number[] = [];
-  for (const source of sources) {
+  let blocks = 0;
+  for (let i = 0; i < sources.length;) {
+    const source = sources[i]!;
+    let length = 1;
+    while (length < 100 && sources[i + length] === source + length) length++;
+    i += length;
+    blocks++;
     let low = 0;
     let high = tails.length;
     while (low < high) {
@@ -74,8 +81,8 @@ function fitsPositionalBudget(sources: readonly number[]) {
     }
     tails[low] = source;
   }
-  const moves = sources.length - tails.length;
-  const scan = Math.max(1, Math.ceil(sources.length / 50)) + 2;
+  const moves = blocks - tails.length;
+  const scan = Math.max(1, Math.ceil(sources.length / 100)) + 2;
   return 2 * scan + (5 + moves) * (2 * scan + 1) + moves <= 750;
 }
 
@@ -83,7 +90,7 @@ const inBaselineOrder = (sources: readonly number[]) =>
   sources.every((source, index) => index === 0 || sources[index - 1]! < source);
 
 /** The queue and worker repeat these rules in workshop_save_plan.py. */
-export function commitPreflight(body: CommitBody): CommitPreflight {
+export function commitPreflight(body: CommitBody, pinned = false): CommitPreflight {
   const {
     baseline_track_uris: baseline,
     track_uris: desired,
@@ -100,10 +107,9 @@ export function commitPreflight(body: CommitBody): CommitPreflight {
 
   const retained = sources.filter((source): source is number => source !== null);
   if (retained.length === baseline.length && retained.length === desired.length) {
-    if (!fitsPositionalBudget(retained))
-      return new Set(baseline).size < baseline.length
-        ? blocked("positional_save_too_large")
-        : { mode: "replace" };
+    if (!pinned && baseline.length > 100 && new Set(baseline).size === baseline.length)
+      return { mode: "replace" };
+    if (!fitsPositionalBudget(retained)) return blocked("positional_save_too_large");
     if (crossesIdenticalRows(baseline, dates, retained))
       return blocked("indistinguishable_occurrences");
     if (!snapshot && ambiguousGroups(baseline, dates))

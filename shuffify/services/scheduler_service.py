@@ -9,25 +9,30 @@ import logging
 from contextlib import ExitStack, contextmanager
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import and_, func, or_
+from sqlalchemy import and_, func, or_, select
 
-from shuffify.enums import ScheduleType
+from shuffify.enums import ActivityType, ScheduleType
 from shuffify.models.activity_feed import WorkspaceFeedEvent, delete_feed_sources
-from shuffify.models.db import DeferredScheduleFire, JobExecution, PlaylistSnapshot, Schedule, db
+from shuffify.models.db import ActivityLog, DeferredScheduleFire, JobExecution, PlaylistSnapshot, Schedule, db
 from shuffify.models.routine_slot_fact import RoutineSlotFact
+from shuffify.services import signed_digest
+from shuffify.services.activity_log_service import ActivityLogService
 from shuffify.services.base import commit_failure, get_owned_entity, public_error, safe_commit
 from shuffify.services.connection_incidents import record_enabled_routine
+from shuffify.services.live_review_bindings import fingerprint
 from shuffify.services.playlist_lock import playlist_configuration_lock, playlist_lock
 from shuffify.services.routine_policy import (
     RoutinePolicyError,
     check_routine_definition_edit,
     check_routine_write,
 )
-from shuffify.services.schedule_utils import DEFINITION_COLUMNS
+from shuffify.services.schedule_utils import DEFINITION_COLUMNS, schedule_revision
 from shuffify.services.workspace_control import lock_control
 
 logger = logging.getLogger(__name__)
 LOCK_WAIT_S = 2.0
+DELETE_PURPOSE = "shuffify.routine.delete.v1"
+DELETE_AGE_S = 10 * 60
 
 
 class ScheduleError(Exception):
@@ -40,6 +45,10 @@ class ScheduleNotFoundError(ScheduleError):
     """Raised when a schedule is not found."""
 
     pass
+
+
+class ScheduleReviewChanged(ScheduleError):
+    """The definition, incarnation or approval changed since the owner reviewed it."""
 
 
 class ScheduleBusyError(ScheduleError):
@@ -75,8 +84,62 @@ def _locked_exact_schedule(schedule_id, workspace_id, *, destination=None, execu
         db.session.expire_all()
         schedule = SchedulerService.get_schedule(schedule_id, workspace_id)
         if schedule.target_playlist_id != original_target:
-            raise public_error(ScheduleError, "Schedule changed while it was being updated. Try again.")
+            raise public_error(ScheduleReviewChanged, "Schedule changed while it was being updated. Try again.")
         yield schedule
+
+
+def deletion_facts(schedule, membership):
+    """Bind the list confirmation to the exact row and approved graph, even if an ID is reused."""
+    return {
+        "workspace_id": schedule.workspace_id, "schedule_id": schedule.id,
+        "created_at": schedule.created_at.isoformat(), "expected_revision": schedule_revision(schedule),
+        "graph": membership,
+    }
+
+
+def stage_reviewed_delete(schedule, *, receipt=None):
+    """Both owner paths record the deletion in the same transaction as the effect."""
+    stage_delete(schedule)
+    metadata = {"schedule_id": schedule.id}
+    if receipt:
+        metadata["delete_receipt"] = receipt
+    ActivityLogService.log(
+        workspace_id=schedule.workspace_id, activity_type=ActivityType.SCHEDULE_DELETE,
+        description=f"Deleted schedule {schedule.id}", metadata=metadata, commit=False,
+    )
+
+
+def stage_delete(schedule):
+    """Delete under the caller's execution and configuration locks, leaving commit to the caller."""
+    schedule_id, workspace_id = schedule.id, schedule.workspace_id
+    # Admission locks the parent before recording or removing a busy slot.
+    db.session.refresh(schedule, with_for_update=True)
+    DeferredScheduleFire.query.filter_by(schedule_id=schedule_id).delete(synchronize_session=False)
+    # Saved playlists outlive the execution history. Clear only links
+    # to this schedule's executions before deleting those rows.
+    legacy = and_(JobExecution.kind.is_(None), JobExecution.starter_outcome_version.is_(None))
+    execution_ids = db.select(JobExecution.id).where(
+        JobExecution.schedule_id == schedule_id, JobExecution.workspace_id == workspace_id, legacy,
+    )
+    if db.session.get_bind().dialect.name == "sqlite":
+        # SQLite dev databases can have foreign keys disabled; a bulk
+        # delete also bypasses ORM callbacks. Expire both links and history.
+        RoutineSlotFact.query.filter(
+            RoutineSlotFact.workspace_id == workspace_id, RoutineSlotFact.id.in_(execution_ids),
+        ).delete(synchronize_session=False)
+        source = WorkspaceFeedEvent.__table__.c.execution_id.in_(execution_ids)
+        delete_feed_sources(db.session.connection(), workspace_id, source)
+    PlaylistSnapshot.query.filter(
+        PlaylistSnapshot.job_execution_id.in_(execution_ids)
+    ).update({PlaylistSnapshot.job_execution_id: None}, synchronize_session="fetch")
+    JobExecution.query.filter_by(schedule_id=schedule_id).filter(
+        or_(JobExecution.kind.is_not(None), JobExecution.starter_outcome_version.is_not(None),
+            JobExecution.workspace_id != workspace_id),
+    ).update({JobExecution.schedule_id: None}, synchronize_session="fetch")
+    JobExecution.query.filter_by(schedule_id=schedule_id).filter(
+        legacy, JobExecution.workspace_id == workspace_id,
+    ).delete(synchronize_session="fetch")
+    db.session.delete(schedule)
 
 
 class SchedulerService:
@@ -233,7 +296,7 @@ class SchedulerService:
 
     @staticmethod
     def delete_schedule(
-        schedule_id: int, workspace_id: int
+        schedule_id: int, workspace_id: int, *, review=None
     ) -> None:
         """
         Delete a schedule and legacy history, retaining durable receipts and snapshots.
@@ -242,36 +305,43 @@ class SchedulerService:
             ScheduleNotFoundError: If not found.
             ScheduleError: If deletion fails.
         """
+        if review is None:
+            return SchedulerService._delete_once(schedule_id, workspace_id, review=None, receipt=None)
+        try:
+            receipt = fingerprint({"schedule_id": schedule_id, **review})
+        except (TypeError, ValueError):
+            raise ScheduleReviewChanged() from None
+        recorded = select(ActivityLog.id).where(
+            ActivityLog.workspace_id == workspace_id, ActivityLog.activity_type == ActivityType.SCHEDULE_DELETE,
+            ActivityLog.metadata_json["delete_receipt"].as_string() == receipt,
+        ).limit(1)
+        if db.session.scalar(recorded) is not None:
+            return
+        try:
+            SchedulerService._delete_once(schedule_id, workspace_id, review=review, receipt=receipt)
+        except (ScheduleNotFoundError, ScheduleReviewChanged, ScheduleBusyError):
+            # An identical confirmation may have committed while this request waited for its
+            # target lock. Recover only that exact workspace receipt, never infer it from absence.
+            if db.session.scalar(recorded) is None:
+                raise
+
+    @staticmethod
+    def _delete_once(schedule_id, workspace_id, *, review, receipt):
         with _locked_exact_schedule(schedule_id, workspace_id, execution=True) as schedule:
-            try:
-                # Admission locks the parent before recording or removing a busy slot.
+            if review is not None:
+                from shuffify.services.routine_graph_registration import schedule_membership
+
                 db.session.refresh(schedule, with_for_update=True)
-                DeferredScheduleFire.query.filter_by(schedule_id=schedule_id).delete(synchronize_session=False)
-                # Saved playlists outlive the execution history. Clear only links
-                # to this schedule's executions before deleting those rows.
-                legacy = and_(JobExecution.kind.is_(None), JobExecution.starter_outcome_version.is_(None))
-                execution_ids = db.select(JobExecution.id).where(
-                    JobExecution.schedule_id == schedule_id, JobExecution.workspace_id == workspace_id, legacy,
-                )
-                if db.session.get_bind().dialect.name == "sqlite":
-                    # SQLite dev databases can have foreign keys disabled; a bulk
-                    # delete also bypasses ORM callbacks. Expire both links and history.
-                    RoutineSlotFact.query.filter(
-                        RoutineSlotFact.workspace_id == workspace_id, RoutineSlotFact.id.in_(execution_ids),
-                    ).delete(synchronize_session=False)
-                    source = WorkspaceFeedEvent.__table__.c.execution_id.in_(execution_ids)
-                    delete_feed_sources(db.session.connection(), workspace_id, source)
-                PlaylistSnapshot.query.filter(
-                    PlaylistSnapshot.job_execution_id.in_(execution_ids)
-                ).update({PlaylistSnapshot.job_execution_id: None}, synchronize_session="fetch")
-                JobExecution.query.filter_by(schedule_id=schedule_id).filter(
-                    or_(JobExecution.kind.is_not(None), JobExecution.starter_outcome_version.is_not(None),
-                        JobExecution.workspace_id != workspace_id),
-                ).update({JobExecution.schedule_id: None}, synchronize_session="fetch")
-                JobExecution.query.filter_by(schedule_id=schedule_id).filter(
-                    legacy, JobExecution.workspace_id == workspace_id,
-                ).delete(synchronize_session="fetch")
-                db.session.delete(schedule)
+                facts = deletion_facts(schedule, schedule_membership(db.session, schedule, lock=True))
+                if (facts["expected_revision"] != review["expected_revision"] or signed_digest.verify(
+                        DELETE_PURPOSE, facts, review["intent"], max_age_s=DELETE_AGE_S)):
+                    raise ScheduleReviewChanged()
+            try:
+                if review is None:
+                    # Internal maintenance (e.g. removing a raid link) has no browser confirmation.
+                    stage_delete(schedule)
+                else:
+                    stage_reviewed_delete(schedule, receipt=receipt)
                 # Bulk UPDATE/DELETE execute immediately, so the transaction guard
                 # must include them as well as the final commit.
                 db.session.commit()
@@ -311,7 +381,7 @@ class SchedulerService:
 
     @staticmethod
     def get_latest_executions(
-        workspace_id: int, playlist_id: Optional[str] = None
+        workspace_id: int, playlist_id: Optional[str] = None, *, project=JobExecution.to_dict
     ) -> Dict[int, Optional[Dict[str, Any]]]:
         """Return one latest exact execution, or None, for every owned routine.
 
@@ -343,7 +413,7 @@ class SchedulerService:
             .where(ranked.c.position == 1)
         )
         for row in rows:
-            latest[row.schedule_id] = row.to_dict()
+            latest[row.schedule_id] = project(row)
         return latest
 
     @staticmethod

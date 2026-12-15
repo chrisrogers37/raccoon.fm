@@ -5,7 +5,7 @@ import { useConfirm } from "../../../components/tasks/ConfirmDialog";
 import { ExecutionDetails } from "../../../components/results/ExecutionDetails";
 import type { JobExecution } from "../../../api/contracts";
 import type { WorkshopToolContext } from "../workspace";
-import { graphEditMessage, graphRunMessage, labels, safeAvailableDetail } from "../../routines/model";
+import { deletionMessage, graphEditMessage, graphRunMessage, labels, safeAvailableDetail } from "../../routines/model";
 import {
   formatNextRun,
   legacyTimingNote,
@@ -212,12 +212,12 @@ export function RoutinesPanel(context: WorkshopToolContext) {
                   if (
                     await confirm.confirm({
                       title: "Delete this routine?",
-                      message: `Delete routine #${row.schedule_id}. The Spotify playlist remains; durable operation receipts are retained.`,
+                      message: deletionMessage(row),
                       confirmLabel: "Delete routine",
                       danger: true,
                     })
                   ) {
-                    if (await t.deleteRoutine(row.schedule_id)) back();
+                    if (await t.deleteRoutine(row)) back();
                   }
                 }}
               >

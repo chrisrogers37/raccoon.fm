@@ -9,6 +9,8 @@ type TypeChoice = { value: string; label: string; enabled: boolean };
 type Settings = {
   workspace_id: number; available: boolean; recipient: string | null;
   alternate: boolean; pending: string | null; types: TypeChoice[];
+  manual_routine_failures?: "activity_only";
+  scheduled_routine_alerts?: "per_type";
 };
 type Change =
   | { action: "preference"; type: string; enabled: boolean }
@@ -30,7 +32,7 @@ async function requestSettings(api: ApiClient, workspaceId: number, init: ApiReq
   return response.data;
 }
 
-export function ActivityEmail({ workspaceId }: { workspaceId: number }) {
+export function ActivityEmail({ workspaceId, action }: { workspaceId: number; action?: string | undefined }) {
   const { api } = useServices();
   const [settings, setSettings] = useState<Settings | null>(null);
   const [address, setAddress] = useState("");
@@ -95,29 +97,39 @@ export function ActivityEmail({ workspaceId }: { workspaceId: number }) {
           ? <>{settings.alternate ? "Verified alternate address" : "Verified sign-in address"} · {settings.recipient}</>
           : "Enter your sign-in address or another email address below to verify it by email."}</p>
         {!settings.available && <p role="status">Activity email delivery is currently unavailable.</p>}
+        {action && <p role="status">{action === "replace" ? "Enter a new address to request verification."
+          : action === "use_sign_in" ? (settings.alternate ? "Review switching to your sign-in address." : "No alternate address is active.")
+          : !settings.pending ? "There is no pending address to verify or cancel."
+          : action === "confirm" ? "Enter your verification code here." : "Review the pending address before canceling."}</p>}
         {settings.pending && <div>
           <p role="status">Activity email is paused while you confirm {settings.pending}.</p>
           <p className="sh-field-help">If the code expires or the message doesn’t arrive, request a new verification email.</p>
-          <form onSubmit={event => { event.preventDefault(); void change({ action: "confirm", token: code }); }}>
+          {(!action || action === "confirm") && <form onSubmit={event => { event.preventDefault(); void change({ action: "confirm", token: code }); }}>
             <label>Verification code <Input required autoComplete="off" value={code}
               onChange={event => setCode(event.target.value.trim())} /></label>
             <Button type="submit" variant="secondary" disabled={!code}>Confirm address</Button>
-          </form>
-          <Button variant="secondary" onClick={() => void change({ action: "cancel" })}>Cancel replacement</Button>
+          </form>}
+          {(!action || action === "cancel") && <Button variant="secondary" onClick={() => void change({ action: "cancel" })}>Cancel replacement</Button>}
         </div>}
-        {settings.alternate && <Button variant="secondary"
+        {settings.alternate && (!action || action === "use_sign_in") && <Button variant="secondary"
           onClick={() => void change({ action: "use_sign_in" })}>Use sign-in address</Button>}
-        <form onSubmit={event => { event.preventDefault(); void change({ action: "replace", address }); }}>
+        {(!action || action === "replace") && <form onSubmit={event => { event.preventDefault(); void change({ action: "replace", address }); }}>
           <label>{settings.recipient ? "Alternate email address" : "Email address"} <Input type="email" required maxLength={254} value={address}
             onChange={event => setAddress(event.target.value)} /></label>
           <Button type="submit" variant="secondary" disabled={!settings.available}>Send verification email</Button>
-        </form>
-        <details>
+        </form>}
+        {settings.manual_routine_failures === "activity_only" && settings.scheduled_routine_alerts === "per_type" && (
+          <p className="sh-field-help">
+            Run now failures appear in Activity only. Choose which scheduled routine alerts and other events to email.
+            Turning off email keeps your Activity history.
+          </p>
+        )}
+        {!action && <details>
           <summary className="sh-field-label">Activity types ({settings.types.filter(t => t.enabled).length} selected)</summary>
           <p className="sh-field-help">Select the types you want. Turning a type off cancels its queued emails.</p>
           {settings.types.map(t => <Toggle key={t.value} label={t.label} checked={t.enabled}
             onChange={enabled => void change({ action: "preference", type: t.value, enabled })} />)}
-        </details>
+        </details>}
       </fieldset>}
   </section>;
 }

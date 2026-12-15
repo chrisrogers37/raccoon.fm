@@ -7,7 +7,7 @@ import type { AgentAccount } from "./AgentSetup";
 import { agentAccess, decide, readConsent } from "./model";
 import type { Consent } from "./model";
 
-const expired = "This request has expired or was already used. Start it again from your agent.";
+const expired = "This request has expired or was already used. Start it again from your client.";
 const loadFailed = "This request could not be loaded. Try again.";
 
 function reason(error: unknown, fallback: string, unknown?: string): string {
@@ -32,6 +32,7 @@ function ConsentRequest({ request, account }: { request: string; account: AgentA
   const [busy, setBusy] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const destination = consent?.client_name === "Claude" ? "claude.ai" : "your local computer";
+  const cli = consent?.client_name === "Raccoon CLI";
   const deciding = useRef(false);
   const lifetime = useRef<AbortSignal | null>(null);
 
@@ -67,13 +68,14 @@ function ConsentRequest({ request, account }: { request: string; account: AgentA
     } catch (error) {
       if (signal.aborted) return;
       setLeaving(false);
-      if (allow && error instanceof ApiRequestError && error.status === 409) {
+      if (!cli && allow && error instanceof ApiRequestError && error.status === 409) {
         setReplace("");
         setLoad({ notice: replacement ? "That connection is no longer available. Choose again." : error.message });
       } else {
         if (error instanceof ApiRequestError && error.status === 404) setFatal(true);
         setProblem(reason(error, "The answer could not be sent. Try again.",
-          "We couldn’t confirm the answer. Check Agent connections before trying again."));
+          cli ? "We couldn’t confirm the answer. Check CLI sessions before trying again."
+            : "We couldn’t confirm the answer. Check Agent connections before trying again."));
       }
       deciding.current = false;
       setBusy(false);
@@ -92,18 +94,23 @@ function ConsentRequest({ request, account }: { request: string; account: AgentA
           {!consent && problem && !fatal && (
             <Button variant="secondary" onClick={() => setLoad({ ...load })}>Retry loading request</Button>
           )}
-          {fatal && <p><Link to="/settings/agent-connections">Agent connections</Link></p>}
+          {fatal && <p><Link to="/settings">Back to Settings</Link></p>}
           {consent && !fatal && !leaving && (
             <>
               <dl className="sh-agent-facts">
                 <div><dt>Account</dt><dd>{account.name}</dd></div>
                 <div><dt>Workspace</dt><dd>{account.workspace}</dd></div>
               </dl>
-              <p>
-                This connection is read-only. {agentAccess.reads} {agentAccess.privacy} {agentAccess.limits}
-              </p>
+              {cli ? (
+                <p>Only approve if you just ran <code>raccoon auth login</code> on this computer.
+                  The CLI can read your workspace status, Library settings, routines, activity, email preferences,
+                  pins, snapshot details and this session’s playlist history. Changes start turned off. {agentAccess.privacy}</p>
+              ) : (
+                <p>This connection is read-only. {agentAccess.reads} {agentAccess.privacy} {agentAccess.limits}</p>
+              )}
               <p className="sh-field-help">
-                Access lasts 30 days. Manage this connection and its confirmed changes permission in <Link to="/settings/agent-connections">Agent connections</Link>.
+                Access lasts 30 days. Manage this connection and its confirmed changes permission in{" "}
+                {cli ? <Link to="/settings#cli-sessions">CLI sessions</Link> : <Link to="/settings/agent-connections">Agent connections</Link>}.
               </p>
               <p className="sh-field-help">After you answer, this browser returns to {destination}.</p>
               {consent.replaceable.length > 0 && (

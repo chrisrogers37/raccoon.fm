@@ -1,0 +1,122 @@
+"""Freeze the reviewed Workshop draft, then enqueue one ordinary durable target commit."""
+
+from contextlib import ExitStack
+
+from shuffify.models.db import db
+from shuffify.schemas.owner.drafts import DraftCommit
+from shuffify.services import agent_reorder
+from shuffify.services.agent_read import ToolError, utc_text
+from shuffify.services.agent_reorder_preview import validated_moves, validated_occurrences
+from shuffify.services.agent_reorder_review import pin_evidence
+from shuffify.services.live_review_bindings import fingerprint
+from shuffify.services.operations.commands.schemas import WorkshopCommitCommand
+from shuffify.services.operations.history import HistoryStore
+from shuffify.services.owner import cleanup, direct_order, drafts
+from shuffify.services.owner.routines import parse
+from shuffify.services.playlist_lock import lock_configuration_targets
+from shuffify.services.state_service import StateError
+from shuffify.services.workshop_save_plan import large_workshop_order
+
+ACTION = "workshop.commit"
+
+
+def _review(context, request):
+    row, body = drafts.load(context, request.draft_ref, request.expected_revision)
+    binding, playlist, state = drafts.current(context, body["playlist_ref"], write=True)
+    if playlist != body["playlist"] or state.revision != body["baseline"]:
+        raise ToolError("review_changed")
+    drafts._check(body)
+    direct_order.check_available(context, playlist)
+    observed = state.observed
+    pins = list(state.locks.values())
+    rows = body["rows"]
+    tasks, summaries = cleanup.build(context, body, observed, archive_removed=request.archive_removed)
+    sources = [r["position"] - 1 if r["source"] == "live" else None for r in rows]
+    count = len(observed.track_uris)
+    inserted = sources.count(None)
+    removed = count - len(rows) + inserted
+    membership = bool(inserted or removed)
+    changes = sources != list(range(count))
+    replace_order = changes and not pins and large_workshop_order(observed.track_uris, sources)
+    moves = 0
+    if membership:
+        # A replacement cannot prove the identity of a pinned copy or re-add the very same row.
+        if pins:
+            raise ToolError("pin_unresolved")
+        if [r["uri"] for r in rows] == list(observed.track_uris):
+            raise ToolError("ambiguous_copy")
+    elif changes:
+        _, locked = validated_occurrences(observed, pins)
+        moves = None if replace_order else validated_moves(sources, count, locked, observed_pages=observed.read_pages)
+    public = {
+        "action": ACTION, "playlist_ref": body["playlist_ref"], "draft_ref": request.draft_ref,
+        "revision": body["revision"], "track_count": len(rows), "previous_count": count,
+        "added_count": inserted, "removed_count": removed, "pinned_positions": body["pins"],
+        "position_mapping": [s + 1 if s is not None else None for s in sources],
+        "move_count": moves, "changes_spotify": changes, "resets_add_dates": membership or replace_order,
+        "clears_playlist": bool(count and not rows),
+    }
+    if tasks:
+        public["source_tasks"] = summaries
+        public["cleanup_notice"] = (
+            "This only saves the target. After verification use list_cleanup and review each source task separately."
+        )
+    if not changes:
+        return None, {**public, "status": "no_changes"}, None
+    if membership:
+        public["warning"] = "Replacing membership can reset Spotify add dates. Null positions are new draft rows."
+    elif replace_order:
+        public["warning"] = "Replacing this large order can reset Spotify add dates used by Newest First."
+    expiry = min([row.expires_at, *(p.expires_at for p in pins if p.expires_at)])
+    plan = {
+        "action": ACTION, "playlist_id": playlist, "draft_ref": request.draft_ref, "revision": body["revision"],
+        "pin_revision": fingerprint(pin_evidence(pins)), "membership": membership, "draft_hash": fingerprint(body),
+        "tasks": fingerprint(summaries) if tasks else None, "archive_removed": request.archive_removed,
+        "selection": fingerprint([task.model_dump(mode="json") for task in tasks]),
+        "connection": fingerprint(agent_reorder._connection_scope(db.session, context.workspace_id)),
+    }
+    if replace_order:
+        plan["replace_order"] = True
+    return plan, {**public, "expires_at": utc_text(expiry)}, (binding, observed, sources, tasks)
+
+
+def prepare(context, args):
+    return _review(context, parse(DraftCommit, args))[:2]
+
+
+def apply(context, plan, digest, *, on_admit):
+    request = DraftCommit(draft_ref=plan["draft_ref"], expected_revision=plan["revision"],
+                          archive_removed=plan["archive_removed"])
+    current, _, details = _review(context, request)
+    if current != plan:
+        raise ToolError("review_changed")
+    binding, observed, sources, tasks = details
+    playlist = plan["playlist_id"]
+    with ExitStack() as locks:
+        def capture(storage):
+            if not lock_configuration_targets(locks, [playlist], session=storage):
+                raise ToolError("playlist_busy", retryable=True)
+            _, body = drafts.load(context, request.draft_ref, request.expected_revision, lock=True,
+                                  storage=storage, binding=binding)
+            pins = agent_reorder._pins(storage, context, playlist)
+            if fingerprint(body) != plan["draft_hash"] or fingerprint(pin_evidence(pins)) != plan["pin_revision"]:
+                raise ToolError("review_changed")
+            try:
+                if not plan["membership"] and not plan.get("replace_order"):
+                    return agent_reorder.capture_reorder(
+                        storage, context, playlist, observed, sources, plan["pin_revision"],
+                    )
+                command = WorkshopCommitCommand(
+                    playlist_id=playlist, baseline_track_uris=list(observed.track_uris), sources=sources,
+                    baseline_added_at=observed.track_added_at, track_uris=[r["uri"] for r in body["rows"]],
+                    membership_pin_revision=plan["pin_revision"], triggered_by="agent", cleanup=tasks,
+                )
+                cleanup.validate_tasks(storage, context.workspace_id, command)
+                history = HistoryStore(session=storage).capture(
+                    context.workspace_id, agent_reorder.history_scope(context), [playlist],
+                )
+                return command, history
+            except StateError:
+                raise ToolError("review_changed") from None
+
+        return direct_order.admit(context, plan, digest, action=ACTION, build=capture, on_admit=on_admit)

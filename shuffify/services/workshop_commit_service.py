@@ -70,6 +70,8 @@ class ObservedPlaylist:
     loaded_at: str
     snapshot_id: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
+    # Transport cost only. Exclude from playlist identity, journal and review evidence.
+    read_pages: int = field(default=0, compare=False, repr=False)
 
     @property
     def track_added_at(self) -> list[str | None]:
@@ -251,7 +253,10 @@ class WorkshopCommitService:
         return prepared
 
     def _prepare_reviewed(self, prepared, observed, baseline, desired, sources, added_at, snapshot_id, reviewed_mode):
-        plan = plan_workshop_save(baseline, desired, sources, added_at, snapshot_id)
+        plan = plan_workshop_save(
+            baseline, desired, sources, added_at, snapshot_id,
+            reviewed_mode=reviewed_mode, observed_pages=observed.read_pages,
+        )
         if plan.error or plan.mode != reviewed_mode:
             prepared["initial_result"] = asdict(self.save_plan_failure(plan.error or "review_mode_changed"))
         elif observed.track_uris != baseline or observed.track_added_at != list(added_at):
@@ -321,7 +326,7 @@ class WorkshopCommitService:
             prepared["initial_result"] = asdict(self.save_plan_failure("occurrence_snapshot_required"))
         elif fresh == target:
             prepared["initial_outcome"] = "already_applied"
-        elif positional_save_fits_budget(sources, read_page_size=_READ_PAGE_SIZE):
+        elif positional_save_fits_budget(sources, read_page_size=_READ_PAGE_SIZE, observed_pages=observed.read_pages):
             prepared.update(mode="move", initial_outcome="saved", changed=True)
         else:
             prepared["initial_result"] = asdict(self.save_plan_failure("positional_save_too_large"))
@@ -482,8 +487,9 @@ class WorkshopCommitService:
         )
         if require_owner and _owner_id(before) != user_spotify_id:
             raise PlaylistAccessError("Choose a playlist you own.")
-        tracks, total, offset = [], None, 0
+        tracks, total, offset, read_pages = [], None, 0, 0
         while True:
+            read_pages += 1
             page = self.api.get_playlist_items_raw(
                 playlist_id,
                 limit=_READ_PAGE_SIZE,
@@ -543,6 +549,7 @@ class WorkshopCommitService:
             tracks=tuple(tracks),
             loaded_at=datetime.now(timezone.utc).isoformat(),
             snapshot_id=snapshot_id,
+            read_pages=read_pages,
             metadata={name: deepcopy(before.get(name)) for name in ("name", "public", "description")},
         )
 

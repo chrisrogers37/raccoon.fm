@@ -9,19 +9,18 @@ from flask import (
     request,
 )
 
-from shuffify.enums import ActivityType
+from shuffify.error_handlers import json_error_response
 from shuffify.routes import (
     api_bp,
     context_preflight,
     json_reply,
     json_success,
-    log_activity,
     no_store,
     require_auth_and_db,
     require_session_and_db,
 )
 from shuffify.routes.proof_scope import proof_read_scope_changed, proof_read_scope_error
-from shuffify.routes.routine_queue import admit_schedule
+from shuffify.routes.routine_queue import admit_schedule, remember_review
 from shuffify.services.api_response import busy_error
 from shuffify.services.live_executor_context_service import (
     LiveExecutorContextService,
@@ -42,6 +41,7 @@ from shuffify.services.live_review_bindings import (
 from shuffify.services.live_review_context import context_unavailable
 from shuffify.services.scheduler_service import (
     ScheduleBusyError,
+    ScheduleReviewChanged,
     SchedulerService,
 )
 
@@ -64,32 +64,31 @@ def latest_schedule_results(api=None, workspace=None):
 @api_bp.route(
     "/schedules/<int:schedule_id>", methods=["DELETE"]
 )
+@no_store
 @require_auth_and_db
 def delete_schedule(
     schedule_id, api=None, workspace=None
 ):
-    """Delete a schedule."""
-    # Worker refresh removes the memory registration after the DB delete commits,
-    # so a failed delete can't orphan a live job.
+    """An old ID-only request cannot authorize a deletion."""
+    if proof_read_scope_changed(workspace):
+        return proof_read_scope_error()
+    body = request.get_json(silent=True)
+    changed = (
+        "The review may have expired, or the routine or its graph may have changed. "
+        "Refresh the page, review the routine and confirm deletion again."
+    )
+    if (not isinstance(body, dict) or body.keys() != {"expected_revision", "intent", "confirmed"}
+            or body["confirmed"] is not True or not isinstance(body["expected_revision"], str)
+            or not DIGEST.fullmatch(body["expected_revision"]) or not isinstance(body["intent"], dict)):
+        return json_error_response(changed, 409, error_code="review_changed")
     try:
-        SchedulerService.delete_schedule(
-            schedule_id, workspace.id
-        )
+        SchedulerService.delete_schedule(schedule_id, workspace.id, review=body)
+    except ScheduleReviewChanged:
+        return json_error_response(changed, 409, error_code="review_changed")
     except ScheduleBusyError as error:
         return json_reply(busy_error(str(error)))
 
-    logger.info(f"Deleted schedule {schedule_id}")
-
-    log_activity(
-        workspace_id=workspace.id,
-        activity_type=ActivityType.SCHEDULE_DELETE,
-        description=(
-            f"Deleted schedule {schedule_id}"
-        ),
-        metadata={"schedule_id": schedule_id},
-    )
-
-    return json_success("Schedule deleted successfully.")
+    return json_success("Schedule deleted successfully.", schedule_id=schedule_id, deleted=True)
 
 
 def _run_result_response(result, *, message=None):
@@ -138,13 +137,15 @@ def _run_preflight_error(message, status_code):
 @require_session_and_db(on_preflight_error=_run_preflight_error)
 def run_schedule_now(schedule_id, api=None, workspace=None):
     """Accept one owned routine without authenticating or calling Spotify."""
-    # An optional reviewed binding; a malformed one is refused before any read.
+    # A missing binding can only recover an already accepted legacy key.
     try:
         binding = request_binding(request, "schedule")
         body = request.get_json(silent=True)
         starter_scope = None
-        if "starter_session_scope" in request.args or "starter_session_scope" in request.form:
-            raise ReviewBindingError("Starter scope outside the request body")
+        if request.args or request.form or (body is not None and (
+            not isinstance(body, dict) or set(body) - {"reviewed_scope", "starter_session_scope"}
+        )):
+            raise ReviewBindingError("Unexpected run arguments")
         if isinstance(body, dict) and "starter_session_scope" in body:
             starter_scope = body["starter_session_scope"]
             if binding is None or not isinstance(starter_scope, str) or not DIGEST.fullmatch(starter_scope):
@@ -167,6 +168,8 @@ def run_schedule_context(schedule_id, api=None, workspace=None):
         return proof_read_scope_error()
     try:
         reply = LiveExecutorContextService(api).schedule(schedule_id, workspace)
+        if reply[1] == 200:
+            reply = remember_review(workspace, schedule_id, api, reply[0]["context"])
     except Exception:
         logger.exception("Routine review unavailable for %s", schedule_id)
         reply = context_unavailable("schedule")

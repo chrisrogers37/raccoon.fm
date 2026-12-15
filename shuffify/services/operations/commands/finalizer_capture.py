@@ -247,4 +247,6 @@ def recapture(storage, workspace_id, captured):
         )
     else:
         raise ValueError("Unsupported finalizer command")
+    if captured.reviewed_source is not None:
+        current = current.model_copy(update={"reviewed_source": captured.reviewed_source})
     return assert_revalidated(captured, current)

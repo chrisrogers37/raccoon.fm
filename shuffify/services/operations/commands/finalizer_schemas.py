@@ -32,6 +32,9 @@ class FinalizerPendingRow(CapturedFinalizerModel):
 class FinalizerCommand(CapturedFinalizerModel):
     version: ClassVar[int] = 1
     kind: ClassVar[str]
+    reviewed_source: str | None = Field(
+        default=None, pattern=r"^[0-9a-f]{64}$", exclude_if=lambda value: value is None,
+    )
     playlist_id: PlaylistID
     source_playlist_id: PlaylistID | None
     source_binding: FinalizerSourceBinding | None

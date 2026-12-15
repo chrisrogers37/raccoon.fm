@@ -122,7 +122,7 @@ test("complete settings groups use typed saved values, current identity, local f
   ).toBeVisible();
   await expect(
     page.getByText(
-      "Theme selection is not available yet. Your saved preference is preserved.",
+      "Saving a theme leaves the current appearance unchanged.",
     ),
   ).toBeVisible();
   const controls = page.locator(
@@ -1032,6 +1032,7 @@ test("Activity settings confirm a link only after the owner acts and save each t
   let state = {
     workspace_id: context.workspace.id, available: true, recipient: "owner@example.invalid",
     alternate: false, pending: "next@example.invalid" as string | null,
+    manual_routine_failures: "activity_only", scheduled_routine_alerts: "per_type",
     types: [{ value: "routine_partial", label: "Routine partly completed", enabled: false }],
   };
   await page.route("**/api/session", route => route.fulfill({ json: context }));
@@ -1052,6 +1053,7 @@ test("Activity settings confirm a link only after the owner acts and save each t
   expect(writes).toEqual([]);
   await page.getByRole("button", { name: "Confirm address" }).click();
   await expect(page.getByText(/Verified alternate address/)).toContainText("next@example.invalid");
+  await expect(page.getByText(/Run now failures appear in Activity only/)).toBeVisible();
   await page.getByText("Activity types (0 selected)").click();
   await page.getByRole("checkbox", { name: "Routine partly completed" }).click();
   await expect(page.getByRole("checkbox", { name: "Routine partly completed" })).toBeChecked();
@@ -1442,3 +1444,259 @@ for (const { name, destination, target } of [
     expect((await callback).isNavigationRequest()).toBe(true);
   });
 }
+
+test("CLI consent and session controls work independently of agent access", async ({ page }) => {
+  const ref = "CliRef0123456789abcdEF";
+  const created = "2026-12-14T10:00:00Z";
+  let revoked = false;
+  let writable = false;
+  const session = () => ({
+    ref, label: "Raccoon CLI", scope: "workspace:read", token_class: "oauth",
+    state: revoked ? "revoked" : "active", write_enabled: writable,
+    created_at: created, expires_at: "2027-01-13T10:00:00Z", last_used_at: created,
+    verified_read_at: created, ended_at: revoked ? created : null, end_reason: revoked ? "owner" : null,
+  });
+  const agentCalls: string[] = [];
+  await page.route("**/api/agent-connections**", route => {
+    agentCalls.push(route.request().url());
+    return route.abort();
+  });
+  await page.route("**/api/session", route => route.fulfill({ json: signedIn }));
+  await page.route("**/api/agent-oauth/consent?request=*", route => route.fulfill({ json: {
+    client_name: "Raccoon CLI", scope: "workspace:read", expires_at: created, replaceable: [],
+  } }));
+  const other = { ...session(), ref: "Z".repeat(22), last_used_at: null };
+  await page.route("**/api/settings", route => route.fulfill({ json: initial }));
+  await page.route("**/api/cli-sessions", route => route.fulfill({ json: {
+    success: true, grants: revoked ? [other] : [session(), other],
+  } }));
+  await page.route(`**/api/cli-sessions/grants/${ref}/write-access`, route => {
+    expect(route.request().headers()["x-csrftoken"]).toBe(signedIn.csrf_token);
+    expect(route.request().postDataJSON()).toEqual({ write_enabled: true });
+    writable = true;
+    return route.fulfill({ json: { success: true, message: "Permission updated.", grant: session() } });
+  });
+  await page.route(`**/api/cli-sessions/grants/${ref}/revoke`, route => {
+    expect(route.request().headers()["x-csrftoken"]).toBe(signedIn.csrf_token);
+    revoked = true;
+    writable = false;
+    return route.fulfill({ json: { success: true, message: "Revoked.", grant: session() } });
+  });
+
+  await page.goto(`/settings/agent-connections/authorize?request=${ref}`);
+  await expect(page.getByRole("heading", { name: "Let Raccoon CLI read your workspace?" })).toBeVisible();
+  await expect(page.getByText(/Only approve if you just ran/)).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await expect(page.getByRole("combobox")).toHaveCount(0);
+  await page.getByRole("link", { name: "CLI sessions" }).click();
+  const list = page.getByRole("list", { name: "Active CLI sessions" });
+  await expect(list.getByRole("listitem")).toHaveCount(2);
+  await expect(list.getByText(/Last used/).first()).toBeVisible();
+  await expect(list.getByText("Never")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await expect(page.getByRole("button", { name: "Create token" })).toHaveCount(0);
+  const toggle = page.getByRole("switch", { name: `Allow confirmed changes for session ${ref}` });
+  await expect(toggle).not.toBeChecked();
+  await toggle.click();
+  await expect(page.getByText(/Review and confirm each change there/)).toBeVisible();
+  expect(writable).toBe(false);
+  await page.getByRole("button", { name: "Allow confirmed changes", exact: true }).click();
+  await expect(toggle).toBeChecked();
+  const logout = list.getByRole("button", { name: `Sign out session ${ref}` });
+  await logout.click();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect(revoked).toBe(false);
+  await logout.click();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  await expect(list.getByText(other.ref)).toBeVisible();
+  await expect(list.getByRole("switch")).not.toBeChecked();
+  expect(revoked).toBe(true);
+  expect(agentCalls).toEqual([]);
+});
+
+test("CLI sessions are loaded only on demand and recover after an unknown reply", async ({ page }) => {
+  let reads = 0;
+  await page.route("**/api/cli-sessions", route => {
+    reads++;
+    return reads === 1 ? route.abort() : route.fulfill({ json: { success: true, grants: [] } });
+  });
+  await setup(page);
+  const summary = page.locator("#cli-sessions summary");
+  await expect(summary).toBeVisible();
+  expect(reads).toBe(0);
+  await summary.click();
+  await expect(page.getByText("CLI sessions could not be loaded.")).toBeVisible();
+  await page.locator("#cli-sessions").getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText(/No active CLI sessions/)).toBeVisible();
+});
+
+async function ownerReviews(page: Page) {
+  const ref = "A".repeat(22);
+  const grant = {
+    ref, label: "Selected desktop", scope: "workspace:read", token_class: "manual", state: "active",
+    write_enabled: false, created_at: "2026-12-04T10:00:00", expires_at: "2027-01-03T10:00:00",
+    last_used_at: null, verified_read_at: null, ended_at: null, end_reason: null,
+  };
+  const grants = [grant, { ...grant, ref: "B".repeat(22), label: "Other connection" }];
+  const reviews = new Map<string, object>();
+  const writes: string[] = [];
+  const histories: string[] = [];
+  await page.route("**/api/**", async route => {
+    const request = route.request();
+    const { pathname, search } = new URL(request.url());
+    if (pathname === "/api/owner/web/v1/continuations/resolve" && request.method() === "POST") {
+      const review = reviews.get(request.postDataJSON().instruction);
+      return review ? route.fulfill({ json: { success: true, message: "Review ready.", review } })
+        : route.fulfill({ status: 404, json: error("Expired.") });
+    }
+    if (request.method() !== "GET") {
+      writes.push(pathname);
+      return route.abort();
+    }
+    if (pathname === "/api/session") return route.fulfill({ json: {
+      ...signedIn, activity_email_settings_enabled: true,
+    } });
+    if (pathname === "/api/account/status") return route.fulfill({ json: { success: true, ...activeAccount } });
+    if (pathname === "/api/agent-connections") return route.fulfill({ json: {
+      enabled: true, oauth_enabled: true, scopes: ["workspace:read"], grants,
+      limits: { max_active_grants: 5, default_lifetime_days: 30, max_lifetime_days: 90, history_retention_days: 90 },
+    } });
+    if (pathname === "/api/cli-sessions") return route.fulfill({ json: {
+      success: true, grants: grants.map(item => ({ ...item, label: "Raccoon CLI", token_class: "oauth" })),
+    } });
+    if (pathname === "/api/agent-connections/history") {
+      histories.push(search);
+      return route.fulfill({ json: { items: [], next_cursor: null } });
+    }
+    if (pathname === "/api/activity/email") return route.fulfill({ json: {
+      workspace_id: signedIn.workspace.id, available: true, recipient: "owner@example.invalid",
+      alternate: false, pending: "next@example.invalid",
+      manual_routine_failures: "activity_only", scheduled_routine_alerts: "per_type",
+      types: [{ value: "routine_partial", label: "Routine partly completed", enabled: false }],
+    } });
+    return route.abort();
+  });
+  async function open(command: string, options: object = {}, audience: string | null = null) {
+    const instruction = "x".repeat(48 + reviews.size);
+    if (command) reviews.set(instruction, {
+      command, options, source: "cli", audience, expires_at: new Date(Date.now() + 600000).toISOString(),
+    });
+    await page.goto("/settings#owner-review=" + instruction);
+  }
+  return { ref, open, writes, histories };
+}
+
+test("private owner review targets one connection and never grants permissions on load", async ({ page }) => {
+  const { ref, open, writes, histories } = await ownerReviews(page);
+  await open("connection list");
+  await expect(page.getByText(/2 of 5 active agent connections/)).toBeVisible();
+  await expect(page.getByRole("list", { name: "Active CLI sessions" }).getByRole("listitem")).toHaveCount(2);
+  await expect(page.getByRole("button", { name: /Sign out session|Revoke/ })).toHaveCount(0);
+  await open("connection write", { grant_ref: ref, enabled: true }, "mcp");
+  const permission = page.getByRole("switch", { name: /Allow confirmed changes for Selected desktop/ });
+  await expect(permission).toHaveAttribute("aria-checked", "false");
+  await expect(page.getByText(/Other connection/)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Replace token|Create token|Revoke/ })).toHaveCount(0);
+  await permission.click();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await open("connection write", { grant_ref: ref, enabled: false }, "mcp");
+  await expect(page.getByText("Off", { exact: true })).toBeVisible();
+  await expect(page.getByRole("switch")).toHaveCount(0);
+  await open("connection create", { label: "My client", expires_in_days: 9 });
+  await expect(page.locator("#agent-label")).toHaveValue("My client");
+  await expect(page.locator("#agent-days")).toHaveValue("9");
+  await open("connection history", { limit: 5, cursor: "42" });
+  await expect(page.getByText("No history yet.")).toBeVisible();
+  expect(histories.length).toBeGreaterThan(0);
+  expect(new Set(histories)).toEqual(new Set(["?limit=5&before=42"]));
+  await open("connection revoke", { grant_ref: ref }, "cli");
+  await expect(page.getByRole("list", { name: "Active CLI sessions" }).getByRole("listitem")).toHaveCount(1);
+  await expect(page.getByText("B".repeat(22))).toHaveCount(0);
+  expect(writes).toEqual([]);
+});
+
+test("private owner review keeps recipient, provider and closure actions separate and handles expiry", async ({ page }) => {
+  const { open, writes } = await ownerReviews(page);
+  await open("email recipient", { action: "confirm" });
+  await expect(page.getByLabel("Verification code")).toHaveValue("");
+  await expect(page.getByRole("button", { name: "Cancel replacement" })).toHaveCount(0);
+  await open("spotify setup");
+  await expect(page.getByRole("link", { name: "Open Spotify app setup" })).toHaveAttribute("href", "/setup/3");
+  await open("spotify connect", { intent: "repair" });
+  await expect(page.getByRole("link", { name: "Review Spotify app settings" })).toHaveAttribute("href", "/setup/problem");
+  await open("spotify disconnect");
+  await expect(page.getByRole("button", { name: "Disconnect Spotify" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Close account" })).toHaveCount(0);
+  await open("account change", { action: "close" });
+  await expect(page.getByRole("button", { name: "Close account" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Disconnect Spotify" })).toHaveCount(0);
+  await open("");
+  await expect(page.getByText(/expired or is unavailable for this workspace/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Close account" })).toHaveCount(0);
+  expect(writes).toEqual([]);
+});
+
+test("saved options validate, preserve typed false and leave Activity email alone", async ({ page }) => {
+  const state = await setup(page);
+  const option = page.getByRole("spinbutton", { name: "Number of tracks to keep at start" });
+  const legacy = page.getByRole("checkbox", { name: "Legacy notification preference" });
+  await option.fill("-7");
+  await save(page).click();
+  await expect(page.getByText(/Choose 0 or more/)).toBeVisible();
+  expect(state.posts).toEqual([]);
+  await option.fill("3");
+  await page.getByRole("combobox", { name: "Theme preference" }).selectOption("dark");
+  await legacy.press("Space");
+  await expect(legacy).toBeChecked();
+  await save(page).click();
+  await expect(page.locator(".sh-toast")).toBeVisible();
+  expect(state.posts[0]?.body).toMatchObject({
+    default_algorithm_params: { keep_first: 3 }, theme: "dark", notifications_enabled: true,
+  });
+  expect(state.posts[0]?.body.default_algorithm_params).toEqual({ keep_first: 3 });
+  await page.getByRole("button", { name: "Reset shuffle options" }).click();
+  await legacy.press("Space");
+  await expect(legacy).not.toBeChecked();
+  await save(page).click();
+  await expect.poll(() => state.posts.length).toBe(2);
+  expect(state.posts[1]?.body.default_algorithm_params).toEqual({});
+  expect(state.posts[1]?.body.notifications_enabled).toBe(false);
+  expect(state.posts[1]?.body).not.toHaveProperty("theme");
+});
+
+test("signed-out owner review explains reopening the link without sending it to login", async ({ page }) => {
+  const instruction = "x".repeat(50);
+  const posts: string[] = [];
+  await page.route("**/api/**", route => {
+    const request = route.request();
+    if (request.url().endsWith("/api/session")) return route.fulfill({ json: signedOut });
+    posts.push(request.url());
+    return route.abort();
+  });
+  await page.goto("/settings#owner-review=" + instruction);
+  await expect(page.getByText(/After signing in, reopen the original review link/)).toBeVisible();
+  const login = page.locator("form[action='/login']");
+  await expect(login.getByRole("button", { name: "Continue with Google" })).toBeVisible();
+  await expect(login.locator("[name=next]")).toHaveCount(0);
+  expect(await login.evaluate(form => form.outerHTML)).not.toContain(instruction);
+  expect(posts).toEqual([]);
+});
+
+test("revision-aware Settings submit only edits and keep a stale draft for review", async ({ page }) => {
+  const revision = "a".repeat(64);
+  const requests: object[] = [];
+  await page.route("**/api/session", route => route.fulfill({ json: signedIn }));
+  await page.route("**/api/settings", route => {
+    if (route.request().method() === "GET") return route.fulfill({ json: { ...initial, revision } });
+    requests.push(route.request().postDataJSON());
+    return route.fulfill({ status: 409, json: error("Your settings changed. Reload Settings before saving again.") });
+  });
+  await page.goto("/settings");
+  await expect(save(page)).toHaveAttribute("aria-disabled", "true");
+  await limit(page).fill("13");
+  await save(page).click();
+  await expect(page.getByText("Your settings changed. Reload Settings before saving again.")).toBeVisible();
+  await expect(limit(page)).toHaveValue("13");
+  expect(requests).toEqual([{ expected_revision: revision, max_snapshots_per_playlist: 13 }]);
+});

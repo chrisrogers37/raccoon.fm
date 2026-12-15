@@ -1,3 +1,4 @@
+import { RunPreview } from "./RunPreview";
 import {
   getAdmissionRegistry,
   spotifyResources,
@@ -31,9 +32,12 @@ import { useNavigationBlocker } from "../../navigation/NavigationGuard";
 import { ExecutionDetails } from "../../components/results/ExecutionDetails";
 import { getOperationStore } from "../../operations/store";
 import { activityRunHref, originLabel, starterStatus } from "../activity/model";
+import { GraphEditor } from "./GraphEditor";
+import { GraphHistoryPanel } from "./GraphHistoryPanel";
 import { createRoutineClient } from "./client";
 import {
   labels,
+  deletionMessage,
   graphEditMessage,
   graphRunMessage,
   graphTiming,
@@ -267,7 +271,7 @@ function RunTask({
       <p>
         {operationLabel(row.schedule.job_type)} · Routine #{row.schedule_id}
       </p>
-      {row.registration.starter_timing && row.registration.next_run_at && (
+      {!review?.run_once && row.registration.starter_timing && row.registration.next_run_at && (
         <p>Next scheduled run {formatNextRun(
           row.registration.next_run_at,
           row.timing.effective_timezone ?? undefined,
@@ -280,10 +284,8 @@ function RunTask({
       )}
       {!observed && !unknown && review && (
         <>
-          <p>
-            Review the resources for this exact saved routine. This review
-            changes nothing.
-          </p>
+          <RunPreview review={review} />
+          <p>Review the playlists this routine can read or change.</p>
           <ul>
             {review.resources.map((resource, index) => (
               <li key={index}>
@@ -314,7 +316,7 @@ function RunTask({
           >
             {unknown || !review
               ? "Check the same run request"
-              : "Run reviewed routine"}
+              : review.run_once?.order_method === "replace" ? "Rebuild and reorder" : "Run reviewed routine"}
           </Button>
         </>
       )}
@@ -567,8 +569,7 @@ export function RoutinesPage({ authority, owner }: {
       inflight.current.has(row.schedule_id) ||
       !(await confirm({
         title: `Delete routine #${row.schedule_id}?`,
-        message:
-          "This removes the saved routine. It does not delete the Spotify playlist.",
+        message: deletionMessage(row),
         confirmLabel: "Delete routine",
         danger: true,
       }))
@@ -578,7 +579,7 @@ export function RoutinesPage({ authority, owner }: {
     inflight.current.add(row.schedule_id);
     setPending(new Set(inflight.current));
     try {
-      await client.remove(row.schedule_id);
+      await client.remove(row);
       if (signal.aborted) return;
       setRead((old) =>
         old?.scope === signal
@@ -642,6 +643,8 @@ export function RoutinesPage({ authority, owner }: {
             {error}
           </State>
         )}
+        {signal && <GraphEditor key={browserScope} playlists={error ? [] : context?.playlists ?? []}
+          grant={grant} signal={signal} onSaved={refresh} recheck={recheck} />}
         {!context && !authority.failed && (!signal || !error) ? (
           <State kind="loading" title="Loading routines" />
         ) : (
@@ -827,6 +830,12 @@ export function RoutinesPage({ authority, owner }: {
                         <div id={graphRestrictions} className="sh-caption">
                           <p>{graphEditMessage}</p>
                           {graphRunBlocked && <p>{graphRunMessage}</p>}
+                          {signal && <GraphHistoryPanel
+                            client={client}
+                            scheduleId={row.schedule_id}
+                            signal={signal}
+                            onError={(error) => { if (isSessionChanged(error)) recheck(); }}
+                          />}
                         </div>
                       )}
                       {row.state === "workspace_paused" ? (

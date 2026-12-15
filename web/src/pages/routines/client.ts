@@ -1,6 +1,7 @@
+import type { Graph, GraphGet, GraphHistory, GraphPage, Routine, RoutineGet } from "../../api/owner.ts";
 import type { ApiClient, ApiResult } from "../../api/client.ts";
 import { spotifyGrantHeaders } from "../../api/client.ts";
-import type { JsonRecord, RoutinesContext } from "../../api/contracts.ts";
+import type { JsonRecord, RoutineRow, RoutinesContext } from "../../api/contracts.ts";
 import { ProtocolError } from "../../api/errors.ts";
 import { digest, record } from "../../api/guards.ts";
 import {
@@ -38,7 +39,32 @@ export function createRoutineClient(api: ApiClient, grant?: string) {
     signal: signal ?? null,
     headers: spotifyGrantHeaders(grant),
   });
+  async function ownerRead<T>(path: string, json: JsonRecord, signal: AbortSignal): Promise<T> {
+    const reply = await completed<{ v: 1; ok: true; data: T }>("/api/owner/web/v1" + path, {
+      method: "POST", json, allowBareDto: true, ...proofRead(signal),
+    });
+    if (reply.v !== 1 || reply.ok !== true || !record(reply.data)) {
+      throw new ProtocolError("This request requires a completed owner read.");
+    }
+    return reply.data;
+  }
+
   return {
+    graph: async (scheduleId: number, signal: AbortSignal) => {
+      const routine = await ownerRead<Routine>(
+        "/routines/get", { schedule_id: scheduleId } satisfies RoutineGet, signal,
+      );
+      const graph = await ownerRead<Graph>(
+        "/graphs/get", { routine_ref: routine.routine_ref } satisfies GraphGet, signal,
+      );
+      if (routine.schedule_id !== scheduleId || !digest(graph.revision) || !Array.isArray(graph.members)
+        || !graph.members.some((member) => member.routine_ref === routine.routine_ref)) {
+        throw new ProtocolError("The routine no longer belongs to this graph.");
+      }
+      return graph;
+    },
+    graphHistory: (query: GraphHistory, signal: AbortSignal) =>
+      ownerRead<GraphPage>("/graphs/history", query, signal),
     list: async (routineId: number | null = null, signal?: AbortSignal, onUnauthorized?: () => void) =>
       parseRoutines(await completed<RoutinesContext>(
         routineId === null ? "/api/routines" : `/api/routines?routine_id=${routineId}`,
@@ -59,8 +85,22 @@ export function createRoutineClient(api: ApiClient, grant?: string) {
           json: { desired_enabled: enabled, expected_revision: revision },
         }),
       ),
-    remove: (id: number) =>
-      completed(`/api/schedules/${id}`, { method: "DELETE" }),
+    remove: async (row: RoutineRow) => {
+      const intent = row.delete_intent;
+      if (!digest(row.schedule_revision) || intent?.version !== 1 ||
+          !Number.isSafeInteger(intent.issued_at) || !digest(intent.signature)) {
+        throw new ProtocolError("The review is missing or expired. Reload routines and confirm deletion again.");
+      }
+      const receipt = await completed<{ schedule_id: number; deleted: boolean }>(
+        `/api/schedules/${row.schedule_id}`, {
+          method: "DELETE", headers: spotifyGrantHeaders(grant),
+          json: { expected_revision: row.schedule_revision, intent, confirmed: true },
+        },
+      );
+      if (receipt.deleted !== true || receipt.schedule_id !== row.schedule_id) {
+        throw new ProtocolError("Deletion could not be confirmed. Reload routines.");
+      }
+    },
     history: async (id: number, signal?: AbortSignal) =>
       parseHistory(await completed(`/api/schedules/${id}/history`, proofRead(signal))),
     latest: (signal?: AbortSignal) =>
@@ -71,7 +111,7 @@ export function createRoutineClient(api: ApiClient, grant?: string) {
     runReview: async (id: number): Promise<RunReview> => {
       const value = await completed<{ success: true; context: RunReview }>(
         `/api/schedules/${id}/run-context`,
-        proofRead(),
+        { headers: { ...spotifyGrantHeaders(grant), "X-Run-Review-Version": "2" } },
       );
       if (
         !record(value.context) ||
@@ -80,6 +120,11 @@ export function createRoutineClient(api: ApiClient, grant?: string) {
         !Array.isArray(value.context.resources)
       )
         throw new ProtocolError("This run cannot be reviewed.");
+      const plan = value.context.run_once;
+      if (plan?.order_method === "replace" && (
+        !record(plan.timing) || typeof plan.date_warning !== "string" || !plan.date_warning.trim()
+        || !Number.isSafeInteger(plan.track_count) || plan.move_count !== null
+      )) throw new ProtocolError("Refresh the review to see how Date Added will change.");
       return value.context;
     },
     run: (id: number, scope: string, key: string) =>

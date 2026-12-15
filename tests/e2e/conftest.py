@@ -260,6 +260,20 @@ class App:
             assert time.monotonic() < deadline, f"Operation {operation_id} did not finish: {operation}"
             time.sleep(0.05)
 
+    def deletion_review(self, schedule_id: int) -> dict:
+        rows = self.ok("get", "/routines")["routines"]
+        row, = [row for row in rows if row["schedule_id"] == schedule_id]
+        return {"expected_revision": row["schedule_revision"], "intent": row["delete_intent"], "confirmed": True}
+
+    def delete_routine(self, schedule_id: int) -> dict:
+        return self.ok("delete", f"/schedules/{schedule_id}", json=self.deletion_review(schedule_id))
+
+    def routine_review(self, schedule_id: int) -> dict:
+        """Obtain the review body once, so the test can reuse it on exact retries."""
+        payload = self.ok("get", f"/schedules/{schedule_id}/run-context")["context"]
+        assert payload["schedule"]["id"] == schedule_id and not payload["run_once"]["changes_schedule"]
+        return {"reviewed_scope": payload["review_binding"]["scope"]}
+
     def queued(self, path: str, **kwargs) -> dict:
         """Accept a writer exactly once, then return its authoritative final operation DTO."""
         from tests.paths import api_path

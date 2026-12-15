@@ -136,3 +136,13 @@ class TestParseSpotifyPlaylistUrl:
         """Verify IDs with mostly digits work."""
         bare_id = "1234567890abcDEFGH1234"
         assert parse_spotify_playlist_url(bare_id) == "1234567890abcDEFGH1234"
+
+
+def test_playlist_lookup_logs_no_links_or_ids(caplog):
+    caplog.set_level("DEBUG", logger="shuffify.spotify.url_parser")
+    playlist = "z" * 22
+    private_link = f"https://open.spotify.com/playlist/{playlist}?si=private-share"
+    assert parse_spotify_playlist_url(playlist) == playlist
+    assert parse_spotify_playlist_url(private_link) == playlist
+    assert parse_spotify_playlist_url("invalid-" + private_link) is None
+    assert "private-share" not in caplog.text and playlist not in caplog.text

@@ -1,6 +1,6 @@
 import { parseSourceContext } from "../core/source-review.ts";
 import type { ApiClient, ApiRequestInit } from "../../../api/client.ts";
-import type { JsonRecord, WorkshopTrack } from "../../../api/contracts.ts";
+import type { JsonRecord } from "../../../api/contracts.ts";
 import { ApiRequestError, ProtocolError } from "../../../api/errors.ts";
 import {
   count,
@@ -15,6 +15,8 @@ import type { CountRange } from "../../../api/guards.ts";
 import { playlistId, sourceResult, taskPath } from "./model.ts";
 import type {
   ArchivePair,
+  ArchivedTrack,
+  ArchiveReturnReview,
   PendingTrack,
   PlaylistChoice,
   RaidLink,
@@ -189,11 +191,35 @@ export function createSourcesClient(api: ApiClient, target: string) {
           added_at: null,
           artist_urls: [],
           track_url: `https://open.spotify.com/track/${x.uri.split(":").pop()}`,
-        } as unknown as WorkshopTrack;
+        } as unknown as ArchivedTrack;
       });
       if (v.total < tracks.length)
         return invalid("Archive count contradicts its tracks.");
       return { tracks: tracks.reverse(), total: v.total };
+    },
+    async previewReturn(
+      archiveId: string, total: number, positions: number[], uris: string[],
+    ): Promise<ArchiveReturnReview> {
+      const { review } = await completed(base + "/pair/unarchive/preview", {
+        method: "POST",
+        json: { archive_playlist_id: archiveId, expected_total: total, positions, track_uris: uris },
+      });
+      if (!record(review) || review.action !== "archive.unarchive" ||
+          review.playlist_id !== target || review.archive_playlist_id !== archiveId ||
+          !digest(review.preview_ref) || !digest(review.request_key) ||
+          JSON.stringify(review.append_positions) !== JSON.stringify(positions) ||
+          review.tracks_added !== positions.length ||
+          !count(review.removed_count) || review.removed_count < positions.length ||
+          review.additional_copies_removed !== review.removed_count - positions.length ||
+          !count(review.archive_pins_affected) || !count(review.target_total_after) ||
+          !count(review.archive_total_after) || review.archive_total_after !== total - review.removed_count)
+        return invalid("The return review did not match these tracks and playlists.");
+      return {
+        archiveId, previewRef: review.preview_ref, key: review.request_key, positions,
+        tracksAdded: positions.length, removed: review.removed_count,
+        pins: review.archive_pins_affected, totalAfter: review.target_total_after,
+        archiveAfter: review.archive_total_after,
+      };
     },
     async owned(refresh = false): Promise<PlaylistChoice[]> {
       const v = await completed(

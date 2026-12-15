@@ -174,7 +174,7 @@ def test_verified_due_shuffle_survives_browser_exit_and_matches_the_cohort(brows
             assert "runtime" not in compacted.journal and compacted.starter_outcome == "verified"
         _open_verified_activity(browser, cookies, schedule_id, execution_id)
 
-        alice.ok("DELETE", f"/schedules/{schedule_id}")
+        alice.delete_routine(schedule_id)
         detached = alice.ok("GET", f"/activity?execution_id={execution_id}")["execution"]
         assert detached["id"] == execution_id and detached["schedule_id"] is None
         assert detached["schedule_name"] == "Long Haul" and detached["starter_outcome"] == "verified"

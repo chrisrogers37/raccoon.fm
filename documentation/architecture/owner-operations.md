@@ -1,0 +1,56 @@
+# Owner operations
+
+The website, the standalone [Raccoon CLI](../../cli/README.md) and hosted MCP all use the hosted workspace. An operation has one server implementation. The operator commands in `shuffify/cli.py` are separate. The CLI never opens the application database and MCP never invokes the CLI.
+
+See [Using the owner interfaces](../guides/owner-interfaces.md) for a saved run, Workshop and connection migration.
+
+## Reviewed results and request limits
+
+CLI and hosted MCP share a compact UTF-8 argument limit of 4,096 bytes. Draft staging and Inbox dismissal allow 8,192 bytes. Both HTTP routes bound the complete wire document separately at 25,600 bytes for escaping and framing. The local edits file may use up to 24,576 bytes before normalization. Check the full payload before asking for confirmation.
+
+The write-family output schema describes lifecycle fields. Each domain keeps its public detail projection and must test that projection. A returned `accepted` status requires a run reference and stays pending until a separate read proves the outcome. The CLI refreshes before fresh discovery and before reviewing a durable saved routine. Continuing a selection, cursor or pending preview preserves the current valid grant.
+
+Both web deletion controls require a reviewed schedule version, graph membership and a ten-minute confirmation intent. An old screen may receive HTTP 409. Reload, check the current consequences and confirm again. A replay of an accepted decision can recover the original result.
+
+## Add an operation
+
+1. Give the operation a strict public request and a minimal response in `shuffify/schemas/owner/`. Keep an omitted field distinct from false, zero and explicit null. Reject client-supplied workspace identities, worker payloads and undeclared options. Use the existing domain service for validation and effects.
+2. Register the command, relative path and tool in `shuffify/services/owner/bindings.py`. Read definitions select an approved projection. A delegated write first returns a scoped review. Bind the exact decision to the acting session, revision, expiry and target. Check permissions again on confirmation. Persist a receipt atomically with admission. A replay returns the original outcome. Leave plan capture to the server.
+3. Connect the web control to the same decision. Use an existing web route and tested mapping where its response differs. For example, a saved Run now review pairs `routine run` and `preview_routine_run` with the schedule run context. The action never changes the timer. Check the admitted run through status, history and Activity. A successful request or a completed step alone cannot establish a verified playlist effect.
+4. Run `python -m scripts.owner_contracts`. Review the CLI grammar, TypeScript and schema diff. Keep legacy tool names and receipts readable. Add new optional fields compatibly. For a breaking change, version the public operation and deploy compatible readers and workers before new producers. A writer rollback must preserve the ability to finish admitted work.
+5. Update the appropriate stable ID in [coverage.json](../../tests/contracts/owner/coverage.json) with the exact command and tool names and relevant fixtures. Cover allowed and denied reads, omitted and explicit false options, scope changes, stale review, replay, verified effects and uncertain results where applicable. Assert the original and resulting provider state independently using fake data.
+
+## What the checks establish
+
+`python -m scripts.check_owner_contract` compares the inventory with hosted bindings, local commands and regenerated artifacts. The test suite separately exercises the actual requests and decision paths. Each row uses one of the following grant classes.
+
+| Class | Meaning |
+|---|---|
+| R | Workspace read or safe draft |
+| R* | Reopen a review with its original authority |
+| D | Private staging |
+| E | Explicit product interaction |
+| W | Reviewed change |
+| Q | Reviewed durable operation |
+| C | Decision on a bound preview |
+| H | Private owner interaction or consent |
+| L | Local profile selection |
+
+Open rows lack an implementation. Partial rows cover part of a journey. A candidate links to local implementations and fixtures. All three states block `python -m scripts.check_owner_contract --release`. A verified row requires an explicit `case` such as `tests/e2e/test_owner_run_now.py::test_saved_friday_run_keeps_registration`. Declare it among the row's fixtures. Run it with the surface parameter web, cli and mcp (cli alone for local-only rows). After checking the final effect, call `record_property("owner.R03", "verified_effect")` with the matching journey ID. Durable actions require `verified_effect`, private continuations require `owner_handoff` and other cases require `verified_result`. Queue admission cannot satisfy an effect assertion.
+
+The Linux CI job checks declared cases, including candidates, against the behavior, scheduled starter and mail JUnit reports. Supply all three paths after `--harness-results` when checking these suites together. From a clean release checkout, run the same harness with `--junitxml="$report" -o junit_family=xunit1 -o junit_suite_name="owner-$(git rev-parse HEAD)"`, then `python -m scripts.check_owner_contract --release --harness-results "$report" --review "$review"`. Store both files outside the checkout. Use a trusted report from this exact revision. A private review JSON object contains `revision` (commit SHA), `journeys` (each ID mapped to a reviewed evidence reference) and `clients` (claude-desktop, claude-code, codex-desktop, codex-cli and raccoon-cli each mapped to a reviewed evidence reference). The checker verifies completeness and correlation. A human reviewer must verify provenance and actual client behavior. Never include owner data or credentials in these references.
+
+Run the [Linux harness](../guides/testing-harness.md) for changes affecting sign-in, playlist writes, scheduling, Activity or email. The Friday test uses the real harness API and worker with fake providers. It supplies an in-memory test profile and loopback HTTP transport to the CLI command parser. Check the installed wheel and real browser consent separately.
+
+
+## Workshop, receipts and source recovery
+
+The browser keeps its interactive draft locally. The other clients use encrypted, expiring draft rows bound to a connection, workspace, provider and permission generation. The Workshop view issues a revision for the observed order, add dates and pins. Each edit replaces that revision. Selected catalog and archive entries must resolve against their source. Named sessions retain ordered URIs and cannot resolve every duplicate copy.
+
+All transports enqueue `workshop_commit`. The hosted review freezes the occurrence mapping, membership warning and requested source tasks. A retained task stores its source binding, selected rows and any required archive baseline in the command. The target order stays on the parent. A pending, failed or unverified parent cannot authorize a source operation.
+
+Both review paths preserve dated permutations through 100 tracks. For larger permutations, replacement is limited to unique rows without pins and disclosed before approval. The worker rejects the replacement if a pin has appeared. A membership edit carries a separate warning.
+
+After a verified save, use `list_cleanup`, `inspect_cleanup` and `preview_cleanup_retry` or open the source section in Activity. One additional confirmation authorizes just that source task. A known pre-dispatch cancellation or fully verified rollback requires fresh review. The worker validates the source and target snapshots before cleanup. Current playlist contents alone cannot settle a failed publication. Archive return can remove all matching copies. Immediate unarchive uses the separate two-resource command.
+
+The new command fields default to absent for older queued work. The API checks leader capabilities before admitting new command forms. Roll workers forward before enabling their producers. During rollback stop new admissions first, then drain or reconcile outstanding work with a compatible worker. The CLI wheel contains the request grammar and transport, with no provider adapter or worker code.

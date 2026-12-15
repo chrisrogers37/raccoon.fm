@@ -163,7 +163,7 @@ class DashboardService:
 
     @staticmethod
     def get_quick_stats(
-        workspace_id: int,
+        workspace_id: int, *, strict=False,
     ) -> Dict[str, int]:
         """
         Calculate quick stats for the workspace.
@@ -237,6 +237,8 @@ class DashboardService:
                 ),
             }
         except Exception as e:
+            if strict:
+                raise
             logger.warning(
                 "Failed to calculate stats for "
                 "workspace %s: %s",

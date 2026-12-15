@@ -35,7 +35,11 @@ SCOPE_READ = "workspace:read"
 SCOPES = frozenset({SCOPE_READ})
 TOKEN_CLASS = "manual"
 OAUTH_CLASS = "oauth"
+MCP = "mcp"
+CLI = "cli"
+CLI_CLIENT_ID = "raccoon-cli"
 TOKEN_PREFIX = "sfa1_"
+CLI_TOKEN_PREFIX = "sfc1_"
 TOKEN_BYTES = 32
 DIGEST_PURPOSE = "shuffify.agent.token.v1"
 DEFAULT_LIFETIME_DAYS = 30
@@ -47,7 +51,7 @@ MAX_LABEL = 40
 WRITE_ERRORS = (
     "review_changed", "review_expired", "pin_unresolved", "missing_date", "playlist_busy", "too_many_moves",
     "unsupported_order", "check_playlist", "ambiguous_copy", "setup_prerequisites",
-    "unsupported_change", "existing_routine",
+    "unsupported_change", "existing_routine", "routine_graph_linked", "workspace_paused",
 )
 RESULT_CLASSES = frozenset({
     *WRITE_ERRORS,
@@ -55,7 +59,10 @@ RESULT_CLASSES = frozenset({
 })
 _TOOL = re.compile(r"[a-z][a-z0-9_]{0,39}")
 _REF = re.compile(r"[A-Za-z0-9_-]{22}")
-_TOKEN = re.compile(re.escape(TOKEN_PREFIX) + r"[A-Za-z0-9_-]{43}")
+_TOKENS = {
+    audience: re.compile(re.escape(prefix) + r"[A-Za-z0-9_-]{43}")
+    for audience, prefix in ((MCP, TOKEN_PREFIX), (CLI, CLI_TOKEN_PREFIX))
+}
 
 
 class AgentAccessConflict(Exception):
@@ -91,6 +98,7 @@ class GrantContext:
     expires_at: datetime  # the earlier of the grant's and its credential's end
     write_enabled: bool = False
     write_version: int = 0
+    audience: str = MCP
 
     def require(self, scope):
         """Raise ``AgentAuthError("scope")`` unless the grant carries ``scope``."""
@@ -114,8 +122,9 @@ def _ref():
     return secrets.token_urlsafe(16)
 
 
-def new_token():
-    return TOKEN_PREFIX + secrets.token_urlsafe(TOKEN_BYTES)
+def new_token(audience=MCP):
+    prefix = CLI_TOKEN_PREFIX if audience == CLI else TOKEN_PREFIX
+    return prefix + secrets.token_urlsafe(TOKEN_BYTES)
 
 
 def digest_of(token):
@@ -160,8 +169,10 @@ def _lock(storage, user_id, workspace_id):
     lock_workspace_inventory(workspace_id, session=storage)
 
 
-def _event(storage, workspace_id, kind, grant_ref=None, now=None):
-    storage.add(AgentHistory(workspace_id=workspace_id, grant_ref=grant_ref, occurred_at=now or utcnow(), kind=kind))
+def _event(storage, workspace_id, kind, grant_ref=None, now=None, *, audience=MCP):
+    storage.add(AgentHistory(
+        workspace_id=workspace_id, grant_ref=grant_ref, occurred_at=now or utcnow(), kind=kind, audience=audience,
+    ))
 
 
 def _enabled(storage, workspace_id):
@@ -170,11 +181,20 @@ def _enabled(storage, workspace_id):
     )))
 
 
-def _end_grants(storage, workspace_id, reason, now):
-    """Revoke every active grant of the workspace, drop its credentials and log each revocation."""
-    grants = storage.execute(select(AgentGrant.id, AgentGrant.ref).where(
+def _end_grants(storage, workspace_id, reason, now, *, agents_only=False):
+    """The agent switch excludes CLI sessions. Account closure revokes both audiences."""
+    active = select(AgentGrant.id, AgentGrant.ref, AgentGrant.audience).where(
         AgentGrant.workspace_id == workspace_id, AgentGrant.state == "active",
-    ).order_by(AgentGrant.id).with_for_update()).all()
+    )
+    # An approved code nobody has exchanged must not come back to life when the switch is turned on again.
+    codes = delete(AgentOAuthArtifact).where(
+        AgentOAuthArtifact.workspace_id == workspace_id, AgentOAuthArtifact.kind == "code",
+        AgentOAuthArtifact.used_at.is_(None),
+    )
+    if agents_only:
+        active = active.where(AgentGrant.audience == MCP)
+        codes = codes.where(AgentOAuthArtifact.client_id != CLI_CLIENT_ID)
+    grants = storage.execute(active.order_by(AgentGrant.id).with_for_update()).all()
     if grants:
         ids = [grant.id for grant in grants]
         storage.execute(delete(AgentCredential).where(AgentCredential.grant_id.in_(ids)))
@@ -182,17 +202,13 @@ def _end_grants(storage, workspace_id, reason, now):
             state="revoked", generation=AgentGrant.generation + 1, ended_at=now, end_reason=reason,
             write_enabled=False, write_version=AgentGrant.write_version + 1,
         ))
-    # An approved code nobody has exchanged must not come back to life when the switch is turned on again.
-    storage.execute(delete(AgentOAuthArtifact).where(
-        AgentOAuthArtifact.workspace_id == workspace_id, AgentOAuthArtifact.kind == "code",
-        AgentOAuthArtifact.used_at.is_(None),
-    ))
+    storage.execute(codes)
     for grant in grants:
-        _event(storage, workspace_id, "grant_revoked", grant.ref, now)
+        _event(storage, workspace_id, "grant_revoked", grant.ref, now, audience=grant.audience)
 
 
 def set_enabled(storage, user_id, workspace_id, enabled):
-    """Turn the owner's switch on or off. Turning it off revokes every active grant."""
+    """Turn the owner's switch on or off. Turning it off revokes every active agent grant."""
     _lock(storage, user_id, workspace_id)
     now = utcnow()
     row = storage.get(AgentWorkspaceAccess, workspace_id, populate_existing=True)
@@ -205,7 +221,7 @@ def set_enabled(storage, user_id, workspace_id, enabled):
     if enabled:
         _event(storage, workspace_id, "access_enabled", now=now)
     else:
-        _end_grants(storage, workspace_id, "disabled", now)
+        _end_grants(storage, workspace_id, "disabled", now, agents_only=True)
         _event(storage, workspace_id, "access_disabled", now=now)
     storage.flush()
     return enabled
@@ -248,32 +264,33 @@ def create_grant(storage, user_id, workspace_id, label=None, days=None):
     return grant, token
 
 
-def _owned_grant(storage, workspace_id, ref):
+def _owned_grant(storage, workspace_id, ref, *, audience=MCP):
     grant = None
     if valid_ref(ref):
         grant = storage.scalar(select(AgentGrant).where(
-            AgentGrant.workspace_id == workspace_id, AgentGrant.ref == ref,
+            AgentGrant.workspace_id == workspace_id, AgentGrant.ref == ref, AgentGrant.audience == audience,
         ).with_for_update().execution_options(populate_existing=True))
     if grant is None:
         raise AgentGrantNotFound()
     return grant
 
 
-def set_write_enabled(storage, user_id, workspace_id, ref, enabled):
+def set_write_enabled(storage, user_id, workspace_id, ref, enabled, *, audience=MCP):
     """Set confirmed-change permission for one owned, active connection. The caller commits."""
     if type(enabled) is not bool:
         raise AgentInputInvalid()
     if storage.scalar(select(Workspace.user_id).where(Workspace.id == workspace_id)) != user_id:
         raise AgentGrantNotFound()
     _lock(storage, user_id, workspace_id)
-    grant = _owned_grant(storage, workspace_id, ref)
+    grant = _owned_grant(storage, workspace_id, ref, audience=audience)
     now = utcnow()
-    if state_of(grant, now) != "active" or not _enabled(storage, workspace_id):
+    if state_of(grant, now) != "active" or not switch_open(storage, workspace_id, audience=audience):
         raise AgentAccessConflict()
     if grant.write_enabled != enabled:
         grant.write_enabled = enabled
         grant.write_version += 1
-        _event(storage, workspace_id, "grant_write_enabled" if enabled else "grant_write_disabled", ref, now)
+        _event(storage, workspace_id, "grant_write_enabled" if enabled else "grant_write_disabled", ref, now,
+               audience=audience)
         storage.flush()
     return grant
 
@@ -308,15 +325,22 @@ def end_grant(storage, grant, reason, now):
     )).rowcount
     if changed:
         storage.execute(delete(AgentCredential).where(AgentCredential.grant_id == grant.id))
-        _event(storage, grant.workspace_id, "grant_revoked", grant.ref, now)
+        _event(storage, grant.workspace_id, "grant_revoked", grant.ref, now, audience=grant.audience)
         storage.flush()
 
 
-def revoke_grant(storage, user_id, workspace_id, ref):
+def revoke_grant(storage, user_id, workspace_id, ref, *, audience=MCP):
     _lock(storage, user_id, workspace_id)
-    grant = _owned_grant(storage, workspace_id, ref)
+    grant = _owned_grant(storage, workspace_id, ref, audience=audience)
     end_grant(storage, grant, "owner", utcnow())
     return grant
+
+
+def revoke_cli_session(storage, context):
+    """Log out only this authenticated CLI session. The caller commits."""
+    if context.audience != CLI:
+        raise AgentAuthError("invalid")
+    end_grant(storage, lock_current_grant(storage, context), "logout", utcnow())
 
 
 def lock_workspace(storage, workspace_id):
@@ -327,15 +351,16 @@ def lock_workspace(storage, workspace_id):
     _lock(storage, owner, workspace_id)
 
 
-def switch_open(storage, workspace_id):
-    """Whether this workspace's owner has enabled agent connections."""
-    return _enabled(storage, workspace_id)
+def switch_open(storage, workspace_id, *, audience=MCP):
+    """Agent connections require an enabled switch. CLI sessions have their own consent."""
+    return audience == CLI or (audience == MCP and _enabled(storage, workspace_id))
 
 
 def room_for_grant(storage, workspace_id, now, *, replacing=None):
-    """Whether one more active grant fits under the cap, once ``replacing`` (a grant or None) is gone."""
+    """The connection limit applies to MCP, including manual grants. CLI sessions are independent."""
     query = select(func.count(AgentGrant.id)).where(
         AgentGrant.workspace_id == workspace_id, AgentGrant.state == "active", AgentGrant.expires_at > now,
+        AgentGrant.audience == MCP,
     )
     if replacing is not None:
         query = query.where(AgentGrant.id != replacing.id)
@@ -383,6 +408,16 @@ def grant_view(grant, now=None):
     }
 
 
+def cli_sessions(storage, workspace_id):
+    """Show every CLI session the owner can still revoke, newest first."""
+    now = utcnow()
+    grants = storage.scalars(select(AgentGrant).where(
+        AgentGrant.workspace_id == workspace_id, AgentGrant.audience == CLI,
+        AgentGrant.state == "active", AgentGrant.expires_at > now,
+    ).order_by(AgentGrant.id.desc()))
+    return [grant_view(grant, now) for grant in grants]
+
+
 def overview(storage, workspace_id):
     """The owner's switch and grants for one workspace, newest first."""
     from shuffify.services import agent_oauth
@@ -391,7 +426,7 @@ def overview(storage, workspace_id):
     # Every currently active grant is listed however many later ones ended; the newest others fill the rest.
     live = and_(AgentGrant.state == "active", AgentGrant.expires_at > now)
     grants = storage.scalars(select(AgentGrant).where(
-        AgentGrant.workspace_id == workspace_id,
+        AgentGrant.workspace_id == workspace_id, AgentGrant.audience == MCP,
     ).order_by(live.desc(), AgentGrant.id.desc()).limit(50)).all()
     grants.sort(key=lambda grant: grant.id, reverse=True)
     return {
@@ -414,7 +449,7 @@ def history(storage, workspace_id, *, limit=50, before=None):
         raise AgentInputInvalid()
     if before is not None and (type(before) is not int or before < 1):
         raise AgentInputInvalid()
-    query = select(AgentHistory).where(AgentHistory.workspace_id == workspace_id)
+    query = select(AgentHistory).where(AgentHistory.workspace_id == workspace_id, AgentHistory.audience == MCP)
     if before is not None:
         query = query.where(AgentHistory.id < before)
     rows = storage.scalars(query.order_by(AgentHistory.id.desc()).limit(limit + 1)).all()
@@ -450,6 +485,7 @@ def record_call(storage, context, tool, result_class, duration_ms, run_ref=None)
         raise AgentInputInvalid()
     storage.add(AgentHistory(
         workspace_id=context.workspace_id, grant_ref=context.grant_ref, occurred_at=utcnow(), kind="call",
+        audience=context.audience,
         tool=tool, result_class=result_class, duration_ms=min(duration_ms, 2_147_483_647), run_ref=run_ref,
     ))
 
@@ -505,48 +541,53 @@ def erase_workspaces(storage, workspace_ids):
 # --- request authentication ---------------------------------------------------
 
 
-def bearer_token(header):
+def bearer_token(header, *, audience=MCP):
     """The token in an ``Authorization: Bearer`` header, or None when it is not one of ours."""
     if not isinstance(header, str):
         return None
     scheme, _, value = header.partition(" ")
-    if scheme.lower() != "bearer" or _TOKEN.fullmatch(value) is None:
+    if scheme.lower() != "bearer" or audience not in _TOKENS or _TOKENS[audience].fullmatch(value) is None:
         return None
     return value
 
 
-def authenticate(storage, header, *, now=None):
+def authenticate(storage, header, *, now=None, audience=MCP):
     """The ``GrantContext`` for a bearer header, or ``AgentAuthError("invalid")``.
 
     Every reason a credential does not work (unknown, rotated, revoked, expired,
     switch off, account closed) gives the same refusal. Spotify state is not read.
     """
-    token = bearer_token(header)
+    token = bearer_token(header, audience=audience)
     if token is None:
         raise AgentAuthError("invalid")
     now = now or utcnow()
     digest = digest_of(token)
-    row = storage.execute(
+    query = (
         select(AgentGrant, AgentCredential)
         .join(AgentCredential, AgentCredential.grant_id == AgentGrant.id)
-        .join(AgentWorkspaceAccess, AgentWorkspaceAccess.workspace_id == AgentGrant.workspace_id)
         .join(Workspace, Workspace.id == AgentGrant.workspace_id)
         .join(User, User.id == Workspace.user_id)
         .where(
             AgentCredential.digest == digest,
+            AgentGrant.audience == audience,
+            AgentCredential.token_class == AgentGrant.token_class,
             AgentCredential.generation == AgentGrant.generation,
             AgentCredential.expires_at > now,
             AgentGrant.state == "active",
             AgentGrant.expires_at > now,
-            AgentWorkspaceAccess.enabled.is_(True),
             User.is_active.is_(True),
         )
         .execution_options(populate_existing=True)
-    ).first()
+    )
+    if audience == MCP:
+        query = query.join(AgentWorkspaceAccess, AgentWorkspaceAccess.workspace_id == AgentGrant.workspace_id).where(
+            AgentWorkspaceAccess.enabled.is_(True),
+        )
+    row = storage.execute(query).first()
     if row is None:
         raise AgentAuthError("invalid")
     grant, credential = row
-    if _oauth_unavailable(grant.token_class):
+    if (audience == CLI and grant.token_class != OAUTH_CLASS) or _oauth_unavailable(grant.token_class):
         raise AgentAuthError("invalid")
     if not hmac.compare_digest(credential.digest, digest):
         raise AgentAuthError("invalid")
@@ -554,7 +595,7 @@ def authenticate(storage, header, *, now=None):
         grant_id=grant.id, grant_ref=grant.ref, workspace_id=grant.workspace_id, scopes=frozenset({grant.scope}),
         token_class=grant.token_class, generation=grant.generation,
         expires_at=min(grant.expires_at, credential.expires_at),
-        write_enabled=grant.write_enabled, write_version=grant.write_version,
+        write_enabled=grant.write_enabled, write_version=grant.write_version, audience=grant.audience,
     )
 
 
@@ -566,6 +607,7 @@ def playlist_access_current(storage, context):
         return False
     return storage.scalar(select(AgentGrant.id).where(
         AgentGrant.id == context.grant_id, AgentGrant.workspace_id == context.workspace_id,
+        AgentGrant.audience == context.audience,
         AgentGrant.state == "active", AgentGrant.generation == context.generation,
         AgentGrant.scope == SCOPE_READ, AgentGrant.expires_at > now,
     )) is not None
@@ -578,14 +620,14 @@ def lock_current_grant(storage, context, now=None):
         if owner is None:
             raise AgentAccessConflict()
         _lock(storage, owner, context.workspace_id)
-        grant = _owned_grant(storage, context.workspace_id, context.grant_ref)
+        grant = _owned_grant(storage, context.workspace_id, context.grant_ref, audience=context.audience)
     except (AgentAccessConflict, AgentGrantNotFound):
         raise AgentAuthError("invalid") from None
     now = now or utcnow()
     if (
         grant.id != context.grant_id or grant.state != "active" or grant.generation != context.generation
         or grant.expires_at <= now or context.expires_at <= now
-        or not _enabled(storage, context.workspace_id)
+        or not switch_open(storage, context.workspace_id, audience=context.audience)
         or _oauth_unavailable(grant.token_class)
     ):
         raise AgentAuthError("invalid")

@@ -1,0 +1,201 @@
+"""A private local profile index. Only the OS credential store receives tokens."""
+
+import json
+import os
+import re
+import sys
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+from . import client, oauth
+from .client import Problem
+
+SERVICE = "fm.raccoon.cli"
+SESSIONS_URL = client.ORIGIN + "/settings#cli-sessions"
+ALIAS = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,47}")
+
+
+def _keyring():
+    # An installed plugin or an environment variable must never select a plaintext backend.
+    if sys.platform == "darwin":
+        from keyring.backends.macOS import Keyring
+    elif sys.platform == "win32":
+        from keyring.backends.Windows import WinVaultKeyring as Keyring
+    else:
+        from keyring.backends.SecretService import Keyring
+    if Keyring.priority <= 0:
+        raise Problem("secure_store_required", 3)
+    return Keyring()
+
+
+def _credentials(method, *args):
+    try:
+        return getattr(_keyring(), method)(SERVICE, *args)
+    except Exception:
+        raise Problem("secure_store_required", 3) from None
+
+
+def _identity(tokens):
+    try:
+        if (re.fullmatch(r"[A-Za-z0-9_-]{32}", tokens["workspace_ref"])
+                and re.fullmatch(r"[A-Za-z0-9_-]{22}", tokens["grant_ref"])):
+            return {"workspace_ref": tokens["workspace_ref"], "grant_ref": tokens["grant_ref"]}
+    except (TypeError, KeyError):
+        pass
+    raise Problem("invalid_identity", 3)
+
+
+def _account(profile):
+    refs = _identity(profile)
+    return f"{client.ORIGIN}/{refs['workspace_ref']}/{refs['grant_ref']}"
+
+
+def _save_tokens(profile, tokens):
+    if _identity(tokens) != profile:
+        raise Problem("workspace_changed", 3)
+    ttl = tokens.get("expires_in")
+    if (type(ttl) is not int or not 0 < ttl <= 900 or str(tokens.get("token_type")).lower() != "bearer"
+            or tokens.get("scope", "workspace:read") != "workspace:read"
+            or not re.fullmatch(r"sfc1_[A-Za-z0-9_-]{43}", str(tokens.get("access_token")))
+            or not re.fullmatch(r"sfr1_[A-Za-z0-9_-]{43}", str(tokens.get("refresh_token")))):
+        raise Problem("invalid_token_response", 3)
+    saved = {k: tokens[k] for k in ("access_token", "refresh_token")}
+    _credentials("set_password", _account(profile), json.dumps({**saved, "expires": time.time() + ttl}))
+    return saved["access_token"]
+
+
+def _access(profile, margin):
+    account = _account(profile)
+    raw = _credentials("get_password", account)
+    if not raw:
+        raise Problem("sign_in_required", 3)
+    try:
+        tokens = json.loads(raw)
+        if tokens["expires"] > time.time() + margin:
+            return tokens["access_token"]
+        refresh = tokens["refresh_token"]
+    except (ValueError, TypeError, KeyError):
+        raise Problem("sign_in_required", 3) from None
+    # A refresh is single use. Persist the consumed state *before* the request so even a killed
+    # process or a lost reply cannot replay it and revoke a newly issued credential.
+    _credentials("set_password", account, "{}")
+    fresh = client.exchange(grant_type="refresh_token", refresh_token=refresh)
+    return _save_tokens(profile, fresh)
+
+
+def _folder():
+    base = os.environ.get("XDG_CONFIG_HOME") or os.environ.get("APPDATA") or Path.home() / ".config"
+    return Path(base) / "raccoon"
+
+
+@contextmanager
+def _index():
+    folder = _folder()
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = folder / "workspaces.json"
+    with (folder / ".lock").open("a+b") as lock:
+        if sys.platform == "win32":
+            import msvcrt
+
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        before = path.read_text(encoding="utf-8") if path.exists() else '{"profiles": {}}'
+        try:
+            config = json.loads(before)
+            accounts = config["profiles"]
+            if (not isinstance(accounts, dict) or any(not ALIAS.fullmatch(key) or _identity(row) != row
+                                                     for key, row in accounts.items())):
+                raise ValueError
+        except (ValueError, KeyError, TypeError):
+            raise Problem("invalid_profile_index", 3) from None
+        yield config
+        after = json.dumps(config)
+        if after != before:
+            with NamedTemporaryFile(mode="w", dir=folder, delete=False) as temp:
+                temp.write(after)
+            os.replace(temp.name, path)
+
+
+def _choose(config, alias):
+    profiles = config["profiles"]
+    name = alias or config.get("default")
+    if name is None and len(profiles) == 1:
+        name = next(iter(profiles))
+    if name not in profiles:
+        raise Problem("select_workspace" if profiles else "sign_in_required", 3)
+    return name, profiles[name]
+
+
+def connect(alias):
+    name = alias or "home"
+    if not ALIAS.fullmatch(name):
+        raise Problem("invalid_workspace_alias", 2)
+    with _index() as config:
+        if name in config["profiles"]:
+            raise Problem("alias_in_use", 4)
+        # Detect a missing or locked credential service before creating a grant.
+        _credentials("get_password", "availability")
+        tokens = oauth.login()
+        profile = _identity(tokens)
+        _save_tokens(profile, tokens)
+        config["profiles"][name] = profile
+        return {"workspace": name, **profile, "status": "signed_in"}
+
+
+def select(alias, *, preview=False, expected=None):
+    with _index() as config:
+        name, profile = _choose(config, alias)
+        if expected is not None and profile != expected:
+            raise Problem("workspace_changed", 3)
+        # Keep a still-valid credential for a decision. Rotation invalidates outstanding previews.
+        return name, profile, _access(profile, 660 if preview else 0)
+
+
+def manage(command, alias):
+    if command == "auth login":
+        return connect(alias)
+    with _index() as config:
+        profiles = config["profiles"]
+        if command == "workspace list":
+            return {"items": [
+                {"workspace": name, **profile, "default": config.get("default") == name}
+                for name, profile in profiles.items()
+            ]}
+        name, profile = _choose(config, alias)
+        if command == "workspace use":
+            config["default"] = name
+            return {"workspace": name, "default": True}
+        if command == "auth status":
+            result = client.operation(_access(profile, 30), "/auth/status", {})
+            if _identity(result) != profile:
+                raise Problem("workspace_changed", 3)
+            return {
+                "workspace": name, **profile, "write_enabled": result.get("write_enabled") is True,
+                "access_expires_at": result.get("expires_at"), "session_expires_at": result.get("session_expires_at"),
+                "management_url": SESSIONS_URL,
+            }
+        revoked = False
+        if command == "auth logout":
+            try:
+                revoked = client.operation(_access(profile, 30), "/auth/logout", {}).get("revoked") is True
+            except Problem:
+                pass  # Clear local access even when offline. Report the uncertain revocation below.
+        account = _account(profile)
+        if _credentials("get_password", account) is not None:
+            _credentials("delete_password", account)
+        del profiles[name]
+        if name == config.get("default"):
+            del config["default"]
+    if command == "auth logout" and not revoked:
+        raise Problem("revocation_unknown", 8, workspace=name, local_access_removed=True,
+                      grant_ref=profile["grant_ref"], next_action="revoke_session_in_settings",
+                      management_url=SESSIONS_URL)
+    return {"workspace": name, "local_access_removed": True, "revoked": revoked,
+            **({} if revoked else {"warning": "The CLI session may still be active.",
+                                   "grant_ref": profile["grant_ref"], "management_url": SESSIONS_URL})}

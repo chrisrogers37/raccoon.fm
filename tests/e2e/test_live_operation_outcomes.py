@@ -90,9 +90,9 @@ def test_manual_run_identifies_this_invocation_without_changing_registration(ali
             assert set_routine_enabled(alice, sid, False)["schedule"]["is_enabled"] is False
         registration = _registration(sid)
         assert (registration is None) is paused
-        older = alice.write(f"/schedules/{sid}/run")
+        older = alice.write(f"/schedules/{sid}/run", json=alice.routine_review(sid))
         before = fake.uris(LONG_HAUL)
-        run = alice.write(f"/schedules/{sid}/run")
+        run = alice.write(f"/schedules/{sid}/run", json=alice.routine_review(sid))
         after = fake.uris(LONG_HAUL)
         history = alice.ok("get", f"/schedules/{sid}/history")["history"]
         assert len(history) == 2
@@ -111,7 +111,7 @@ def test_manual_run_identifies_this_invocation_without_changing_registration(ali
         assert current["is_enabled"] is (not paused)
         assert current["schedule_value"] == "daily"
     finally:
-        alice.ok("delete", f"/schedules/{sid}")
+        alice.delete_routine(sid)
 
 
 @pytest.mark.parametrize("kind", ["raid_and_shuffle", "raid_and_drip"])
@@ -140,7 +140,7 @@ def test_collect_for_review_ignores_saved_composite_and_pause_state(alice, fake,
         current = next(s for s in list_schedules(alice, TARGET) if s["id"] == sid)
         assert current["job_type"] == kind and current["is_enabled"] is (not paused)
     finally:
-        alice.ok("delete", f"/schedules/{sid}")
+        alice.delete_routine(sid)
 
 
 def test_drip_reports_verified_compensation_when_collection_removal_is_rejected(alice, fake):
@@ -351,7 +351,7 @@ def test_collect_only_routine_is_reviewed_as_collect_only_and_stays_paused(alice
         assert current["is_enabled"] is False and visit.problems == []
     finally:
         visit.close()
-        alice.ok("delete", f"/schedules/{sid}")
+        alice.delete_routine(sid)
 
 
 @pytest.mark.parametrize("width,height", [(1440, 900), (768, 1024), (375, 812)])
@@ -439,7 +439,7 @@ def test_lost_manual_run_response_retains_unknown_and_blocks_repeat(alice, fake,
         assert current["is_enabled"] is False and visit.problems == []
     finally:
         visit.close()
-        alice.ok("delete", f"/schedules/{sid}")
+        alice.delete_routine(sid)
 
 
 def test_composite_restoration_retains_completed_collection_and_named_results(alice, fake, live_browser):
@@ -487,7 +487,7 @@ def test_composite_restoration_retains_completed_collection_and_named_results(al
         assert [fault["fired"] for fault in fake.faults()] == [1] and visit.problems == []
     finally:
         visit.close()
-        alice.ok("delete", f"/schedules/{sid}")
+        alice.delete_routine(sid)
 
 
 def test_saved_drip_gate_and_direct_one_off_are_separate(alice, fake):
@@ -502,7 +502,7 @@ def test_saved_drip_gate_and_direct_one_off_are_separate(alice, fake):
     collected = fake.uris(collection)
     try:
         registration = _registration(sid)
-        run = alice.queued(f"/schedules/{sid}/run")
+        run = alice.queued(f"/schedules/{sid}/run", json=alice.routine_review(sid))
         assert run["state"] == "failed", run
         body = run["result"]
         assert body["success"] is False
@@ -523,7 +523,7 @@ def test_saved_drip_gate_and_direct_one_off_are_separate(alice, fake):
         assert current["is_enabled"] is False
         assert _registration(sid) == registration
     finally:
-        alice.ok("delete", f"/schedules/{sid}")
+        alice.delete_routine(sid)
 
 
 def test_missing_source_retains_healthy_collection_and_stops_composite(alice, fake):
@@ -535,7 +535,7 @@ def test_missing_source_retains_healthy_collection_and_stops_composite(alice, fa
     seed_unavailable_legacy_source(alice, TARGET, sid, missing, legacy_ids=[SOURCE, missing])
     before = fake.playlist(TARGET)
     try:
-        queued = alice.queued(f"/schedules/{sid}/run")
+        queued = alice.queued(f"/schedules/{sid}/run", json=alice.routine_review(sid))
         assert queued["state"] == "failed", queued
         body = queued["result"]
         assert body["success"] is False
@@ -554,7 +554,7 @@ def test_missing_source_retains_healthy_collection_and_stops_composite(alice, fa
         assert operation["steps"][-1]["status"] == "not_started"
         assert all(r["resource"] != TARGET or not r["dispatched"] for r in operation["resources"])
     finally:
-        alice.ok("delete", f"/schedules/{sid}")
+        alice.delete_routine(sid)
 
 
 def test_completed_collection_before_disabled_drip_is_recorded_as_partial(alice, fake):
@@ -566,7 +566,7 @@ def test_completed_collection_before_disabled_drip_is_recorded_as_partial(alice,
     save_setup(alice, TARGET, [{"op": "set_drip", "drip_enabled": False}])
     target_before = fake.playlist(TARGET)
     try:
-        queued = alice.queued(f"/schedules/{sid}/run")
+        queued = alice.queued(f"/schedules/{sid}/run", json=alice.routine_review(sid))
         assert queued["state"] == "failed", queued
         body = queued["result"]
         operation = body["operation"]
@@ -589,4 +589,4 @@ def test_completed_collection_before_disabled_drip_is_recorded_as_partial(alice,
         assert current["last_status"] == "failed"
         assert current["is_enabled"] is False
     finally:
-        alice.ok("delete", f"/schedules/{sid}")
+        alice.delete_routine(sid)

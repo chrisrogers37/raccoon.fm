@@ -20,6 +20,7 @@ from shuffify.services.playlist_snapshot_service import PlaylistSnapshotService
 from shuffify.services.user_settings_service import UserSettingsService
 from shuffify.services.workshop_session_service import WorkshopSessionService
 from tests.paths import api_path
+from tests.routes.live_review_helpers import reviewed_delete
 from tests.workspaces import workspace_of
 
 STATEMENT = "INSERT INTO sentinel_table_zq (sentinel_column_zq) VALUES (?)"
@@ -143,7 +144,7 @@ class TestWriteFailuresReturnAuthoredMessages:
         db.session.add(row)
         db.session.commit()
         with failing_commit():
-            resp = auth_client.delete(api_path(f"/schedules/{row.id}"))
+            resp = auth_client.delete(api_path(f"/schedules/{row.id}"), json=reviewed_delete(row))
         assert_authored(resp, 500, "Schedule operation failed.")
 
 
@@ -184,7 +185,9 @@ class TestDeliberateMessagesAreKept:
 
         with patch("shuffify.routes.schedules.SchedulerService.delete_schedule") as delete:
             delete.side_effect = public_error(ScheduleError, "Schedule changed while it was being updated. Try again.")
-            resp = auth_client.delete(api_path("/schedules/1"))
+            resp = auth_client.delete(
+                api_path("/schedules/1"), json={"expected_revision": "0" * 64, "intent": {}, "confirmed": True},
+            )
         assert (resp.status_code, resp.get_json()["message"]) == (
             500, "Schedule changed while it was being updated. Try again."
         )

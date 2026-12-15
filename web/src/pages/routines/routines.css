@@ -1,4 +1,50 @@
 @layer components {
+  .sh-graph-editor {
+    padding: var(--sh-space-4);
+    background: var(--sh-surface);
+    border-radius: var(--sh-radius-panel);
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
+  .sh-graph-editor summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--sh-accent);
+  }
+  .sh-graph-editor form,
+  .sh-graph-editor fieldset,
+  .sh-graph-fields {
+    min-width: 0;
+    display: grid;
+    gap: var(--sh-space-3);
+  }
+  .sh-graph-editor > :not(summary) {
+    margin-block-start: var(--sh-space-4);
+  }
+  .sh-graph-editor fieldset {
+    padding: var(--sh-space-3);
+    border: 1px solid var(--sh-border);
+  }
+  .sh-graph-fields {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  }
+  .sh-graph-fields label {
+    min-width: 0;
+  }
+  .sh-graph-parents {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sh-space-3);
+  }
+  .sh-run-preview {
+    display: grid;
+    gap: var(--sh-space-2);
+    border-inline-start: 3px solid var(--sh-accent);
+    padding: var(--sh-space-3);
+    background: var(--sh-surface);
+    overflow-wrap: anywhere;
+  }
   .sh-routine-stack {
     display: grid;
     gap: var(--sh-space-5);

@@ -18,7 +18,7 @@ from shuffify.routes import (
     require_session_and_db,
     validate_json,
 )
-from shuffify.routes.queue import capture_direct_history, enqueue_command
+from shuffify.routes.queue import AdmissionRejected, capture_direct_history, enqueue_command
 from shuffify.schemas import (
     ExternalPlaylistRequest,
     WorkshopCommitRequest,
@@ -45,7 +45,7 @@ from shuffify.services.workshop_commit_service import (
 )
 from shuffify.services.workshop_finalize_service import WorkshopFinalizeService
 from shuffify.services.workshop_recovery import capture_source_plan
-from shuffify.services.workshop_save_plan import plan_workshop_save
+from shuffify.services.workshop_save_plan import large_workshop_order, plan_workshop_save
 from shuffify.services.workshop_session_service import WorkshopSessionConflict
 from shuffify.spotify.api import MAX_PLAYLIST_TRACKS, TOO_MANY_TRACKS
 from shuffify.spotify.exceptions import SpotifyError, spotify_failure_of
@@ -145,14 +145,38 @@ def workshop_commit(playlist_id, workspace=None):
         plan = plan_workshop_save(
             commit_request.baseline_track_uris, commit_request.track_uris,
             commit_request.sources, commit_request.baseline_added_at, commit_request.baseline_snapshot_id,
+            reviewed_mode=commit_request.reviewed_mode,
         )
         error = plan.error or ("review_mode_changed" if plan.mode != commit_request.reviewed_mode else None)
         if error:
             result = WorkshopCommitService.save_plan_failure(error)
             return jsonify(result.to_dict()), result.http_status
-    command = WorkshopCommitCommand(playlist_id=playlist_id, **commit_request.model_dump())
+    baseline = commit_request.baseline_track_uris
+    sources = commit_request.sources
+    dates = commit_request.baseline_added_at
+    large_replacement = commit_request.reviewed_mode == "replace" and large_workshop_order(baseline, sources)
+    # Existing reviewed moves already carry the snapshot and the exact date mapping.
+    # Recover the same guarantee for legacy small, unique, dated permutations.
+    dated_order = bool(
+        commit_request.reviewed_mode is None and baseline and len(baseline) <= 100
+        and len(set(baseline)) == len(baseline) and sources and len(sources) == len(baseline)
+        and None not in sources and dates and all(dates)
+    )
+    from shuffify.services.live_review_bindings import fingerprint
+
+    command = WorkshopCommitCommand(
+        playlist_id=playlist_id, preserve_dated_order=dated_order,
+        membership_pin_revision=fingerprint([]) if large_replacement else None,
+        **commit_request.model_dump(),
+    )
 
     def build(storage):
+        if dated_order or large_replacement:
+            from shuffify.services.worker_control import WorkerControlClient, review_worker_ready
+
+            worker = WorkerControlClient().registrations([])
+            if not review_worker_ready(worker, "workshop_review_version"):
+                raise AdmissionRejected(_commit_preflight_error("Reviewed saves are temporarily unavailable.", 503))
         binding, _mapping = capture_direct_history(workspace, playlist_id, "workshop_commit", storage=storage)
         return command, binding
 
@@ -228,10 +252,7 @@ def workshop_search(api=None, workspace=None):
             ),
         })
 
-    logger.info(
-        f"Workshop search for '{search_request.query}' "
-        f"returned {len(tracks)} tracks"
-    )
+    logger.info("Workshop search returned %d tracks", len(tracks))
 
     # A full page can have more results behind it, and the next page must
     # still end inside the results Spotify's search serves.
@@ -312,11 +333,7 @@ def _load_playlist_by_url(api, ext_request, current_user_id=None):
         session.modified = True
 
         if is_restricted:
-            logger.info(
-                f"External playlist "
-                f"'{playlist.name}' is restricted "
-                f"(Spotify returned none of its tracks)"
-            )
+            logger.info("External playlist listing restricted")
             return jsonify({
                 "success": True,
                 "mode": "restricted",
@@ -337,11 +354,7 @@ def _load_playlist_by_url(api, ext_request, current_user_id=None):
                 "suggested_search": playlist.name,
             })
 
-        logger.info(
-            f"Loaded external playlist "
-            f"'{playlist.name}' "
-            f"({len(playlist)} tracks)"
-        )
+        logger.info("Loaded external playlist with %d tracks", len(playlist))
 
         return jsonify({
             "success": True,
@@ -357,9 +370,7 @@ def _load_playlist_by_url(api, ext_request, current_user_id=None):
         })
 
     except PlaylistError as e:
-        logger.error(
-            f"Failed to load external playlist: {e}"
-        )
+        logger.error("Failed to load external playlist (%s)", type(e).__name__)
         return json_error(
             "Could not load playlist. "
             "It may be private or deleted.",
@@ -374,11 +385,7 @@ def _search_playlists_by_query(api, ext_request):
             ext_request.query, limit=10
         )
 
-        logger.info(
-            f"External playlist search for "
-            f"'{ext_request.query}' "
-            f"returned {len(results)} results"
-        )
+        logger.info("External playlist search returned %d results", len(results))
 
         return jsonify({
             "success": True,
@@ -389,10 +396,7 @@ def _search_playlists_by_query(api, ext_request):
     except SpotifyError:
         raise
     except Exception as e:
-        logger.error(
-            f"Playlist search failed: {e}",
-            exc_info=True,
-        )
+        logger.error("Playlist search failed (%s)", type(e).__name__)
         return json_error(
             "Search failed. Please try again.", 500
         )

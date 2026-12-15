@@ -62,7 +62,7 @@ def _blocking_operation(workspace, error):
     return {"operation_id": error.operation_id} if error.owner_id == workspace.id else {}
 
 
-def enqueue_command(workspace, kind, intent, build, *, schedule_id=None):
+def enqueue_command(workspace, kind, intent, build, *, schedule_id=None, before_insert=None):
     """Reply with one owned operation, replaying the same key before local capture.
 
     ``build`` returns a validated Pydantic command and its optional scoped
@@ -91,7 +91,7 @@ def enqueue_command(workspace, kind, intent, build, *, schedule_id=None):
     repository = OperationRepository()
     try:
         accepted = repository.enqueue(kind=kind, workspace_id=workspace.id, intent=intent, command_factory=factory,
-                                      request_key=key, schedule_id=schedule_id)
+                                      request_key=key, schedule_id=schedule_id, before_insert=before_insert)
     except SpotifyDispatchBlocked:
         return jsonify(error_payload("Reload the current Spotify connection.", 409,
                                      error_code="spotify_not_connected", retryable=False)), 409

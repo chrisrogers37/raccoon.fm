@@ -5,7 +5,8 @@ from copy import deepcopy
 
 from shuffify.services.execution_result_service import build_live_execution_detail, serialize_execution_detail
 from shuffify.services.live_operation_service import LiveOperation, operation_result
-from shuffify.services.operations.planner import apply_action_rows, replay
+from shuffify.services.operations.commands.routine_schemas import preserves_reviewed_dates
+from shuffify.services.operations.planner import TRACK_ADDED_AT, apply_action_rows, replay
 from shuffify.services.workshop_commit_service import ObservedPlaylist
 from shuffify.spotify.exceptions import SPOTIFY_FAILURES
 
@@ -29,22 +30,42 @@ def proves_playlist_write(operation_id, result, journal):
         return False
     if detail.get("execution_record") != "complete" or any(step["status"] != "complete" for step in detail["steps"]):
         return False
-    batches = [
-        batch
-        for key in ("plans", "compensation")
-        for plan in journal.get(key) or []
-        if isinstance(plan, dict)
-        for batch in plan.get("batches") or []
-    ]
-    if any(not isinstance(batch, dict) or batch.get("state") == "dispatched" for batch in batches):
+    plans = journal.get("plans")
+    boundaries = journal.get("boundaries")
+    accepted = boundaries.get("accepted") if isinstance(boundaries, dict) else None
+    if (not isinstance(plans, list) or not plans or journal.get("compensation")
+            or not isinstance(accepted, list) or len(accepted) != len(detail["steps"])
+            or boundaries.get("current") is not None):
         return False
-    certain = {"complete", "not_required"}
-    resources = [fact for step in detail["steps"] for fact in step["resources"]]
-    facts = resources + [fact for step in detail["steps"] for fact in step["bookkeeping"]]
-    return all(fact["status"] in certain for fact in facts) and any(
-        fact["status"] == "complete" and fact["dispatched"] and fact.get("affected_count", 0) > 0
-        for fact in resources
-    )
+    # A summary can outlive the evidence that created it. Each dispatched change must belong
+    # to its own accepted step and match acknowledged batches for the same resource.
+    cursor = 0
+    changed = False
+    for step, boundary in zip(detail["steps"], accepted, strict=True):
+        if (not isinstance(boundary, dict) or boundary.get("name") != step["step"]
+                or boundary.get("state") != "accepted" or boundary.get("start") != cursor
+                or type(boundary.get("end")) is not int or not cursor <= boundary["end"] <= len(plans)):
+            return False
+        written = set()
+        for plan in plans[cursor:boundary["end"]]:
+            if not isinstance(plan, dict) or not isinstance(plan.get("resource"), str):
+                return False
+            batches = plan.get("batches")
+            if not isinstance(batches, list) or any(
+                not isinstance(batch, dict) or batch.get("state") != "acknowledged" for batch in batches
+            ):
+                return False
+            if batches:
+                written.add(plan["resource"])
+        cursor = boundary["end"]
+        if any(fact["status"] not in ("complete", "not_required") for fact in step["resources"] + step["bookkeeping"]):
+            return False
+        for fact in step["resources"]:
+            if fact["status"] == "complete" and fact.get("affected_count", 0) > 0:
+                if not fact["dispatched"] or fact["resource"] not in written:
+                    return False
+                changed = True
+    return changed and cursor == len(plans)
 
 
 def plan_key(step):
@@ -80,9 +101,72 @@ def _actions(prepared, name, target):
     )
 
 
+def _identity(state, exact):
+    if exact:
+        return list(zip(state["track_uris"], state[TRACK_ADDED_AT], strict=True))
+    return state["track_uris"]
+
+
+def _uris(rows, exact):
+    return [uri for uri, _ in rows] if exact else deepcopy(rows)
+
+
 def _after(action):
     rows = [(uri, None) for uri in action["before"]["track_uris"]]
     return [uri for uri, _ in apply_action_rows(rows, action)]
+
+
+def _resource_groups(name, target, frozen, scope):
+    """Replay only acknowledged batches, retaining separate phases for an archive purge."""
+    groups = {}
+    exact = name == "shuffle" and preserves_reviewed_dates((frozen or {}).get("config", {}))
+    for offset, action in enumerate(_actions(frozen or {}, name, target)):
+        resource = action["resource"]
+        phase = "archive_purge" if action.get("phase") == "archive_purge" else name
+        key = phase, resource
+        baseline = _identity(action["before"], exact)
+        group = groups.setdefault(key, {"baseline": baseline, "actual": baseline, "desired": [], "batches": []})
+        group["desired"] = _identity(frozen["desired"][resource], True) if exact else _after(action)
+        if offset < len(scope):
+            planned = scope[offset]
+            group["batches"].extend(planned["batches"])
+            for item, reached in zip(planned["batches"], replay(planned["baseline"], planned["batches"])):
+                if item["state"] == "acknowledged":
+                    group["actual"] = _identity(reached, exact)
+    return groups, exact
+
+
+def _resource_outcome(group, *, uncertainty, restored):
+    """Classify the observed effect before substituting the rollback readback."""
+    batches = group["batches"]
+    attempted = any(item.get("attempts", 0) or item["state"] in {"acknowledged", "dispatched"} for item in batches)
+    acknowledged = any(item["state"] == "acknowledged" for item in batches)
+    if attempted and (uncertainty or any(item["state"] == "dispatched" for item in batches)):
+        status = "unknown"
+    elif restored and acknowledged:
+        status = "restored"
+    elif attempted and group["actual"] == group["desired"]:
+        status = "complete"
+    elif not attempted and group["baseline"] == group["desired"]:
+        status = "not_required"
+    else:
+        status = "failed"
+    retryable = status == "failed" and attempted and not acknowledged and any(
+        item["state"] == "rejected" for item in batches
+    )
+    return status, attempted, retryable
+
+
+def _step_outcome(*, started, accepted, restored, partial, attention):
+    if not started:
+        return "not_started"
+    if accepted:
+        return "complete"
+    if restored:
+        return "restored"
+    if partial:
+        return "partial"
+    return "unknown" if attention else "failed"
 
 
 def build_result(runtime, command, state, *, error_code=None, message=None, http_status=None, retryable=False):
@@ -139,18 +223,10 @@ def build_result(runtime, command, state, *, error_code=None, message=None, http
         publication_pending = active and error_code == "verified_step_publication_failed" and not uncertainty
         step_started = frozen is not None and not gate
         restored = active and state == "rolled_back"
-        step_status = (
-            "not_started"
-            if not step_started
-            else "complete"
-            if accepted_step
-            else "restored"
-            if restored
-            else "partial"
-            if private.get("routine_db_failure", {}).get("step") == name or publication_pending
-            else "unknown"
-            if state == "needs_attention"
-            else "failed"
+        step_status = _step_outcome(
+            started=step_started, accepted=accepted_step, restored=restored,
+            partial=private.get("routine_db_failure", {}).get("step") == name or publication_pending,
+            attention=state == "needs_attention",
         )
         if accepted_step and child_result.get("success") is False:
             step_status = "partial"
@@ -160,43 +236,12 @@ def build_result(runtime, command, state, *, error_code=None, message=None, http
             scope = document.get("plans", [])[current["start"] :]
         else:
             scope = []
-        groups = {}
-        for offset, action in enumerate(_actions(frozen or {}, name, target)):
-            resource = action["resource"]
-            phase = "archive_purge" if action.get("phase") == "archive_purge" else name
-            key = phase, resource
-            baseline = action["before"]["track_uris"]
-            group = groups.setdefault(key, {"baseline": baseline, "actual": baseline, "desired": [], "batches": []})
-            group["desired"] = _after(action)
-            if offset < len(scope):
-                planned = scope[offset]
-                group["batches"].extend(planned["batches"])
-                for item, reached in zip(planned["batches"], replay(planned["baseline"], planned["batches"])):
-                    if item["state"] == "acknowledged":
-                        group["actual"] = reached["track_uris"]
+        groups, exact = _resource_groups(name, target, frozen, scope)
         for (phase, resource), group in groups.items():
-            batches = group["batches"]
-            attempted = any(
-                item.get("attempts", 0) or item["state"] in {"acknowledged", "dispatched"} for item in batches
-            )
-            ack = [item for item in batches if item["state"] == "acknowledged"]
-            unknown = uncertainty or any(item["state"] == "dispatched" for item in batches)
+            status, attempted, can_retry = _resource_outcome(group, uncertainty=uncertainty, restored=restored)
             actual = group["actual"]
-            status = (
-                "unknown"
-                if unknown and attempted
-                else "restored"
-                if restored and ack
-                else (
-                    "complete"
-                    if actual == group["desired"] and attempted
-                    else "not_required"
-                    if not attempted and group["baseline"] == group["desired"]
-                    else "failed"
-                )
-            )
             if restored and resource in current.get("baselines", {}):
-                actual = current["baselines"][resource]["baseline"]["track_uris"]
+                actual = _identity(current["baselines"][resource]["baseline"], exact)
             fact = {
                 "resource": resource,
                 "resource_name": operation.observed[resource].name,
@@ -204,20 +249,17 @@ def build_result(runtime, command, state, *, error_code=None, message=None, http
                 "mutation_type": "track_order" if name == "shuffle" else "track_membership",
                 "status": status,
                 "dispatched": bool(attempted),
-                "retryable": status == "failed"
-                and attempted
-                and not ack
-                and any(item["state"] == "rejected" for item in batches),
+                "retryable": can_retry,
                 "affected_count": None
                 if status == "unknown"
                 else _changed(group["baseline"], actual, name == "shuffle"),
                 "error_code": error_code if status in {"failed", "unknown"} else None,
                 "verification": "ordered",
-                "baseline_track_uris": deepcopy(group["baseline"]),
-                "desired_track_uris": deepcopy(group["desired"]),
+                "baseline_track_uris": _uris(group["baseline"], exact),
+                "desired_track_uris": _uris(group["desired"], exact),
             }
             if status != "unknown":
-                fact.update(current_track_uris=deepcopy(actual), loaded_at=started)
+                fact.update(current_track_uris=_uris(actual, exact), loaded_at=started)
             operation.resources.append(fact)
             operation.resource_steps[phase, resource] = name
             if resource == target:
@@ -380,6 +422,11 @@ def build_result(runtime, command, state, *, error_code=None, message=None, http
         "retryable": operation.outcome()["retryable"],
         "http_status": http_status or (200 if complete else 502),
     }
+    if state == "rolled_back" and getattr(command, "exact_order_method", None) == "replace":
+        # Compensation can verify the original URIs, but Spotify creates new dated rows.
+        result["rollback_scope"] = "track_order_only"
+        message = "Rollback covers the track order only. Spotify may have reset Date Added."
+        result["message"] = message
     if not complete:
         result["error"] = message
     if "raid" in command.steps and "drip" in command.steps:

@@ -192,7 +192,7 @@ def test_snapshot_bound_dated_lock_id_follows_only_a_complete_unique_date(auth_c
             assert (reply.json["lock"]["id"], reply.json["lock"]["lock_tier"]) == (pin["id"], "super")
     expected_reads = [{"limit": 1, "offset": position}]
     if rows[position] is not None:
-        expected_reads.append({"limit": 50, "offset": 0})
+        expected_reads.append({"limit": 100, "offset": 0})
     assert [call.kwargs for call in moved.get_playlist_items_raw.call_args_list] == expected_reads
 
 
@@ -323,7 +323,7 @@ def test_snapshot_bound_legacy_upgrade_uses_observed_predating_copies(auth_clien
         assert reply.json["error_code"] == "stale_pin_baseline"
         assert locks == [pin]
     assert [call.kwargs for call in api.get_playlist_items_raw.call_args_list] == [
-        {"limit": 1, "offset": position}, {"limit": 50, "offset": 0},
+        {"limit": 1, "offset": position}, {"limit": 100, "offset": 0},
     ]
 
 

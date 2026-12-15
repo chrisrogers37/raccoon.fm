@@ -1,0 +1,80 @@
+"""Feed equivalence, redaction and review never release the underlying playlist hold."""
+
+import json
+from datetime import datetime, timedelta, timezone
+
+from shuffify.models.activity_feed import WorkspaceFeedEvent
+from shuffify.models.db import ActivityLog, JobExecution, Schedule, db
+from shuffify.services.agent_read import make_ref
+from shuffify.services.routine_incidents import drain_routine_incidents
+from tests.routes.test_agent_confirmed_changes import set_write
+from tests.routes.test_agent_connections import create, sign_in
+from tests.routes.test_agent_oauth import oauth_app as oauth_app
+from tests.routes.test_cli_oauth import issue
+from tests.routes.test_mcp_read_tools import call
+from tests.workspaces import make_workspace
+
+
+def test_activity_views_never_emit_provider_content_or_credential_details(oauth_app):
+    owner, wid, _ = sign_in(oauth_app)
+    _, token = create(owner)
+    issued = issue(oauth_app, owner)
+    with oauth_app.app_context():
+        other = make_workspace("other-owner")
+        db.session.flush()
+        for workspace_id in (wid, wid, other.id):
+            db.session.add(ActivityLog(workspace_id=workspace_id, activity_type="shuffle", description="CANARY",
+                                       playlist_name="CANARY", playlist_id="CANARY", metadata_json={"raw": "CANARY"}))
+        db.session.commit()
+        wrong = make_ref("activity", other.id, 1)
+    first = call(oauth_app, token, "list_activity", {"limit": 1, "type": "shuffle"})["data"]
+    assert first["history_visible"] and len(first["items"]) == 1
+    assert "CANARY" not in json.dumps(first)
+    cursor = first["next_cursor"]
+    assert call(oauth_app, token, "list_activity", {"cursor": cursor})["error"]["code"] == "invalid_cursor"
+    last = call(oauth_app, token, "list_activity", {"cursor": cursor, "type": "shuffle"})["data"]
+    assert last["next_cursor"] is None and len(last["items"]) == 1
+    assert first["items"] != last["items"]
+    args = {"entry_ref": first["items"][0]["entry_ref"]}
+    item = call(oauth_app, token, "get_activity", args)["data"]
+    assert item == first["items"][0] and item["reviewable"] is False
+    assert call(oauth_app, token, "get_activity", {"entry_ref": wrong})["error"]["code"] == "not_found"
+    cli = oauth_app.test_client().post("/api/owner/v1/activity/get", json=args, headers={
+        "Authorization": f"Bearer {issued['access_token']}",
+    })
+    assert cli.json["data"] == item
+    stats = call(oauth_app, token, "get_activity_summary")["data"]
+    assert stats == {**owner.get("/api/activity/feed").json["stats"], "history_visible": True}
+
+
+def test_review_requires_the_exact_open_partial_and_does_not_release_a_hold(oauth_app):
+    owner, wid, _ = sign_in(oauth_app)
+    grant, token = create(owner)
+    set_write(owner, grant["ref"], True)
+    with oauth_app.app_context():
+        due = datetime.now(timezone.utc)
+        schedule = Schedule(workspace_id=wid, job_type="shuffle", target_playlist_id="CANARY",
+                            created_at=due - timedelta(days=2))
+        db.session.add(schedule)
+        db.session.flush()
+        row = JobExecution(workspace_id=wid, schedule_id=schedule.id, scheduled_for=due, started_at=due,
+                           completed_at=due, kind="schedule_run", state="needs_attention", status="failed",
+                           targets=["CANARY"], journal={"result": {"operation": {"resources": [
+                               {"resource": "target", "status": "complete", "dispatched": True, "affected_count": 2}
+                           ]}}})
+        db.session.add(row)
+        db.session.commit()
+        run_id = row.id
+        assert drain_routine_incidents() == 1
+    item, = call(oauth_app, token, "list_activity", {"state": "open"})["data"]["items"]
+    assert item["reviewable"] and item["type"] == "routine_partial"
+    args = {"entry_ref": item["entry_ref"], "expected_revision": item["revision"]}
+    preview = call(oauth_app, token, "preview_activity_review", args)["data"]
+    assert preview["releases_hold"] is False and "CANARY" not in json.dumps(preview)
+    confirm = {"preview_ref": preview["preview_ref"], "confirmed": True}
+    receipt = call(oauth_app, token, "apply_preview", confirm)
+    assert receipt["data"]["status"] == "applied" and receipt == call(oauth_app, token, "apply_preview", confirm)
+    assert call(oauth_app, token, "preview_activity_review", args)["error"]["code"] == "review_changed"
+    with oauth_app.app_context():
+        assert db.session.get(JobExecution, run_id).state == "needs_attention"
+        assert WorkspaceFeedEvent.query.filter_by(workspace_id=wid, transition="reviewed").count() == 1

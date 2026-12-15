@@ -35,9 +35,11 @@ for (const duplicate of [false, true]) {
         baseline_added_at: positions.map(String),
         baseline_snapshot_id: "one",
       });
-      assert.equal(plan.error ?? plan.mode, moves <= 19
-        ? "move"
-        : duplicate ? "positional_save_too_large" : "replace");
+      // A contiguous rotation fits in one range. Unpinned, unique
+      // long orders disclose the replacement path before confirmation.
+      assert.equal(plan.error ?? plan.mode, !duplicate
+        ? "replace"
+        : moves === 554 ? "positional_save_too_large" : "move");
     });
   }
 }

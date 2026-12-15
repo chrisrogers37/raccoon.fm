@@ -147,14 +147,35 @@ class StarterAttribution(CapturedModel):
     timezone: Identifier
 
 
+def preserves_reviewed_dates(config):
+    """A frozen v1 review was always positional. V2 can explicitly approve replacement."""
+    return bool(config.get("exact_order_digest")) and config.get("exact_order_method") != "replace"
+
+
 class ScheduleRunCommand(RoutineCommand):
     kind = "schedule_run"
     review_kind = "schedule"
     triggered_by: Literal["manual", "scheduler"] = "manual"
+    exact_order_digest: str | None = Field(
+        default=None, pattern="^[0-9a-f]{64}$", exclude_if=lambda value: value is None,
+    )
+    exact_order_method: Literal["move", "no_change", "replace"] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
     starter_attribution: StarterAttribution | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def validate_schedule(self):
+        if self.exact_order_method and self.exact_order_digest is None:
+            raise ValueError("The exact order method requires a reviewed permutation")
+        if self.exact_order_digest is not None and not (
+            self.triggered_by == "manual" and self.definition.job_type == "shuffle"
+            and self.definition.algorithm_name == "NewestFirstShuffle"
+            and isinstance(self.definition.algorithm_params, dict)
+            and type(self.definition.algorithm_params.get("jitter")) is int
+            and self.definition.algorithm_params["jitter"] == 1 and self.reviewed is not None
+        ):
+            raise ValueError("Exact order requires a reviewed manual Newest First routine")
         if self.definition.schedule_id is None:
             raise ValueError("A saved routine requires its schedule identity")
         if self.starter_attribution is not None and self.starter_attribution.schedule_id != self.definition.schedule_id:

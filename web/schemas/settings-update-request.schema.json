@@ -5,6 +5,10 @@
     "SettingsUpdateRequest": {
       "type": "object",
       "properties": {
+        "expected_revision": {
+          "type": "string",
+          "description": "Send the revision from the context that the owner edited."
+        },
         "default_algorithm": {
           "type": [
             "string",

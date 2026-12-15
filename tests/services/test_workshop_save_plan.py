@@ -30,5 +30,5 @@ def test_555_track_preflight_keeps_the_worker_request_budget(duplicate, moves):
         sources = [*range(moves, 555), *range(moves)]
     plan = plan_workshop_save(uris, [uris[i] for i in sources], sources, [str(i) for i in range(555)], "one")
     assert (plan.error or plan.mode) == (
-        "move" if moves <= 19 else "positional_save_too_large" if duplicate else "replace"
+        "move" if moves < 554 else "positional_save_too_large" if duplicate else "replace"
     )

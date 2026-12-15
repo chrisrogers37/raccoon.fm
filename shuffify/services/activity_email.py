@@ -60,6 +60,8 @@ def settings(storage, workspace, available):
     return {
         "workspace_id": workspace.id,
         "available": available,
+        "manual_routine_failures": "activity_only",
+        "scheduled_routine_alerts": "per_type",
         "recipient": alternate or verified_sign_in(workspace.user),
         "alternate": bool(alternate),
         "pending": recipient.pending if recipient else None,

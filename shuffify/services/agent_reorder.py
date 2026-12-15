@@ -191,18 +191,28 @@ def _accepted(storage, context, key, intent):
     return _receipt(context, existing.id)
 
 
-def _command_payload(storage, context, playlist_id, observed, review):
-    sources = review["sources"]
+def history_scope(context):
+    """All direct changes on this grant share its existing history, independent of browser sessions."""
+    return fingerprint({"purpose": _PURPOSE, "workspace_id": context.workspace_id, "grant_id": context.grant_id})
+
+
+def capture_reorder(storage, context, playlist_id, observed, sources, pin_revision):
+    """Capture a fully reviewed permutation without sampling again."""
     command = WorkshopCommitCommand(
         playlist_id=playlist_id, baseline_track_uris=list(observed.track_uris),
         track_uris=[observed.track_uris[source] for source in sources],
         baseline_added_at=observed.track_added_at, sources=sources,
-        agent_reorder_pin_revision=fingerprint(review["pins"]),
+        agent_reorder_pin_revision=pin_revision,
         triggered_by="agent",
     )
-    # Each connection gets a stable history scope without needing a browser session.
-    scope = fingerprint({"purpose": _PURPOSE, "workspace_id": context.workspace_id, "grant_id": context.grant_id})
-    history = HistoryStore(session=storage).capture(context.workspace_id, scope, [playlist_id])
+    history = HistoryStore(session=storage).capture(context.workspace_id, history_scope(context), [playlist_id])
+    return command, history
+
+
+def _command_payload(storage, context, playlist_id, observed, review):
+    command, history = capture_reorder(
+        storage, context, playlist_id, observed, review["sources"], fingerprint(review["pins"]),
+    )
     return [playlist_id], {"version": 1, "command": command.model_dump(mode="json"), "history": history}
 
 

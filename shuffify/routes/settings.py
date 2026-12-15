@@ -79,9 +79,13 @@ def get_settings(api=None, workspace=None):
 
 def _settings_context(workspace, settings=None):
     """The complete settings context returned after both reads and updates."""
+    from shuffify.services.owner.settings import web_revision
+
     algorithms = ShuffleService.list_algorithms()
+    row = settings if settings is not None else UserSettingsService.get_or_create(workspace.id)
     return {
-        "settings": settings if settings is not None else UserSettingsService.get_or_create(workspace.id).to_dict(),
+        "revision": web_revision(row),
+        "settings": row.to_dict(),
         "algorithms": algorithms,
         "algorithm_options": [{"value": "", "label": "No default (choose each time)"}] + [
             {"value": algorithm["class_name"], "label": algorithm["name"]} for algorithm in algorithms
@@ -96,6 +100,9 @@ def _settings_body():
         data = request.get_json()
         if not isinstance(data, dict):
             return None, json_error("Request body must be a JSON object.", 400)
+        if "expected_revision" in data:
+            # The updated browser uses the strict owner contract. Preserve the legacy form and JSON adapters.
+            return data, None
     else:
         data = request.form.to_dict()
 
@@ -155,13 +162,22 @@ def update_settings(api=None, workspace=None, body=None):
     """Update user settings and return the saved values."""
     # Leave omitted values unchanged, but an explicitly cleared algorithm
     # means "choose each time" and must clear the stored default.
-    update_kwargs = {
-        k: v
-        for k, v in body.model_dump().items()
-        if v is not None
-    }
-    if "default_algorithm" in body.model_fields_set:
-        update_kwargs["default_algorithm"] = body.default_algorithm
+    if isinstance(body, dict):
+        from shuffify.services.agent_read import ToolError
+        from shuffify.services.owner.settings import web_changes
+
+        try:
+            update_kwargs = web_changes(workspace.id, body)
+        except ToolError as error:
+            if error.code == "invalid_input":
+                return json_error("Check your settings and try again.", 400)
+            return json_error("Your settings changed. Reload Settings before saving again.", 409)
+        if not update_kwargs:
+            return json_success("Your settings are already up to date.", **_settings_context(workspace))
+    else:
+        update_kwargs = {k: v for k, v in body.model_dump().items() if v is not None}
+        if "default_algorithm" in body.model_fields_set:
+            update_kwargs["default_algorithm"] = body.default_algorithm
 
     try:
         updated = UserSettingsService.update(
@@ -173,4 +189,4 @@ def update_settings(api=None, workspace=None, body=None):
             return json_error("Failed to save settings.", 500)
         return json_error(str(e), 400)
 
-    return json_success("Settings saved successfully.", **_settings_context(workspace, updated.to_dict()))
+    return json_success("Settings saved successfully.", **_settings_context(workspace, updated))

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   parseNavigation,
   normalizeRow,
+  deletionMessage,
   activationBody,
   stageChange,
   readContinuation,
@@ -209,6 +210,34 @@ test("continuation is bounded and bound to signed-in owner/target/exact edit rev
     null,
   );
   assert.equal("intent" in value, false);
+});
+test("delete confirms the displayed revision and intent and checks the receipt's exact ID", async () => {
+  const fixture = createRoutinesFixtures("routines-happy");
+  const writes = [];
+  const grant = "b".repeat(64);
+  const client = createRoutineClient(createApiClient({
+    getCsrfToken: () => "fixture-csrf-token",
+    transport: async (path, init) => {
+      if (init.method === "DELETE") writes.push([path, init]);
+      return fixture(path, init.method, init);
+    },
+  }), grant);
+  const row = (await client.list()).routines[0];
+  assert.match(deletionMessage({ ...row, graph: { role: "linked" } }), /remaining routines/);
+  await assert.rejects(client.remove({ ...row, delete_intent: undefined }), /Reload routines/);
+  assert.equal(writes.length, 0);
+  await client.remove(row);
+  assert.equal(writes.length, 1);
+  const [[path, init]] = writes;
+  assert.equal(path, `/api/schedules/${row.schedule_id}`);
+  assert.equal(new Headers(init.headers).get("X-Spotify-Grant-Scope"), grant);
+  assert.deepEqual(JSON.parse(init.body), {
+    expected_revision: row.schedule_revision, confirmed: true, intent: row.delete_intent,
+  });
+  const mismatch = createRoutineClient({
+    request: async () => ({ status: "completed", data: { deleted: true, schedule_id: row.schedule_id + 1 } }),
+  });
+  await assert.rejects(mismatch.remove(row), /could not be confirmed/);
 });
 test("run request is sent once and carries only reviewed scope and a stable key; queued result stays distinct", async () => {
   const fixture = createRoutinesFixtures("routines-happy");

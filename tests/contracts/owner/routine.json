@@ -1,0 +1,1325 @@
+{
+  "get_graph": {
+    "request": {
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "routine_ref"
+          ]
+        },
+        {
+          "required": [
+            "graph_ref"
+          ]
+        }
+      ],
+      "properties": {
+        "graph_ref": {
+          "pattern": "^[A-Za-z0-9_-]{32}$",
+          "type": "string"
+        },
+        "routine_ref": {
+          "pattern": "^[A-Za-z0-9_-]{32}$",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "result": {
+      "additionalProperties": false,
+      "properties": {
+        "approved_at": {
+          "type": "string"
+        },
+        "blocked_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "graph_ref": {
+          "pattern": "^[A-Za-z0-9_-]{32}$",
+          "type": "string"
+        },
+        "manual_scope": {
+          "const": "anchor_only",
+          "type": "string"
+        },
+        "members": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "actions": {
+                "items": {
+                  "enum": [
+                    "collect",
+                    "add",
+                    "shuffle"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "anchor": {
+                "type": "boolean"
+              },
+              "depends_on": {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "node_id": {
+                "type": "integer"
+              },
+              "routine_ref": {
+                "anyOf": [
+                  {
+                    "pattern": "^[A-Za-z0-9_-]{32}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "node_id",
+              "depends_on",
+              "routine_ref",
+              "actions",
+              "anchor"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "revision": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "graph_ref",
+        "revision",
+        "approved_at",
+        "members",
+        "blocked_reason",
+        "manual_scope"
+      ],
+      "type": "object"
+    }
+  },
+  "get_routine": {
+    "request": {
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "routine_ref"
+          ]
+        },
+        {
+          "required": [
+            "schedule_id"
+          ]
+        }
+      ],
+      "properties": {
+        "routine_ref": {
+          "pattern": "^[A-Za-z0-9_-]{32}$",
+          "type": "string"
+        },
+        "schedule_id": {
+          "exclusiveMaximum": 9223372036854775808,
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "result": {
+      "additionalProperties": false,
+      "properties": {
+        "algorithm": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "blocked_reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "workspace_paused",
+                "workspace_disconnected",
+                "routine_graph_linked"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "graph_role": {
+          "anyOf": [
+            {
+              "enum": [
+                "anchor",
+                "linked"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "jitter": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "job_type": {
+          "description": "Types of scheduled jobs.",
+          "enum": [
+            "raid",
+            "shuffle",
+            "raid_and_shuffle",
+            "raid_and_drip",
+            "rotate",
+            "drip"
+          ],
+          "type": "string"
+        },
+        "next_run_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "revision": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "routine_ref": {
+          "pattern": "^[A-Za-z0-9_-]{32}$",
+          "type": "string"
+        },
+        "schedule_id": {
+          "type": "integer"
+        },
+        "state": {
+          "enum": [
+            "active",
+            "paused",
+            "workspace_paused",
+            "needs_attention"
+          ],
+          "type": "string"
+        },
+        "timing": {
+          "additionalProperties": false,
+          "properties": {
+            "expression": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "interval": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "enum": [
+                "weekly",
+                "daily",
+                "interval",
+                "advanced"
+              ],
+              "type": "string"
+            },
+            "time": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "timezone": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "weekday": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "mon",
+                    "tue",
+                    "wed",
+                    "thu",
+                    "fri",
+                    "sat",
+                    "sun"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "timezone"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "schedule_id",
+        "routine_ref",
+        "revision",
+        "job_type",
+        "state",
+        "timing",
+        "enabled",
+        "graph_role",
+        "blocked_reason",
+        "algorithm",
+        "jitter",
+        "next_run_at"
+      ],
+      "type": "object"
+    }
+  },
+  "get_run": {
+    "request": {
+      "additionalProperties": false,
+      "properties": {
+        "run_ref": {
+          "pattern": "^[A-Za-z0-9_-]{32}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "run_ref"
+      ],
+      "type": "object"
+    },
+    "result": {
+      "additionalProperties": false,
+      "properties": {
+        "accepted_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "attention_resolution": {
+          "enum": [
+            "open",
+            "accepted_current_order",
+            "restored",
+            "none"
+          ],
+          "type": "string"
+        },
+        "changed_positions": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "completed_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "effect": {
+          "enum": [
+            "none_verified",
+            "target_verified",
+            "inbox_verified",
+            "unchanged_verified",
+            "baseline_verified",
+            "partial_known",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        "next_action": {
+          "enum": [
+            "review_activity",
+            "inspect_attention",
+            "review_restore",
+            "none"
+          ],
+          "type": "string"
+        },
+        "overdue": {
+          "type": "boolean"
+        },
+        "restore_candidate": {
+          "type": "boolean"
+        },
+        "rollback_scope": {
+          "anyOf": [
+            {
+              "const": "track_order_only",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "routine_detail": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "execution_record": {
+                  "enum": [
+                    "complete",
+                    "unknown"
+                  ],
+                  "type": "string"
+                },
+                "steps": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "bookkeeping": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "affected_count": {
+                              "anyOf": [
+                                {
+                                  "maximum": 1000000,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "kind": {
+                              "enum": [
+                                "execution_record",
+                                "pending_promotion",
+                                "pending_restore",
+                                "pending_stage"
+                              ],
+                              "type": "string"
+                            },
+                            "status": {
+                              "enum": [
+                                "complete",
+                                "failed",
+                                "not_required",
+                                "restored",
+                                "unknown"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "status",
+                            "affected_count"
+                          ],
+                          "type": "object"
+                        },
+                        "maxItems": 12,
+                        "type": "array"
+                      },
+                      "counts": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "name": {
+                              "enum": [
+                                "archive_overlaps_removed",
+                                "tracks_archived",
+                                "tracks_collected",
+                                "tracks_moved_to_target",
+                                "tracks_removed_from_archive",
+                                "tracks_removed_from_collection",
+                                "tracks_removed_from_target",
+                                "tracks_reordered",
+                                "tracks_returned"
+                              ],
+                              "type": "string"
+                            },
+                            "value": {
+                              "maximum": 1000000,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "value"
+                          ],
+                          "type": "object"
+                        },
+                        "maxItems": 9,
+                        "type": "array"
+                      },
+                      "resources": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "affected_count": {
+                              "anyOf": [
+                                {
+                                  "maximum": 1000000,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "kind": {
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "archive",
+                                    "collection",
+                                    "target"
+                                  ],
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "status": {
+                              "enum": [
+                                "complete",
+                                "failed",
+                                "not_required",
+                                "restored",
+                                "unknown"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "status",
+                            "affected_count"
+                          ],
+                          "type": "object"
+                        },
+                        "maxItems": 12,
+                        "type": "array"
+                      },
+                      "status": {
+                        "enum": [
+                          "complete",
+                          "failed",
+                          "not_started",
+                          "partial",
+                          "pending",
+                          "restored",
+                          "unknown"
+                        ],
+                        "type": "string"
+                      },
+                      "step": {
+                        "enum": [
+                          "drip",
+                          "raid",
+                          "rotate",
+                          "shuffle"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "step",
+                      "status",
+                      "counts",
+                      "resources",
+                      "bookkeeping"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 4,
+                  "minItems": 1,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "execution_record",
+                "steps"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "routine_ref": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9_-]{32}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "run_ref": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9_-]{32}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "enum": [
+            "queued",
+            "running",
+            "compensating",
+            "succeeded",
+            "failed",
+            "rolled_back",
+            "needs_attention",
+            "skipped",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        "trigger": {
+          "enum": [
+            "manual",
+            "scheduler",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "web_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "run_ref",
+        "state",
+        "accepted_at",
+        "completed_at",
+        "trigger",
+        "routine_detail",
+        "effect",
+        "routine_ref",
+        "overdue",
+        "updated_at",
+        "restore_candidate",
+        "attention_resolution",
+        "next_action",
+        "changed_positions",
+        "web_url"
+      ],
+      "type": "object"
+    }
+  },
+  "list_graph_history": {
+    "request": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        },
+        "graph_ref": {
+          "pattern": "^[A-Za-z0-9_-]{32}$",
+          "type": "string"
+        },
+        "limit": {
+          "default": 5,
+          "maximum": 10,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "graph_ref"
+      ],
+      "type": "object"
+    },
+    "result": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "nodes": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "node_id": {
+                      "type": "integer"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "run_ref": {
+                      "anyOf": [
+                        {
+                          "pattern": "^[A-Za-z0-9_-]{32}$",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "state": {
+                      "enum": [
+                        "waiting",
+                        "admitted",
+                        "succeeded",
+                        "failed",
+                        "blocked",
+                        "unknown"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "node_id",
+                    "state",
+                    "reason",
+                    "run_ref"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "scheduled_for": {
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "running",
+                  "succeeded",
+                  "blocked",
+                  "unknown"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "scheduled_for",
+              "state",
+              "nodes"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "next_cursor"
+      ],
+      "type": "object"
+    }
+  },
+  "list_routine_history": {
+    "request": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        },
+        "limit": {
+          "default": 10,
+          "maximum": 50,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "routine_ref": {
+          "pattern": "^[A-Za-z0-9_-]{32}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "routine_ref"
+      ],
+      "type": "object"
+    },
+    "result": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "accepted_at": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "completed_at": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "run_ref": {
+                "anyOf": [
+                  {
+                    "pattern": "^[A-Za-z0-9_-]{32}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "state": {
+                "enum": [
+                  "queued",
+                  "running",
+                  "compensating",
+                  "succeeded",
+                  "failed",
+                  "rolled_back",
+                  "needs_attention",
+                  "skipped",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              "trigger": {
+                "enum": [
+                  "manual",
+                  "scheduler",
+                  "unknown"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "run_ref",
+              "state",
+              "accepted_at",
+              "completed_at",
+              "trigger"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "next_cursor"
+      ],
+      "type": "object"
+    }
+  },
+  "list_routine_latest": {
+    "request": {
+      "additionalProperties": false,
+      "properties": {
+        "playlist_ref": {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "result": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "latest": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "accepted_at": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "completed_at": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "run_ref": {
+                        "anyOf": [
+                          {
+                            "pattern": "^[A-Za-z0-9_-]{32}$",
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "state": {
+                        "enum": [
+                          "queued",
+                          "running",
+                          "compensating",
+                          "succeeded",
+                          "failed",
+                          "rolled_back",
+                          "needs_attention",
+                          "skipped",
+                          "unknown"
+                        ],
+                        "type": "string"
+                      },
+                      "trigger": {
+                        "enum": [
+                          "manual",
+                          "scheduler",
+                          "unknown"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "run_ref",
+                      "state",
+                      "accepted_at",
+                      "completed_at",
+                      "trigger"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "routine_ref": {
+                "pattern": "^[A-Za-z0-9_-]{32}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "routine_ref",
+              "latest"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    }
+  },
+  "list_routines": {
+    "request": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        },
+        "limit": {
+          "default": 20,
+          "maximum": 50,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "playlist_ref": {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "active",
+            "paused",
+            "workspace_paused",
+            "needs_attention"
+          ],
+          "type": "string"
+        },
+        "weekday": {
+          "enum": [
+            "mon",
+            "tue",
+            "wed",
+            "thu",
+            "fri",
+            "sat",
+            "sun"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "result": {
+      "additionalProperties": false,
+      "properties": {
+        "advanced_count": {
+          "type": "integer"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "algorithm": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "blocked_reason": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "workspace_paused",
+                      "workspace_disconnected",
+                      "routine_graph_linked"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "graph_role": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "anchor",
+                      "linked"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "jitter": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "job_type": {
+                "description": "Types of scheduled jobs.",
+                "enum": [
+                  "raid",
+                  "shuffle",
+                  "raid_and_shuffle",
+                  "raid_and_drip",
+                  "rotate",
+                  "drip"
+                ],
+                "type": "string"
+              },
+              "next_run_at": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "revision": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "routine_ref": {
+                "pattern": "^[A-Za-z0-9_-]{32}$",
+                "type": "string"
+              },
+              "schedule_id": {
+                "type": "integer"
+              },
+              "state": {
+                "enum": [
+                  "active",
+                  "paused",
+                  "workspace_paused",
+                  "needs_attention"
+                ],
+                "type": "string"
+              },
+              "timing": {
+                "additionalProperties": false,
+                "properties": {
+                  "expression": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "interval": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "kind": {
+                    "enum": [
+                      "weekly",
+                      "daily",
+                      "interval",
+                      "advanced"
+                    ],
+                    "type": "string"
+                  },
+                  "time": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "timezone": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "weekday": {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "mon",
+                          "tue",
+                          "wed",
+                          "thu",
+                          "fri",
+                          "sat",
+                          "sun"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "timezone"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "schedule_id",
+              "routine_ref",
+              "revision",
+              "job_type",
+              "state",
+              "timing",
+              "enabled",
+              "graph_role",
+              "blocked_reason",
+              "algorithm",
+              "jitter",
+              "next_run_at"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "next_cursor",
+        "advanced_count"
+      ],
+      "type": "object"
+    }
+  }
+}

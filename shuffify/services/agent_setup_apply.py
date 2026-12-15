@@ -114,13 +114,30 @@ def _effect_types(routine, change, *, adding_on):
     if "raid" in steps:
         if change.op in _ADDITIONS:
             yield "collect_source_added"
+        elif change.op == "remove_source" or (
+            change.op == "remove_routine_source" and change.playlist_id in setup._ids(routine)
+        ):
+            yield "collect_source_removed"
         elif change.op == "set_source_count":
             yield "collect_source_limit_changed"
+        elif change.op == "unlink_collection":
+            yield "collect_destination_unlinked"
+        elif change.op in ("pair_archive", "replace_archive"):
+            yield "archived_discoveries_excluded"
+        elif change.op == "unpair_archive":
+            yield "archived_discoveries_no_longer_excluded"
         elif change.op in ("link_collection", "replace_collection"):
             yield "collect_destination_changed"
+    if "rotate" in steps:
+        if change.op in ("pair_archive", "replace_archive"):
+            yield "rotation_destination_changed"
+        elif change.op == "unpair_archive":
+            yield "rotation_missing_archive"
     if "drip" in steps:
         if change.op in ("link_collection", "replace_collection"):
             yield "add_collection_changed"
+        elif change.op == "unlink_collection":
+            yield "add_skipped_until_linked"
         elif change.op == "set_drip":
             forced = drip_forced(setup._params(routine))
             if change.drip_enabled is not None and not forced:
@@ -214,15 +231,36 @@ def _observe(api, workspace, owner, state, pins, plan):
     if review.errors:
         raise ToolError("setup_prerequisites")
     ids, details = _routine_impacts(review, ordered)
+    if plan.get("watch") and not plan["auto_schedule"]:
+        # Saved sources are read by every Collect run. A plain watch does not edit legacy routine IDs.
+        for before, after in zip(review.before["routines"], review.work["routines"], strict=True):
+            after["source_playlist_ids"] = before["source_playlist_ids"]
+    facts = [setup._revision_sections(review.work), list(zip(ids, details, strict=True))]
+    definition = None
+    if plan.get("watch_timing"):
+        from shuffify.services.routine_activation_service import DefinitionError, _normalize
+
+        # Review the prospective state without writing, using the normal editor's timer and prerequisite rules.
+        prospective = SimpleNamespace(link=state.link, sources=[
+            SimpleNamespace(**source) for source in review.work["sources"]
+        ])
+        try:
+            definition = _normalize(
+                evidence, workspace, target_id, {"job_type": JobType.RAID, "timing": plan["watch_timing"]},
+                None, prospective, target_name,
+            )
+        except DefinitionError as error:
+            code = "invalid_input" if error.path.startswith("definition.timing") else "setup_prerequisites"
+            raise ToolError(code) from None
+        facts.append(definition)
     return _Observation(
-        fingerprint([setup._revision_sections(review.work), list(zip(ids, details, strict=True))]),
-        setup_review=review, affected_ids=ids, affected_routines=details,
+        fingerprint(facts), setup_review=review, affected_ids=ids, affected_routines=details, definition=definition,
     )
 
 
 def _guarded(context, workspace, owner, binding, state, pins, plan, *, stale=False):
     try:
-        return targets._guarded(
+        return targets.guarded_read(
             context, workspace, binding,
             lambda api: _observe(api, workspace, owner, state, pins, plan), write=True,
         )
@@ -314,12 +352,12 @@ def prepare(context, args):
     }:
         raise ToolError("unsupported_change")
 
-    workspace, owner, binding = targets._begin(context)
-    target_id = targets._open(context, binding, playlist_ref)
+    workspace, owner, binding = targets.current_binding(context)
+    target_id = targets.open_reference(context, binding, playlist_ref)
     state = _state(context, target_id)
     revision = setup.configuration_revision(state)
     try:
-        changes = proposal.resolve(state, lambda ref, role: targets._open(context, binding, ref, role=role))
+        changes = proposal.resolve(state, lambda ref, role: targets.open_reference(context, binding, ref, role=role))
     except (KeyError, TypeError, ValueError, MatchError):
         raise ToolError("invalid_input") from None
     if any(
@@ -370,7 +408,7 @@ def _stage_setup(state, observation):
     return {"status": "applied", "changes": len(review.entries), "affected_routines": len(observation.affected_ids)}
 
 
-def _stage_standalone(context, definition):
+def _stage_standalone(context, definition, *, workspace, request_key, reviewed_digest):
     """Stage a normal Schedule so the web editor and ordinary cadence keep working."""
     try:
         broken_grant = check_routine_write(
@@ -392,6 +430,9 @@ def _stage_standalone(context, definition):
         playlist_id=schedule.target_playlist_id, playlist_name=schedule.target_playlist_name,
         metadata={"schedule_id": schedule.id}, commit=False,
     )
+    from shuffify.services.owner.activation import record_standalone
+
+    record_standalone(context, request_key, workspace, schedule, reviewed_digest)
     return {"status": "activated", "routine_ref": make_ref("routine", context.workspace_id, schedule.id),
             "routines": 1, "accepted_at": utc_text(schedule.created_at)}
 
@@ -403,7 +444,7 @@ def _lock_setup_execution(locks, target_id):
     return locks.enter_context(playlist_lock(target_id, timeout_s=0))
 
 
-def apply(context, private_dict, request_key):
+def apply(context, private_dict, request_key, *, prior_receipt=None):
     """Recheck and stage the confirmed change in db.session. Caller commits or rolls back.
 
     No workspace lifecycle lock may be held on entry: fresh Spotify reads run
@@ -424,28 +465,49 @@ def apply(context, private_dict, request_key):
         if not lock_configuration_targets(locks, [target_id], session=db.session):
             raise ToolError("unavailable", retryable=True)
         try:
-            workspace, owner, binding = targets._begin(context)
+            workspace, owner, binding = targets.current_binding(context)
         except ToolError:
             raise ToolError("review_changed") from None
         if _connection_binding(owner, binding) != plan["connection"]:
             raise ToolError("review_changed")
         state = _state(context, plan["target_id"])
         if setup.configuration_revision(state) != plan["revision"]:
+            if prior_receipt is not None:
+                # A concurrent successful confirmation itself changes the reviewed setup.
+                agent_grants.require_write(db.session, context)
+                previous = prior_receipt()
+                if previous is not None:
+                    return previous
             raise ToolError("review_changed")
         pins = _pins(context, plan["target_id"], plan["keep_position"])
         pin_revision = _pin_revision(pins)
         observation = _guarded(context, workspace, owner, binding, state, pins, plan, stale=True)
+        if prior_receipt is not None:
+            previous = prior_receipt()
+            if previous is not None:
+                return previous
         current = _check_local(context, plan, pin_revision)
         if observation.digest != plan["digest"]:
             raise ToolError("review_changed")
         if not plan["routine"]:
-            return _stage_setup(current, observation)
+            receipt = (_stage_setup(current, observation) if observation.setup_review.entries else
+                       {"status": "applied", "changes": 0, "affected_routines": 0})
+            if observation.definition is not None:
+                activation = _stage_standalone(
+                    context, observation.definition, workspace=workspace, request_key=request_key,
+                    reviewed_digest=observation.digest,
+                )
+                receipt.update(activation)
+            return receipt
         if observation.definition is not None:
-            return _stage_standalone(context, observation.definition)
+            return _stage_standalone(context, observation.definition, workspace=workspace, request_key=request_key,
+                                     reviewed_digest=observation.digest)
+        from shuffify.services.owner.activation import activation_key
+
         try:
             graph = accept_reviewed_graph(
                 db.session, context.workspace_id, plan["routine"], _bindings(plan), api=observation.evidence,
-                request_key="agent-setup:" + fingerprint([context.grant_id, request_key]),
+                request_key=activation_key(context, request_key, workspace),
                 approved_digest=observation.graph_digest, now=agent_grants.utcnow(),
             )
         except GraphError as error:

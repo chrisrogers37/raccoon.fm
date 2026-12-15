@@ -163,6 +163,11 @@ jobs:
         # pyproject.toml.
         run: ruff check .
 
+      - name: Owner command contracts and standalone CLI
+        run: |
+          python -m scripts.check_owner_contract
+          python -m pytest cli/tests -q
+
       # Two branches can hand-pick the same Alembic revision id and git merges
       # them without a conflict, because the filenames differ. The app
       # refuses to boot unless the schema is exactly at head, so an
@@ -480,13 +485,16 @@ jobs:
       # --fail-on-skip: every behaviour test must run, the browser pass included.
       - name: Behaviour tests
         timeout-minutes: 35
-        run: scripts/harness.sh e2e -m 'not starter_acceptance' --fail-on-skip
+        run: |
+          scripts/harness.sh e2e -m 'not starter_acceptance' --fail-on-skip \
+            --junitxml="$RUNNER_TEMP/owner-results.xml" -o junit_family=xunit1 -o junit_suite_name="owner-$GITHUB_SHA"
 
       - name: Scheduled starter acceptance
         timeout-minutes: 8
         run: |
           scripts/harness.sh setup --quick
-          scripts/harness.sh e2e -m starter_acceptance --fail-on-skip
+          scripts/harness.sh e2e -m starter_acceptance --fail-on-skip \
+            --junitxml="$RUNNER_TEMP/owner-starter.xml" -o junit_family=xunit1 -o junit_suite_name="owner-$GITHUB_SHA"
 
       - name: Activity opt-in delivery through loopback SMTP
         timeout-minutes: 8
@@ -495,7 +503,13 @@ jobs:
         run: |
           scripts/harness.sh down
           scripts/harness.sh setup --quick
-          scripts/harness.sh e2e tests/e2e/activity_mail_gate.py --fail-on-skip
+          scripts/harness.sh e2e tests/e2e/activity_mail_gate.py --fail-on-skip \
+            --junitxml="$RUNNER_TEMP/owner-mail.xml" -o junit_family=xunit1 -o junit_suite_name="owner-$GITHUB_SHA"
+
+      - name: Verify executed owner journeys
+        run: |
+          python -m scripts.check_owner_contract --harness-results \
+            "$RUNNER_TEMP/owner-results.xml" "$RUNNER_TEMP/owner-starter.xml" "$RUNNER_TEMP/owner-mail.xml"
 
       - name: Page screenshots
         if: always()

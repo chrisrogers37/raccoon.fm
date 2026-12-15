@@ -177,7 +177,8 @@ class OperationRuntime:
 
     def get_journal(self):
         self.ensure_lease()
-        return deepcopy(self.repository.get(self.lease.operation_id).journal or {})
+        # get() returns a private detached row even for repeated reads.
+        return self.repository.get(self.lease.operation_id).journal or {}
 
     def checkpoint(self, document):
         self.ensure_lease()

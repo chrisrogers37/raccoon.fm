@@ -22,6 +22,7 @@ from shuffify.spotify.exceptions import (
 from tests.busy_workspace import assert_busy_answer, busy_workspace, over_the_wire
 from tests.paths import api_path
 from tests.playlist_setup_fixtures import SetupSpotify, add_pair, add_routine
+from tests.routes.live_review_helpers import reviewed_delete, reviewed_run
 from tests.services.test_routine_graph_activation import accept, graph_args, saved
 from tests.workspaces import workspace_of
 
@@ -57,6 +58,29 @@ def test_context_and_review_are_read_only(auth_client, workspace, api):
     assert api.writes == []
 
 
+def test_approved_graph_changes_invalidate_delete_even_without_a_routine_edit(auth_client, workspace, api):
+    anchor, child = (saved(workspace, target) for target in ("target", "arc1"))
+    review = reviewed_delete(anchor)
+    path = api_path(f"/schedules/{anchor.id}")
+    accept(workspace, graph_args((1, [], None), (2, [1], None)), {1: anchor.id, 2: child.id})
+    db.session.commit()
+    assert schedule_revision(anchor) == review["expected_revision"]
+    with patch("shuffify.routes.require_auth", return_value=api):
+        assert auth_client.delete(path, json=review).status_code == 409
+        fresh = reviewed_delete(anchor)
+        for value in (1, "true", None, False):
+            assert auth_client.delete(path, json={**fresh, "confirmed": value}).status_code == 409
+        with patch("shuffify.services.signed_digest.time.time", return_value=fresh["intent"]["issued_at"] + 601):
+            assert auth_client.delete(path, json=fresh).status_code == 409
+        assert db.session.get(Schedule, anchor.id)
+        sibling = reviewed_delete(child)
+        assert auth_client.delete(path, json=fresh).status_code == 200
+        assert auth_client.delete(path, json=fresh).status_code == 200
+        assert auth_client.delete(api_path(f"/schedules/{child.id}"), json=sibling).status_code == 409
+    assert len([log for log in ActivityLog.query.all() if log.description == f"Deleted schedule {anchor.id}"]) == 1
+    assert not api.writes
+
+
 def test_graph_linked_members_cannot_run_manually(auth_client, workspace, api):
     anchor, child, root = (saved(workspace, target) for target in ("target", "arc1", "arc2"))
     bindings = {1: anchor.id, 2: child.id, 3: root.id}
@@ -72,7 +96,9 @@ def test_graph_linked_members_cannot_run_manually(auth_client, workspace, api):
             assert run.status_code == 409
             assert run.json["error_code"] == "routine_graph_linked"
         assert JobExecution.query.count() == 0
-        assert auth_client.post(api_path(f"/schedules/{bindings[1]}/run")).status_code == 202
+        path = api_path(f"/schedules/{bindings[1]}/run")
+        assert auth_client.post(path).status_code == 409
+        assert auth_client.post(path, json=reviewed_run(auth_client, bindings[1])).status_code == 202
 
 
 def test_graph_members_cannot_change_definition_but_can_pause_resume_and_delete(auth_client, workspace, api):
@@ -117,7 +143,10 @@ def test_graph_members_cannot_change_definition_but_can_pause_resume_and_delete(
             })
             assert response.status_code == 200, response.json
             assert response.json["schedule"]["is_enabled"] is enabled
-        assert auth_client.delete(api_path(f"/schedules/{child.id}")).status_code == 200
+        path = api_path(f"/schedules/{child.id}")
+        delete = reviewed_delete(child)
+        assert auth_client.delete(path, json=delete).status_code == 200
+        assert auth_client.delete(path, json=delete).status_code == 200
         assert db.session.get(Schedule, bindings[2]) is None
 
 
@@ -242,7 +271,8 @@ def test_a_busy_workspace_checking_the_target_gets_the_shared_busy_answer(auth_c
 
 
 @pytest.mark.parametrize("method,path,body,service_method", [
-    ("delete", api_path("/schedules/1"), None, "delete_schedule"),
+    ("delete", api_path("/schedules/1"),
+     {"expected_revision": "0" * 64, "intent": {}, "confirmed": True}, "delete_schedule"),
 ])
 def test_delete_schedule_busy_reply(auth_client, api, method, path, body, service_method):
     with patch("shuffify.routes.require_auth", return_value=api), patch.object(

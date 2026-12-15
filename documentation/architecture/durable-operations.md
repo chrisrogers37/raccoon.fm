@@ -180,6 +180,16 @@ Manual snapshot and Workshop session routes return HTTP 409 with the exhausted a
 
 Keep full execution records for **90 days after completion (UTC)** to allow recent runs to be investigated. The exact cutoff is inclusive for retention. A maintenance invocation visits at most 100 IDs in primary-key order in one transaction. For example, run this from the configured application environment:
 
+Inspect one page without changing any records using the operator CLI.
+
+```sh
+flask --app run:app prune-executions --report --limit 100
+```
+
+For later report pages, pass the first response’s `as_of` to `--as-of` and its cursor to `--after-id`. Keep `--report` on every page. This fixes the age cutoff across pages. Concurrent changes can still affect what each page sees. The report counts each protected row once in `current` and lists all applicable reasons in `protected_by`. The `snapshot_linked_durable` breakdown covers rows still protected by a snapshot. Its `would_compact` count is hypothetical. The separate `snapshot_move_candidates` group counts only eligible linked moves already included in `current.compact`. Its byte totals measure the entire candidate journals before compaction. PostgreSQL reports stored journal bytes separately from text bytes. Neither measures reclaimable table space. The report checks existing move evidence without transferring dates or reserving any locks.
+
+The writer checks eligibility again under its locks. Run it separately only when cleanup is intended.
+
 ```sh
 flask --app run:app prune-executions --limit 100
 ```
@@ -188,7 +198,8 @@ The JSON output gives the number examined, deleted and compacted. Pass a non-nul
 
 - Delete completed legacy execution rows with recognized terminal status when no snapshot, journal, request key or scheduled fire needs them. Preserve unknown or incomplete records.
 - Compact settled queue operations in place. Drop private plans, compensation, resources, local checkpoints and obsolete Undo history. Preserve the original ID, public result, progress, recovery summary and execution-history columns. Clear the unkeyed command payload. Retain the original payload on keyed and scheduled rows for exact-command and intent comparisons, including a changed request's conflict. The stored UTC fire continues to deduplicate callbacks and supply the scheduler's recovery floor.
-- Preserve snapshot-linked executions, every restoration child, and parents identified by the child's capture or by a resolution marker. A queued snapshot restore owns its captured order even if its source snapshot is deleted. Reviewed operation restoration still needs the original journal and the child's proof of dispatch or resolution.
+- Preserve every saved snapshot and its execution link. An old, successful, keyed Workshop commit may compact its journal while retaining a single pre-commit snapshot. The snapshot must independently preserve the exact original order, including duplicates. The original command must retain every occurrence date and the permutation, and a single accepted in-place move plan must match the verified dated readback in the retained result. This exception never transfers dates or modifies a snapshot. Replacements, routine runs, legacy records and incomplete or mismatched evidence remain protected while linked. A busy snapshot or active Undo also prevents compaction. The writer checks the link again with the execution and snapshot locked.
+- Preserve every restoration child and parents identified by the child's capture or by a resolution marker. A queued snapshot restore owns its captured order even if its source snapshot is deleted. Reviewed operation restoration still needs the original journal and the child's proof of dispatch or resolution.
 - Keep queued, leased, compensating and attention rows. Preserve ambiguous dispatches, unfinished finalization and private journals without a recognized final decision. Keep each scope's latest confirmed history per playlist, including an explicit clear. An older receipt expires only after a later confirmed receipt covers **every** playlist and pending work has released both its captured revision and staged parent revision. Cleanup takes the same owner lock as admission before checking those references. If an admission is still capturing its command, cleanup skips the receipt for this sweep.
 
 ## Verification

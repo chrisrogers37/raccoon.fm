@@ -25,7 +25,7 @@ def test_api_rules_all_answer_with_uncached_envelopes(app):
     rules = [rule for rule in app.url_map.iter_rules() if rule.endpoint.startswith("api.")]
     assert rules
     client = app.test_client()
-    for rule in rules:
+    for index, rule in enumerate(rules):
         assert rule.rule.startswith("/api/")
         assert not rule.rule.startswith("/api/api/")
         values = {
@@ -34,7 +34,9 @@ def test_api_rules_all_answer_with_uncached_envelopes(app):
         }
         path = rule.build(values)[1]
         for method in sorted(rule.methods):
-            response = client.open(path, method=method)
+            # The inventory exceeds the invalid-credential budget shared by all bearer routes.
+            # Isolate each probe by source so every route still has to prove its own 401.
+            response = client.open(path, method=method, environ_overrides={"REMOTE_ADDR": f"192.0.2.{index + 1}"})
             assert_envelope(response)
             expected = (200, 401)
             if method == "POST" and rule.endpoint in {"api.join_waitlist", "api.claim_waitlist_invitation"}:

@@ -63,6 +63,7 @@ def _config(runtime, command):
         source_playlist_id=command.source_playlist_id,
         linked_source_playlist_id=command.linked_source_playlist_id,
         target_track_uris=tuple(command.target_track_uris),
+        reviewed_source=command.reviewed_source,
     )
     if isinstance(command, FinalizeRaidsCommand):
         return FinalizeRaidsConfig(

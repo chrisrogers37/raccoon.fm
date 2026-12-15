@@ -13,12 +13,13 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from flask import current_app
-from sqlalchemy import Text, and_, case, cast, event, func, or_, select, text, update
+from sqlalchemy import JSON, Text, and_, case, cast, event, func, or_, select, text, type_coerce, update
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.exc import NoResultFound
-from sqlalchemy.orm import Session, aliased
+from sqlalchemy.orm import Session, aliased, with_expression
 
 from shuffify.models.db import JobExecution, Schedule, SpotifyConnection, Workspace, db
+from shuffify.models.journal_storage import ARRAY_TABLE, JournalStorageError
 from shuffify.models.workspace_control import WorkspaceControl
 from shuffify.services.base import begin_sqlite_write, lock_not_available, set_lock_timeout
 from shuffify.services.execution_result_service import serialize_execution_detail, terminal_schedule_detail
@@ -510,19 +511,24 @@ class OperationRepository:
                 return row
         return None
 
-    def attention_review(self, workspace_id, playlist_id, snapshot_id, *, confirmation=_UNSET):
+    def attention_review(self, workspace_id, playlist_id, snapshot_id, *, confirmation=_UNSET, storage=None,
+                         playlist_revision=None):
         """Bind a review to one actor, Spotify version and blocking row, without exposing the row ID."""
         from shuffify.services import signed_digest
 
         applying = confirmation is not _UNSET
         purpose = "shuffify.playlist.attention.v1"
-        with self._transaction(write=applying) as session:
+        # Delegated approvals share this transaction with the single-use confirmation receipt.
+        transaction = self._transaction(write=applying) if storage is None else nullcontext(storage)
+        with transaction as session:
             row = self._unresolved_attention(session, workspace_id, [playlist_id], lock=applying)
             if row is None:
                 return None
             facts = dict(
                 workspace_id=workspace_id, playlist_id=playlist_id, snapshot_id=snapshot_id, operation_id=row.id,
             )
+            if playlist_revision is not None:
+                facts["playlist_revision"] = playlist_revision
             if not applying:
                 return signed_digest.issue(purpose, facts)
             if signed_digest.verify(purpose, facts, confirmation, max_age_s=900) is not None:
@@ -536,7 +542,12 @@ class OperationRepository:
     def get(self, operation_id):
         """Return a private detached storage row to a worker."""
         with self._transaction() as session:
-            return self._detach(session, session.get(JobExecution, operation_id))
+            # Each read has a new Session and freshly deserialized JSON. Unlike
+            # writes there are no caller-owned values to copy before detaching.
+            row = session.get(JobExecution, operation_id)
+            if row is not None:
+                session.expunge(row)
+            return row
 
     def connection(self, workspace_id):
         """The workspace's Spotify connection row id and status, or None before it has one."""
@@ -566,12 +577,18 @@ class OperationRepository:
                 child = blocking_attempt(session, workspace_id, row.id)
             return public_operation(row, restoration_attempt=child.id if child is not None else None)
 
+    def _unmarked_journal(self):
+        # Test key presence, even when the value is JSON null. SQLite's JSON_EXTRACT loses that distinction.
+        if self._postgres:
+            return JobExecution.journal[ARRAY_TABLE].is_(None)
+        return func.json_type(JobExecution.journal, f"$.{ARRAY_TABLE}").is_(None)
+
     def next_ready_at(self):
         """Return the earliest known active deadline so an idle worker needs no database polling."""
         with self._transaction() as session:
             return _utc(session.scalar(select(func.min(JobExecution.lease_expires_at)).where(
                 JobExecution.kind.is_not(None), JobExecution.state.in_(ACTIVE_STATES),
-                JobExecution.lease_expires_at.is_not(None),
+                JobExecution.lease_expires_at.is_not(None), self._unmarked_journal(),
             )))
 
     @staticmethod
@@ -606,7 +623,11 @@ class OperationRepository:
                 WorkspaceControl.workspace_id == JobExecution.workspace_id,
                 JobExecution.started_at <= WorkspaceControl.cancel_queued_before,
             ).exists())
-            statement = select(JobExecution).where(
+            # Active rows must use the original representation. Inspect the raw candidate before decoding,
+            # otherwise a damaged journal can prevent every other workspace from being claimed.
+            statement = select(JobExecution).options(
+                with_expression(JobExecution.journal, type_coerce(JobExecution.journal, JSON())),
+            ).where(
                 JobExecution.kind.is_not(None), or_(ready, settle_deferred, canceled_on_pause),
             )
             if exclude_workspaces:
@@ -615,7 +636,14 @@ class OperationRepository:
                 statement = statement.where(JobExecution.id == operation_id)
             else:
                 statement = statement.order_by(self._waiting_since(), JobExecution.started_at, JobExecution.id)
-            row = session.scalar(statement.limit(1).with_for_update(skip_locked=True))
+            statement = statement.limit(1).with_for_update(skip_locked=True)
+            row = session.scalar(statement)
+            if row is not None and isinstance(row.journal, dict) and ARRAY_TABLE in row.journal:
+                logger.error("Active operation has a compact journal. Claim blocked pending operator review.")
+                if operation_id is not None:
+                    raise JournalStorageError()
+                # One bounded retry excludes all marked rows while preserving queue ordering and row locks.
+                row = session.scalar(statement.where(self._unmarked_journal()))
             if row is None:
                 return None
             wait_started_at = datetime.now(timezone.utc)
@@ -709,7 +737,11 @@ class OperationRepository:
             if state is not None:
                 row.state = state
             row.journal = journal
-            return self._detach(session, row)
+            # _json_copy already detached the only caller-owned value. Other
+            # fields came from this transaction's fresh, private database read.
+            session.flush()
+            session.expunge(row)
+            return row
 
     def local_step(self, lease, name, callback, *, journal_update=None):
         """Commit local effects and their replay receipt in one short fenced transaction.

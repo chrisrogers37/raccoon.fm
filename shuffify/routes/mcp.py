@@ -9,23 +9,22 @@ carries a browser ``Origin`` other than the public one is refused instead.
 
 import json
 import logging
-import time
 
 from flask import Response, current_app, request
 from jinja2.utils import htmlsafe_json_dumps
-from sqlalchemy.exc import SQLAlchemyError
+from werkzeug.exceptions import RequestEntityTooLarge
 
 from shuffify.models.db import db
 from shuffify.routes import json_error, site_bp
 from shuffify.routes.agent_auth import _unauthorized, agent_grant_required
+from shuffify.routes.owner_input import read_body
 from shuffify.services import agent_grants, agent_read
 from shuffify.services.agent_grants import AgentAuthError
-from shuffify.services.agent_read import ToolError
+from shuffify.services.owner.dispatch import execute
 
 logger = logging.getLogger(__name__)
 SUPPORTED_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
 ASSUMED_VERSION = "2025-03-26"  # what a request without MCP-Protocol-Version is taken to speak
-MAX_BODY = 8192
 SERVER_INFO = {"name": "raccoon", "version": "1"}
 
 
@@ -59,45 +58,8 @@ def _call(grant, params):
         or set(params) - {"name", "arguments", "_meta"} or not isinstance(arguments, dict)
     ):
         return None
-    started = time.monotonic()
-    run_ref = None
-    try:
-        data, run_ref = agent_read.run_tool(name, grant, arguments)
-        envelope = {"ok": True, "data": data}
-        result_class = "ok"
-    except ToolError as error:
-        # A rejected apply may have staged local work. Only its sanitized history should commit.
-        db.session.rollback()
-        envelope, result_class = agent_read.error_envelope(error), error.code
-    except SQLAlchemyError as error:
-        db.session.rollback()
-        logger.warning("An agent tool could not reach the database (%s)", type(error).__name__)
-        envelope, result_class = agent_read.error_envelope(ToolError("unavailable", retryable=True)), "unavailable"
+    envelope = execute(grant, name, arguments)
     text = json.dumps(envelope, ensure_ascii=True, separators=(",", ":"))
-    if len(text.encode("ascii")) > agent_read.MAX_RESPONSE_BYTES:
-        db.session.rollback()
-        envelope, result_class, run_ref = (
-            agent_read.error_envelope(ToolError("unavailable", retryable=True)), "unavailable", None,
-        )
-        text = None
-    try:
-        elapsed_ms = int((time.monotonic() - started) * 1000)
-        if name in agent_read.READ_TOOLS and envelope["ok"]:
-            agent_grants.mark_verified_read(db.session, grant)
-        else:
-            agent_grants.lock_current_grant(db.session, grant)
-        agent_grants.record_call(db.session, grant, name, result_class, elapsed_ms, run_ref)
-        db.session.commit()
-    except AgentAuthError:  # rotated, revoked or ended during the read: nothing is delivered or recorded
-        db.session.rollback()
-        raise
-    except SQLAlchemyError as error:
-        db.session.rollback()
-        logger.warning("An agent call could not be recorded (%s)", type(error).__name__)
-        envelope, result_class = agent_read.error_envelope(ToolError("unavailable", retryable=True)), "unavailable"
-        text = None
-    if text is None:
-        text = json.dumps(envelope, ensure_ascii=True, separators=(",", ":"))
     return {"content": [{"type": "text", "text": text}], "structuredContent": envelope,
             "isError": not envelope["ok"]}
 
@@ -150,15 +112,11 @@ def _post(grant):
     accept = request.headers.get("Accept", "*/*").lower()
     if "application/json" not in accept and "*/*" not in accept and "application/*" not in accept:
         return json_error("This endpoint answers application/json.", 406)
-    if request.content_length is not None and request.content_length > MAX_BODY:
-        return _fail(None, -32600, "Request too large.", 413)
-    request.max_content_length = MAX_BODY + 1
-    data = request.get_data(cache=False)
-    if len(data) > MAX_BODY:
-        return _fail(None, -32600, "Request too large.", 413)
     try:
-        message = json.loads(data.decode("utf-8"))
-    except (ValueError, UnicodeDecodeError, RecursionError):
+        message = read_body()
+    except RequestEntityTooLarge:
+        return _fail(None, -32600, "Request too large.", 413)
+    except (ValueError, RecursionError):
         return _fail(None, -32700, "Parse error.", 400)
     try:
         return _dispatch(message, grant)

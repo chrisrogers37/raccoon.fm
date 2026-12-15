@@ -176,6 +176,27 @@
     "endpoint": "api.agent_oauth_token"
   },
   {
+    "path": "/api/cli-sessions",
+    "methods": [
+      "GET"
+    ],
+    "endpoint": "api.cli_sessions"
+  },
+  {
+    "path": "/api/cli-sessions/grants/<ref>/revoke",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.revoke_cli_session"
+  },
+  {
+    "path": "/api/cli-sessions/grants/<ref>/write-access",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.set_cli_session_write_access"
+  },
+  {
     "path": "/api/inbox",
     "methods": [
       "GET"
@@ -197,6 +218,27 @@
     "endpoint": "api.operation_status"
   },
   {
+    "path": "/api/operations/<int:operation_id>/cleanup",
+    "methods": [
+      "GET"
+    ],
+    "endpoint": "api.list_workshop_cleanup"
+  },
+  {
+    "path": "/api/operations/<int:operation_id>/cleanup/confirm",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.confirm_workshop_cleanup"
+  },
+  {
+    "path": "/api/operations/<int:operation_id>/cleanup/review",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.review_workshop_cleanup"
+  },
+  {
     "path": "/api/operations/<int:operation_id>/restore",
     "methods": [
       "POST"
@@ -209,6 +251,13 @@
       "GET"
     ],
     "endpoint": "api.operation_restore_context"
+  },
+  {
+    "path": "/api/operations/hold-review",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.open_playlist_hold"
   },
   {
     "path": "/api/ops/telegram/waitlist",
@@ -237,6 +286,818 @@
       "POST"
     ],
     "endpoint": "api.operator_admit_address"
+  },
+  {
+    "path": "/api/owner/v1/account/change",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/account/get",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/activity/get",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/activity/list",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/activity/recent",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/activity/review/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/activity/summary",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/archive/list",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/archive/stage",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/archive/unarchive/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/archives/link/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/assets/create/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/assets/result",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/auth/logout",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/auth/status",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/cleanup/inspect",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/cleanup/list",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/cleanup/retry/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/collections/link/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/collections/run/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/connection/consent",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/connection/create",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/connection/history",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/connection/list",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/connection/revoke",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/connection/rotate",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/connection/set",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/connection/write",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/drafts/discard",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/drafts/get",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/drafts/shuffle",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/drafts/stage",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/email/get",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/email/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/email/recipient",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/graphs/draft",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/graphs/get",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/graphs/history",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/holds/get",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/holds/keep/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/inbox/dismiss/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/inbox/get",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/inbox/list",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/inbox/stage",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/library/list",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/library/move/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/library/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/library/reset/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/operations/get",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/operations/restore/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/pins/clear/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/pins/get",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/pins/list",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/pins/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/playlists/external",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/playlists/get",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/playlists/history/get",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/playlists/inspect",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/playlists/list",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/playlists/reorder/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/playlists/resolve",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/playlists/setup/draft",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/playlists/setup/get",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/playlists/setup/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/playlists/shuffle/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/playlists/undo/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/playlists/visibility/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/previews/apply",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/previews/cancel",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/previews/get",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/routines/create/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/routines/delete/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/routines/draft",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/routines/edit/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/routines/get",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/routines/history",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/routines/latest",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/routines/list",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/routines/receipt",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/routines/run/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/routines/state/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/sessions/delete/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/sessions/edit/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/sessions/get",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/sessions/list",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/sessions/save/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/settings/get",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/settings/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/setup/get",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/setup/save/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/setup/status",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/snapshots/create/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/snapshots/delete/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/snapshots/get",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/snapshots/list",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/snapshots/restore/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/snapshots/tracks",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/sources/watch/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/spotify/connect",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/spotify/disconnect",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/spotify/setup",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/starter/create/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/starter/get",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/starter/visit",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/tracks/search",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/workshop/commit/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/workshop/get",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/v1/workspace/pause/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.cli_operation"
+  },
+  {
+    "path": "/api/owner/web/v1/continuations/resolve",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.resolve_owner_continuation"
+  },
+  {
+    "path": "/api/owner/web/v1/graphs/get",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.browser_read"
+  },
+  {
+    "path": "/api/owner/web/v1/graphs/history",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.browser_read"
+  },
+  {
+    "path": "/api/owner/web/v1/operations/get",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.browser_read"
+  },
+  {
+    "path": "/api/owner/web/v1/routines/get",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.browser_read"
+  },
+  {
+    "path": "/api/owner/web/v1/routines/history",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.browser_read"
+  },
+  {
+    "path": "/api/owner/web/v1/routines/latest",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.browser_read"
+  },
+  {
+    "path": "/api/owner/web/v1/routines/list",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.browser_read"
   },
   {
     "path": "/api/playlist-preferences/<playlist_id>/toggle-hidden",
@@ -352,6 +1213,20 @@
     "endpoint": "api.unarchive_tracks"
   },
   {
+    "path": "/api/playlist/<playlist_id>/pair/unarchive/confirm",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.confirm_unarchive"
+  },
+  {
+    "path": "/api/playlist/<playlist_id>/pair/unarchive/preview",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.preview_unarchive"
+  },
+  {
     "path": "/api/playlist/<playlist_id>/pending-raids",
     "methods": [
       "GET"
@@ -464,6 +1339,27 @@
     "endpoint": "api.routine_context"
   },
   {
+    "path": "/api/playlist/<playlist_id>/routines/graph/activate",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.routine_graph_review"
+  },
+  {
+    "path": "/api/playlist/<playlist_id>/routines/graph/receipt",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.routine_graph_receipt"
+  },
+  {
+    "path": "/api/playlist/<playlist_id>/routines/graph/review",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.routine_graph_review"
+  },
+  {
     "path": "/api/playlist/<playlist_id>/routines/review",
     "methods": [
       "POST"
@@ -546,6 +1442,13 @@
       "PUT"
     ],
     "endpoint": "api.routine_state"
+  },
+  {
+    "path": "/api/routines/draft",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.routine_draft"
   },
   {
     "path": "/api/routines/starter/eligibility",

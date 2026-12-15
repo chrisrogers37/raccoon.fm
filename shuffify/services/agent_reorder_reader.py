@@ -1,4 +1,4 @@
-"""Owner-only complete read of the playlist an agent reorder preview is based on."""
+"""Complete revision-bracketed reads. Direct reorder requires ownership. Workshop can prove edit access."""
 
 from shuffify.services.agent_reorder_preview import ReorderRejected
 from shuffify.services.playlist_service import PlaylistAccessError
@@ -64,13 +64,13 @@ class _ReviewSource:
         return page
 
 
-def read_preview_baseline(api, playlist_id: str, user_spotify_id: str) -> ObservedPlaylist:
-    """Complete, revision-bracketed read of an owned playlist; raises typed errors, never writes."""
+def read_preview_baseline(api, playlist_id: str, user_spotify_id: str, *, require_owner=True) -> ObservedPlaylist:
+    """Validate edit rights on both reads. Require ownership outside shared Workshop."""
     if not isinstance(user_spotify_id, str) or not user_spotify_id.strip():
         raise PlaylistAccessError("Choose a playlist you own.")
     try:
         reader = WorkshopCommitService(_ReviewSource(api))
-        return reader.read_complete(playlist_id, user_spotify_id, require_owner=True)
+        return reader.read_complete(playlist_id, user_spotify_id, require_owner=require_owner)
     except (AttributeError, IndexError, KeyError, TypeError):
         raise UnsupportedPlaylistItems() from None
     except ValueError:  # URL parsing can reject an invalid next-page URL.

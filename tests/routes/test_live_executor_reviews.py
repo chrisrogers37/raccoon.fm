@@ -1154,7 +1154,7 @@ def test_replay_sends_only_a_collect_frozen_against_the_reviewed_revision(
         assert [write for write in workshop.api.writes if write[1] == "collection"] == [("add", "collection", [uri(8)])]
 
 
-def test_review_and_worker_refuse_two_dated_pins_claiming_the_moved_slot(workshop, moved_pin):
+def test_review_and_admission_refuse_two_dated_pins_claiming_the_moved_slot(workshop, moved_pin):
     row = routine(workshop.workspace, JobType.SHUFFLE)
     moved_pin()
     reviewed = scope(routine_review(workshop.client, row.id))
@@ -1172,10 +1172,11 @@ def test_review_and_worker_refuse_two_dated_pins_claiming_the_moved_slot(worksho
                             json={"reviewed_scope": reviewed})
 
     assert response.get_json()["operation"]["error_code"] == "review_changed"
-    assert_nothing_ran(workshop.api, rows=1)
+    assert response.status_code == 409
+    assert_nothing_ran(workshop.api)
 
 
-def test_names_timing_status_and_pause_are_not_review_inputs(workshop):
+def test_schedule_state_and_timing_are_review_inputs(workshop):
     row = routine(workshop.workspace, JobType.RAID)
     reviewed = scope(routine_review(workshop.client, row.id))
     row.target_playlist_name, row.schedule_value, row.is_enabled, row.last_status = "Renamed", "weekly", True, "failed"
@@ -1186,7 +1187,9 @@ def test_names_timing_status_and_pause_are_not_review_inputs(workshop):
         workshop.client, workshop.api,
         api_path(f"/schedules/{row.id}/run"), json={"reviewed_scope": reviewed},
     )
-    assert response.status_code == 200, response.get_json()
+    assert response.status_code == 409, response.get_json()
+    assert response.json["operation"]["error_code"] == "review_changed"
+    assert_nothing_ran(workshop.api)
 
 
 def test_reviewed_no_op_runs_report_their_inbox_outcome(workshop):
@@ -1330,9 +1333,10 @@ def test_changed_routine_inputs_record_and_dispatch_nothing(workshop, job_type, 
         workshop.client, workshop.api,
         api_path(f"/schedules/{row.id}/run"), json={"reviewed_scope": reviewed},
     )
-    assert_review_changed(response, "schedule")
+    assert response.status_code == 409
+    assert response.json["operation"]["error_code"] == "review_changed"
     assert state(row) == before
-    assert_nothing_ran(workshop.api, rows=1)
+    assert_nothing_ran(workshop.api)
     workshop.register.assert_not_called()
 
 
@@ -1521,10 +1525,10 @@ def test_every_routine_run_refuses_a_target_changed_while_it_waited(workshop):
     workshop.api.playlists["target"] = [uri(1), uri(2)]
     row = routine(workshop.workspace, JobType.SHUFFLE)
     with lock_wait(lambda: edit(workshop, row, "target")):
-        # an unreviewed run
+        reviewed = scope(routine_review(workshop.client, row.id))
         response = post_and_run(
             workshop.client, workshop.api,
-            api_path(f"/schedules/{row.id}/run"),
+            api_path(f"/schedules/{row.id}/run"), json={"reviewed_scope": reviewed},
         )
     data = response.get_json()
     assert response.status_code == 200, data
@@ -1886,8 +1890,8 @@ def test_a_saved_value_that_no_longer_fingerprints_is_a_changed_review(workshop,
             api_path(f"/schedules/{row.id}/run"), json={"reviewed_scope": reviewed},
         )
     data = response.get_json()
-    assert data["operation"]["error_code"] == ("preflight_failed" if when == "lock" else "configuration_changed"), data
-    assert response.status_code == (400 if when == "lock" else 200)
+    assert data["operation"]["error_code"] == ("review_changed" if when == "lock" else "configuration_changed"), data
+    assert response.status_code == (409 if when == "lock" else 200)
     assert JobExecution.query.count() == (0 if when == "lock" else 1)
     assert workshop.api.writes == []
 

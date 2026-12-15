@@ -19,7 +19,7 @@ from sqlalchemy.exc import OperationalError
 
 from shuffify.enums import LockTier
 from shuffify.models.db import TrackLock, db
-from shuffify.services.base import lock_not_available, safe_commit
+from shuffify.services.base import commit_or_stage, lock_not_available, safe_commit
 from shuffify.services.playlist_lock import (
     MUTATION_TIMEOUT_S,
     PlaylistBusyError,
@@ -284,6 +284,7 @@ class TrackLockService:
         snapshot_id: Optional[str] = None,
         create_snapshot_id: Optional[str] = None,
         read_tracks: Optional[Callable[[], Sequence[dict]]] = None,
+        commit: bool = True,
     ) -> Optional[Dict]:
         """
         Cycle lock tier: unlocked -> standard -> super -> unlocked.
@@ -361,12 +362,14 @@ class TrackLockService:
                 workspace_id, playlist_id, track_uri,
                 position, LockTier.STANDARD, occurrence_date,
                 snapshot_id=create_snapshot_id or (snapshot_id if create_only and occurrence_date is None else None),
+                commit=commit,
             )
 
         if existing.lock_tier == LockTier.STANDARD:
             existing.lock_tier = LockTier.SUPER
             existing.expires_at = None
-            safe_commit(
+            commit_or_stage(
+                commit,
                 "upgrade lock to super for "
                 f"{track_uri} in {playlist_id}",
                 TrackLockError,
@@ -375,7 +378,8 @@ class TrackLockService:
 
         # Super lock -> unlock
         db.session.delete(existing)
-        safe_commit(
+        commit_or_stage(
+            commit,
             f"unlock {track_uri} in {playlist_id}",
             TrackLockError,
         )
@@ -499,6 +503,7 @@ class TrackLockService:
         added_at: Optional[datetime] = None,
         *,
         snapshot_id: Optional[str] = None,
+        commit: bool = True,
     ) -> Dict:
         """Create a new TrackLock record."""
         now = datetime.now(timezone.utc)
@@ -520,7 +525,8 @@ class TrackLockService:
             occurrence_snapshot_id=snapshot_id,
         )
         db.session.add(lock)
-        safe_commit(
+        commit_or_stage(
+            commit,
             f"create {tier} lock for {track_uri} "
             f"at pos {position} in {playlist_id}",
             TrackLockError,
@@ -559,13 +565,16 @@ class TrackLockService:
         track_uris: Optional[List[str]] = None,
         *,
         lock_id: Optional[int] = None,
+        lock_ids: Optional[List[int]] = None,
+        commit: bool = True,
     ) -> int:
         """
         Unlock multiple (or all) tracks in a playlist.
 
         Args:
-            track_uris: Specific URIs to unlock, or None
-                to unlock all tracks in the playlist.
+            track_uris: Restrict to matching track URIs.
+            lock_id: Restrict to one saved pin.
+            lock_ids: Restrict to these active saved pins. An empty list matches nothing.
 
         Returns:
             Number of locks removed.
@@ -576,6 +585,8 @@ class TrackLockService:
         )
         if lock_id is not None:
             query = query.filter_by(id=lock_id)
+        if lock_ids is not None:
+            query = query.filter(TrackLock.id.in_(lock_ids), TrackLockService._active_filter())
         if track_uris is not None:
             query = query.filter(
                 TrackLock.track_uri.in_(track_uris)
@@ -583,7 +594,8 @@ class TrackLockService:
         count = query.delete(
             synchronize_session="fetch"
         )
-        safe_commit(
+        commit_or_stage(
+            commit,
             f"bulk unlock {count} tracks in {playlist_id}",
             TrackLockError,
         )

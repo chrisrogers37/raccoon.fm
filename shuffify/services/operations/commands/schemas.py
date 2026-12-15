@@ -12,6 +12,7 @@ from shuffify.schemas.requests import (
 )
 from shuffify.schemas.workshop_finalize_requests import PlaylistID
 from shuffify.services.live_review_bindings import ReviewBindingError, json_binding
+from shuffify.services.workshop_save_plan import large_workshop_order
 from shuffify.spotify.api import MAX_PLAYLIST_TRACKS
 
 TrackURI = Annotated[str, Field(pattern=r'^spotify:track:[A-Za-z0-9]{22}$')]
@@ -107,7 +108,19 @@ class SnapshotRestoreCommand(ReviewedCommand):
         return self
 
 
+class WorkshopTask(BaseModel):
+    """Minimal immutable source selection. The target is always the parent command's order."""
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    kind: Literal["promote", "return", "append"]
+    source_id: PlaylistID | None
+    identity: str = Field(pattern=r"^[0-9a-f]{64}$")
+    track_ids: list[StrictInt] = Field(default_factory=list, max_length=MAX_PLAYLIST_TRACKS)
+    track_uris: PlaylistTracks = Field(default_factory=list)
+    archive_before: PlaylistTracks = Field(default_factory=list)
+
+
 class WorkshopCommitCommand(Command):
+    cleanup: list[WorkshopTask] = Field(default_factory=list, max_length=3, exclude_if=lambda value: not value)
     baseline_track_uris: PlaylistTracks
     track_uris: PlaylistTracks
     sources: list[StrictInt | None] | None = Field(default=None, max_length=MAX_PLAYLIST_TRACKS)
@@ -117,16 +130,32 @@ class WorkshopCommitCommand(Command):
         default=None, exclude_if=lambda value: value is None,
     )
     reviewed_mode: WorkshopSaveMode | None = Field(default=None, exclude_if=lambda value: value is None)
-    # Confirmed agent reorders bind the reviewed active pins and must move rows in place.
+    preserve_dated_order: StrictBool = Field(default=False, exclude_if=lambda value: not value)
+    # Existing serialized key for membership changes AND large, unpinned pure replacements.
+    # In either case a late pin must invalidate the reviewed replacement.
+    membership_pin_revision: str | None = Field(
+        default=None, pattern=r'^[0-9a-f]{64}$', exclude_if=lambda value: value is None,
+    )
     agent_reorder_pin_revision: str | None = Field(
         default=None, pattern=r'^[0-9a-f]{64}$', exclude_if=lambda value: value is None,
     )
     triggered_by: Literal["agent"] | None = Field(default=None, exclude_if=lambda value: value is None)
 
+    @property
+    def reviewed_pin_revision(self) -> str | None:
+        """One guard for both in-place moves and replacements. Never serialized."""
+        return self.agent_reorder_pin_revision or self.membership_pin_revision
+
     @model_validator(mode='after')
     def validate_sources(self):
         check_row_provenance(self.baseline_track_uris, self.track_uris, self.sources, self.baseline_added_at)
-        if self.agent_reorder_pin_revision is not None and (
+        if self.membership_pin_revision is not None and (
+            self.agent_reorder_pin_revision is not None or self.preserve_dated_order
+            or self.sources is None or self.baseline_added_at is None
+            or (self.triggered_by != "agent" and not large_workshop_order(self.baseline_track_uris, self.sources))
+        ):
+            raise ValueError("A reviewed replacement requires one captured source map")
+        if (self.preserve_dated_order or self.agent_reorder_pin_revision is not None) and (
             self.sources is None or len(self.sources) != len(self.baseline_track_uris) or None in self.sources
             or self.baseline_added_at is None or None in self.baseline_added_at
         ):

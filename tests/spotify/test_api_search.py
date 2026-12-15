@@ -321,3 +321,31 @@ class TestSearchPlaylistsWithCache:
 
         assert results[0]["id"] == "fresh"
         mock_http.get.assert_called_once()
+
+
+@pytest.mark.parametrize("method,key", [("search_tracks", "tracks"), ("search_playlists", "playlists")])
+def test_private_search_skips_reads_and_writes_without_changing_default_cache(
+    valid_token, auth_manager, mock_http, caplog, method, key,
+):
+    """A small owner selection page must never replace another caller's cached search results."""
+    import redis
+
+    caplog.set_level("DEBUG", logger="shuffify.spotify")
+    query = "private search phrase"
+    provider_label = "private provider title"
+    client = Mock(spec=redis.Redis)
+    client.get.return_value = None
+    mock_http.get.return_value = {key: {"items": [{"id": "fresh", "name": provider_label, "uri": "private-uri"}]}}
+    with patch("shuffify.spotify.api.SpotifyHTTPClient", return_value=mock_http):
+        search = getattr(SpotifyAPI(valid_token, auth_manager, cache=SpotifyCache(client)), method)
+        assert search(query, limit=1, skip_cache=True)[0]["id"] == "fresh"
+        client.get.assert_not_called()
+        client.setex.assert_not_called()
+        assert search(query)[0]["id"] == "fresh"
+        client.get.assert_called_once()
+        client.setex.assert_called_once()
+        client.get.return_value = b'[{"id":"cached"}]'
+        assert search(query)[0]["id"] == "cached"
+        client.get.side_effect = client.setex.side_effect = redis.RedisError(query)
+        assert search(query)[0]["id"] == "fresh"
+    assert query not in caplog.text and provider_label not in caplog.text

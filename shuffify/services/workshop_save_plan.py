@@ -9,7 +9,7 @@ from typing import Literal
 from shuffify.services.occurrence_moves import positional_save_fits_budget
 
 WorkshopSaveMode = Literal["unchanged", "move", "add", "remove", "replace"]
-READ_PAGE_SIZE = 50
+READ_PAGE_SIZE = 100
 _ISO_STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$")
 
 
@@ -55,7 +55,13 @@ def crosses_identical_rows(baseline, added_at, sources):
     return False
 
 
-def plan_workshop_save(baseline, desired, sources, added_at, snapshot_id):
+def large_workshop_order(baseline, sources):
+    """Only a large permutation of unique rows can use reviewed replacement."""
+    return (len(baseline) > 100 and len(set(baseline)) == len(baseline)
+            and sources is not None and len(sources) == len(baseline) and None not in sources)
+
+
+def plan_workshop_save(baseline, desired, sources, added_at, snapshot_id, *, reviewed_mode=None, observed_pages=0):
     """Classify the reviewed effect. Keep in sync with core/save-plan.ts."""
     if sources is None or added_at is None:
         return SavePlan(error="missing_row_provenance")
@@ -65,11 +71,15 @@ def plan_workshop_save(baseline, desired, sources, added_at, snapshot_id):
         return SavePlan(error="same_uri_replacement")
     retained = [source for source in sources if source is not None]
     if len(retained) == len(baseline) == len(desired):
-        if not positional_save_fits_budget(sources, read_page_size=READ_PAGE_SIZE):
-            # A URI-only replacement cannot carry a reviewed copy selection.
-            if len(set(baseline)) < len(baseline):
-                return SavePlan(error="positional_save_too_large")
+        # A pinned order or an older review may have selected a date-preserving
+        # move. Never silently switch the reviewed method at admission or dispatch.
+        replaceable = large_workshop_order(baseline, sources)
+        if reviewed_mode == "replace" and replaceable:
             return SavePlan(mode="replace")
+        if not positional_save_fits_budget(sources, read_page_size=READ_PAGE_SIZE, observed_pages=observed_pages):
+            if replaceable and reviewed_mode is None:
+                return SavePlan(mode="replace")
+            return SavePlan(error="positional_save_too_large")
         if crosses_identical_rows(baseline, added_at, sources):
             return SavePlan(error="indistinguishable_occurrences")
         if not snapshot_id and ambiguous_groups(baseline, added_at):

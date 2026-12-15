@@ -1,6 +1,7 @@
 import type { ApiClient } from "../../api/client.ts";
 import { record } from "../../api/guards.ts";
 import type {
+  Algorithm,
   AlgorithmParameter,
   JsonValue,
   SettingsContext,
@@ -13,10 +14,16 @@ import {
   ProtocolError,
   retryDeadline,
 } from "../../api/errors.ts";
+import { parameterError } from "../library/model.ts";
+
 /** The largest snapshot limit a user can choose. */
 export const maxSnapshotLimit = 50;
 export interface SettingsDraft {
   default_algorithm: string;
+  // Omit these fields until the user edits them. Preserve old or retired options on unrelated saves.
+  default_algorithm_params?: Record<string, number | string>;
+  theme?: UserSettings["theme"];
+  notifications_enabled?: boolean;
   auto_snapshot_enabled: boolean;
   max_snapshots_per_playlist: string;
   dashboard_show_recent_activity: boolean;
@@ -35,7 +42,25 @@ export function draftFromSettings(settings: UserSettings): SettingsDraft {
     dashboard_show_recent_activity: settings.dashboard_show_recent_activity,
   };
 }
-export function validateDraft(draft: SettingsDraft): FieldErrors {
+export function savedOptions(settings: UserSettings, algorithm: Algorithm): Record<string, number | string> {
+  const values: Record<string, number | string> = {};
+  for (const [name, metadata] of Object.entries(algorithm.parameters)) {
+    const value = settings.default_algorithm_params[name];
+    if ((typeof value === "number" || typeof value === "string") &&
+        typeof value === typeof metadata.default &&
+        !parameterError(metadata, String(value), name, Number.MAX_SAFE_INTEGER)) values[name] = value;
+  }
+  return values;
+}
+export function validateDraft(draft: SettingsDraft, algorithm?: Algorithm): FieldErrors {
+  if (algorithm && draft.default_algorithm_params) {
+    for (const [name, value] of Object.entries(draft.default_algorithm_params)) {
+      const metadata = algorithm.parameters[name];
+      if (!metadata) return { default_algorithm_params: "Choose options for this algorithm." };
+      const problem = parameterError(metadata, String(value), name, Number.MAX_SAFE_INTEGER);
+      if (problem) return { default_algorithm_params: metadata.description + ". " + problem };
+    }
+  }
   return /^\d+$/u.test(draft.max_snapshots_per_playlist) &&
     Number(draft.max_snapshots_per_playlist) >= 1 &&
     Number(draft.max_snapshots_per_playlist) <= maxSnapshotLimit
@@ -44,18 +69,30 @@ export function validateDraft(draft: SettingsDraft): FieldErrors {
         max_snapshots_per_playlist: `Choose a whole number from 1 to ${maxSnapshotLimit}.`,
       };
 }
-export function updateFromDraft(draft: SettingsDraft): SettingsUpdateRequest {
+export function updateFromDraft(draft: SettingsDraft, source?: SettingsContext): SettingsUpdateRequest {
   if (Object.keys(validateDraft(draft)).length)
     throw new TypeError("Invalid settings draft.");
-  // Omitted stored JSON and unavailable preferences remain untouched by the API.
-  return {
+  const update: SettingsUpdateRequest = {
     default_algorithm: draft.default_algorithm || null,
+    ...(draft.default_algorithm_params !== undefined ? { default_algorithm_params: draft.default_algorithm_params } : {}),
+    ...(draft.theme !== undefined ? { theme: draft.theme } : {}),
+    ...(draft.notifications_enabled !== undefined ? { notifications_enabled: draft.notifications_enabled } : {}),
     auto_snapshot_enabled: draft.auto_snapshot_enabled,
     max_snapshots_per_playlist: Number(draft.max_snapshots_per_playlist),
     dashboard_show_recent_activity: draft.dashboard_show_recent_activity,
   };
+  if (!source) return update;
+  // Send just the fields edited against this document. Older servers can still accept the same patch.
+  for (const key of Object.keys(update) as (keyof SettingsUpdateRequest)[]) {
+    if (key !== "expected_revision" && update[key] === source.settings[key]) delete update[key];
+  }
+  if (source.revision) update.expected_revision = source.revision;
+  return update;
 }
 export function isDirty(draft: SettingsDraft, settings: UserSettings): boolean {
+  if (draft.default_algorithm_params !== undefined ||
+      (draft.theme !== undefined && draft.theme !== settings.theme) ||
+      (draft.notifications_enabled !== undefined && draft.notifications_enabled !== settings.notifications_enabled)) return true;
   const saved = draftFromSettings(settings);
   return (Object.keys(saved) as (keyof SettingsDraft)[]).some(
     (key) => draft[key] !== saved[key],
@@ -90,6 +127,7 @@ function assertContext(value: unknown): asserts value is SettingsContext {
   if (
     !record(value) ||
     value.success !== true ||
+    (value.revision !== undefined && (typeof value.revision !== "string" || !/^[a-f0-9]{64}$/u.test(value.revision))) ||
     (value.message !== undefined && typeof value.message !== "string") ||
     (value.category !== undefined && value.category !== "success") ||
     !record(value.settings) ||
@@ -149,10 +187,11 @@ export async function loadSettings(
 export async function saveSettings(
   api: ApiClient,
   draft: SettingsDraft,
+  source?: SettingsContext,
 ): Promise<SettingsContext> {
   const result = await api.request<unknown>("/api/settings", {
     method: "POST",
-    json: updateFromDraft(draft),
+    json: updateFromDraft(draft, source),
   });
   if (result.status !== "completed")
     throw new ProtocolError(
@@ -170,6 +209,9 @@ export function settingsProblem(error: unknown): SettingsProblem {
       if (
         [
           "default_algorithm",
+          "default_algorithm_params",
+          "theme",
+          "notifications_enabled",
           "auto_snapshot_enabled",
           "max_snapshots_per_playlist",
           "dashboard_show_recent_activity",

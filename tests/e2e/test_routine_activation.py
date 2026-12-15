@@ -91,7 +91,7 @@ def test_review_is_read_only_and_replay_preserves_pause_edit_and_deleted_identit
     assert replay["state"] == "paused"
     assert replay["definition"]["algorithm_params"] == {"keep_first": 2}
     assert _registration(sid) is None
-    alice.ok("delete", f"/schedules/{sid}")
+    alice.delete_routine(sid)
     deleted = _activate(alice, body)
     assert deleted["state"] == "deleted" and deleted["schedule"] is None
     assert deleted["schedule_id"] == sid and _registration(sid) is None
@@ -124,7 +124,7 @@ def test_concurrent_identical_activation_accepts_one_schedule_and_one_receipt(al
     ids = {reply["schedule_id"] for _, reply in responses}
     assert len(ids) == 1
     assert _counts() == tuple(n + 1 for n in baseline)
-    alice.ok("delete", f"/schedules/{ids.pop()}")
+    alice.delete_routine(ids.pop())
 
 
 def test_cross_target_same_key_loser_rolls_back_its_schedule(alice, fake):
@@ -137,7 +137,7 @@ def test_cross_target_same_key_loser_rolls_back_its_schedule(alice, fake):
     assert conflict["error_code"] == "request_key_conflict"
     assert _counts() == tuple(n + 1 for n in baseline)
     winner = next(reply for status, reply in responses if status == 200)
-    alice.ok("delete", f"/schedules/{winner['schedule_id']}")
+    alice.delete_routine(winner['schedule_id'])
 
 
 def test_stale_dependencies_and_changed_key_payload_do_not_write(alice, fake):
@@ -156,7 +156,7 @@ def test_stale_dependencies_and_changed_key_payload_do_not_write(alice, fake):
     assert response.status_code == 409
     assert response.json()["error_code"] == "request_key_conflict"
     assert _counts() == tuple(n + 1 for n in baseline)
-    alice.ok("delete", f"/schedules/{accepted['schedule_id']}")
+    alice.delete_routine(accepted['schedule_id'])
 
 
 @pytest.mark.parametrize("action", ["edit", "pause", "delete"])
@@ -176,7 +176,7 @@ def test_exact_routine_mutators_share_the_activation_target_lock(alice, fake, ac
                     "desired_enabled": False, "expected_revision": accepted["schedule_revision"],
                 })
             else:
-                response = alice.request("DELETE", api_path(f"/schedules/{sid}"))
+                response = alice.request("DELETE", api_path(f"/schedules/{sid}"), json=alice.deletion_review(sid))
         assert response.status_code == 409, response.text
         assert response.json()["error_code"] == "playlist_busy"
         current = alice.ok("get", f"/playlist/{TARGET}/routines/context")["routines"]
@@ -184,7 +184,7 @@ def test_exact_routine_mutators_share_the_activation_target_lock(alice, fake, ac
         assert exact["schedule_revision"] == accepted["schedule_revision"]
         assert _registration(sid) == registered
     finally:
-        alice.ok("delete", f"/schedules/{sid}")
+        alice.delete_routine(sid)
 
 
 @pytest.mark.parametrize("suffix,body", [
@@ -274,4 +274,4 @@ def test_state_and_compatible_settings_remain_available_during_execution(alice, 
             assert pair["auto_archive_on_remove"] is False
         assert fake.playlist(TARGET) == spotify
     finally:
-        alice.ok("delete", f"/schedules/{sid}")
+        alice.delete_routine(sid)

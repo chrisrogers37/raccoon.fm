@@ -22,6 +22,7 @@ from shuffify.spotify.exceptions import (
     SpotifyForbiddenError,
     SpotifyNotFoundError,
     SpotifyRateLimitError,
+    SpotifyReadTransientError,
     SpotifyTokenExpiredError,
 )
 
@@ -883,7 +884,18 @@ class TestSpotifyAPICaching:
             )
             api.get_user_playlists(skip_cache=True)
 
-            mock_http.get_all_pages.assert_called_once()
+            mock_http.get_all_pages.assert_called_once_with("/me/playlists", require_complete=True)
+
+    def test_refresh_with_missing_next_does_not_replace_library_cache(
+        self, valid_token_info, auth_manager, mock_cache, sample_playlists,
+    ):
+        api = SpotifyAPI(valid_token_info, auth_manager, cache=mock_cache)
+        api._user_id = "user123"
+        first = {"items": sample_playlists[:1], "total": 2, "limit": 1, "offset": 0, "next": None}
+        with patch.object(api._http, "_request", return_value=first):
+            with pytest.raises(SpotifyReadTransientError):
+                api.get_user_playlists(skip_cache=True)
+        mock_cache.set_playlists.assert_not_called()
 
     def test_get_current_user_playlists_is_strict_unfiltered_and_uncached(
         self, valid_token_info, auth_manager,

@@ -4,10 +4,21 @@ from copy import deepcopy
 from dataclasses import dataclass
 
 from shuffify.schemas.requests import check_row_sources
+from shuffify.services.agent_reorder_preview import (
+    ReorderRejected,
+    exact_order_digest,
+    frozen_order_digest,
+    preview_newest_first,
+    preview_routine_order,
+)
 from shuffify.services.executors.base_executor import JobExecutionError, PlaylistVerificationError
 from shuffify.services.live_review_scope import ReviewChanged
 from shuffify.services.operations.commands.routine_capture import CaptureRejected, require_review
-from shuffify.services.operations.commands.routine_schemas import RoutineConfig, ScheduleRunCommand
+from shuffify.services.operations.commands.routine_schemas import (
+    RoutineConfig,
+    ScheduleRunCommand,
+    preserves_reviewed_dates,
+)
 from shuffify.services.operations.planner import TRACK_ADDED_AT, content
 from shuffify.services.shuffle_service import ShuffleService
 from shuffify.services.track_lock_service import ObservedPinRows, TrackLockConflict, pin_slots_need_observation
@@ -16,7 +27,7 @@ from shuffify.shuffle_algorithms.registry import ShuffleRegistry
 from shuffify.shuffle_algorithms.utils import split_locked_indices
 from shuffify.spotify.observation import current_observer
 
-from .resources import protect_verified_resources
+from .resources import protect_verified_resources, verify_resources
 
 
 @dataclass(frozen=True)
@@ -61,6 +72,32 @@ def validate_frozen_legacy_shuffle(prepared, target, locks, *, anchor, plans):
     return pins, revision
 
 
+def validate_frozen_exact_shuffle(prepared, command, plans):
+    """Verify the approved method, ordering and dated source without re-planning a resumed run."""
+    target = command.playlist_id
+    method = command.exact_order_method
+    digest = command.exact_order_digest
+    baseline = prepared["before"][target]
+    sources = prepared["sources"]
+    desired = prepared["desired"][target]
+    if (prepared["version"] != (2 if method else 1)
+            or prepared["config"].get("exact_order_method") != method
+            or prepared["config"].get("exact_order_digest") != digest
+            or frozen_order_digest(baseline, sources, method) != digest):
+        raise ReviewChanged()
+    check_row_sources(baseline["track_uris"], desired["track_uris"], sources)
+    positional = preserves_reviewed_dates(prepared["config"])
+    if positional and desired[TRACK_ADDED_AT] != [baseline[TRACK_ADDED_AT][i] for i in sources]:
+        raise ReviewChanged()
+    if len(plans) > 1 or (method == "no_change" and plans) or any(
+        plan["resource"] != target or plan["kind"] != ("move" if positional else "replace")
+        or plan["baseline"] != content(baseline, occurrences=positional)
+        or plan["desired"] != content(desired, occurrences=positional)
+        for plan in plans
+    ):
+        raise ReviewChanged()
+
+
 def prepare_shuffle(runtime, config, *, prepare_key):
     """Freeze authorized occurrence metadata and algorithm choices without local or Spotify writes."""
     target = config.target_playlist_id
@@ -73,6 +110,13 @@ def prepare_shuffle(runtime, config, *, prepare_key):
                 "algorithm_name": config.algorithm_name,
                 "algorithm_params": deepcopy(config.algorithm_params),
                 "locked_positions": sorted([position, uri] for position, uri in config.locked_positions.items())}
+    digest = config.reviewed_command.exact_order_digest if config.reviewed_command else None
+    method = config.reviewed_command.exact_order_method if config.reviewed_command else None
+    version = 2 if method else 1
+    if digest:
+        identity["exact_order_digest"] = digest
+    if method:
+        identity["exact_order_method"] = method
     captured = config.captured_config
     if captured is not None:
         for key in ("dated_locks", "revision_locks", "revision_lock_dates"):
@@ -110,7 +154,24 @@ def prepare_shuffle(runtime, config, *, prepare_key):
         result = {"tracks_added": 0, "tracks_total": len(tracks)}
         desired = list(observed.track_uris)
         sources = list(range(len(tracks)))
-        if tracks:
+        if digest:
+            if baseline_dates is None or captured is None:
+                raise ReviewChanged()
+            try:
+                if method is None:
+                    # Previously accepted exact commands were positional at every size.
+                    sources, _ = preview_newest_first(observed, captured.locks)
+                    if exact_order_digest(observed, sources) != digest:
+                        raise ReviewChanged()
+                else:
+                    order = preview_routine_order(observed, captured.locks)
+                    if order.method != method or order.digest != digest:
+                        raise ReviewChanged()
+                    sources = order.sources
+            except ReorderRejected:
+                raise ReviewChanged() from None
+            desired = [observed.track_uris[index] for index in sources]
+        elif tracks:
             _, free = split_locked_indices(tracks, locked_positions)
             if not free:
                 result["skipped_reason"] = "all_tracks_locked"
@@ -122,16 +183,30 @@ def prepare_shuffle(runtime, config, *, prepare_key):
         if len(sources) != len(tracks) or set(sources) != set(range(len(tracks))):
             raise JobExecutionError("The shuffle result must preserve every track occurrence")
         after = {**deepcopy(baseline), "track_uris": desired}
-        if desired != baseline["track_uris"]:
+        if preserves_reviewed_dates(identity):
+            after[TRACK_ADDED_AT] = [baseline_dates[index] for index in sources]
+        elif desired != baseline["track_uris"]:
             after.pop(TRACK_ADDED_AT, None)  # Spotify assigns new timestamps on replacement.
-        return {"version": 1, "config": identity, "before": {target: baseline}, "desired": {target: after},
+        return {"version": version, "config": identity, "before": {target: baseline}, "desired": {target: after},
                 "result": result, "sources": sources,
                 "choices": {"algorithm": config.algorithm_name, "params": deepcopy(config.algorithm_params)}}
 
     prepared = runtime.prepare(prepare_key, prepare)
-    if prepared["version"] != 1 or prepared["config"] != identity:
+    if prepared["version"] != version or prepared["config"] != identity:
         raise ValueError("The prepared shuffle configuration differs from its command")
     return prepared
+
+
+def require_replacement_source(runtime, target, prepared):
+    """Recheck the dated input after freezing the batches, only before the first possible write."""
+    if prepared["config"].get("exact_order_method") != "replace" or runtime.journal.compensation_has_effects():
+        return
+    # Replacement batches fence by revision and URI. The first PUT also depends on the
+    # dates that determined the approved order. A previous PUT may have reset them.
+    observed = runtime.read_resource(target)
+    baseline = prepared["before"][target]
+    if any(observed.get(key) != baseline[key] for key in ("snapshot_id", "track_uris", TRACK_ADDED_AT)):
+        raise ReviewChanged()
 
 
 def execute_shuffle(runtime, config, *, prepare_key):
@@ -142,9 +217,22 @@ def execute_shuffle(runtime, config, *, prepare_key):
     target = config.target_playlist_id
     baseline, desired = prepared["before"][target], prepared["desired"][target]["track_uris"]
 
+    exact = "exact_order_digest" in prepared["config"]
+    positional = preserves_reviewed_dates(prepared["config"])
+
     def apply():
+        if positional:
+            sources = prepared["sources"]
+            if any(index != source for index, source in enumerate(sources)):
+                runtime.journal.ensure_move(target, desired, sources, expected_baseline=baseline)
+                runtime.api.reorder_playlist_tracks(target, desired, sources)
+            # Includes an independent dated read on identity permutations. The journal defers stale reads.
+            return verify_resources(runtime, prepared["desired"], "shuffle")[target]
         runtime.journal.ensure_replace(target, desired, expected_baseline=baseline)
+        require_replacement_source(runtime, target, prepared)
         runtime.api.update_playlist_tracks(target, desired)
+        if exact:
+            return verify_resources(runtime, prepared["desired"], "shuffle")[target]
         observed = runtime.read_resource(target)
         expected = {**baseline, "track_uris": desired}
         if content(observed) != content(expected):
@@ -158,6 +246,6 @@ def execute_shuffle(runtime, config, *, prepare_key):
                "result": deepcopy(prepared["result"]), "choices": deepcopy(prepared["choices"])}
     # Older plans did not freeze a row mapping. A URI-order no-op did not move any rows.
     sources = prepared.get("sources")
-    if sources is not None and desired != baseline["track_uris"]:
+    if sources is not None and (exact or desired != baseline["track_uris"]):
         applied["lock_sources"] = sources
     return applied
