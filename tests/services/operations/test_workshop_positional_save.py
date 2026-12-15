@@ -3,6 +3,7 @@
 import json
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+from functools import wraps
 from types import SimpleNamespace
 
 import pytest
@@ -11,7 +12,12 @@ from requests import Response
 from shuffify.models.db import TrackLock, WorkspaceSettings, db
 from shuffify.services.operations.commands.registry import COMMAND_HANDLERS
 from shuffify.services.operations.history import HistoryStore, get_history_scope
-from shuffify.services.operations.journal import READ_DEFERRAL_LIMIT, OperationAborted, OperationDeferred
+from shuffify.services.operations.journal import (
+    READ_DEFERRAL_LIMIT,
+    DurableJournal,
+    OperationAborted,
+    OperationDeferred,
+)
 from shuffify.services.operations.planner import advance, plan
 from shuffify.services.operations.repository import OperationRepository
 from shuffify.services.operations.runtime import OperationRuntime
@@ -173,23 +179,118 @@ def fixed_lease_clock(queued, monkeypatch):
     monkeypatch.setattr(queued.repository, "_now", lambda session: instant)
 
 
+@pytest.fixture
+def request_trace(queued, monkeypatch):
+    """Record calls at the fake boundary under their actual service or journal stage."""
+    trace = []
+    stage = "outside save"
+    attempt = 0
+    dispatched = False
+
+    def tag(owner, name, label):
+        original = getattr(owner, name)
+
+        @wraps(original)
+        def tagged(*args, **kwargs):
+            nonlocal stage
+            previous = stage
+            stage = label() if callable(label) else label
+            try:
+                return original(*args, **kwargs)
+            finally:
+                stage = previous
+
+        monkeypatch.setattr(owner, name, tagged)
+
+    tag(WorkshopCommitService, "prepare_commit", "prepare")
+    tag(DurableJournal, "ensure_move", "freeze")
+    tag(WorkshopCommitService, "_write_and_verify", "Workshop readback")
+    tag(DurableJournal, "resume", "resume")
+    tag(DurableJournal, "_reconcile", lambda: (
+        ("close dispatch" if dispatched else "open dispatch") if stage == "resume" else stage
+    ))
+    tag(DurableJournal, "_before_batch", "before move")
+    tag(DurableJournal, "verify_step", "accept step")
+    tag(DurableJournal, "verify_terminal", "terminal verification")
+
+    claim = queued.repository.claim
+    get_playlist = queued.api.get_playlist
+    get_items = queued.api.get_playlist_items_raw
+    send = queued.api._http._session.request
+
+    def claim_attempt(*args, **kwargs):
+        nonlocal attempt
+        lease = claim(*args, **kwargs)
+        if lease is not None:
+            attempt += 1
+        return lease
+
+    def metadata(playlist_id, skip_cache=False):
+        trace.append((attempt, stage, "metadata", playlist_id))
+        return get_playlist(playlist_id, skip_cache=skip_cache)
+
+    def items(playlist_id, limit=100, offset=0):
+        trace.append((attempt, stage, "items", offset))
+        return get_items(playlist_id, limit=limit, offset=offset)
+
+    def dispatch(method, url, **kwargs):
+        nonlocal dispatched
+        dispatched = True
+        trace.append((attempt, "dispatch", method, deepcopy(kwargs["json"])))
+        return send(method, url, **kwargs)
+
+    monkeypatch.setattr(queued.repository, "claim", claim_attempt)
+    monkeypatch.setattr(queued.api, "get_playlist", metadata)
+    monkeypatch.setattr(queued.api, "get_playlist_items_raw", items)
+    monkeypatch.setattr(queued.api._http._session, "request", dispatch)
+    return trace
+
+
+def _expected_scan(stage, size):
+    metadata = (1, stage, "metadata", "playlist")
+    return [metadata, *((1, stage, "items", offset) for offset in range(0, size, 50)), metadata]
+
+
+def _expected_pair(stage):
+    scan = _expected_scan(stage, 2_550)
+    return [*scan, *scan, (1, stage, "metadata", "playlist")]
+
+
 @pytest.mark.usefixtures("fixed_lease_clock")
-def test_registered_worker_verifies_one_move_within_the_request_budget(queued):
+@pytest.mark.parametrize("review", [
+    pytest.param({}, id="unreviewed"),
+    pytest.param({"reviewed_mode": "move", "baseline_snapshot_id": "1"}, id="reviewed"),
+])
+def test_registered_worker_verifies_one_move_within_the_request_budget(queued, request_trace, review):
     before = _large_duplicate_playlist(queued.world, size=2_550)
     sources = [*range(1, len(before)), 0]
     desired = [before[source] for source in sources]
-    operation, _ = queued.accept([uri for uri, _ in desired], sources, added_at=list(queued.world.stamps), claim=False)
+    operation, _ = queued.accept(
+        [uri for uri, _ in desired], sources, added_at=list(queued.world.stamps), claim=False, **review,
+    )
     worker = OperationWorker(
         queued.app, repository=queued.repository, handlers=COMMAND_HANDLERS,
         api_factory=lambda _: queued.api, heartbeat_interval=0,
     )
     assert worker.run_once(operation.id)
     assert queued.repository.get(operation.id).state == "succeeded"
+    expected_write = {"range_start": 0, "insert_before": 2_550, "range_length": 1, "snapshot_id": "1"}
     assert queued.world.requests == [
-        ("PUT", {"range_start": 0, "insert_before": len(before), "range_length": 1, "snapshot_id": "1"}),
+        ("PUT", expected_write),
     ]
     assert queued.world.rows() == desired
     assert len(queued.world.reads) + len(queued.world.requests) == 749
+    assert request_trace == [
+        *_expected_scan("prepare", 2_550),
+        *_expected_pair("freeze"),
+        *_expected_pair("open dispatch"),
+        *_expected_pair("before move"),
+        (1, "dispatch", "PUT", expected_write),
+        *_expected_pair("close dispatch"),
+        *_expected_scan("Workshop readback", 2_550),
+        *_expected_pair("accept step"),
+        *_expected_pair("terminal verification"),
+    ]
 
 
 @pytest.mark.parametrize("lag_at", ["journal", "workshop"])
@@ -261,7 +362,7 @@ def test_worker_waits_for_final_revision_without_resending_either_move(queued, m
 
 
 @pytest.mark.usefixtures("fixed_lease_clock")
-def test_large_positional_save_over_budget_aborts_before_freezing_or_writing(queued):
+def test_large_positional_save_over_budget_aborts_before_freezing_or_writing(queued, request_trace):
     before = _large_duplicate_playlist(queued.world)
     sources = list(reversed(range(len(before))))
     desired = [before[source][0] for source in sources]
@@ -272,7 +373,13 @@ def test_large_positional_save_over_budget_aborts_before_freezing_or_writing(que
     assert stopped.value.result["error_code"] == "positional_save_too_large"
     assert stopped.value.result["target_status"] == "not_written"
     assert stopped.value.result["retryable"] is False
+    expected = _expected_scan("prepare", 3_000)
+    assert request_trace == expected
+    assert runtime.journal.doc["plans"] == []
+    assert queued.world.requests == []
+    assert queued.world.rows() == before
     assert runtime.journal.compensate()["state"] == "failed"
+    assert request_trace == expected
     assert runtime.journal.doc["plans"] == []
     assert queued.world.requests == []
     assert queued.world.rows() == before
