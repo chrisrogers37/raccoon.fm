@@ -587,7 +587,7 @@ def test_reload_recovers_unsent_archive_step_after_lost_target_reply(
             if not call["operation"].startswith("GET ")
         ]
         state_matches = None if expected_playlists is None else playlists == expected_playlists
-        attempts_match = expected is not None and attempts == expected
+        attempts_match = attempts == expected
         evidence["checkpoints"][name] = {
             "status": ("pass" if attempts_match and state_matches else "fail") if require_match else "partial",
             "attempt_count": len(attempts),

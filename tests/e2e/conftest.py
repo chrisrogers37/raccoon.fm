@@ -325,18 +325,19 @@ def fake(request):
     new = f.violations()[before:]
     try:
         # A test that failed with a write held must not have it answered later, inside the next test's seed.
+        before_reset = f.before_reset
         try:
             f.release()
             wait_for_queued_operations()
-            settled_calls = f.wait_for_playlist_mutations() if f.before_reset is not None else None
+            settled_calls = f.wait_for_playlist_mutations() if before_reset is not None else None
         except Exception:
-            if f.before_reset is not None:
+            if before_reset is not None:
                 request.session.shouldfail = "Lost-reply observation incomplete: stop and tear down the harness"
-                f.before_reset(None)
+                before_reset(None)
             raise
         try:
-            if f.before_reset is not None:
-                f.before_reset(settled_calls)
+            if before_reset is not None:
+                before_reset(settled_calls)
         finally:
             new = f.violations()[before:]
             reset_harness()

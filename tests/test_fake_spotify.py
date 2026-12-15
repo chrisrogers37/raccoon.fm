@@ -849,12 +849,13 @@ def wait_until(what, condition, timeout=10):
         time.sleep(0.005)
 
 
-def call_in_thread(client, path, headers):
-    """GET ``path`` from a thread of its own, so the test can act while the fake holds the call: the thread,
-    and a list that gains the status the call is answered with."""
+def call_in_thread(client, path, headers, method="GET", **kwargs):
+    """Call ``path`` (GET unless ``method`` says otherwise) from a thread of its own, so the test can act while
+    the fake holds the call: the thread, and a list that gains the status the call is answered with."""
     statuses = []
     thread = threading.Thread(
-        target=lambda: statuses.append(client.application.test_client().get(path, headers=headers).status_code),
+        target=lambda: statuses.append(
+            client.application.test_client().open(path, method=method, headers=headers, **kwargs).status_code),
         daemon=True,  # a test that fails with the call held must not make the run wait out the delay
     )
     thread.start()
@@ -892,14 +893,7 @@ class TestPlaylistAttempts:
         assert first["completed"] is True
         arm(client, operation=operation, kind="slow", delay=30, playlist_id=playlist.id)
 
-        statuses = []
-
-        def repeat_delete():
-            duplicate_client = client.application.test_client()
-            statuses.append(duplicate_client.delete(path, headers=alice, json=body).status_code)
-
-        thread = threading.Thread(target=repeat_delete, daemon=True)
-        thread.start()
+        thread, statuses = call_in_thread(client, path, alice, method="DELETE", json=body)
         try:
             wait_until("duplicate to reach the fault", lambda: fired(client) == [1])
             original, duplicate = client.get("/_fake/calls").get_json()
