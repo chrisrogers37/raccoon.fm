@@ -32,7 +32,8 @@
         "deployment_id": "web-candidate",
         "digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
       }
-    }
+    },
+    "previous_web_deployment_id": "web-old"
   },
   "timeline": [
     {
@@ -54,7 +55,8 @@
         },
         "schema_revision": "121000000009",
         "checks": {
-          "candidate_checks": true
+          "candidate_checks": true,
+          "previous_route_verified": true
         },
         "holds": [
           {
@@ -88,7 +90,8 @@
         "checks": {
           "candidate_checks": true,
           "exclusive_control": true,
-          "producers_closed": true
+          "producers_closed": true,
+          "previous_route_verified": true
         },
         "holds": [
           {
@@ -123,7 +126,8 @@
           "candidate_checks": true,
           "exclusive_control": true,
           "producers_closed": true,
-          "old_consumers_exited": true
+          "old_consumers_exited": true,
+          "previous_route_verified": true
         },
         "holds": [
           {
@@ -158,7 +162,8 @@
           "candidate_checks": true,
           "exclusive_control": true,
           "producers_closed": true,
-          "old_consumers_exited": true
+          "old_consumers_exited": true,
+          "previous_route_verified": true
         },
         "holds": [
           {
@@ -198,7 +203,8 @@
           "candidate_checks": true,
           "exclusive_control": true,
           "producers_closed": true,
-          "old_consumers_exited": true
+          "old_consumers_exited": true,
+          "previous_route_verified": true
         },
         "holds": [
           {
@@ -211,7 +217,12 @@
         "action": {
           "id": "fixture-migration",
           "kind": "migration",
-          "state": "resolved"
+          "state": "resolved",
+          "resolution": {
+            "outcome": "applied",
+            "verified_by": "fixture-operator",
+            "evidence_id": "fixture-migration-verified"
+          }
         }
       },
       "next_action": "inspect_migration"
@@ -239,7 +250,8 @@
           "exclusive_control": true,
           "producers_closed": true,
           "old_consumers_exited": true,
-          "schema_verified": true
+          "schema_verified": true,
+          "previous_route_verified": true
         },
         "holds": [
           {
@@ -276,7 +288,8 @@
           "producers_closed": true,
           "old_consumers_exited": true,
           "schema_verified": true,
-          "api_ready": true
+          "api_ready": true,
+          "previous_route_verified": true
         },
         "holds": [
           {
@@ -314,7 +327,8 @@
           "old_consumers_exited": true,
           "schema_verified": true,
           "api_ready": true,
-          "worker_ready": true
+          "worker_ready": true,
+          "previous_route_verified": true
         },
         "holds": [
           {
@@ -353,7 +367,8 @@
           "schema_verified": true,
           "api_ready": true,
           "worker_ready": true,
-          "scheduler_ready": true
+          "scheduler_ready": true,
+          "previous_route_verified": true
         },
         "holds": [
           {
@@ -394,7 +409,8 @@
           "worker_ready": true,
           "scheduler_ready": true,
           "staged_web_ready": true,
-          "client_compatible": true
+          "client_compatible": true,
+          "previous_route_verified": true
         },
         "holds": [
           {
@@ -435,7 +451,8 @@
           "worker_ready": true,
           "scheduler_ready": true,
           "staged_web_ready": true,
-          "client_compatible": true
+          "client_compatible": true,
+          "previous_route_verified": true
         },
         "holds": [
           {
@@ -494,7 +511,12 @@
         "action": {
           "id": "fixture-promotion",
           "kind": "promotion",
-          "state": "resolved"
+          "state": "resolved",
+          "resolution": {
+            "outcome": "applied",
+            "verified_by": "fixture-operator",
+            "evidence_id": "fixture-promotion-verified"
+          }
         }
       },
       "next_action": "verify_routing"
@@ -573,7 +595,15 @@
           "routing_verified": true,
           "policy_restored": true
         },
-        "holds": []
+        "holds": [],
+        "hold_resolutions": [
+          {
+            "id": "web-auto-promotion",
+            "owner": "fixture-operator",
+            "verified_by": "fixture-operator",
+            "evidence_id": "fixture-policy-restored"
+          }
+        ]
       },
       "next_action": "none"
     }

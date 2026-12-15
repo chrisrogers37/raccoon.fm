@@ -18,7 +18,7 @@ CHECKS = {
     "candidate_checks", "exclusive_control", "producers_closed",
     "old_consumers_exited", "schema_verified", "api_ready", "worker_ready",
     "scheduler_ready", "staged_web_ready", "client_compatible",
-    "routing_verified", "policy_restored",
+    "routing_verified", "previous_route_verified", "policy_restored",
 }
 MAX_AGE = timedelta(seconds=300)
 
@@ -72,6 +72,7 @@ def _validate_target(target):
     commits = ("candidate_sha", "candidate_tree", "tested_pr_head_sha", "tested_merge_sha")
     _fields(target, {
         *IDENTITY, *commits, "schema_version", "check_run_ids", "schema_path", "artifacts",
+        "previous_web_deployment_id",
     })
     _version(target["schema_version"])
     for key in IDENTITY:
@@ -86,12 +87,23 @@ def _validate_target(target):
         _string(artifact["deployment_id"])
         _pattern(artifact["digest"], r"sha256:[0-9a-fA-F]{64}")
 
+    previous_web = target["previous_web_deployment_id"]
+    _string(previous_web)
+    if previous_web == _deployment(target, "web"):
+        raise ValueError("previous and candidate web deployments must be distinct")
+
+
+def _validate_attestation(value, fields=()):
+    _fields(value, (*fields, "verified_by", "evidence_id"))
+    for key in value:
+        _string(value[key])
+
 
 def _validate_observation(obs):
     _fields(obs, {
         *IDENTITY, "schema_version", "source", "sequence", "observed_at",
         "schema_revision", "serving", "checks", "holds",
-    }, ("action",))
+    }, ("action", "hold_resolutions"))
     _version(obs["schema_version"])
     for key in (*IDENTITY, "source"):
         _string(obs[key])
@@ -109,23 +121,36 @@ def _validate_observation(obs):
         raise ValueError("checks must be booleans")
     if not isinstance(obs["holds"], list):
         raise ValueError("holds must be a list")
-    hold_ids = set()
+    hold_keys = set()
     for hold in obs["holds"]:
         _fields(hold, ("id", "owner", "reason", "review_at"))
         for key in ("id", "owner", "reason"):
             _string(hold[key])
         _time(hold["review_at"])
-        if hold["id"] in hold_ids:
-            raise ValueError("duplicate hold ID")
-        hold_ids.add(hold["id"])
+        key = hold["id"], hold["owner"]
+        if key in hold_keys:
+            raise ValueError("duplicate hold ID and owner")
+        hold_keys.add(key)
+    hold_resolutions = obs.get("hold_resolutions", [])
+    if not isinstance(hold_resolutions, list):
+        raise ValueError("hold_resolutions must be a list")
+    for resolution in hold_resolutions:
+        _validate_attestation(resolution, ("id", "owner"))
     if "action" in obs:
         action = obs["action"]
-        _fields(action, ("id", "kind", "state"))
+        _fields(action, ("id", "kind", "state"), ("resolution",))
         _string(action["id"])
         if action["kind"] not in ("migration", "worker", "promotion", "restore"):
             raise ValueError("unknown action kind")
         if action["state"] not in ("pending", "unknown", "resolved"):
             raise ValueError("unknown action state")
+
+        if "resolution" in action:
+            if action["state"] != "resolved":
+                raise ValueError("only resolved actions can include a resolution")
+            _validate_attestation(action["resolution"], ("outcome",))
+            if action["resolution"]["outcome"] not in ("applied", "no_effect"):
+                raise ValueError("unknown resolution outcome")
 
 
 def _matches_identity(target, obs):
@@ -159,56 +184,70 @@ def _handoff_ready(target, obs):
     )
 
 
-def _remember(target, observations, now):
-    """Carry forward holds, unresolved actions and evidence of past promotion."""
+def _previous_route(target, obs):
+    return (
+        obs["serving"].get("web") == target["previous_web_deployment_id"]
+        and _has(obs, "previous_route_verified")
+    )
+
+
+def _action_resolved(target, obs, action, target_alias):
+    resolution = action.get("resolution")
+    if not resolution or resolution["verified_by"] != target["owner"]:
+        return False
+    if action["kind"] != "promotion":
+        return True
+    if resolution["outcome"] == "applied":
+        return target_alias
+    return _previous_route(target, obs)
+
+
+def _remember(target, observations):
+    """Replay adverse facts and attestations using the original recording clock."""
     holds = {}
     actions = {}
-    promoted = False
-    for index, obs in enumerate(observations):
-        if not _matches_identity(target, obs):
-            continue
-        observed_at = _time(obs["observed_at"])
-        if observed_at > now:
-            continue
-        latest = index == len(observations) - 1
-        can_resolve = not latest or now - observed_at <= MAX_AGE
+    resolved_actions = set()
+    candidate_alias_seen = False
+    for entry in observations:
+        obs = entry["observation"]
+        matches = _matches_identity(target, obs)
+        age_at_record = _time(entry["recorded_at"]) - _time(obs["observed_at"])
+        can_resolve = matches and timedelta(0) <= age_at_record <= MAX_AGE
         target_alias = obs["serving"].get("web") == _deployment(target, "web")
-        promoted |= target_alias
+        candidate_alias_seen |= target_alias
 
-        observed_holds = {hold["id"]: hold for hold in obs["holds"]}
-        if (
-            can_resolve and not observed_holds
-            and _handoff_ready(target, obs) and _has(obs, "policy_restored")
-        ):
-            holds = {
-                key: hold for key, hold in holds.items()
-                if hold["owner"] != target["owner"]
-            }
-        for key, hold in observed_holds.items():
-            if key not in holds or hold["owner"] == holds[key]["owner"]:
-                holds[key] = hold
+        if can_resolve:
+            for resolution in obs.get("hold_resolutions", []):
+                if resolution["verified_by"] == resolution["owner"]:
+                    holds.pop((resolution["id"], resolution["owner"]), None)
+        for hold in obs["holds"]:
+            holds[hold["id"], hold["owner"]] = hold
 
         action = obs.get("action")
         if action is None:
             continue
         key = action["id"], action["kind"]
-        resolved = action["state"] == "resolved"
-        if can_resolve and resolved and (action["kind"] != "promotion" or target_alias):
-            actions.pop(key, None)
-        elif not resolved or action["kind"] == "promotion":
+        if action["state"] != "resolved":
             actions[key] = action
-    return list(holds.values()), next(iter(actions.values()), None), promoted
+            resolved_actions.discard(key)
+        elif key in actions and can_resolve and _action_resolved(target, obs, action, target_alias):
+            actions.pop(key, None)
+            resolved_actions.add(key)
+        elif key not in actions and key not in resolved_actions:
+            # A report of an unrecorded attempt still leaves an effect to reconcile.
+            actions[key] = {**action, "state": "unknown"}
+    return list(holds.values()), next(iter(actions.values()), None), candidate_alias_seen
 
 
 def _evaluate(target, observations, now):
-    holds, unresolved, promoted = _remember(target, observations, now)
-    obs = observations[-1] if observations else None
+    holds, unresolved, candidate_alias_seen = _remember(target, observations)
+    obs = observations[-1]["observation"] if observations else None
     evidence = "missing"
     if obs is not None:
         age = now - _time(obs["observed_at"])
         if not _matches_identity(target, obs):
             evidence = "conflicting"
-        elif age < timedelta(0):
+        elif now < _time(observations[-1]["recorded_at"]):
             evidence = "future"
         elif age > MAX_AGE:
             evidence = "stale"
@@ -246,7 +285,7 @@ def _evaluate(target, observations, now):
     if set(obs["serving"]) != set(ROLES):
         return report("HELD", "collect_evidence", "Observe the serving identity of every role.")
 
-    if promoted:
+    if candidate_alias_seen:
         if not _handoff_ready(target, obs):
             return report("HELD", "verify_routing", "Recheck the live candidate and service readiness.")
         if holds or not _has(obs, "policy_restored"):
@@ -256,7 +295,7 @@ def _evaluate(target, observations, now):
             )
         return report("COMPLETE", "none", "Current route, services and policy restoration are verified.")
 
-    if obs["serving"]["web"] is None or _has(obs, "routing_verified"):
+    if not _previous_route(target, obs) or _has(obs, "routing_verified"):
         return report("HELD", "verify_routing", "Reconcile the observed route before considering promotion.")
     if not _has(obs, "producers_closed", "old_consumers_exited"):
         return report("HELD", "confirm_drain", "Verify producer closure and old consumer exit.")
@@ -306,8 +345,19 @@ def _read_ledger(path):
     _validate_target(ledger["target"])
     if not isinstance(ledger["observations"], list) or ledger["revision"] != len(ledger["observations"]):
         raise ValueError("invalid ledger observation history")
-    for obs in ledger["observations"]:
+    previous_recorded_at = None
+    for entry in ledger["observations"]:
+        _fields(entry, ("recorded_at", "observation"))
+        obs = entry["observation"]
         _validate_observation(obs)
+        recorded_at = _time(entry["recorded_at"])
+        if previous_recorded_at is not None and recorded_at < previous_recorded_at:
+            raise ValueError("out-of-order recording timestamp in ledger")
+        previous_recorded_at = recorded_at
+        if _time(obs["observed_at"]) > recorded_at:
+            raise ValueError("future-dated observation in ledger")
+        if any(ledger["target"][key] != obs[key] for key in ("release_id", "environment")):
+            raise ValueError("observation identity does not match the release or environment")
     return ledger
 
 
@@ -350,20 +400,30 @@ def _mutate(args):
             _validate_observation(obs)
             if any(ledger["target"][key] != obs[key] for key in ("release_id", "environment")):
                 raise ValueError("observation identity does not match the release or environment")
+            recorded_at = _clock(args.now)
+            observed_at = _time(obs["observed_at"])
+            if observed_at > recorded_at:
+                raise ValueError("future-dated observation")
             history = ledger["observations"]
-            if history and _time(obs["observed_at"]) <= _time(history[-1]["observed_at"]):
+            if history and recorded_at < _time(history[-1]["recorded_at"]):
+                raise ValueError("out-of-order recording timestamp")
+            if history and observed_at <= _time(history[-1]["observation"]["observed_at"]):
                 raise ValueError("out-of-order observation timestamp")
             if any(
                 previous["source"] == obs["source"] and previous["sequence"] >= obs["sequence"]
-                for previous in history
+                for previous in (entry["observation"] for entry in history)
             ):
                 raise ValueError("out-of-order observation sequence")
-            history.append(obs)
+            history.append({"recorded_at": recorded_at.isoformat(), "observation": obs})
             ledger["revision"] += 1
         _write_ledger(path, ledger)
         return {"advisory": True, "revision": ledger["revision"], "effects": []}
     finally:
         os.close(fd)
+
+
+def _clock(override):
+    return _time(override) if override is not None else datetime.now(timezone.utc)
 
 
 def main(argv=None):
@@ -377,14 +437,14 @@ def main(argv=None):
         elif command == "observe":
             subparser.add_argument("observation", type=Path)
             subparser.add_argument("--expect-revision", type=int, required=True)
-        else:
+        if command != "start":
             subparser.add_argument("--now", help="Override the clock with an ISO-8601 timestamp")
     args = parser.parse_args(argv)
     try:
         if args.command in ("start", "observe"):
             result = _mutate(args)
         else:
-            now = _time(args.now) if args.now is not None else datetime.now(timezone.utc)
+            now = _clock(args.now)
             ledger = _read_ledger(args.ledger)
             result = _evaluate(ledger["target"], ledger["observations"], now)
             result["revision"] = ledger["revision"]

@@ -36,9 +36,10 @@ def handoff(tmp_path, scenario):
         assert result.returncode != 0, result.stdout
         return result
 
-    def observe(observation, revision, *, succeeds=True):
+    def observe(observation, revision, *, now=None, succeeds=True):
         return run(
-            "observe", "--expect-revision", str(revision), data=observation, succeeds=succeeds
+            "observe", "--expect-revision", str(revision), "--now", now or scenario["now"],
+            data=observation, succeeds=succeeds,
         )
 
     def status(command="status", *, now=None):
@@ -84,6 +85,8 @@ def test_every_synthetic_prefix_has_one_advisory_next_action(handoff, scenario):
         {"schema_version": 99},
         {"candidate_sha": "short"},
         {"schema_path": []},
+        {"previous_web_deployment_id": ""},
+        {"previous_web_deployment_id": "web-candidate"},
     ],
 )
 def test_invalid_target_creates_no_readable_ledger(handoff, scenario, overrides):
@@ -165,11 +168,16 @@ def test_stale_evidence_cannot_clear_promotion(handoff, scenario):
     assert stale["retained_holds"]
 
 
-def test_unknown_web_identity_cannot_clear_promotion(handoff, scenario):
+@pytest.mark.parametrize("web, prior_verified", [(None, True), ("web-unrelated", True), ("web-old", False)])
+def test_unverified_prior_web_cannot_clear_promotion(handoff, scenario, web, prior_verified):
     run, observe, status = handoff
     run("start", data=scenario["target"])
     ready = scenario["timeline"][9]["observation"]
-    observe({**ready, "serving": {**ready["serving"], "web": None}}, 0)
+    observe({
+        **ready,
+        "serving": {**ready["serving"], "web": web},
+        "checks": {**ready["checks"], "previous_route_verified": prior_verified},
+    }, 0)
     report = status()
     assert report["state"] == "HELD"
     assert report["next_action"] == "verify_routing"
@@ -243,3 +251,191 @@ def test_live_candidate_with_old_consumer_cannot_complete(handoff, scenario):
     report = status()
     assert report["state"] == "HELD"
     assert report["next_action"] == "verify_routing"
+
+
+def test_future_observation_does_not_wedge_ledger(handoff, scenario):
+    run, observe, status = handoff
+    run("start", data=scenario["target"])
+    first, second = [entry["observation"] for entry in scenario["timeline"][:2]]
+    observe(first, 0)
+    observe({**second, "observed_at": "2099-01-01T00:00:00Z"}, 1, succeeds=False)
+    assert status()["latest_observation"] == first
+    observe(second, 1)
+    assert status()["revision"] == 2
+    before_recording = status(now="2026-12-15T14:25:03Z")
+    assert before_recording["evidence"] == "future"
+    assert before_recording["next_action"] == "collect_evidence"
+
+
+@pytest.mark.parametrize(
+    "drift",
+    [
+        {"candidate_sha": "3" * 40},
+        {"owner": "other-operator"},
+        {"database_id": "other-database"},
+    ],
+)
+@pytest.mark.parametrize("adverse", ["hold", "action"])
+def test_adverse_drift_survives_return_to_matching_identity(handoff, scenario, drift, adverse):
+    run, observe, status = handoff
+    run("start", data=scenario["target"])
+    prior, final = [entry["observation"] for entry in scenario["timeline"][-2:]]
+    drifted = {**prior, **drift, "holds": []}
+    if adverse == "hold":
+        hold = {**prior["holds"][0], "id": "unexpected-hold"}
+        drifted["holds"] = [hold]
+    else:
+        drifted["action"] = {"id": "drift-migration", "kind": "migration", "state": "pending"}
+    observe(drifted, 0)
+    observe(final, 1)
+    report = status("resume")
+    assert report["state"] != "COMPLETE"
+    if adverse == "hold":
+        assert report["retained_holds"] == [hold]
+    else:
+        assert report["next_action"] == "reconcile_action"
+        assert "drift-migration" in report["reasons"][0]
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["verified", "missing", "wrong-owner", "wrong-id", "unknown-route", "unverified-route", "stale", "drift"],
+)
+def test_lost_promotion_needs_verified_no_effect(handoff, scenario, case):
+    run, observe, status = handoff
+    run("start", data=scenario["target"])
+    lost = scenario["timeline"][10]["observation"]
+    observe(lost, 0)
+    prior = {
+        **lost,
+        "sequence": lost["sequence"] + 1,
+        "observed_at": "2026-12-15T14:25:12Z",
+        "action": {
+            **lost["action"],
+            "state": "resolved",
+            "resolution": {
+                "outcome": "no_effect",
+                "verified_by": scenario["target"]["owner"],
+                "evidence_id": "fixture-terminal-provider-receipt",
+            },
+        },
+    }
+    if case == "missing":
+        del prior["action"]["resolution"]
+    elif case == "wrong-owner":
+        prior["action"]["resolution"]["verified_by"] = "other-operator"
+    elif case == "wrong-id":
+        prior["action"]["id"] = "unrelated-promotion"
+    elif case == "unknown-route":
+        prior["serving"] = {**prior["serving"], "web": "web-unrelated"}
+    elif case == "unverified-route":
+        prior["checks"] = {**prior["checks"], "previous_route_verified": False}
+    elif case == "drift":
+        prior["database_id"] = "other-db"
+    recorded_at = "2026-12-15T14:40:00Z" if case == "stale" else scenario["now"]
+    observe(prior, 1, now=recorded_at)
+    fresh = {key: value for key, value in lost.items() if key != "action"}
+    observe({**fresh, "sequence": 13, "observed_at": recorded_at}, 2, now=recorded_at)
+    report = status("resume", now=recorded_at)
+    expected = "review_promotion" if case == "verified" else "reconcile_action"
+    assert report["next_action"] == expected
+
+
+@pytest.mark.parametrize("attempt", ["omitted", "wrong-owner", "wrong-verifier", "stale"])
+def test_hold_resolution_is_explicit_and_owner_specific(handoff, scenario, attempt):
+    run, observe, status = handoff
+    run("start", data=scenario["target"])
+    prior, final = [entry["observation"] for entry in scenario["timeline"][-2:]]
+    extra_hold = {**prior["holds"][0], "owner": "other-operator"}
+    observe({**prior, "holds": [*prior["holds"], extra_hold]}, 0)
+    other_resolution = {
+        "id": extra_hold["id"],
+        "owner": extra_hold["owner"],
+        "verified_by": extra_hold["owner"],
+        "evidence_id": "fixture-second-owner-verification",
+    }
+    failed_resolution = dict(other_resolution)
+    if attempt == "wrong-owner":
+        failed_resolution["owner"] = scenario["target"]["owner"]
+        failed_resolution["verified_by"] = scenario["target"]["owner"]
+    elif attempt == "wrong-verifier":
+        failed_resolution["verified_by"] = scenario["target"]["owner"]
+    attempted = final["hold_resolutions"] + ([] if attempt == "omitted" else [failed_resolution])
+    recorded_at = "2026-12-15T14:40:00Z" if attempt == "stale" else scenario["now"]
+    observe({**final, "hold_resolutions": attempted}, 1, now=recorded_at)
+    report = status("resume", now=recorded_at)
+    expected = [*prior["holds"], extra_hold] if attempt == "stale" else [extra_hold]
+    assert report["retained_holds"] == expected
+    observe({
+        **final, "sequence": 15, "observed_at": recorded_at,
+        "hold_resolutions": [*final["hold_resolutions"], other_resolution],
+    }, 2, now=recorded_at)
+    assert status("resume", now=recorded_at)["state"] == "COMPLETE"
+
+
+@pytest.mark.parametrize("resolved", [True, False])
+def test_obligations_survive_time_and_unrelated_append_consistently(handoff, scenario, resolved):
+    run, observe, status = handoff
+    run("start", data=scenario["target"])
+    for index, entry in enumerate(scenario["timeline"]):
+        snapshot = entry["observation"]
+        if not resolved and index in (11, 13):
+            snapshot = {
+                key: value for key, value in snapshot.items()
+                if key not in ("action", "hold_resolutions")
+            }
+        observe(snapshot, index)
+    before = status()
+    assert before["next_action"] == ("none" if resolved else "reconcile_action")
+    assert bool(before["retained_holds"]) is not resolved
+
+    later = "2026-12-15T14:40:00Z"
+    assert status("resume", now=later)["retained_holds"] == before["retained_holds"]
+    final = scenario["timeline"][-1]["observation"]
+    unrelated = {
+        key: value for key, value in final.items() if key != "hold_resolutions"
+    }
+    observe({**unrelated, "sequence": 15, "observed_at": "2026-12-15T14:25:15Z"}, 14, now=later)
+    assert status(now=later)["evidence"] == "stale"
+    assert status("resume", now=later)["retained_holds"] == before["retained_holds"]
+
+    observe({**unrelated, "sequence": 16, "observed_at": later}, 15, now=later)
+    assert status("resume", now=later)["next_action"] == before["next_action"]
+
+
+def test_unrecorded_unsigned_promotion_requires_reconciliation(handoff, scenario):
+    run, observe, status = handoff
+    target = scenario["target"]
+    run("start", data=target)
+    lost = scenario["timeline"][10]["observation"]
+    unsigned = {**lost, "action": {**lost["action"], "state": "resolved"}}
+    observe(unsigned, 0)
+    assert status()["next_action"] == "reconcile_action"
+
+    attested = {
+        **unsigned,
+        "sequence": 12,
+        "observed_at": "2026-12-15T14:25:12Z",
+        "action": {
+            **unsigned["action"],
+            "resolution": {
+                "outcome": "no_effect",
+                "verified_by": target["owner"],
+                "evidence_id": "fixture-terminal-no-effect",
+            },
+        },
+    }
+    observe(attested, 1)
+    assert status()["next_action"] == "review_promotion"
+    observe({**unsigned, "sequence": 13, "observed_at": "2026-12-15T14:25:13Z"}, 2)
+    assert status("resume")["next_action"] == "review_promotion"
+
+
+def test_candidate_alias_seen_during_drift_blocks_promotion_review(handoff, scenario):
+    run, observe, status = handoff
+    run("start", data=scenario["target"])
+    live = scenario["timeline"][-2]["observation"]
+    observe({**live, "owner": "other-operator"}, 0)
+    ready = scenario["timeline"][9]["observation"]
+    observe({**ready, "sequence": 14, "observed_at": "2026-12-15T14:25:14Z"}, 1)
+    assert status()["next_action"] == "verify_routing"

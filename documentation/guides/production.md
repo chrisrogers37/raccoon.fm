@@ -275,9 +275,12 @@ Use one operator host and keep the ledger in a durable, private location
 outside the checkout and application database. Record the environment, release
 owner and immutable candidate identity. Keep the candidate's full commit SHA
 distinct from the pull request head and the tested merge revision. Identify each
-staged and serving artifact by its deployment ID. A branch name or a green CI
-run alone cannot identify what is serving. Store only necessary identifiers,
-timestamps and bounded evidence. Keep credentials, connection URLs, user
+staged and serving artifact by its deployment ID. Set
+`previous_web_deployment_id` to the independently confirmed live web deployment
+before the release. The checker requires this exact prior ID and
+`previous_route_verified` before returning `review_promotion`. A branch name
+or a green CI run alone cannot identify what is serving. Store only necessary
+identifiers, timestamps and bounded evidence. Keep credentials, connection URLs, user
 content and operation payloads out of the ledger.
 
 The operator supplies the policy, observation sources and UTC timestamps. The
@@ -298,16 +301,30 @@ establish schema compatibility, process exit, scheduler ownership or routing.
   evidence before continuing.
 - Record intent before the operator acts and observe its effect afterward. If a
   reply is lost, reconcile the actual effect before considering another attempt.
-  Expired or conflicting evidence holds advancement. A new read of the ledger
-  leaves the original evidence timestamps intact.
+  A resolved action uses the original ID and kind. Include a `resolution`
+  with `outcome`, `verified_by` and an `evidence_id` for the terminal evidence
+  checked by the release owner. For promotion, `applied` requires the candidate
+  alias. `no_effect` requires positive proof the action ended without effect
+  and the verified prior alias is still live. Seeing the prior alias by itself
+  leaves the action unresolved. A cleared action only returns to advisory
+  checks.
 - Before marking the release complete, verify the serving artifacts, routing and
   compatible service state after policy restoration. Keep any unresolved hold
-  visible with its owner and review deadline. A deadline prompts review. It
-  never clears the hold.
+  visible with its owner and review deadline. Use `hold_resolutions` to record
+  each verified release of a hold by its exact `id` and `owner`, the matching
+  `verified_by` and an `evidence_id`. Omitting a hold, recording a policy
+  restoration or passing a review deadline leaves the obligation in place.
+  Use references to independently checked evidence. The checker evaluates the
+  supplied attestations locally. The operator is responsible for checking their
+  source and authority.
 
-`status` and `resume` read the ledger without changing it. Both use current UTC
-by default. Use `--now` for synthetic replay. Observations have a 300-second
-freshness window. The JSON reports the candidate, expected schema, planned
+`observe`, `status` and `resume` use current UTC by default. Use `--now`
+with an explicit time zone for synthetic replay. `observe` rejects timestamps
+later than the recording clock. The 300-second window governs whether resolution
+evidence was fresh when recorded and whether the latest snapshot is fresh at
+read time. Those checks are independent. Stale observations can add adverse facts
+and cannot resolve them. `status` and `resume` leave the ledger unchanged.
+The JSON reports the candidate, expected schema, planned
 deployments, latest supplied observation and its evidence status. A stale or
 conflicting observation remains visible for diagnosis. The report also includes
 one `next_action`, any retained holds and the ledger revision. `advisory` is
@@ -318,7 +335,10 @@ a full snapshot. Leave a check absent until the operator has evidence for it.
 Supply the current ledger revision to `observe` and a later observation time
 with a higher sequence for the same source. A different release or environment
 is rejected. Candidate, owner or database drift within the same release holds
-advancement and leaves the original target intact.
+advancement. Holds and pending actions observed during that drift still require
+reconciliation after matching evidence returns. The original target stays intact.
+Start a fresh synthetic ledger with the updated fixture. Keep earlier prototype
+ledgers as history and reconcile any outstanding work before handoff.
 
 From the repository root, replay the first observation from the synthetic
 release fixture in a fresh private temporary directory.
@@ -338,7 +358,8 @@ replay_dir = Path(sys.argv[1])
 )
 PYTHON
 python3 scripts/release_status.py start "$replay_dir/ledger.json" "$replay_dir/target.json"
-python3 scripts/release_status.py observe "$replay_dir/ledger.json" "$replay_dir/first.json" --expect-revision 0
+python3 scripts/release_status.py observe "$replay_dir/ledger.json" "$replay_dir/first.json" \
+  --expect-revision 0 --now 2026-12-15T14:26:00Z
 python3 scripts/release_status.py status "$replay_dir/ledger.json" --now 2026-12-15T14:26:00Z
 python3 scripts/release_status.py resume "$replay_dir/ledger.json" --now 2026-12-15T14:26:00Z
 ```
