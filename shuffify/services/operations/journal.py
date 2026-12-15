@@ -6,6 +6,8 @@ from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from shuffify.spotify.deadline import SpotifyDeadlineError, check_deadline
 from shuffify.spotify.dispatch_guard import (
     SpotifyDispatchBlocked,
@@ -344,7 +346,21 @@ class DurableJournal:
         for step in self._plans():
             step["batches_done"] = sum(item["state"] == "acknowledged" for item in step["batches"])
 
-    def _save(self):
+    def _save(self, *, previous_retry=None):
+        try:
+            self._write_checkpoint()
+        except SQLAlchemyError as error:
+            # A failed save (including clearing the last retry) cannot authorize
+            # rollback. Resume from whichever checkpoint actually committed.
+            retry = previous_retry or self.doc.get("read_retry")
+            if not self._verification_after_writes(retry):
+                raise
+            due = datetime.now(timezone.utc) + timedelta(seconds=5)
+            if retry.get("next_attempt_at"):
+                due = max(due, datetime.fromisoformat(retry["next_attempt_at"]))
+            raise OperationDeferred(due) from error
+
+    def _write_checkpoint(self):
         self._progress()
         owned = {"version", "phase", "status", "resources", "plans", "compensation", "compensation_resources",
                  "choices", "recovery", "observations", "progress", "abort", "boundaries",
@@ -391,6 +407,14 @@ class DurableJournal:
     def _parked_verifications(self, retry):
         prefix = self._read_key("verify", "")
         return (budget for key, budget in retry.get("parked", {}).items() if key.startswith(prefix))
+
+    def _verification_after_writes(self, retry):
+        if not retry or self._retry_phase() != "forward":
+            return False
+        pending = retry.get("key", "").startswith(self._read_key("verify", "")) or any(
+            self._parked_verifications(retry)
+        )
+        return pending and self.compensation_has_effects()
 
     def _retry_cutoff(self, retry):
         # Another read can temporarily own the retry while verification is still
@@ -493,7 +517,7 @@ class DurableJournal:
             self.doc.pop("read_retry")
         else:
             self.doc["read_retry"] = remaining
-        self._save()
+        self._save(previous_retry=previous)
 
     def _exhaust_read_retry(self):
         retry = self.doc["read_retry"]
@@ -506,17 +530,8 @@ class DurableJournal:
             self.doc.setdefault("abort", {"reason": "read_retry_exhausted", "result": deepcopy(result)})
         # Final verification precedes the verified step checkpoint. Persist the hold
         # with the abort so a restart cannot mistake it for permission to roll back.
-        verification = retry.get("key", "").startswith(self._read_key("verify", "")) or any(
-            self._parked_verifications(retry)
-        )
-        if verification and self._retry_phase() == "forward" and self.compensation_has_effects():
-            from sqlalchemy.exc import SQLAlchemyError
-
-            try:
-                self._attention("read_retry_exhausted")
-            except SQLAlchemyError as error:
-                # A failed hold checkpoint must not send the worker into compensation.
-                raise OperationDeferred(datetime.now(timezone.utc) + timedelta(seconds=5)) from error
+        if self._verification_after_writes(retry):
+            self._attention("read_retry_exhausted")
         else:
             self._save()
         raise ReadRetryExhausted("read_retry_exhausted", result)

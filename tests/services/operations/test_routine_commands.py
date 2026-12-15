@@ -184,7 +184,7 @@ def routine(db_app, sample_token, monkeypatch):
         worker = OperationWorker(
             db_app, repository=repository, handlers=handlers(), api_factory=factory, heartbeat_interval=0
         )
-        assert worker.run_once(row.id) is finished
+        assert worker.run_once(row.id) is finished, (repository.get(row.id).state, len(world.writes))
         return repository.get(row.id)
 
     return SimpleNamespace(
@@ -237,7 +237,7 @@ def resumed_swap(routine, monkeypatch):
     return row
 
 
-def timeout_verification(monkeypatch):
+def timeout_verification(monkeypatch, *, retry_after=None):
     verify = rotate.verify_resources
 
     def verify_after_writes(runtime, desired, label):
@@ -247,6 +247,8 @@ def timeout_verification(monkeypatch):
 
         def timeout(resource, **kwargs):
             if resource == last:
+                if retry_after is not None:
+                    raise SpotifyRateLimitError("Long wait", retry_after=retry_after)
                 raise SpotifyDeadlineError("Spotify retry would exceed the request deadline.")
             return items(resource, **kwargs)
 
@@ -407,6 +409,64 @@ def test_swap_verification_hold_checkpoint_outage(routine, resumed_swap, monkeyp
     completed = routine.run(row)
     assert completed.state == "needs_attention"
     assert completed.journal["recovery"]["reason"] == "read_retry_exhausted"
+    assert len(routine.world.writes) == 4
+
+
+@pytest.mark.parametrize("outage", ["initial", "rate_limit", "reconciliation_release", "verification_release"])
+def test_swap_retry_checkpoint_outage_preserves_writes_until_acceptance(routine, monkeypatch, outage):
+    from shuffify.services.operations import journal
+
+    row, _ = routine.enqueue("rotate", origin="scheduler", params={"target_size": 3, "rotation_count": 1})
+    first_retry = outage in ("initial", "rate_limit")
+    if not first_retry:
+        with monkeypatch.context() as patch:
+            timeout_verification(patch)
+            routine.run(row, finished=False)
+        make_due(routine, row.id)
+
+    if outage == "reconciliation_release":
+        def timeout(resource):
+            raise SpotifyDeadlineError("Recovery read deadline")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(routine.world, "read", timeout)
+            waiting = routine.run(row, finished=False)
+        assert waiting.journal["read_retry"]["parked"]
+        make_due(routine, row.id)
+
+    checkpoint = routine.repository.checkpoint
+    failed = False
+
+    class SlowSave(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz) + timedelta(seconds=10)
+
+    def fail_once(lease, document, **options):
+        nonlocal failed
+        retry = document.get("read_retry", {})
+        saving_retry = first_retry and retry
+        clearing_reconciliation = outage == "reconciliation_release" and retry and "key" not in retry
+        clearing_verification = outage == "verification_release" and not retry
+        if not failed and (saving_retry or clearing_reconciliation or clearing_verification):
+            failed = True
+            patch.setattr(journal, "datetime", SlowSave)
+            raise OperationalError("Saving read retry", {}, Exception())
+        return checkpoint(lease, document, **options)
+
+    with monkeypatch.context() as patch:
+        if first_retry:
+            timeout_verification(patch, retry_after=120 if outage == "rate_limit" else None)
+        patch.setattr(routine.repository, "checkpoint", fail_once)
+        started = datetime.now(timezone.utc)
+        waiting = routine.run(row, finished=False)
+    assert failed and len(routine.world.writes) == 4
+    if outage == "rate_limit":
+        assert waiting.lease_expires_at.replace(tzinfo=timezone.utc) >= started + timedelta(seconds=119)
+    make_due(routine, row.id)
+    completed = routine.run(row)
+    assert completed.state == "succeeded"
+    assert "accept.rotate" in completed.journal["runtime"]["local_steps"]
     assert len(routine.world.writes) == 4
 
 
