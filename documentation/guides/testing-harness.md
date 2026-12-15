@@ -548,6 +548,54 @@ Whether the tests pass or not, `e2e` then checks the network guard's log and
 both fakes' records, as `setup` does: it fails if any of them recorded
 anything, and otherwise exits with pytest's status.
 
+### Workshop lost-reply check
+
+From the repo root on Linux, use a disposable harness stack with dedicated PostgreSQL and
+Redis, the local fake providers, and ports and state reserved for this checkout. Run one
+test process at a time against the stack.
+
+```bash
+(
+  set -eu
+  unset HARNESS_PYTHON
+  cleanup() {
+    local status=$? cleanup_status=0
+    scripts/harness.sh down || cleanup_status=$?
+    if (( status == 0 )); then
+      status=$cleanup_status
+    fi
+    exit "$status"
+  }
+  trap cleanup EXIT
+
+  git rev-parse HEAD
+  scripts/harness.sh setup --quick
+  .venv/bin/python -m playwright install --with-deps --only-shell chromium
+  case_id=tests/e2e/test_workshop_source_recovery.py::test_reload_recovers_unsent_archive_step_after_lost_target_reply
+  report_dir=$(mktemp -d .harness/lost-reply.XXXXXX)
+  printf 'JUnit report will be written to %s/lost-reply.xml\n' "$report_dir"
+  scripts/harness.sh e2e "$case_id" --collect-only -q
+  scripts/harness.sh e2e "$case_id" --fail-on-skip -o junit_family=xunit1 \
+    --junitxml="$report_dir/lost-reply.xml"
+)
+```
+
+Confirm collection lists the exact node ID. For a passing result, confirm that the same
+case executed once without skips, setup or teardown errors, or test failures, and that the
+wrapper exited successfully after its network and fake-provider checks. Collection alone
+shows selection. A skip, unexecuted case, or missing report or checkpoint leaves execution
+evidence incomplete.
+
+Read the `lost_reply_evidence` property in the JUnit report for the checkpoints
+recorded before reset. Review makes zero mutations. The
+worker completes the save and fake Spotify records one target DELETE, leaving 39 tracks in
+order. The browser receives a simulated lost reply, and the first reload makes zero
+additional writes. Confirming the outstanding step makes one archive POST with the removed
+track present once. The second reload and final check after the worker and fake settle show
+zero extra writes. Share the revision, node ID, result and observed counts and state checks.
+Keep request bodies, headers and tokens out of the evidence. This focused check complements
+the complete [Linux harness job](#harness-job).
+
 ### The browser pass
 
 `tests/e2e/test_pages.py` opens every page in headless Chromium (Playwright),
