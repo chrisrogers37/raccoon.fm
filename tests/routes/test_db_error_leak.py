@@ -95,20 +95,24 @@ class TestWriteFailuresReturnAuthoredMessages:
 
     def test_update_workshop_session(self, mock_auth, auth_client, failing_commit):
         mock_auth.return_value = MagicMock()
-        session_id = WorkshopSessionService.save_session(workspace_of("user123").id, "p1", "Saved", []).id
+        draft = WorkshopSessionService.save_session(workspace_of("user123").id, "p1", "Saved", [])
+        session_id, revision = draft.id, draft.version
         with failing_commit():
             resp = auth_client.put(
                 api_path(f"/workshop/sessions/{session_id}"),
-                json={"session_name": "SENTINEL-NAME", "track_uris": []},
+                json={"session_name": "SENTINEL-NAME", "track_uris": [], "expected_revision": revision},
             )
         assert_authored(resp, 500, "Failed to update session.")
         assert "SENTINEL-NAME" not in resp.get_data(as_text=True)
 
     def test_delete_workshop_session(self, mock_auth, auth_client, failing_commit):
         mock_auth.return_value = MagicMock()
-        session_id = WorkshopSessionService.save_session(workspace_of("user123").id, "p1", "Saved", []).id
+        draft = WorkshopSessionService.save_session(workspace_of("user123").id, "p1", "Saved", [])
+        session_id, revision = draft.id, draft.version
         with failing_commit():
-            resp = auth_client.delete(api_path(f"/workshop/sessions/{session_id}"))
+            resp = auth_client.delete(
+                api_path(f"/workshop/sessions/{session_id}"), json={"expected_revision": revision}
+            )
         assert_authored(resp, 500, "Failed to delete session.")
 
     def test_update_settings(self, mock_auth, auth_client, workspace, failing_commit):

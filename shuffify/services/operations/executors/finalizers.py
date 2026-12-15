@@ -36,6 +36,12 @@ class FinalizeRow:
 
 
 @dataclass(frozen=True)
+class SourceRemovalReview:
+    snapshot_id: str
+    track_uris: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class _FinalizerConfig:
     workspace_id: int
     target_playlist_id: str
@@ -53,6 +59,7 @@ class _FinalizerConfig:
 @dataclass(frozen=True)
 class FinalizeRaidsConfig(_FinalizerConfig):
     pending_rows: tuple[FinalizeRow, ...]
+    source_review: SourceRemovalReview | None = None
 
     def __post_init__(self):
         super().__post_init__()
@@ -60,7 +67,7 @@ class FinalizeRaidsConfig(_FinalizerConfig):
 
 
 @dataclass(frozen=True)
-class FinalizeRestoreConfig(_FinalizerConfig):
+class _ArchiveTrackSelection(_FinalizerConfig):
     track_uris: tuple[str, ...]
 
     def __post_init__(self):
@@ -69,7 +76,12 @@ class FinalizeRestoreConfig(_FinalizerConfig):
 
 
 @dataclass(frozen=True)
-class ArchiveAppendConfig(FinalizeRestoreConfig):
+class FinalizeRestoreConfig(_ArchiveTrackSelection):
+    source_review: SourceRemovalReview | None = None
+
+
+@dataclass(frozen=True)
+class ArchiveAppendConfig(_ArchiveTrackSelection):
     baseline_track_uris: tuple[str, ...]
 
     def __post_init__(self):
@@ -118,6 +130,30 @@ def _validate(runtime, config, expected_type, prepare_key):
         raise FinalizerRejected("invalid_configuration", "The captured archive contains invalid track URIs.")
 
 
+def _validate_removal(config, observed, present, requested):
+    # Spotify's DELETE accepts URIs. Permit at most one matching source row for
+    # each selected track, and require the exact scope from the review.
+    review = config.source_review
+    if len(set(present)) != len(present) or len(set(requested)) != len(requested):
+        raise FinalizerRejected(
+            "ambiguous_source_selection",
+            "The source contains multiple copies of a selected track. Review the source before continuing.",
+        )
+    if review is None:
+        if present:
+            raise FinalizerRejected("source_review_required", "Review the source playlist before removing tracks.")
+        return
+    if (
+        not observed
+        or not review.snapshot_id
+        or review.snapshot_id != observed["snapshot_id"]
+        or review.track_uris != tuple(present)
+    ):
+        raise FinalizerRejected("source_changed", "The source playlist changed. Review it before removing tracks.")
+    if type(config) is FinalizeRestoreConfig and set(present) != set(requested):
+        raise FinalizerRejected("source_changed", "Some selected tracks are missing from the archive. Review it again.")
+
+
 def _prepare(runtime, config, label):
     target, source = config.target_playlist_id, config.source_playlist_id
     before = {target: runtime.read_resource(target)}
@@ -157,13 +193,15 @@ def _prepare(runtime, config, label):
         choices.update(baseline_track_uris=list(config.baseline_track_uris), source_affected_count=affected)
         extra = {"archived_count": len(requested)}
     else:
+        _validate_removal(config, before.get(source), present, requested)
         if present:
             desired[source]["track_uris"] = [value for value in current if value not in selected]
             actions = [
                 {
                     "kind": "remove",
                     "resource": source,
-                    "track_uris": list(dict.fromkeys(requested)),
+                    "track_uris": present,
+                    "snapshot_bound": True,
                     "before": deepcopy(before[source]),
                 }
             ]

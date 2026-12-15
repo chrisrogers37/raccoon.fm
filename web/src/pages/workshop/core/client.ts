@@ -1,9 +1,9 @@
+import { parseSourceContext } from "./source-review.ts";
 import { isDraftMap } from "./draft-identity.ts";
 import { loadReview } from "../../library/api.ts";
 import type { ApiClient } from "../../../api/client.ts";
 import type {
   JsonRecord,
-  PlaylistRef,
   PlaylistSummary,
   UserPlaylistsContext,
   Operation,
@@ -16,7 +16,7 @@ import type {
   CommitBody,
   CurrentObservation,
   NamedDraft,
-  DraftOccurrenceMap,
+  NamedDraftWrite,
   SnapshotRestoreReview,
   TargetResult,
   VisibilityReview,
@@ -174,6 +174,7 @@ function draft(
     (id !== undefined && v.id !== id) ||
     v.playlist_id !== target ||
     typeof v.session_name !== "string" ||
+    typeof v.revision !== "string" || !v.revision.trim() || v.revision.length > 64 ||
     !strings(v.track_uris) ||
     !v.track_uris.every(trackURI) ||
     v.track_count !== v.track_uris.length ||
@@ -284,23 +285,11 @@ export function createWorkshopClient(api: ApiClient, target: string) {
   return {
     context: async () => parseContext(await completed(base), target),
     current: async () => parseCurrent(await completed(`${base}/current-state`)),
-    sourceContext: async (raid: boolean, archive: boolean) => {
-      const v = await completed<{
-        success: true;
-        target: PlaylistRef;
-        raid: PlaylistRef | null;
-        archive: (PlaylistRef & { baseline_track_uris: string[] }) | null;
-      }>(`${base}/source-context?raid=${+raid}&archive=${+archive}`);
-      if (
-        !record(v.target) ||
-        v.target.id !== target ||
-        typeof v.target.name !== "string" ||
-        !(v.raid === null || record(v.raid)) ||
-        !(v.archive === null || record(v.archive))
-      )
-        throw new ProtocolError("Source review names a different target.");
-      return v;
-    },
+    sourceContext: async (raid: boolean, archive: boolean) =>
+      parseSourceContext(
+        await completed(`${base}/source-context?raid=${+raid}&archive=${+archive}`),
+        target,
+      ),
     commit: (body: CommitBody, key: string) =>
       queued(`${base}/commit`, body, key),
     visibilityReview: async (publicValue: boolean) =>
@@ -334,13 +323,17 @@ export function createWorkshopClient(api: ApiClient, target: string) {
         },
         key,
       ),
-    drafts: async () => {
-      const v = await completed<{ success: true; sessions: NamedDraft[] }>(
-        `${base}/sessions`,
+    drafts: async (writeId?: string) => {
+      const v = await completed<{ success: true; sessions: NamedDraft[]; applied_write_id?: string | null }>(
+        `${base}/sessions${writeId ? `?draft_write_id=${encodeURIComponent(writeId)}` : ""}`,
       );
-      if (!Array.isArray(v.sessions))
+      if (!Array.isArray(v.sessions) ||
+          (writeId && v.applied_write_id !== null && v.applied_write_id !== writeId))
         throw new ProtocolError("Saved drafts are unavailable.");
-      return v.sessions.map((d) => draft(d, target, undefined, true));
+      return {
+        drafts: v.sessions.map((d) => draft(d, target, undefined, true)),
+        applied: !!writeId && v.applied_write_id === writeId,
+      };
     },
     draft: async (id: number) =>
       draft(
@@ -352,33 +345,25 @@ export function createWorkshopClient(api: ApiClient, target: string) {
         target,
         id,
       ),
-    saveDraft: async (
-      name: string,
-      uris: readonly string[],
-      id: number | undefined,
-      occurrenceMap: DraftOccurrenceMap,
-      writeId: string,
-    ) =>
-      draft(
-        (
-          await completed<{ success: true; session: NamedDraft }>(
-            id ? `/api/workshop/sessions/${id}` : `${base}/sessions`,
-            {
-              method: id ? "PUT" : "POST",
-              json: {
-                session_name: name,
-                track_uris: uris,
-                occurrence_map: occurrenceMap,
-                draft_write_id: writeId,
-              },
-            },
-          )
-        ).session,
-        target,
-        id,
-      ),
-    deleteDraft: (id: number) =>
-      completed(`/api/workshop/sessions/${id}`, { method: "DELETE" }),
+    writeDraft: async (write: NamedDraftWrite) => {
+      const body = {
+        draft_write_id: write.writeId,
+        ...(write.kind !== "create" ? { expected_revision: write.revision } : {}),
+        ...(write.kind !== "delete" ? {
+          session_name: write.name,
+          track_uris: write.order,
+          occurrence_map: write.map,
+        } : {}),
+      };
+      const result = await completed<{ success: true; draft_write_id: string; session?: NamedDraft | null }>(
+        write.kind === "create" ? `${base}/sessions` : `/api/workshop/sessions/${write.id}`,
+        { method: { create: "POST", update: "PUT", delete: "DELETE" }[write.kind], json: body },
+      );
+      if (result.draft_write_id !== write.writeId)
+        throw new ProtocolError("The server did not confirm the saved draft request.");
+      if (write.kind === "delete" || !result.session) return null;
+      return draft(result.session, target, write.kind === "update" ? write.id : undefined);
+    },
   };
 }
 export type WorkshopClient = ReturnType<typeof createWorkshopClient>;

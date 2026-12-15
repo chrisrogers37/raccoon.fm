@@ -463,7 +463,10 @@ export function createAdmissionRegistry(
         for (const [k, v] of Object.entries(r.body.value)) body.set(k, v);
       const reply = await api.request<never>(r.path, {
         method: "POST",
-        headers: { "Idempotency-Key": r.key },
+        headers: {
+          "Idempotency-Key": r.key,
+          ...(a.continuation && { "X-Workshop-Parent": a.continuation.parentKey }),
+        },
         ...(body ? { body } : { json: r.body.value }),
       });
       if (reply.status !== "accepted")
@@ -866,6 +869,21 @@ export function createAdmissionRegistry(
     return Object.freeze({
       parentKey: parent.key,
       taskKeys: Object.freeze(continuations.map((c) => c.request.key)),
+      // Attach owned operations returned with a freshly read playlist. This
+      // consumes the reservation without re-submitting the target or sources.
+      restore(
+        operation: Operation,
+        children: readonly { key: string; operation: Operation }[],
+        confirmed: string | null,
+      ) {
+        if (confirmed !== actor || dispatched) throw new MissingCsrfTokenError();
+        if (children.some((child) => !continuations.some((c) => c.request.key === child.key)))
+          throw new ProtocolError("Unexpected source operation.");
+        dispatched = true;
+        accept(parent.key, operation, false);
+        for (const child of children) accept(child.key, child.operation);
+        operations.accept(operation);
+      },
       submitTarget(confirmed: string | null) {
         if (confirmed !== actor) throw new MissingCsrfTokenError();
         if (dispatched)

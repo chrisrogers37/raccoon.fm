@@ -1,3 +1,4 @@
+import type { CommitPreflight } from "./save-plan.ts";
 import type {
   SourcePrepareInput,
   SourceReviewedWork,
@@ -54,6 +55,7 @@ export interface SourceCoordinator {
   targetConfirmed?(proof: SourceTargetConfirmation): void;
   retainedWork?(): readonly SourceRetainedWork[];
   manualDraftMutation?(event: ManualDraftMutation): void;
+  captureRemovalUndo?(): () => void;
 }
 export type PermissionGroup =
   | "draft"
@@ -93,13 +95,16 @@ export interface OrderSummary {
   removed_count: number;
   order_changed: boolean;
 }
+export type CommitMode = "unchanged" | "move" | "add" | "remove" | "replace";
 export interface CommitBody {
   readonly baseline_track_uris: readonly string[];
   readonly track_uris: readonly string[];
   /** Per saved slot, the baseline index of its row (null when added); lets pins follow their own row. */
   readonly sources?: readonly (number | null)[];
-  /** Baseline rows' added_at for validating source indexes when the baseline has duplicate URIs. */
+  /** Dates of the exact baseline rows that were reviewed. */
   readonly baseline_added_at?: readonly (string | null)[];
+  readonly baseline_snapshot_id?: string;
+  readonly reviewed_mode?: CommitMode;
 }
 export interface ReviewBinding {
   version: 1;
@@ -165,7 +170,7 @@ export type ReviewedAction = DeepReadonly<
     staging: SourceStagingSnapshot[];
     summary: OrderSummary;
   } & (
-    | { kind: "commit"; body: CommitBody; sourceReview: SourceReviewedWork }
+    | { kind: "commit"; body: CommitBody; preflight: CommitPreflight; sourceReview: SourceReviewedWork }
     | {
         kind: "snapshot_restore";
         snapshotId: number;
@@ -213,17 +218,23 @@ export interface Receipt {
   readonly message: string;
   readonly retryUntil: number;
 }
+export interface DraftTrackLabel {
+  name: string;
+  artists: string[];
+}
 export interface DraftOccurrenceMap {
   version: 1;
   baseline_count: number;
   fingerprint: string;
   snapshot_id: string | null;
   sources: (number | null)[];
+  additions?: Record<string, DraftTrackLabel>;
 }
 export interface NamedDraft {
   occurrence_map?: DraftOccurrenceMap | null;
   mapUnavailable?: "version" | "references";
   draft_write_id?: string;
+  revision: string;
   id: number;
   playlist_id: string;
   session_name: string;
@@ -232,6 +243,24 @@ export interface NamedDraft {
   created_at: string | null;
   updated_at: string | null;
 }
+export type NamedDraftWrite =
+  | {
+      kind: "create";
+      writeId: string;
+      name: string;
+      order: string[];
+      map: DraftOccurrenceMap;
+    }
+  | {
+      kind: "update";
+      writeId: string;
+      id: number;
+      revision: string;
+      name: string;
+      order: string[];
+      map: DraftOccurrenceMap;
+    }
+  | { kind: "delete"; writeId: string; id: number; revision: string };
 export type ToolId =
   | "algorithms"
   | "locks"
@@ -244,7 +273,9 @@ export type ToolId =
   | "routines";
 export interface WorkshopState {
   readonly orderUndo: null | {
-    readonly kind: "move" | "shuffle";
+    readonly kind: "move" | "shuffle" | "remove";
+    readonly restoreStaging?: () => void;
+    readonly configRevision?: number;
     readonly before: readonly Occurrence[];
     readonly revision: number;
     readonly lockRevision: number;

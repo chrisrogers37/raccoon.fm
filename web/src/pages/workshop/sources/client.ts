@@ -1,3 +1,4 @@
+import { parseSourceContext } from "../core/source-review.ts";
 import type { ApiClient, ApiRequestInit } from "../../../api/client.ts";
 import type { JsonRecord, WorkshopTrack } from "../../../api/contracts.ts";
 import { ApiRequestError, ProtocolError } from "../../../api/errors.ts";
@@ -79,29 +80,7 @@ export function createSourcesClient(api: ApiClient, target: string) {
       const v = await completed(
         `/api/workshop/${encodeURIComponent(target)}/source-context?raid=${Number(raid)}&archive=${Number(archive)}`,
       );
-      if (
-        !record(v.target) ||
-        v.target.id !== target ||
-        typeof v.target.name !== "string"
-      )
-        return invalid("The source context names another target.");
-      for (const name of ["raid", "archive"] as const) {
-        const x = v[name];
-        if (
-          x !== null &&
-          (!record(x) ||
-            !playlistId(x.id) ||
-            x.id === target ||
-            typeof x.name !== "string" ||
-            (name === "archive" &&
-              (!Array.isArray(x.baseline_track_uris) ||
-                !x.baseline_track_uris.every(uri))))
-        )
-          return invalid(
-            "The current source identity or full archive order is unavailable.",
-          );
-      }
-      return v as unknown as import("./types.ts").SourceContext;
+      return parseSourceContext(v, target);
     },
     async pair() {
       const v = await completed(base + "/pair");

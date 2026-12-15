@@ -167,7 +167,7 @@ export function observedOccurrences(
 }
 /**
  * Which baseline row each draft slot holds (null for a row added in the draft).
- * Omitted when it cannot be stated exactly, so the save falls back to URIs.
+ * Omitted when the draft cannot identify those rows.
  */
 export function commitSources(
   baseline: readonly Occurrence[],
@@ -187,17 +187,4 @@ export function commitSources(
     sources.push(i);
   }
   return { sources };
-}
-/**
- * The dates behind source indexes for a baseline with duplicate URIs.
- * A swap between those copies can invalidate the indexes even in a draft
- * that also adds or removes tracks.
- */
-export function commitBaselineAddedAt(
-  baseline: readonly Occurrence[],
-  sources: readonly (number | null)[] | undefined,
-): { baseline_added_at?: (string | null)[] } {
-  if (!sources || new Set(uris(baseline)).size === baseline.length)
-    return {};
-  return { baseline_added_at: baseline.map((r) => r.track.added_at ?? null) };
 }

@@ -31,8 +31,8 @@ def cleanup(routine):  # noqa: F811
     ]
     db.session.add_all(pending)
     db.session.commit()
-    routine.world.playlists["collection"]["track_uris"] = [uri(1), uri(1), uri(2), uri(4)]
-    routine.world.playlists["archive"]["track_uris"] = [uri(1), uri(1), uri(2), uri(6)]
+    routine.world.playlists["collection"]["track_uris"] = [uri(1), uri(2), uri(4)]
+    routine.world.playlists["archive"]["track_uris"] = [uri(1), uri(2), uri(6)]
     routine.pending_ids = [row.id for row in pending]
 
     def enqueue(kind="raids", **overrides):
@@ -47,6 +47,18 @@ def cleanup(routine):  # noqa: F811
         if kind == "append":
             values["baseline_track_uris"] = list(routine.world.playlists["archive"]["track_uris"])
         values.update(overrides)
+        source_id = values["source_playlist_id"]
+        if kind != "append" and source_id in routine.world.playlists and "source_review" not in values:
+            selected = (
+                {db.session.get(PendingRaidTrack, track_id).track_uri for track_id in values["track_ids"]}
+                if kind == "raids"
+                else set(values["track_uris"])
+            )
+            observed = routine.world.playlists[source_id]
+            values["source_review"] = {
+                "snapshot_id": observed["snapshot_id"],
+                "track_uris": [u for u in observed["track_uris"] if u in selected],
+            }
         with Session(db.engine) as storage:
             command = {"raids": capture_raids, "append": capture_append, "restore": capture_restore}[kind](
                 storage, routine.workspace.id, "target", **values
@@ -96,7 +108,7 @@ def test_finalizer_accepts_one_source_step_without_changing_saved_target(cleanup
         receipt = completed.journal["boundaries"]["accepted"][0]["result"]["receipt"]
         assert receipt["promoted_ids"] == cleanup.pending_ids
     elif kind == "append":
-        assert cleanup.world.playlists["archive"]["track_uris"] == [uri(1), uri(1), uri(2), uri(6), uri(1), uri(2)]
+        assert cleanup.world.playlists["archive"]["track_uris"] == [uri(1), uri(2), uri(6), uri(1), uri(2)]
     else:
         assert cleanup.world.playlists["archive"]["track_uris"] == [uri(6)]
 

@@ -125,7 +125,12 @@ async function backend(
       return send({
         success: true,
         target: { id: "target", name: "Evening Collection" },
-        raid: { id: "collection", name: "Holding room" },
+        raid: {
+          id: "collection",
+          name: "Holding room",
+          snapshot_id: "collection-1",
+          baseline_track_uris: [],
+        },
         archive: null,
       });
     if (path.startsWith("/api/operations/"))
@@ -236,6 +241,7 @@ test("common keyboard Save names source work and continues only its original aut
   ]);
   expect(calls[1]!.body).toEqual({
     source_playlist_id: "collection",
+    source_review: { snapshot_id: "collection-1", track_uris: [] },
     target_track_uris: workshopContext().tracks.map((x) => x.uri),
     track_ids: [11],
   });

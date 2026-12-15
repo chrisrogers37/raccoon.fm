@@ -5,6 +5,7 @@ import { useConfirm } from "../../components/tasks/ConfirmDialog";
 import { useWorkshop } from "./workspace";
 import { ActorTask } from "./ReviewPanel";
 import type { WorkshopController } from "./core/controller";
+import type { DraftTrackLabel } from "./core/types";
 export function NamedDrafts({
   controller: c,
 }: {
@@ -65,10 +66,23 @@ export function NamedDrafts({
           </Button>
         </form>
         {s.draftsUnknown && (
-          <p role="status">
-            A local save or deletion is unconfirmed. Refresh the list to
-            reconcile it before sending another change.
-          </p>
+          <div className="sh-workshop-panel-stack">
+            <p role="status">
+              The previous change is unconfirmed. Refresh to check its result,
+              or retry the same request safely.
+            </p>
+            <Button
+              variant="secondary"
+              busy={s.draftsBusy}
+              disabled={now < s.retryUntil || !c.permission("history").allowed}
+              onClick={() => {
+                setSelected(null);
+                void c.retryDraftWrite();
+              }}
+            >
+              Retry saved draft change
+            </Button>
+          </div>
         )}
         <Button
           variant="secondary"
@@ -90,7 +104,7 @@ export function NamedDrafts({
                 {d.track_count} tracks ·{" "}
                 {d.updated_at ?? d.created_at ?? "Date unavailable"}
               </p>
-              <SavedOrder uris={d.track_uris} />
+              <SavedOrder uris={d.track_uris} labels={d.occurrence_map?.additions} />
               {d.mapUnavailable && (
                 <p>
                   {d.mapUnavailable === "version"
@@ -113,7 +127,6 @@ export function NamedDrafts({
                     now < s.retryUntil ||
                     s.draftsBusy ||
                     !!d.mapUnavailable ||
-                    s.draftsUnknown ||
                     c.hasUnresolvedReceipt() ||
                     c.hasRetainedSourceWork() ||
                     !c.permission("history").allowed ||
@@ -165,7 +178,7 @@ export function NamedDrafts({
                         confirmLabel: "Update draft",
                       })
                     )
-                      void c.saveDraft(d.session_name, d.id);
+                      void c.saveDraft(d.session_name, d.id, d.revision);
                   }}
                 >
                   Update {d.session_name}
@@ -188,7 +201,7 @@ export function NamedDrafts({
                         danger: true,
                       })
                     )
-                      void c.deleteDraft(d.id);
+                      void c.deleteDraft(d.id, d.revision);
                   }}
                 >
                   Delete {d.session_name}
@@ -202,7 +215,10 @@ export function NamedDrafts({
   );
 }
 
-function SavedOrder({ uris }: { uris: readonly string[] }) {
+function SavedOrder({ uris, labels }: {
+  uris: readonly string[];
+  labels?: Record<string, DraftTrackLabel> | undefined;
+}) {
   const [open, setOpen] = useState(false);
   return (
     <details
@@ -221,7 +237,7 @@ function SavedOrder({ uris }: { uris: readonly string[] }) {
                   target="_blank"
                   rel="noopener noreferrer"
                 >
-                  #{i + 1} · {uri.split(":")[2]} ↗
+                  #{i + 1} · {labels?.[i]?.name ?? uri.split(":")[2]} ↗
                 </a>
               </li>
             ))}

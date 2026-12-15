@@ -9,7 +9,7 @@ from typing import Annotated, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 
-from shuffify.schemas.workshop_finalize_requests import PlaylistID, TrackURI
+from shuffify.schemas.workshop_finalize_requests import PlaylistID, ReviewedSourceRemoval, TrackURI
 
 RowID = Annotated[StrictInt, Field(gt=0)]
 
@@ -56,6 +56,7 @@ class FinalizerCommand(CapturedFinalizerModel):
 
 class FinalizeRaidsCommand(FinalizerCommand):
     kind = "workshop_finalize_raids"
+    source_review: ReviewedSourceRemoval | None = None
     pending_rows: Annotated[list[FinalizerPendingRow], Field(min_length=1)]
 
     @property
@@ -82,3 +83,4 @@ class ArchiveAppendCommand(ArchiveCommand):
 
 class FinalizeRestoreCommand(ArchiveCommand):
     kind = "workshop_finalize_restore"
+    source_review: ReviewedSourceRemoval | None = None

@@ -157,7 +157,7 @@ function Summary({ r }: { r: ReviewedAction }) {
       <>
         <p>
           Restore snapshot {r.snapshotId} to {r.target.name}. This changes
-          Spotify now.
+          Spotify when you confirm.
         </p>
         <p>
           {r.context.current.track_count} → {r.desired.length} tracks ·{" "}
@@ -225,6 +225,15 @@ function Summary({ r }: { r: ReviewedAction }) {
           )}
         </>
       )}
+      {"error" in r.preflight ? (
+        <p role="alert">{r.preflight.message}</p>
+      ) : r.preflight.mode === "replace" ? (
+        <p role="status">
+          Saving will replace every entry in this playlist. Spotify assigns new
+          added dates to all {r.desired.length} entries, including songs kept in
+          the draft. The dates below are from before this save.
+        </p>
+      ) : null}
       <Orders before={r.baseline} after={r.desired} />
     </>
   );
@@ -267,6 +276,17 @@ function Comparison({ controller: c }: { controller: WorkshopController }) {
       uri: track.uri,
       track,
     })) ?? [];
+  // Separate changes seen on Spotify from the user's local edits. The first
+  // draft mismatch alone can hide a later edit in the remote playlist.
+  const remoteChanges: number[] = [];
+  if (current) {
+    for (let i = 0; i < Math.max(current.tracks.length, s.baseline.length); i++) {
+      const entry = current.tracks[i], original = s.baseline[i];
+      if (entry?.uri !== original?.uri ||
+          (entry?.added_at ?? null) !== (original?.track.added_at ?? null))
+        remoteChanges.push(i + 1);
+    }
+  }
   const reload = c.permission("history");
   return (
     <section className="sh-workshop-panel-stack">
@@ -284,6 +304,16 @@ function Comparison({ controller: c }: { controller: WorkshopController }) {
       )}
       {current && (
         <>
+          <strong>Spotify since you started</strong>
+          {remoteChanges.length ? (
+            <p role="status">
+              {remoteChanges.length} {remoteChanges.length === 1 ? "position differs" : "positions differ"} from the original playlist.
+              {" "}{remoteChanges.slice(0, 5).map(n => "#" + n).join(", ")}{remoteChanges.length > 5 ? "…" : ""}
+              {" "}Check the changes before saving.
+            </p>
+          ) : (
+            <p>No differences in song order or added dates since this draft started.</p>
+          )}
           <strong>
             {matches
               ? "Current order matches this draft."
@@ -418,6 +448,7 @@ export function ReviewPanel({
   openCompare,
   openResults,
   review,
+  retryLabel,
   openTool,
 }: {
   controller: WorkshopController;
@@ -426,6 +457,7 @@ export function ReviewPanel({
   openCompare: (trigger: HTMLElement) => void;
   openResults: () => void;
   review: () => Promise<void>;
+  retryLabel: string;
   openTool: WorkshopToolContext["openTool"];
 }) {
   const s = useWorkshop(c),
@@ -488,7 +520,7 @@ export function ReviewPanel({
               disabled={s.reviewing || now < s.retryUntil}
               onClick={() => void review()}
             >
-              Review again
+              {retryLabel}
             </Button>
           </>
         ) : (
@@ -503,6 +535,9 @@ export function ReviewPanel({
                       : "Reviewed order"}
                 </h3>
                 <Summary r={r} />
+                {r.kind === "snapshot_restore" && c.hasDraft() && (
+                  <p role="status">Restoring replaces your unsaved draft and staged Inbox or Archive changes. Closing this review keeps them.</p>
+                )}
                 {r.kind === "commit" && r.sourceReview.tasks.length > 0 && (
                   <section aria-labelledby="workshop-source-review-heading">
                     <h3 id="workshop-source-review-heading">
@@ -514,33 +549,60 @@ export function ReviewPanel({
                       remains available for review.
                     </p>
                     <ol>
-                      {r.sourceReview.tasks.map((task) => (
-                        <li key={task.id}>
-                          <strong>{task.label}</strong>
-                          <p>
-                            {task.selectedCount} selected{" "}
-                            {task.selectedCount === 1 ? "track" : "tracks"} ·{" "}
-                            {task.source?.name ?? "Pending inbox only"}
-                          </p>
-                          {task.dependsOn.length > 0 && (
+                      {r.sourceReview.tasks.map((task) => {
+                        const removed =
+                          task.kind === "archive_append"
+                            ? []
+                            : task.body.source_review?.track_uris ?? [];
+                        return (
+                          <li key={task.id}>
+                            <strong>{task.label}</strong>
                             <p>
-                              After:{" "}
-                              {task.dependsOn
-                                .map(
-                                  (id) =>
-                                    r.sourceReview.tasks.find(
-                                      (t) => t.id === id,
-                                    )!.label,
-                                )
-                                .join(", ")}
+                              {task.selectedCount} selected{" "}
+                              {task.selectedCount === 1 ? "track" : "tracks"} ·{" "}
+                              {task.source?.name ?? "Pending inbox only"}
                             </p>
-                          )}
-                          <details className="sh-workshop-details">
-                            <summary>Reviewed source request details</summary>
-                            <pre>{JSON.stringify(task.body, null, 2)}</pre>
-                          </details>
-                        </li>
-                      ))}
+                            {task.kind !== "archive_append" && task.source && (
+                              <p>
+                                {removed.length
+                                  ? `${removed.length} ${removed.length === 1 ? "track" : "tracks"} will be removed from ${task.source.name}.`
+                                  : `No tracks will be removed from ${task.source.name}.`}
+                              </p>
+                            )}
+                            {task.dependsOn.length > 0 && (
+                              <p>
+                                After{" "}
+                                {task.dependsOn
+                                  .map(
+                                    (id) =>
+                                      r.sourceReview.tasks.find(
+                                        (t) => t.id === id,
+                                      )!.label,
+                                  )
+                                  .join(", ")}
+                              </p>
+                            )}
+                            {removed.length > 0 && (
+                              <details className="sh-workshop-details">
+                                <summary>Tracks leaving this source</summary>
+                                <ul>
+                                  {removed.map((uri) => {
+                                    const track = r.desired.find((row) => row.uri === uri)?.track;
+                                    return (
+                                      <li key={uri}>
+                                        {track && track.name !== "Saved track" ? track.name : uri}
+                                        {track?.artists.filter(Boolean).length
+                                          ? ` · ${track.artists.filter(Boolean).join(", ")}`
+                                          : ""}
+                                      </li>
+                                    );
+                                  })}
+                                </ul>
+                              </details>
+                            )}
+                          </li>
+                        );
+                      })}
                     </ol>
                   </section>
                 )}
@@ -551,10 +613,17 @@ export function ReviewPanel({
                 <Button
                   disabled={
                     !c.permission(r.kind === "privacy" ? "metadata" : "save")
-                      .allowed || s.reviewing
+                      .allowed || s.reviewing ||
+                    (r.kind === "commit" && "error" in r.preflight)
                   }
                   onClick={async () => {
                     try {
+                      if (r.kind === "snapshot_restore" && c.hasDraft() && !(await confirm({
+                        title: "Replace your unsaved draft?",
+                        message: "A successful restore replaces the playlist on Spotify and discards this draft and its staged changes.",
+                        confirmLabel: "Restore and replace draft",
+                        danger: true,
+                      }))) return;
                       await c.submitReviewed(r.id);
                     } catch (e) {
                       setError(

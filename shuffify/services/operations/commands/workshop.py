@@ -28,7 +28,8 @@ def _prepare_commit(runtime, service, command):
     return service.prepare_commit(
         command.playlist_id, runtime.workspace, command.baseline_track_uris, command.track_uris,
         sources=command.sources, positional=True, baseline_added_at=command.baseline_added_at,
-        preserve_occurrences=pin_revision is not None,
+        preserve_occurrences=pin_revision is not None, baseline_snapshot_id=command.baseline_snapshot_id,
+        reviewed_mode=command.reviewed_mode,
     )
 
 

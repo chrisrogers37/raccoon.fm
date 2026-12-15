@@ -116,6 +116,11 @@ export function WorkshopPage({
     decision = useDraftDecision(),
     notice = useRef(""),
     events = useRef(0);
+  const panelStack = useRef<typeof tasks.stack | null>(tasks.stack);
+  useLayoutEffect(() => {
+    panelStack.current = tasks.stack;
+    return () => { panelStack.current = null; };
+  }, [tasks.stack]);
   const reviewedDestination = useRef<{
     reviewId: number;
     playlist: PlaylistDestination;
@@ -160,6 +165,7 @@ export function WorkshopPage({
       intent.mode,
       "reviewId" in intent ? intent.reviewId : null,
     ]);
+    const original = intent.mode === "review" ? c.getSnapshot().review : null;
     if (tasks.stack.at(-1)?.id === id) {
       document
         .querySelector<HTMLElement>(".sh-task-panel:not([hidden]) h2")
@@ -188,7 +194,15 @@ export function WorkshopPage({
               openIntent({ mode: "compare" }, button, "push")
             }
             openResults={() => openResults(trigger)}
-            review={() => review(intent.destination)}
+            review={async () => {
+              if (original?.kind === "snapshot_restore") openTool("snapshots");
+              else if (original?.kind === "privacy") openTool("details");
+              else await review(intent.destination);
+            }}
+            retryLabel={
+              original?.kind === "snapshot_restore" ? "Return to snapshots" :
+                original?.kind === "privacy" ? "Return to playlist details" : "Review again"
+            }
             openTool={openTool}
           />
         ),
@@ -216,6 +230,7 @@ export function WorkshopPage({
     openIntent({ mode: "review", reviewId: r.id });
   }
   async function review(destination?: PlaylistDestination) {
+    const startingPanel = panelStack.current;
     const active = document.activeElement;
     const trigger =
       active instanceof HTMLElement &&
@@ -224,12 +239,16 @@ export function WorkshopPage({
         : toolsButton.current;
     try {
       const r = await c.prepareReview();
+      if (!startingPanel || panelStack.current !== startingPanel) return;
       reviewedDestination.current = destination
         ? { reviewId: r.id, playlist: destination }
         : null;
-      openIntent({ mode: "review", reviewId: r.id, destination }, trigger);
+      const selected = document.querySelector<HTMLElement>(
+        "[data-occurrence][data-selected] [data-row-actions]",
+      );
+      openIntent({ mode: "review", reviewId: r.id, destination }, selected ?? trigger);
     } catch (e) {
-      if (!c.accessConfirmed()) return;
+      if (!c.accessConfirmed() || !startingPanel || panelStack.current !== startingPanel) return;
       announce(
         e instanceof Error ? e.message : "The draft could not be reviewed.",
         `workshop-review-error-${++events.current}`,
@@ -605,9 +624,9 @@ export function WorkshopPage({
                             });
                           }}
                         >
-                          {s.orderUndo.kind === "move"
-                            ? "Undo move"
-                            : "Undo shuffle"}
+                          {s.orderUndo.kind === "remove"
+                            ? "Undo removal"
+                            : s.orderUndo.kind === "move" ? "Undo move" : "Undo shuffle"}
                         </Button>
                       )}
                       {(receipt || c.hasRetainedSourceWork()) && (
@@ -624,7 +643,7 @@ export function WorkshopPage({
                         <Button
                           variant="secondary"
                           disabled={
-                            !!busy && receipt?.review.kind !== "privacy"
+                            (!!busy || receipt?.status === "unknown") && receipt?.review.kind !== "privacy"
                           }
                           onClick={async () => {
                             if (

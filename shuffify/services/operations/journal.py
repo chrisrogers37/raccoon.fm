@@ -671,7 +671,11 @@ class DurableJournal:
             self.doc["resources"].get(resource, {}).get("scope", "tracks"))
         baseline = self._base(resource, scope=scope if kind == "details" else "tracks",
                               expected_baseline=expected_baseline, occurrences=kind == "move")
+        snapshot_bound = options.pop("snapshot_bound", False)
         desired, batches = plan(kind, resource, baseline, **options)
+        if snapshot_bound:
+            for item in batches:
+                item["snapshot_bound"] = True
         plan_id = len(self.doc["plans"])
         self.doc["plans"].append({
             "id": plan_id, "kind": kind, "resource": resource, "baseline": baseline,
@@ -714,8 +718,8 @@ class DurableJournal:
     def ensure_add(self, resource, track_uris, position=None, *, expected_baseline):
         return self._ensure("add", resource, expected_baseline, track_uris=track_uris, position=position)
 
-    def ensure_remove(self, resource, track_uris, *, expected_baseline):
-        return self._ensure("remove", resource, expected_baseline, track_uris=track_uris)
+    def ensure_remove(self, resource, track_uris, *, expected_baseline, snapshot_bound=False):
+        return self._ensure("remove", resource, expected_baseline, track_uris=track_uris, snapshot_bound=snapshot_bound)
 
     def _ensure(self, kind, resource, expected_baseline, **values):
         self.check_pending_control()
@@ -726,6 +730,9 @@ class DurableJournal:
             occurrences = stored_baseline is not None and TRACK_ADDED_AT in stored_baseline
             if (stored.get("intent") != intent
                     or stored_baseline != content(expected_baseline, occurrences=occurrences)
+                    or kind == "remove" and any(
+                        item.get("snapshot_bound", False) != values["snapshot_bound"] for item in stored["batches"]
+                    )
                     or occurrences and stored.get("baseline_snapshot_id") != expected_baseline.get("snapshot_id")):
                 self._attention("prepared_intent_changed")
                 raise NeedsAttention("prepared_intent_changed")
@@ -735,6 +742,8 @@ class DurableJournal:
             options["position"] = values["position"]
         if kind == "move":
             options["sources"] = values["sources"]
+        if kind == "remove":
+            options["snapshot_bound"] = values["snapshot_bound"]
         return self._freeze(kind, resource, expected_baseline=expected_baseline, **options)
 
     def ensure_create(self, name, public=False, description=""):
@@ -1108,9 +1117,9 @@ class DurableJournal:
             return True
 
     def _wire_body(self, item):
-        """The frozen body, plus for a positional move the snapshot its preflight verified."""
+        """Attach the verified preflight snapshot to version-bound batches."""
         body = deepcopy(item["body"])
-        if is_move(item):
+        if is_move(item) or item.get("snapshot_bound"):
             body["snapshot_id"] = item.get("snapshot_before")
         return body
 
@@ -1134,8 +1143,9 @@ class DurableJournal:
             raise JournalError("The HTTP mutation differs from its frozen batch")
         if item["attempts"] and step["resource"] is not None:
             before, observed = self._before_batch(step, item)
+            bound = is_move(item) or item.get("snapshot_bound")
             if (self._verdict(step["resource"], observed, before) == CHANGED
-                    or is_move(item) and observed.get("snapshot_id") != item["snapshot_before"]):
+                    or bound and observed.get("snapshot_id") != item["snapshot_before"]):
                 self._attention("external_edit", {step["resource"]: observed})
                 raise NeedsAttention("external_edit")
         # The first attempt inherits the write-ahead checkpoint's prior evidence.

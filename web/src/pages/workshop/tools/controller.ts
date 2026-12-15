@@ -413,8 +413,11 @@ export function createToolsController(
         });
         return false;
       }
+      const preflight = core.getCommitPreflight();
       update("algorithm", {
-        message: `${result.algorithm} preview applied to this local draft. Review and save when ready.`,
+        message: "error" in preflight
+          ? preflight.message
+          : `${result.algorithm} preview applied to this local draft. Review and save when ready.`,
       });
       return true;
     } catch (e) {

@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { checks, start, open, close, panel } from "./helpers";
-import { workshopTrack } from "../../src/fixtures/workshop";
+import { workshopContext, workshopTrack } from "../../src/fixtures/workshop";
 checks();
 test("a busy Workshop save displays refusal without the other operation's result", async ({ page }, info) => {
   await start(page);
@@ -778,6 +778,12 @@ test("active lock read failure blocks editing until explicit retry and supports 
   await expect(rows.nth(2)).not.toContainText("Held");
   await page.keyboard.press("Escape");
   await expect(actions).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Close actions", exact: true })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.first()).toContainText("Held");
+  await expect(actions).toBeFocused();
   const siblingActions = rows.nth(2).getByRole("button", { name: /^Actions for / });
   await siblingActions.focus();
   await page.keyboard.press("Enter");
@@ -812,6 +818,12 @@ test("late preview with changed options is discarded and panel closure restores 
   page,
 }) => {
   await start(page, "workshop-tools-preview-stale");
+  let finishRead!: () => void;
+  const changed = new Promise<void>(resolve => { finishRead = resolve; });
+  await page.route("**/preview-shuffle", async route => {
+    await changed;
+    await route.fallback();
+  });
   await open(page, "Shuffle options");
   await panel(page)
     .getByRole("button", { name: "Preview shuffle", exact: true })
@@ -819,6 +831,7 @@ test("late preview with changed options is discarded and panel closure restores 
   await page
     .getByRole("spinbutton", { name: "Number of tracks to keep at start" })
     .fill("2");
+  finishRead();
   await expect(
     panel(page).getByText("The draft, locks or options changed.", {
       exact: false,
@@ -883,48 +896,30 @@ test("manual snapshot preserves an empty draft rather than substituting Spotify 
   ).toEqual([]);
   expect(calls.filter((c) => c.path.endsWith("/commit"))).toHaveLength(0);
 });
-test("restore resolves dirty draft with Stay, Review-and-save, or Discard before one reviewed accepted restore", async ({
-  page,
-}) => {
+test("a failed or closed preview keeps the draft until a verified snapshot replaces it", async ({ page }) => {
   const calls = await start(page);
-  const row = page.locator("[data-occurrence]").first();
-  await row.getByRole("button", { name: /^Actions for / }).click();
-  await page.locator("#workshop-selection").getByRole("button", { name: "Remove from draft", exact: true })
-    .click();
-  await open(page, "Snapshots");
+  const rows = page.locator("[data-occurrence]");
+  await rows.first().getByRole("button", { name: /^Actions for / }).click();
+  await page.getByRole("button", { name: "Remove from draft", exact: true }).click();
   const restore = () =>
-    panel(page)
-      .locator('[data-snapshot-id="31"]')
-      .getByRole("button", { name: "Restore now", exact: true });
-  await restore().click();
-  await expect(page.getByRole("dialog")).toContainText(
-    "Keep your local draft?",
-  );
-  await page.getByRole("button", { name: "Stay", exact: true }).click();
-  expect(calls.filter((c) => c.path.endsWith("/restore-context"))).toHaveLength(
-    0,
-  );
-  await restore().click();
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: "Review & save", exact: true })
-    .click();
-  await expect(
-    page.getByRole("heading", { name: "Reviewed order", exact: true }),
-  ).toBeVisible();
-  expect(calls.filter((c) => c.path.endsWith("/restore-context"))).toHaveLength(
-    0,
-  );
-  await close(page);
+    panel(page).locator('[data-snapshot-id="31"]').getByRole("button", { name: "Restore now", exact: true }).click();
+  await page.route("**/snapshots/31/restore-context", route => route.fulfill({
+    status: 503,
+    json: { success: false, category: "error", error_code: "unavailable", message: "Preview unavailable." },
+  }), {times: 1});
   await open(page, "Snapshots");
-  await restore().click();
-  await page.getByRole("button", { name: "Discard", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "Review snapshot restore", exact: true }),
-  ).toBeVisible();
-  await page
-    .getByRole("button", { name: "Restore snapshot now", exact: true })
-    .dblclick();
+  await restore();
+  await expect(panel(page)).toContainText("Preview unavailable.");
+  await expect(rows).toHaveCount(2);
+  await restore();
+  await expect(panel(page)).toContainText("Closing this review keeps them.");
+  await close(page);
+  await expect(rows).toHaveCount(2);
+  expect(calls.filter(c => c.path.endsWith("/restore"))).toHaveLength(0);
+  await open(page, "Snapshots");
+  await restore();
+  await page.getByRole("button", { name: "Restore snapshot now", exact: true }).click();
+  await page.getByRole("button", { name: "Restore and replace draft", exact: true }).click();
   await expect(
     panel(page)
       .getByRole("region", { name: "Retained operation", exact: true })
@@ -1143,4 +1138,40 @@ test("both shuffle controls explain why drafts with fewer than two tracks cannot
   await expect(rows).toHaveCount(0);
   await checkFeedback("Add tracks before previewing a shuffle.");
   expect(calls.some(({ path }) => path.endsWith("/preview-shuffle"))).toBe(false);
+});
+
+test("an oversized shuffle with a repeated song warns at preview and blocks Save", async ({ page }) => {
+  const calls = await start(page);
+  const context = workshopContext();
+  context.snapshot_id = "reviewed-large-playlist";
+  context.tracks = Array.from({ length: 555 }, (_, i) => workshopTrack(i + 1));
+  context.tracks[554] = workshopTrack(1, "2026-02-01T12:00:00Z");
+  context.playlist.total_tracks = context.tracks.length;
+  context.algorithms = [{
+    class_name: "BasicShuffle",
+    name: "Basic",
+    description: "Shuffle tracks.",
+    parameters: {},
+  }];
+  await page.route("**/api/workshop/target", route => route.fulfill({ json: context }));
+  await page.route("**/api/workshop/target/preview-shuffle", route => route.fulfill({
+    json: {
+      success: true,
+      shuffled_uris: context.tracks.map((row) => row.uri).reverse(),
+      shuffled_sources: context.tracks.map((_, i) => i).reverse(),
+      algorithm_name: "Basic",
+    },
+  }));
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Evening Collection", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Preview shuffle", exact: true }).click();
+  const notice = page.locator(".sh-workshop-notice");
+  await expect(notice).toContainText(/Shuffle preview applied.*too many Spotify requests/);
+  await page.getByRole("button", { name: "Review changes", exact: true }).click();
+  await expect(panel(page).getByRole("alert")).toContainText("too many Spotify requests");
+  await expect(panel(page).getByRole("button", { name: "Save to Spotify", exact: true })).toBeDisabled();
+  await close(page);
+  await page.getByRole("button", { name: "Undo shuffle", exact: true }).click();
+  await expect(notice.filter({ hasText: "too many Spotify requests" })).toHaveCount(0);
+  expect(calls.some((call) => call.path.endsWith("/commit"))).toBe(false);
 });

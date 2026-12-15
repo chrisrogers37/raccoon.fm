@@ -9,7 +9,7 @@ import re
 from flask import jsonify, request, session
 from pydantic import ValidationError
 
-from shuffify.error_handlers import format_validation_error
+from shuffify.error_handlers import format_validation_error, json_error_response
 from shuffify.routes import (
     api_bp,
     json_error,
@@ -44,6 +44,9 @@ from shuffify.services.workshop_commit_service import (
     WorkshopTargetResult,
 )
 from shuffify.services.workshop_finalize_service import WorkshopFinalizeService
+from shuffify.services.workshop_recovery import capture_source_plan
+from shuffify.services.workshop_save_plan import plan_workshop_save
+from shuffify.services.workshop_session_service import WorkshopSessionConflict
 from shuffify.spotify.api import MAX_PLAYLIST_TRACKS, TOO_MANY_TRACKS
 from shuffify.spotify.exceptions import SpotifyError, spotify_failure_of
 from shuffify.spotify.url_parser import (
@@ -130,23 +133,39 @@ def workshop_commit(playlist_id, workspace=None):
             True,
         )
         return jsonify(result.to_dict()), result.http_status
+    data = dict(data)
+    source_plan = data.pop('source_plan', None)
     try:
         commit_request = WorkshopCommitRequest(**data)
     except ValidationError as error:
         return _commit_preflight_error(
             f"Validation error: {format_validation_error(error)}", 400
         )
-    command = WorkshopCommitCommand(playlist_id=playlist_id,
-                                     baseline_track_uris=commit_request.baseline_track_uris,
-                                     track_uris=commit_request.track_uris,
-                                     sources=commit_request.sources,
-                                     baseline_added_at=commit_request.baseline_added_at)
+    if commit_request.reviewed_mode is not None:
+        plan = plan_workshop_save(
+            commit_request.baseline_track_uris, commit_request.track_uris,
+            commit_request.sources, commit_request.baseline_added_at, commit_request.baseline_snapshot_id,
+        )
+        error = plan.error or ("review_mode_changed" if plan.mode != commit_request.reviewed_mode else None)
+        if error:
+            result = WorkshopCommitService.save_plan_failure(error)
+            return jsonify(result.to_dict()), result.http_status
+    command = WorkshopCommitCommand(playlist_id=playlist_id, **commit_request.model_dump())
 
     def build(storage):
         binding, _mapping = capture_direct_history(workspace, playlist_id, "workshop_commit", storage=storage)
         return command, binding
 
-    return enqueue_command(workspace, "workshop_commit", command.model_dump(mode="json", exclude_none=True), build)
+    intent = command.model_dump(mode="json", exclude_none=True)
+    if source_plan is not None:
+        try:
+            intent["source_plan"] = capture_source_plan(
+                source_plan, playlist_id, command.track_uris, request.headers.get("Idempotency-Key"),
+                workspace.spotify_connection,
+            )
+        except ValueError:
+            return _commit_preflight_error("The linked playlist steps need a fresh review.", 400)
+    return enqueue_command(workspace, "workshop_commit", intent, build)
 
 
 @api_bp.route("/workshop/<playlist_id>/current-state")
@@ -419,6 +438,12 @@ def _session_failure(error, failed_message):
     return json_error(str(error), 500)
 
 
+def _draft_write_refusal(error):
+    if isinstance(error, WorkshopSessionConflict):
+        return json_error_response(str(error), 409, error_code="draft_revision_conflict")
+    return json_error_response("Saved session not found.", 404, error_code="saved_draft_not_found")
+
+
 @api_bp.route(
     "/workshop/<playlist_id>/sessions", methods=["GET"]
 )
@@ -427,13 +452,64 @@ def list_workshop_sessions(
     playlist_id, api=None, workspace=None
 ):
     """List all saved workshop sessions for a playlist."""
-    sessions = WorkshopSessionService.list_sessions(
-        workspace.id, playlist_id
-    )
+    write_id = request.args.get("draft_write_id")
+    receipt = {}
+    if write_id is not None:
+        if not _valid_draft_write_id(write_id):
+            return json_error("Invalid saved draft write ID.", 400)
+        receipt["applied_write_id"] = (
+            write_id if WorkshopSessionService.has_write(workspace.id, playlist_id, write_id)
+            else None
+        )
+    sessions = WorkshopSessionService.list_sessions(workspace.id, playlist_id)
     return jsonify({
         "success": True,
         "sessions": [ws.to_dict() for ws in sessions],
+        **receipt,
     })
+
+
+def _valid_draft_write_id(write_id):
+    return isinstance(write_id, str) and re.fullmatch(
+        r"[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}", write_id,
+    ) is not None
+
+
+def _draft_revision(data):
+    revision = data.get("expected_revision")
+    if revision is None:
+        return None, json_error("Refresh saved drafts and choose a revision to change.", 428)
+    if not isinstance(revision, str) or not revision.strip() or len(revision) > 64:
+        return None, json_error("Invalid saved draft revision.", 400)
+    return revision, None
+
+
+def _valid_draft_label(value, limit):
+    return (
+        isinstance(value, str) and bool(value.strip()) and len(value) <= limit
+        and not any(character == "\x00" or 0xD800 <= ord(character) <= 0xDFFF for character in value)
+    )
+
+
+def _valid_draft_additions(additions, sources):
+    if not isinstance(additions, dict) or len(additions) > len(sources):
+        return False
+    for position, track in additions.items():
+        if not re.fullmatch(r"0|[1-9][0-9]{0,3}", position):
+            return False
+        index = int(position)
+        if index >= len(sources) or sources[index] is not None:
+            return False
+        if not isinstance(track, dict) or set(track) != {"name", "artists"}:
+            return False
+        name, artists = track["name"], track["artists"]
+        if not _valid_draft_label(name, 256):
+            return False
+        if not isinstance(artists, list) or len(artists) > 5 or any(
+            not _valid_draft_label(artist, 128) for artist in artists
+        ):
+            return False
+    return True
 
 
 def _draft_occurrence_map(data, track_uris):
@@ -441,8 +517,7 @@ def _draft_occurrence_map(data, track_uris):
     mapping = data.get("occurrence_map")
     write_id = data.get("draft_write_id")
     if write_id is not None and (
-        mapping is None or not isinstance(write_id, str)
-        or not re.fullmatch(r"[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}", write_id)
+        mapping is None or not _valid_draft_write_id(write_id)
     ):
         return None, json_error("Invalid saved draft write ID.", 400)
     if mapping is None:
@@ -452,7 +527,7 @@ def _draft_occurrence_map(data, track_uris):
     def invalid():
         return None, json_error("Invalid saved draft occurrence map.", 400)
 
-    if not isinstance(mapping, dict) or set(mapping) != fields:
+    if not isinstance(mapping, dict) or set(mapping).difference({"additions"}) != fields:
         return invalid()
     count = mapping["baseline_count"]
     snapshot = mapping["snapshot_id"]
@@ -477,6 +552,8 @@ def _draft_occurrence_map(data, track_uris):
         if type(position) is not int or not 0 <= position < count or position in seen:
             return invalid()
         seen.add(position)
+    if "additions" in mapping and not _valid_draft_additions(mapping["additions"], sources):
+        return invalid()
     return mapping, None
 
 
@@ -529,10 +606,13 @@ def save_workshop_session(playlist_id, api=None, workspace=None, body=None):
 
         return json_success(
             f"Session '{session_name}' saved.",
-            session=ws.to_dict(),
+            session=ws.to_dict() if ws is not None else None,
+            **({"draft_write_id": draft_write_id} if draft_write_id else {}),
         )
     except StorageLimitReached as e:
         return json_error(str(e), 409)
+    except WorkshopSessionConflict as e:
+        return _draft_write_refusal(e)
     except WorkshopSessionLimitError as e:
         return json_error(str(e), 400)
     except WorkshopSessionError as e:
@@ -580,7 +660,10 @@ def _update_workshop_session_body():
     occurrence_map, error = _draft_occurrence_map(data, track_uris)
     if error is not None:
         return None, error
-    return (session_name, track_uris, occurrence_map, data.get("draft_write_id")), None
+    revision, error = _draft_revision(data)
+    if error is not None:
+        return None, error
+    return (session_name, track_uris, occurrence_map, data.get("draft_write_id"), revision), None
 
 
 @api_bp.route(
@@ -590,7 +673,7 @@ def _update_workshop_session_body():
 @require_auth_and_db(parse_body=_update_workshop_session_body)
 def update_workshop_session(session_id, api=None, workspace=None, body=None):
     """Update an existing saved workshop session."""
-    session_name, track_uris, occurrence_map, draft_write_id = body
+    session_name, track_uris, occurrence_map, draft_write_id, revision = body
 
     try:
         ws = WorkshopSessionService.update_session(
@@ -604,33 +687,53 @@ def update_workshop_session(session_id, api=None, workspace=None, body=None):
             session_name=session_name,
             occurrence_map=occurrence_map,
             draft_write_id=draft_write_id,
+            expected_revision=revision,
         )
         return json_success(
-            f"Session '{ws.session_name}' updated.",
-            session=ws.to_dict(),
+            f"Session '{ws.session_name}' updated." if ws is not None else "Session update confirmed.",
+            session=ws.to_dict() if ws is not None else None,
+            **({"draft_write_id": draft_write_id} if draft_write_id else {}),
         )
-    except WorkshopSessionNotFoundError:
-        return json_error("Saved session not found.", 404)
+    except (WorkshopSessionNotFoundError, WorkshopSessionConflict) as e:
+        return _draft_write_refusal(e)
     except WorkshopSessionError as e:
         return _session_failure(e, "Failed to update session.")
+
+
+def _delete_workshop_session_body():
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        return None, json_error("Request body must be JSON.", 400)
+    revision, error = _draft_revision(data)
+    if error is not None:
+        return None, error
+    write_id = data.get("draft_write_id")
+    if write_id is not None and not _valid_draft_write_id(write_id):
+        return None, json_error("Invalid saved draft write ID.", 400)
+    return (revision, write_id), None
 
 
 @api_bp.route(
     "/workshop/sessions/<int:session_id>",
     methods=["DELETE"],
 )
-@require_auth_and_db
+@require_auth_and_db(parse_body=_delete_workshop_session_body)
 def delete_workshop_session(
-    session_id, api=None, workspace=None
+    session_id, api=None, workspace=None, body=None
 ):
     """Delete a saved workshop session."""
+    revision, write_id = body
     try:
         WorkshopSessionService.delete_session(
             session_id, workspace.id, record_activity=True,
+            expected_revision=revision, draft_write_id=write_id,
         )
-
-        return json_success("Session deleted.")
-    except WorkshopSessionNotFoundError:
-        return json_error("Saved session not found.", 404)
+        return json_success(
+            "Session deleted.", **({"draft_write_id": write_id} if write_id else {}),
+        )
+    except (WorkshopSessionNotFoundError, WorkshopSessionConflict) as e:
+        return _draft_write_refusal(e)
     except WorkshopSessionError as e:
         return _session_failure(e, "Failed to delete session.")

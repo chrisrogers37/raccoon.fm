@@ -146,7 +146,8 @@ import {
   encodeDraft,
   restoreDraft,
 } from "../src/pages/workshop/core/draft-identity.ts";
-import { occurrences } from "../src/pages/workshop/core/occurrences.ts";
+import { commitSources, occurrences } from "../src/pages/workshop/core/occurrences.ts";
+import { describeEdits } from "../src/pages/workshop/core/review-diff.ts";
 test("a fresh editor restores the actual surviving copy and keeps added copies new", async () => {
   const tracks = [track(1), track(2), track(1, "2026-02-01T00:00:00Z")];
   const rows = occurrences(tracks),
@@ -214,4 +215,26 @@ test("missing or tied added dates require one matching playlist version", async 
   }
   const singleton = occurrences([track(1, null)]);
   await assert.rejects(encodeDraft("p", singleton, singleton));
+});
+
+test("a restored draft keeps distinct credited additions and legacy additions remain distinguishable", async () => {
+  const baseline = occurrences([track(1)]);
+  const working = [...baseline, ...occurrences([
+    { ...track(2), name: "Afternoon", artists: ["First Artist"] },
+    { ...track(3), name: "Evening", artists: ["Second Artist"] },
+  ])];
+  const occurrence_map = await encodeDraft("p", baseline, working);
+  const saved = { playlist_id: "p", track_uris: working.map((r) => r.uri), occurrence_map };
+  const restored = await restoreDraft(saved, baseline);
+  const changes = describeEdits(baseline, restored);
+  assert.deepEqual(changes.added.map(({ row }) => [row.track.name, row.track.artists]), [
+    ["Afternoon", ["First Artist"]],
+    ["Evening", ["Second Artist"]],
+  ]);
+  assert.deepEqual(commitSources(baseline, restored).sources, [0, null, null]);
+  const { additions, ...legacyMap } = occurrence_map;
+  assert.ok(additions);
+  const legacy = await restoreDraft({ ...saved, occurrence_map: legacyMap }, baseline);
+  assert.notEqual(legacy[1].track.name, legacy[2].track.name);
+  assert.match(legacy[1].track.name, new RegExp(legacy[1].track.id));
 });

@@ -165,6 +165,8 @@ test("one duplicate occurrence moves/removes by keyboard, review sends one froze
   await expect(
     page.getByRole("heading", { name: "Review changes", exact: true }),
   ).toBeVisible();
+  await expect(page.getByText(/Saving will replace every entry in this playlist/)).toBeVisible();
+  await expect(page.getByText(/new added dates to all 2 entries/)).toBeVisible();
   await page
     .getByRole("button", { name: "Save to Spotify", exact: true })
     .dblclick();
@@ -1392,4 +1394,72 @@ test("comparison qualifies tied copies and never shows a stale match after a fai
     task.getByRole("button", { name: /Save to Spotify|Reload from Spotify/ }),
   ).toHaveCount(0);
   expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
+});
+
+test("a draft request interrupted before delivery can be retried after a reload", async ({ page }) => {
+  const calls = await start(page);
+  const click = (name: string) => page.getByRole("button", { name, exact: true }).click();
+  await click("Playlist tools");
+  await click("Saved drafts");
+  await expect(page.getByText("No named drafts yet.")).toBeVisible();
+  let interrupted: string | null = null;
+  await page.route("**/api/workshop/target/sessions", async (route) => {
+    if (route.request().method() !== "POST" || interrupted !== null) return route.fallback();
+    interrupted = route.request().postData();
+    return route.abort();
+  });
+  await page.getByLabel("Draft name", { exact: true }).fill("Interrupted draft");
+  await click("Save named draft");
+  await expect(page.getByRole("button", { name: "Retry saved draft change" })).toBeVisible();
+
+  await page.reload();
+  await click("Playlist tools");
+  await click("Saved drafts");
+  await expect(page.getByText("No saved result yet.", { exact: false })).toBeVisible();
+  await click("Retry saved draft change");
+  await expect(page.getByRole("heading", { name: "Interrupted draft" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retry saved draft change" })).toHaveCount(0);
+  const posts = calls.filter((request) =>
+    request.path === "/api/workshop/target/sessions" && request.method === "POST",
+  );
+  expect(posts).toHaveLength(1);
+  expect(posts[0]?.body).toBe(interrupted);
+});
+
+test("after a position move, review returns to that exact song and the finder stays reachable", async ({ page }) => {
+  await start(page, "workshop-happy", "/workshop/target", 555);
+  const search = page.getByRole("searchbox", { name: /Find song/ });
+  await search.fill("#250");
+  await search.press("Enter");
+  const rows = page.locator("[data-occurrence]");
+  const moved = await rows.nth(249).getAttribute("data-occurrence");
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Move down", exact: true }).click();
+  await expect(rows.nth(250)).toHaveAttribute("data-occurrence", moved!);
+  await expect(page.getByRole("button", { name: "Return to matches" })).toBeVisible();
+  await page.getByRole("button", { name: "Review changes", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Save to Spotify", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(rows.nth(250).locator("[data-row-actions]")).toBeFocused();
+  await expect(rows.nth(250)).toBeInViewport();
+});
+
+test("Compare distinguishes a later remote edit from an earlier local move", async ({ page }) => {
+  const calls = await start(page, "workshop-happy", "/workshop/target", 4);
+  const rows = page.locator("[data-occurrence]");
+  await rows.first().locator("[data-row-actions]").click();
+  await page.getByRole("button", { name: "Move down", exact: true }).click();
+  const current = [1, 2, 4, 3].map(n => workshopTrack(n));
+  await page.route("**/api/workshop/target/current-state", route => route.fulfill({
+    json: {
+      success: true, representable: true, current_track_uris: current.map(track => track.uri),
+      current_tracks: current, loaded_at: "2026-01-01T13:00:00Z",
+    },
+  }));
+  await page.getByRole("button", { name: "Playlist tools" }).click();
+  await page.getByRole("button", { name: "Compare draft with Spotify" }).click();
+  const task = page.locator("section.sh-task-panel:not([hidden])");
+  await expect(task).toContainText("First difference at #1");
+  await expect(task).toContainText("2 positions differ from the original playlist. #3, #4");
+  expect(calls.filter(call => call.method !== "GET")).toHaveLength(0);
 });

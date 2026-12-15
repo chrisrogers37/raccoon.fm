@@ -644,7 +644,7 @@
 .sh-workshop-draft-footer:has(.sh-workshop-selection) > p,
 .sh-workshop-draft-footer:has(.sh-workshop-selection) .sh-workshop-discard,
 .sh-workshop-content:not(:has([data-selected][aria-current]))
-  .sh-workshop-return {
+  .sh-workshop-draft-footer:not([data-finder-jump]) .sh-workshop-return {
   display: none;
 }
 .sh-workshop-selection,

@@ -1,0 +1,11 @@
+[
+  {"label":"same date swap","baseline":["a","a"],"dates":["2026-01-01T00:00:00Z","2025-12-31T19:00:00-05:00"],"desired":["a","a"],"sources":[1,0],"snapshot":"one","result":"indistinguishable_occurrences"},
+  {"label":"missing date swap","baseline":["a","a"],"dates":[null,null],"desired":["a","a"],"sources":[1,0],"snapshot":"one","result":"indistinguishable_occurrences"},
+  {"label":"dated copy swap","baseline":["a","a"],"dates":["first","second"],"desired":["a","a"],"sources":[1,0],"snapshot":"one","result":"move"},
+  {"label":"copy choices require a version","baseline":["a","b","a"],"dates":[null,"first","second"],"desired":["b","a","a"],"sources":[1,0,2],"result":"occurrence_snapshot_required"},
+  {"label":"versioned copies stay in order","baseline":["a","b","a"],"dates":[null,"first","second"],"desired":["b","a","a"],"sources":[1,0,2],"snapshot":"one","result":"move"},
+  {"label":"remove exactly one dated copy","baseline":["a","b","a"],"dates":["first","one","second"],"desired":["b","a"],"sources":[1,2],"snapshot":"one","result":"replace"},
+  {"label":"remove all copies of a song","baseline":["a","b","a"],"dates":["first","one","second"],"desired":["b"],"sources":[1],"snapshot":"one","result":"remove"},
+  {"label":"insert a contiguous block","baseline":["a","b"],"dates":["first","one"],"desired":["a","c","c","b"],"sources":[0,null,null,1],"snapshot":"one","result":"add"},
+  {"label":"same song readded at the same slot","baseline":["a"],"dates":["first"],"desired":["a"],"sources":[null],"snapshot":"one","result":"same_uri_replacement"}
+]

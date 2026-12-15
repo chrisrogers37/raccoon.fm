@@ -120,9 +120,12 @@ class WorkshopFinalizeService:
                     continue
                 self._distinct_source(target_id, source_id)
                 observed = self._read(source_id, workspace)
-                context[kind] = {"id": source_id, "name": observed.name}
-                if kind == "archive":
-                    context[kind]["baseline_track_uris"] = list(observed.track_uris)
+                context[kind] = {
+                    "id": source_id,
+                    "name": observed.name,
+                    "snapshot_id": observed.snapshot_id,
+                    "baseline_track_uris": list(observed.track_uris),
+                }
             return context, 200
         except _PreflightFailure as error:
             return {
@@ -308,11 +311,18 @@ class WorkshopFinalizeService:
             return self._complete(source_id, name, count_key, len(uris), affected=0)
         if inspect_only:
             return self._unknown(source_id, name, count_key)
+        if len(set(present)) != len(present) or len(requested) != len(uris):
+            return self._failed(
+                source_id,
+                name,
+                count_key,
+                _PreflightFailure(
+                    "ambiguous_source_selection",
+                    "The source contains multiple copies of a selected track. Review the source before continuing.",
+                ),
+            )
         try:
-            # Strict path: remove from the captured source, not whatever the link
-            # names now, and verify the removal below; a failure is reported
-            # rather than swallowed.
-            self.api.playlist_remove_items(source_id, list(dict.fromkeys(uris)))
+            self.api.playlist_remove_items(source_id, present)
         except Exception as error:
             return self._write_failure(source_id, name, count_key, error)
         try:

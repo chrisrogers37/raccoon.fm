@@ -67,6 +67,7 @@ from shuffify.services.workshop_commit_service import (
     UnsupportedPlaylistItems,
     WorkshopCommitService,
 )
+from shuffify.services.workshop_recovery import pending_source_save
 from shuffify.services.workspace_control import lock_claim_control, require_current_grant
 from shuffify.spotify.dispatch_guard import SpotifyDispatchBlocked, SpotifyDispatchBusyCancel
 from shuffify.spotify.exceptions import (
@@ -400,10 +401,12 @@ def workshop_context(playlist_id, api=None, workspace=None):
     data = playlist.to_dict()
     tracks = data.pop("tracks")
     tracks, snapshot_id = _workshop_baseline(api, playlist_id, workspace.spotify_connection.spotify_id, tracks)
+    pending = pending_source_save(db.session, workspace, playlist_id)
     return json_success(
         "Workshop loaded.", playlist=data, tracks=tracks, algorithms=ShuffleService.list_algorithms(),
         **({"snapshot_id": snapshot_id} if snapshot_id else {}),
         upstream_sources=sources,
+        **({"pending_source_save": pending} if pending else {}),
         previous={"id": previous["id"], "name": previous["name"]} if previous else None,
         next={"id": following["id"], "name": following["name"]} if following else None,
         recently_loaded=recently_loaded(session.get("external_playlist_history")),

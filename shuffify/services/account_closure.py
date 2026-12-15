@@ -42,7 +42,8 @@ SESSION_EPOCH_KEY = "account_epoch"
 _SIGN_IN_LOCK = 0x5368756666696679
 # Deleting these histories leaves the workspace, preferences and disabled definitions.
 _SPOTIFY_HISTORY = {
-    "playlist_snapshots", "job_executions", "workshop_sessions", "activity_log", "workspace_feed_events",
+    "playlist_snapshots", "job_executions", "workshop_sessions", "workshop_draft_writes",
+    "activity_log", "workspace_feed_events",
     "pending_raid_tracks", "track_locks", "routine_activation_receipts", "routine_slot_facts",
     "activity_email_deliveries", "routine_graphs",
     "playlist_pairs", "playlist_preferences", "raid_playlist_links", "upstream_sources", "routine_starter_visits",

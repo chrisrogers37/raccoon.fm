@@ -1,3 +1,4 @@
+import { reviewSourceRemoval } from "../pages/workshop/core/source-review.ts";
 import { useParams } from "react-router";
 import { unsuccessfulOperationStates } from "../api/contracts";
 import { useServices, useSession } from "../auth/SessionProvider";
@@ -102,6 +103,13 @@ function createPeer(c: WorkshopController) {
               source_playlist_id: s.source_playlist_id,
               target_track_uris: input.desired,
               track_ids: s.pending_rows.map((r) => r.id),
+              source_review: input.sourceContext.raid
+                ? reviewSourceRemoval(
+                    input.sourceContext.raid,
+                    s.pending_rows.map((row) => row.track_uri),
+                    "raid_promotion",
+                  )
+                : null,
             },
           };
         }),

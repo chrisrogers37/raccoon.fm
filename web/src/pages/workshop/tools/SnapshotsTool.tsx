@@ -57,10 +57,9 @@ export function SnapshotsTool(context: WorkshopToolContext) {
   const restore = async (id: number) => {
     if (preparing !== null || !c.permission("snapshot").allowed) return;
     setReviewError("");
-    if (!(await context.resolveDraft("restore this snapshot"))) return;
     setPreparing(id);
     try {
-      const review = await c.prepareSnapshotRestore(id);
+      const review = await c.prepareSnapshotRestore(id, true);
       context.openReview(review);
     } catch (error) {
       setReviewError(

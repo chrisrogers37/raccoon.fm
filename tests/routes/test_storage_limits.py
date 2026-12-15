@@ -47,6 +47,13 @@ def record_url(model, row_id):
     return ("/api/snapshots/" if model is PlaylistSnapshot else "/api/workshop/sessions/") + str(row_id)
 
 
+def delete_record(client, model, row_id):
+    url = record_url(model, row_id)
+    if model is PlaylistSnapshot:
+        return client.delete(url)
+    return client.delete(url, json={"expected_revision": db.session.get(WorkshopSession, row_id).version})
+
+
 @pytest.fixture
 def accounts(limiter_app, sample_token, monkeypatch):
     spotify = MutableSpotify(SimpleNamespace(spotify_id="alice"), target=[uri(2)])
@@ -73,7 +80,7 @@ def test_record_capacity_is_per_owner_and_deletion_frees_one(accounts, model, li
     assert refusal.status_code == 409 and str(limit) in refusal.json["message"]
     assert {row.id for row in model.query.all()} == ids and ActivityLog.query.count() == activity
     assert save(bob, model, "another").status_code == 200
-    assert alice.delete(record_url(model, min(ids))).status_code == 200
+    assert delete_record(alice, model, min(ids)).status_code == 200
     assert save(alice, model, "another").status_code == 200
     assert model.query.filter_by(workspace_id=owner).count() == limit
 
@@ -91,7 +98,7 @@ def test_playlist_capacity_counts_union_and_last_deletion(accounts, model):
     assert save(bob, model, "another").status_code == 200
     assert alice.delete(record_url(PlaylistSnapshot, first)).status_code == 200
     assert save(alice, model, "another").status_code == 409
-    assert alice.delete(record_url(WorkshopSession, second)).status_code == 200
+    assert delete_record(alice, WorkshopSession, second).status_code == 200
     assert save(alice, model, "another").status_code == 200
 
 
@@ -100,8 +107,11 @@ def test_legacy_overages_allow_session_edit_snapshot_rotation_and_restore(accoun
     seed(owner, WorkshopSession, ["draft"] + [f"legacy{i}" for i in range(SESSIONS)])
     seed(owner, PlaylistSnapshot, [f"p{i // 10}" for i in range(SNAPSHOTS)] + ["target"])
     draft = record_url(WorkshopSession, WorkshopSession.query.first().id)
-    assert alice.get(draft).status_code == 200
-    edited = alice.put(draft, json={"session_name": "Edited", "track_uris": []})
+    review = alice.get(draft)
+    assert review.status_code == 200
+    edited = alice.put(draft, json={
+        "session_name": "Edited", "track_uris": [], "expected_revision": review.json["session"]["revision"],
+    })
     assert edited.json["session"]["session_name"] == "Edited"
     assert save(alice, WorkshopSession, "draft").status_code == 409
     assert save(alice, PlaylistSnapshot, "target").status_code == 409
@@ -115,7 +125,9 @@ def test_legacy_overages_allow_session_edit_snapshot_rotation_and_restore(accoun
     assert result.operation["state"] == "succeeded"
     assert spotify.writes == [("update", "target", [uri(1)])]
     assert PlaylistSnapshot.query.count() == SNAPSHOTS + 1
-    assert alice.delete(url).status_code == alice.delete(draft).status_code == 200
+    assert alice.delete(url).status_code == 200
+    revision = edited.json["session"]["revision"]
+    assert alice.delete(draft, json={"expected_revision": revision}).status_code == 200
     # Deleting only the excess row leaves each inventory exactly full.
     assert save(alice, PlaylistSnapshot, "p19new").status_code == save(alice, WorkshopSession, "p0").status_code == 409
 

@@ -1,4 +1,4 @@
-import { digest, record } from "../../../api/guards.ts";
+import { digest, record, trackURI } from "../../../api/guards.ts";
 import {
   commitSources,
   occurrences,
@@ -9,7 +9,9 @@ import {
 import type {
   DeepReadonly,
   DraftOccurrenceMap,
+  DraftTrackLabel,
   NamedDraft,
+  NamedDraftWrite,
   Occurrence,
 } from "./types.ts";
 
@@ -25,7 +27,9 @@ export function isDraftMap(
 ): value is DraftOccurrenceMap {
   if (
     !record(value) ||
-    Object.keys(value).length !== 5 ||
+    !Object.keys(value).every((key) =>
+      ["version", "fingerprint", "baseline_count", "snapshot_id", "sources", "additions"].includes(key),
+    ) ||
     value.version !== 1 ||
     !digest(value.fingerprint) ||
     typeof value.baseline_count !== "number" ||
@@ -50,7 +54,78 @@ export function isDraftMap(
       return false;
     seen.add(index);
   }
+  if ("additions" in value) {
+    if (!record(value.additions)) return false;
+    for (const [key, track] of Object.entries(value.additions)) {
+      if (!/^(0|[1-9][0-9]{0,3})$/u.test(key) || value.sources[Number(key)] !== null ||
+          !record(track) || Object.keys(track).length !== 2 ||
+          !labelText(track.name, 256) || !Array.isArray(track.artists) ||
+          track.artists.length > 5 || !track.artists.every((name) => labelText(name, 128)))
+        return false;
+    }
+  }
   return true;
+}
+
+const labelText = (value: unknown, limit: number): value is string =>
+  typeof value === "string" && !!value.trim() && value.length <= limit;
+
+function boundedLabel(value: string, limit: number) {
+  // A UTF-16 slice can split an astral character. Keep the JSON well-formed
+  // for the database even at the display length boundary.
+  return value.trim().slice(0, limit).replace(/[\u0000\uD800-\uDFFF]/gu, "\uFFFD").trim();
+}
+
+function addedLabels(working: Rows, sources: readonly (number | null)[]) {
+  const labels: Record<string, DraftTrackLabel> = {};
+  let size = 0;
+  for (const [index, row] of working.entries()) {
+    if (sources[index] !== null) continue;
+    const fallback = placeholder(row.uri);
+    const name = boundedLabel(row.track.name, 256);
+    if (!name || name === fallback.name || name === fallbackLabel(row.uri)) continue;
+    const artists = row.track.artists
+      .map((artist) => boundedLabel(artist ?? "", 128))
+      .filter(Boolean)
+      .slice(0, 5);
+    const label = { name, artists };
+    size += JSON.stringify(label).length + 8;
+    if (size > 250_000) break;
+    labels[index] = label;
+  }
+  return Object.keys(labels).length ? { additions: labels } : {};
+}
+
+function isDraftWrite(value: unknown): value is NamedDraftWrite {
+  if (!record(value) || typeof value.writeId !== "string" ||
+      !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u.test(value.writeId) ||
+      (value.kind !== "create" && value.kind !== "update" && value.kind !== "delete"))
+    return false;
+  if (value.kind !== "create" &&
+      (!Number.isSafeInteger(value.id) || Number(value.id) < 1 || !labelText(value.revision, 64)))
+    return false;
+  return value.kind === "delete" || (
+    labelText(value.name, 255) && Array.isArray(value.order) &&
+    value.order.every(trackURI) && isDraftMap(value.map, value.order.length)
+  );
+}
+
+export function recoverDraftWrite(key: string): NamedDraftWrite | null {
+  try {
+    const stored: unknown = JSON.parse(globalThis.sessionStorage.getItem(key) ?? "null");
+    return isDraftWrite(stored) ? stored : null;
+  } catch {
+    return null;
+  }
+}
+
+export function rememberDraftWrite(key: string, write: NamedDraftWrite | null) {
+  try {
+    if (write) globalThis.sessionStorage.setItem(key, JSON.stringify(write));
+    else globalThis.sessionStorage.removeItem(key);
+  } catch {
+    // The controller still holds the request when tab storage is unavailable.
+  }
 }
 
 // Only referenced original copies need version proof. Dates with different offsets
@@ -127,6 +202,7 @@ export async function encodeDraft(
     version: 1,
     baseline_count: baseline.length,
     sources,
+    ...addedLabels(working, sources),
     snapshot_id,
     fingerprint: await fingerprint(
       playlist,
@@ -138,7 +214,14 @@ export async function encodeDraft(
   };
 }
 
-const fresh = (uri: string) => occurrences([placeholder(uri)])[0]!;
+const fallbackLabel = (uri: string) => `Saved track (${uri.split(":")[2] ?? uri})`;
+function fresh(uri: string, label?: DeepReadonly<DraftTrackLabel>) {
+  return occurrences([{
+    ...placeholder(uri),
+    name: label?.name ?? fallbackLabel(uri),
+    artists: label?.artists ?? [],
+  }])[0]!;
+}
 function legacy(order: readonly string[], baseline: Rows) {
   const byUri = new Map<string, Occurrence | null>();
   for (const row of baseline)
@@ -184,7 +267,7 @@ export async function restoreDraft(
   )
     throw Error(unverifiable);
   const rows = map.sources.map((index, i) =>
-    index === null ? fresh(order[i]!) : baseline[index]!,
+    index === null ? fresh(order[i]!, map.additions?.[i]) : baseline[index]!,
   );
   if (
     new Set(rows.map((r) => r.key)).size !== rows.length ||

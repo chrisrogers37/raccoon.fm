@@ -15,8 +15,8 @@ import {
 const sourceContext = () => ({
   success: true,
   target: { id: "target", name: "Evening Collection" },
-  raid: { id: "collection", name: "Holding room" },
-  archive: { id: "archive", name: "Archive", baseline_track_uris: [uri(4)] },
+  raid: { id: "collection", name: "Holding room", snapshot_id: "collection-1", baseline_track_uris: [uri(1)] },
+  archive: { id: "archive", name: "Archive", snapshot_id: "archive-1", baseline_track_uris: [uri(4)] },
 });
 const stage = () => [
   {
@@ -37,6 +37,7 @@ const task = () => ({
     source_playlist_id: "collection",
     target_track_uris: [uri(1), uri(2), uri(1)],
     track_ids: [11],
+    source_review: { snapshot_id: "collection-1", track_uris: [uri(1)] },
   },
 });
 async function harness(handler = () => null, key = () => "target-key") {

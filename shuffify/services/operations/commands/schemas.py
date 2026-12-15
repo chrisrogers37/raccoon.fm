@@ -4,7 +4,12 @@ from typing import Annotated, Any, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
 
-from shuffify.schemas.requests import ShuffleRequest, check_row_provenance
+from shuffify.schemas.requests import (
+    ShuffleRequest,
+    WorkshopBaselineSnapshot,
+    WorkshopSaveMode,
+    check_row_provenance,
+)
 from shuffify.schemas.workshop_finalize_requests import PlaylistID
 from shuffify.services.live_review_bindings import ReviewBindingError, json_binding
 from shuffify.spotify.api import MAX_PLAYLIST_TRACKS
@@ -108,6 +113,10 @@ class WorkshopCommitCommand(Command):
     sources: list[StrictInt | None] | None = Field(default=None, max_length=MAX_PLAYLIST_TRACKS)
     # Ordered added_at of the baseline rows; absent on commands queued before it existed.
     baseline_added_at: list[str | None] | None = Field(default=None, max_length=MAX_PLAYLIST_TRACKS)
+    baseline_snapshot_id: WorkshopBaselineSnapshot | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
+    reviewed_mode: WorkshopSaveMode | None = Field(default=None, exclude_if=lambda value: value is None)
     # Confirmed agent reorders bind the reviewed active pins and must move rows in place.
     agent_reorder_pin_revision: str | None = Field(
         default=None, pattern=r'^[0-9a-f]{64}$', exclude_if=lambda value: value is None,

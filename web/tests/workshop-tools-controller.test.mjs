@@ -664,7 +664,7 @@ test("a replacement save refreshes duplicate pins and establishes the dates for 
   });
   assert.equal(h.t.lockFor(added.key).id, 9);
   await h.t.loadLocks();
-  assert.equal(h.c.moveOccurrence(h.c.getSnapshot().working[3].key, 1), true);
+  assert.equal(h.c.moveOccurrence(h.c.getSnapshot().working[0].key, 4), true);
   const nextReview = await h.c.prepareReview();
   assert.equal(await h.c.submitReviewed(nextReview.id), true);
   const commits = h.calls.filter((c) => c.path.endsWith("/commit"));
@@ -880,7 +880,7 @@ test("a confirmed save resets the group count for the surviving pin", async () =
   const pin = lock();
   const h = await harness((path) => {
     if (path === "/api/workshop/target")
-      return json({ ...context(), algorithms, tracks: before });
+      return json({ ...context(), algorithms, tracks: before, snapshot_id: "before-save" });
     if (path.includes("/source-context?"))
       return json({ success: true, target: context().playlist, raid: null, archive: null });
     if (path.endsWith("/locks")) return json({ success: true, locks: [pin] });

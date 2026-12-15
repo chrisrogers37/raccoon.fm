@@ -15,6 +15,12 @@ from tests.services.operations.test_routine_commands import routine as routine  
 
 @pytest.fixture
 def inbox(routine):  # noqa: F811
+    # The routine fixture deliberately repeats track 4. A normal dismissal
+    # exercises one collection copy per pending row. Ambiguous copies have
+    # their own test and must never dispatch a removal.
+    collection = routine.world.playlists["collection"]
+    if collection["track_uris"] == [uri(4), uri(4)]:
+        collection["track_uris"] = [uri(4), uri(5)]
     rows = [
         PendingRaidTrack(
             workspace_id=routine.workspace.id,

@@ -107,6 +107,7 @@ export function createWorkshopFixtures(scenario: string) {
     opReads = 0,
     draftId = 1;
   let sessions: NamedDraft[] = [];
+  const draftWrites = new Map<string, string>();
   const keys = new Map<string, number>();
   const operation = (state: Operation["state"] = "queued"): Operation => ({
     id: 2001,
@@ -345,61 +346,63 @@ export function createWorkshopFixtures(scenario: string) {
         ),
       });
     }
-    if (url === "/api/workshop/target/sessions") {
-      if (method === "GET")
-        return scenario === "workshop-named-error"
-          ? failure("database_unavailable", "Saved drafts could not be loaded.")
-          : json({ success: true, sessions });
-      if (method === "POST") {
-        const body = JSON.parse(String(init?.body)) as {
-          session_name: string;
-          draft_write_id: string;
-          occurrence_map: NonNullable<NamedDraft["occurrence_map"]>;
-          track_uris: string[];
-        };
-        const d: NamedDraft = {
-          id: draftId++,
-          playlist_id: "target",
-          session_name: body.session_name,
-          track_uris: body.track_uris,
-          occurrence_map: body.occurrence_map,
-          draft_write_id: body.draft_write_id,
-          track_count: body.track_uris.length,
-          created_at: "2026-01-01T12:00:00Z",
-          updated_at: "2026-01-01T12:00:00Z",
-        };
-        sessions = [d, ...sessions];
-        if (scenario === "workshop-named-lost")
-          return new Response("lost local save reply");
-        return json({ success: true, session: d });
-      }
-    }
+    const draftList = url === "/api/workshop/target/sessions";
     const match = /^\/api\/workshop\/sessions\/(\d+)$/u.exec(url);
-    if (match) {
-      const id = Number(match[1]),
-        d = sessions.find((d) => d.id === id);
-      if (!d) return failure("not_found", "Saved draft not found.", 404);
-      if (method === "GET") return json({ success: true, session: d });
+    if (draftList && method === "GET") {
+      const writeId = parsed.searchParams.get("draft_write_id");
+      return scenario === "workshop-named-error"
+        ? failure("database_unavailable", "Saved drafts could not be loaded.")
+        : json({
+            success: true,
+            sessions,
+            ...(writeId ? { applied_write_id: draftWrites.has(writeId) ? writeId : null } : {}),
+          });
+    }
+    if (draftList || match) {
+      const id = match ? Number(match[1]) : null,
+        d = sessions.find((session) => session.id === id);
+      if (method === "GET")
+        return d ? json({ success: true, session: d }) : failure("not_found", "Saved draft not found.", 404);
+      const body = JSON.parse(String(init?.body)) as {
+        session_name: string;
+        draft_write_id: string;
+        expected_revision?: string;
+        occurrence_map: NonNullable<NamedDraft["occurrence_map"]>;
+        track_uris: string[];
+      };
+      const key = body.draft_write_id,
+        request = JSON.stringify([method, url, body]),
+        prior = draftWrites.get(key);
+      if (prior)
+        return prior === request
+          ? json({ success: true, draft_write_id: key })
+          : failure("draft_revision_conflict", "This request ID was used for a different draft change.", 409);
+      if (method !== "POST") {
+        if (!d) return failure("saved_draft_not_found", "Saved draft not found.", 404);
+        if (body.expected_revision !== d.revision)
+          return failure("draft_revision_conflict", "This saved draft changed. Refresh and review it again.", 409);
+      }
+      draftWrites.set(key, request);
       if (method === "DELETE") {
-        sessions = sessions.filter((d) => d.id !== id);
-        return json({ success: true });
+        sessions = sessions.filter((session) => session.id !== id);
+        return json({ success: true, draft_write_id: key });
       }
-      if (method === "PUT") {
-        const body = JSON.parse(String(init?.body)) as {
-          session_name: string;
-          draft_write_id: string;
-          occurrence_map: NonNullable<NamedDraft["occurrence_map"]>;
-          track_uris: string[];
-        };
-        const saved = {
-          ...d,
-          ...body,
-          occurrence_map: body.occurrence_map ?? null,
-          track_count: body.track_uris.length,
-        };
-        sessions = sessions.map((d) => (d.id === id ? saved : d));
-        return json({ success: true, session: saved });
-      }
+      const saved: NamedDraft = {
+        id: d?.id ?? draftId++,
+        playlist_id: "target",
+        session_name: body.session_name,
+        track_uris: body.track_uris,
+        occurrence_map: body.occurrence_map,
+        draft_write_id: key,
+        revision: crypto.randomUUID(),
+        track_count: body.track_uris.length,
+        created_at: d?.created_at ?? "2026-01-01T12:00:00Z",
+        updated_at: "2026-01-01T12:00:00Z",
+      };
+      sessions = [saved, ...sessions.filter((session) => session.id !== id)];
+      if (scenario === "workshop-named-lost" && method === "POST")
+        return new Response("lost local save reply");
+      return json({ success: true, draft_write_id: key, session: saved });
     }
     return null;
   };

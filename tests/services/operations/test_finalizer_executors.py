@@ -20,11 +20,19 @@ def module():
 @pytest.fixture
 def world():
     value = World([uri(1), uri(2), uri(1)])
-    for resource, values in [("collection", [uri(1), uri(1), uri(3)]), ("archive", [uri(3), uri(3)])]:
+    for resource, values in [("collection", [uri(1), uri(3)]), ("archive", [uri(3), uri(3)])]:
         value.playlists[resource] = deepcopy(value.playlists["target"])
         value.playlists[resource]["track_uris"] = values
         value.playlists[resource]["metadata"]["name"] = resource.title()
     return value
+
+
+def removal_review(world, source, selected):
+    observed = world.playlists[source]
+    tracks = set(selected)
+    return module().SourceRemovalReview(
+        observed["snapshot_id"], tuple(u for u in observed["track_uris"] if u in tracks),
+    )
 
 
 def config(world, kind):
@@ -36,12 +44,14 @@ def config(world, kind):
         linked_source_playlist_id="collection" if kind == "raids" else "archive",
         target_track_uris=tuple(world.playlists["target"]["track_uris"]),
     )
+    review = removal_review(world, common["source_playlist_id"], [uri(1)])
     if kind == "raids":
         return finalizers.FinalizeRaidsConfig(
-            **common, pending_rows=(finalizers.FinalizeRow(17, 1, "target", uri(1), "pending"),)
+            **common, pending_rows=(finalizers.FinalizeRow(17, 1, "target", uri(1), "pending"),),
+            source_review=review,
         )
     if kind == "restore":
-        return finalizers.FinalizeRestoreConfig(**common, track_uris=(uri(1),))
+        return finalizers.FinalizeRestoreConfig(**common, track_uris=(uri(1),), source_review=review)
     return finalizers.ArchiveAppendConfig(
         **common,
         track_uris=(uri(1), uri(1), uri(3)),
@@ -68,14 +78,14 @@ def test_pending_preparation_has_only_frozen_read_facts_and_exact_local_selectio
         {"id": 17, "workspace_id": 1, "target_playlist_id": "target", "track_uri": uri(1), "status": "pending"},
     ]
     assert prepared["result"]["promoted_count"] == 1
-    assert prepared["result"]["affected_count"] == 1  # Unique selected record, not two source occurrences.
-    assert prepared["choices"]["source_affected_count"] == 2
+    assert prepared["result"]["affected_count"] == 1
+    assert prepared["choices"]["source_affected_count"] == 1
 
 
 @pytest.mark.parametrize("kind", ["raids", "restore", "append"])
 def test_source_effects_are_ordered_and_target_is_always_readonly(world, kind):
     if kind == "restore":
-        world.playlists["archive"]["track_uris"] = [uri(1), uri(3), uri(1)]
+        world.playlists["archive"]["track_uris"] = [uri(1), uri(3)]
     original = deepcopy(world.playlists["target"])
     applied = run(Runtime(world), config(world, kind), kind)
     assert world.playlists["target"] == original
@@ -87,7 +97,67 @@ def test_source_effects_are_ordered_and_target_is_always_readonly(world, kind):
     else:
         source = "collection" if kind == "raids" else "archive"
         assert world.playlists[source]["track_uris"] == [uri(3)]
-        assert applied["result"]["affected_count"] == (1 if kind == "raids" else 2)
+        assert applied["result"]["affected_count"] == 1
+        assert world.writes[0][2]["snapshot_id"] == applied["before"][source]["snapshot_id"]
+
+
+@pytest.mark.parametrize("kind", ["raids", "restore"])
+@pytest.mark.parametrize("change", ["duplicate_at_review", "duplicate_after_review", "changed_snapshot", "unbound"])
+def test_source_removal_refuses_duplicate_or_unreviewed_scope(world, kind, change):
+    source = "collection" if kind == "raids" else "archive"
+    playlist = world.playlists[source]
+    playlist["track_uris"] = [uri(1), uri(3)]
+    if change == "duplicate_at_review":
+        playlist["track_uris"].append(uri(1))
+    captured = config(world, kind)
+    if change == "duplicate_after_review":
+        playlist["track_uris"].append(uri(1))
+    if change in {"duplicate_after_review", "changed_snapshot"}:
+        playlist["snapshot_id"] = "new-revision"
+    if change == "unbound":
+        captured = replace(captured, source_review=None)
+    before = deepcopy(playlist)
+    with pytest.raises(module().FinalizerRejected) as failure:
+        run(Runtime(world), captured, kind)
+    assert failure.value.code == (
+        "source_review_required" if change == "unbound"
+        else "source_changed" if change == "changed_snapshot"
+        else "ambiguous_source_selection"
+    )
+    assert world.writes == []
+    assert playlist == before
+
+
+def test_removal_dispatch_uses_last_verified_snapshot_even_if_spotify_changes_at_send(world):
+    import requests
+
+    from shuffify.spotify.exceptions import SpotifyWriteRejectedError
+
+    source = world.playlists["archive"]
+    source["track_uris"] = [uri(1), uri(3)]
+    runtime, captured = Runtime(world), config(world, "restore")
+    expected_snapshot = source["snapshot_id"]
+    send = runtime.http._session.request
+    attempted = []
+
+    def change_before_send(method, url, **kwargs):
+        if method == "DELETE" and "/archive/" in url:
+            attempted.append(kwargs["json"])
+            source["track_uris"].append(uri(1))
+            source["snapshot_id"] = "new-revision"
+            if kwargs["json"].get("snapshot_id") != source["snapshot_id"]:
+                response = requests.Response()
+                response.status_code = 400
+                response._content = b'{"error":{"message":"Snapshot changed"}}'
+                return response
+        return send(method, url, **kwargs)
+
+    runtime.http._session.request = change_before_send
+    with pytest.raises(SpotifyWriteRejectedError, match="Snapshot changed"):
+        run(runtime, captured, "restore")
+    assert attempted == [{"items": [{"uri": uri(1)}], "snapshot_id": expected_snapshot}]
+    assert source["track_uris"] == [uri(1), uri(3), uri(1)]
+    assert world.writes == []
 
 
 @pytest.mark.parametrize("kind", ["raids", "restore", "append"])
@@ -125,6 +195,7 @@ def test_null_link_pending_finalize_is_db_only_and_retains_exact_promoted_retry_
         config(world, "raids"),
         source_playlist_id=None,
         linked_source_playlist_id=None,
+        source_review=None,
         pending_rows=(
             finalizers.FinalizeRow(19, 1, "target", uri(2), "promoted"),
             finalizers.FinalizeRow(17, 1, "target", uri(1), "pending"),
@@ -165,6 +236,8 @@ def test_append_refuses_an_ordered_baseline_mismatch(world):
 )
 def test_frozen_inputs_refuse_external_edits_before_source_write(world, kind, resource, snapshot_only):
     finalizers = module()
+    if kind == "restore":
+        world.playlists["archive"]["track_uris"].insert(0, uri(1))
     captured, runtime = config(world, kind), Runtime(world)
     name = {"raids": "finalize_raids", "restore": "finalize_restore", "append": "archive_append"}[kind]
     getattr(finalizers, "prepare_" + name)(runtime, captured, prepare_key="finalizer.v1")
@@ -185,8 +258,10 @@ def test_actual_http_batches_preserve_order_and_never_write_target(world, kind, 
         captured = replace(config(world, kind), track_uris=values)
     else:
         world.playlists["target"]["track_uris"] = list(values)
-        world.playlists["archive"]["track_uris"] = [uri(3)] + list(values) + list(values)
-        captured = replace(config(world, kind), track_uris=values)
+        world.playlists["archive"]["track_uris"] = [uri(3)] + list(values)
+        captured = replace(
+            config(world, kind), track_uris=values, source_review=removal_review(world, "archive", values),
+        )
     applied = run(Runtime(world), captured, kind)
     assert len(world.writes) == (size + 99) // 100
     assert all("/archive/" in path for _, path, _ in world.writes)
@@ -195,7 +270,7 @@ def test_actual_http_batches_preserve_order_and_never_write_target(world, kind, 
         assert applied["result"]["affected_count"] == size
     else:
         assert world.playlists["archive"]["track_uris"] == [uri(3)]
-        assert applied["result"]["affected_count"] == size * 2
+        assert applied["result"]["affected_count"] == size
         assert applied["result"]["restored_count"] == size
 
 
@@ -208,7 +283,7 @@ def test_applied_response_lost_recovery_does_not_repeat_the_source_effect(world,
     else:
         source = "collection" if kind == "raids" else "archive"
         world.playlists["target"]["track_uris"] = list(values)
-        world.playlists[source]["track_uris"] = list(values) * 2
+        world.playlists[source]["track_uris"] = list(values)
         captured = config(world, kind)
         captured = (
             replace(
@@ -221,6 +296,7 @@ def test_applied_response_lost_recovery_does_not_repeat_the_source_effect(world,
             if kind == "raids"
             else replace(captured, track_uris=values)
         )
+        captured = replace(captured, source_review=removal_review(world, captured.source_playlist_id, values))
     point, crashed = world.point, []
 
     def lose(label):
@@ -241,7 +317,7 @@ def test_applied_response_lost_recovery_does_not_repeat_the_source_effect(world,
         assert world.playlists["archive"]["track_uris"] == [uri(3), uri(3)] + list(values)
     else:
         assert world.playlists[captured.source_playlist_id]["track_uris"] == []
-        assert applied["result"]["affected_count"] == (len(values) if kind == "raids" else len(values) * 2)
+        assert applied["result"]["affected_count"] == len(values)
 
 
 @pytest.mark.parametrize("kind", ["raids", "restore", "append"])
@@ -268,6 +344,7 @@ def test_input_edit_during_recovery_stops_remaining_source_batches_without_resto
             if kind == "raids"
             else replace(captured, track_uris=values)
         )
+        captured = replace(captured, source_review=removal_review(world, captured.source_playlist_id, values))
     point, stopped = world.point, []
 
     def stop(label):
@@ -354,7 +431,7 @@ def test_real_runtime_reads_every_page_of_201_selected_rows_and_leaves_domain_da
 
     values = [uri(index + 10) for index in range(201)]
     routine.world.playlists["target"]["track_uris"] = values + [values[0]]
-    routine.world.playlists["collection"]["track_uris"] = values * 2
+    routine.world.playlists["collection"]["track_uris"] = values + [uri(3)] * len(values)
     factory, offsets = routine.factory, []
 
     def api(workspace):
@@ -386,23 +463,24 @@ def test_real_runtime_reads_every_page_of_201_selected_rows_and_leaves_domain_da
             module().FinalizeRow(index + 1, routine.workspace.id, "target", value, "pending")
             for index, value in enumerate(values)
         ),
+        source_review=removal_review(routine.world, "collection", values),
     )
     original = deepcopy(routine.world.playlists["target"])
     applied = run(runtime, captured, "raids")
     assert routine.world.playlists["target"] == original
-    assert routine.world.playlists["collection"]["track_uris"] == []
+    assert routine.world.playlists["collection"]["track_uris"] == [uri(3)] * len(values)
     assert ("collection", 400) in offsets
     assert applied["result"]["promoted_count"] == applied["result"]["affected_count"] == 201
-    assert applied["choices"]["source_affected_count"] == 402
+    assert applied["choices"]["source_affected_count"] == 201
     assert len(applied["local_actions"]["pending_promotion"]["rows"]) == 201
     assert ActivityLog.query.count() == PendingRaidTrack.query.count() == 0
     assert len(routine.world.writes) == 3
 
 
 def test_already_promoted_pending_retry_counts_selection_but_has_no_remaining_effect(world):
+    world.playlists["collection"]["track_uris"] = [uri(3)]
     captured = config(world, "raids")
     captured = replace(captured, pending_rows=(replace(captured.pending_rows[0], status="promoted"),))
-    world.playlists["collection"]["track_uris"] = [uri(3)]
     applied = run(Runtime(world), captured, "raids")
     assert applied["result"]["promoted_count"] == 1
     assert applied["result"]["affected_count"] == 0

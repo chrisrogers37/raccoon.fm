@@ -675,5 +675,7 @@ def pending_raids_finalize(playlist_id, workspace=None):
     api = require_auth()
     if api is None:
         return _raid_finalize_preflight_error("Please log in first.", 401)
-    result = WorkshopFinalizeService(api).finalize_raids(playlist_id, workspace, **req.model_dump())
+    result = WorkshopFinalizeService(api).finalize_raids(
+        playlist_id, workspace, **req.model_dump(exclude={"source_review"}),
+    )
     return jsonify(result.to_dict()), result.http_status

@@ -62,11 +62,13 @@ function Finder({
   list,
   input,
   go,
+  clearJump,
 }: {
   rows: readonly Occurrence[];
   list: RefObject<HTMLOListElement | null>;
   input: RefObject<HTMLInputElement | null>;
   go: (key: string) => void;
+  clearJump: () => void;
 }) {
   const [query, setQuery] = useState(""),
     [selected, setSelected] = useState<string | null>(null);
@@ -91,6 +93,7 @@ function Finder({
   function search(value: string) {
     last.current = 0;
     setQuery(value);
+    clearJump();
     setSelected(null);
   }
   function cycle(direction: number) {
@@ -175,6 +178,7 @@ export function TrackList({
     list = useRef<HTMLOListElement>(null),
     heading = useRef<HTMLHeadingElement>(null),
     [active, setActive] = useState<string | null>(null),
+    [jumped, setJumped] = useState<string | null>(null),
     announce = useAnnouncer(),
     events = useRef(0);
   // Collapsing on blur can move a footer button between pointerdown and click.
@@ -261,7 +265,7 @@ export function TrackList({
             ? trigger
             : (trigger &&
                 dock.current?.querySelector<HTMLElement>(
-                  ".sh-workshop-selection button:not(:disabled)",
+                  ".sh-workshop-selection button:enabled:not([data-remove])",
                 )) ||
               row?.querySelector<HTMLElement>("[data-row-actions]");
         focusControl(target);
@@ -305,7 +309,13 @@ export function TrackList({
         aria-labelledby="workshop-tracks-heading"
         onFocusCapture={scheduleReveal}
       >
-        <Finder rows={s.working} input={input} list={list} go={focus} />
+        <Finder
+          rows={s.working}
+          input={input}
+          list={list}
+          go={(key) => { setJumped(key); focus(key); }}
+          clearJump={() => setJumped(null)}
+        />
         <h2
           className="sh-workshop-hidden"
           id="workshop-tracks-heading"
@@ -346,6 +356,7 @@ export function TrackList({
       </section>
       <footer
         ref={dock}
+        data-finder-jump={active && jumped === active ? true : undefined}
         className="sh-workshop-draft-footer"
         onFocusCapture={scheduleReveal}
       >
@@ -359,6 +370,7 @@ export function TrackList({
             permitted={permitted}
             onClose={close}
             onReturn={() => {
+              setJumped(null);
               setActive(null);
               focusControl(input.current);
             }}
@@ -512,7 +524,7 @@ function TrackActions({
   }, [position]);
   useLayoutEffect(() => {
     focusControl(
-      region.current?.querySelector<HTMLElement>("button:not(:disabled)"),
+      region.current?.querySelector<HTMLElement>("button:enabled:not([data-remove])"),
     );
   }, []);
   const disabled = !permitted || held;
@@ -606,6 +618,15 @@ function TrackActions({
           </Button>
         </form>
         <Button
+          variant="secondary"
+          aria-label="Close actions"
+          title="Close actions"
+          onClick={onClose}
+        >
+          ×
+        </Button>
+        <Button
+          data-remove
           variant="danger"
           aria-label="Remove from draft"
           title="Remove from draft"
@@ -625,14 +646,6 @@ function TrackActions({
           >
             <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" />
           </svg>
-        </Button>
-        <Button
-          variant="secondary"
-          aria-label="Close actions"
-          title="Close actions"
-          onClick={onClose}
-        >
-          ×
         </Button>
       </div>
       {error && (

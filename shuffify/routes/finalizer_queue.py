@@ -1,6 +1,6 @@
 """Capture exact source tasks locally before accepting their worker operation."""
 
-from flask import jsonify
+from flask import jsonify, request
 
 from shuffify.routes.queue import AdmissionRejected, enqueue_command
 from shuffify.services.operations.commands.finalizer_capture import (
@@ -20,7 +20,10 @@ CAPTURES = {
 
 def admit_finalizer(workspace, playlist_id, kind, parsed):
     capture, count_key = CAPTURES[kind]
-    values = parsed.model_dump(exclude={"inspect_only"})
+    exclude = {"inspect_only"}
+    if getattr(parsed, "source_review", None) is None:
+        exclude.add("source_review")
+    values = parsed.model_dump(exclude=exclude)
 
     def build(storage):
         try:
@@ -32,4 +35,10 @@ def admit_finalizer(workspace, playlist_id, kind, parsed):
             body = dict(result.to_dict(), retryable=error.retryable)
             raise AdmissionRejected((jsonify(body), error.http_status)) from error
 
-    return enqueue_command(workspace, kind, {"playlist_id": playlist_id, **values}, build)
+    intent = {"playlist_id": playlist_id, **values}
+    # Link explicitly re-reviewed retries to the same receipt without changing
+    # the worker command or conferring any authority to run that command.
+    parent = request.headers.get("X-Workshop-Parent")
+    if parent and len(parent) <= 128:
+        intent["workshop_parent_key"] = parent
+    return enqueue_command(workspace, kind, intent, build)

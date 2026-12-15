@@ -814,6 +814,7 @@ test("confirmed archive cleanup invalidates its cache and a later fresh occurren
         archive: {
           id: "archive",
           name: "Archive",
+          snapshot_id: "archive-1",
           baseline_track_uris: [uri(6)],
         },
       },
@@ -1027,3 +1028,117 @@ for (const [state, result] of [
     assert.equal(h.calls.filter((call) => call.path.includes("/source-context?")).length, 0);
   });
 }
+
+test("undo removal restores the exact duplicate and cancels just its auto-archive step", async () => {
+  const h = await harness();
+  await h.t.initialize();
+  const before = h.c.getSnapshot().working;
+  h.c.removeOccurrence(before[2].key);
+  assert.deepEqual(h.t.getSnapshot().archiveQueue, [uri(1)]);
+  h.c.undoOrder();
+  assert.deepEqual(h.c.getSnapshot().working, before);
+  assert.deepEqual(h.t.getSnapshot().archiveQueue, []);
+  assert.equal(h.c.hasRetainedWork(), false);
+});
+
+test("returning clean reloads the playlist while returning dirty preserves the edits", async () => {
+  let next = context();
+  const h = await harness((path) => path === "/api/workshop/target" ? json(next) : null);
+  await h.t.initialize();
+  next.playlist.name = "Renamed while away";
+  next.tracks.pop();
+  await h.t.initialize();
+  assert.equal(h.c.getSnapshot().context.playlist.name, next.playlist.name);
+  assert.equal(h.c.getSnapshot().working.length, 2);
+  h.c.removeOccurrence(h.c.getSnapshot().working[0].key);
+  next = context();
+  await h.t.initialize();
+  assert.deepEqual(h.c.getSnapshot().working.map(x => x.uri), [uri(2)]);
+});
+
+function interruptedSave() {
+  const desired = [uri(2), uri(1)];
+  return {
+    key: "parent",
+    operation: operation(300, "succeeded", {
+      success: true, target_status: "saved", saved_track_uris: desired,
+      confirmed_batches: 1, total_batches: 1,
+    }),
+    baseline_track_uris: [uri(1), uri(2), uri(1)],
+    track_uris: desired,
+    reviewed_mode: "replace",
+    children: [],
+    tasks: [{
+      id: "child", key: "child", kind: "archive_append",
+      label: "Finish archiving removed tracks", source: { id: "archive", name: "Archive" },
+      selectedCount: 1, dependsOn: [],
+      body: {
+        source_playlist_id: "archive", target_track_uris: desired,
+        track_uris: [uri(1)], baseline_track_uris: [],
+      },
+    }],
+  };
+}
+
+const archiveOperation = {
+  ...operation(301, "succeeded", {
+    success: true, resource: "archive", status: "complete", message: "Archived",
+    archived_count: 1, affected_count: 1, database_status: "complete",
+  }),
+  kind: "workshop_archive_append", targets: ["target", "archive"],
+};
+
+test("reload recovers an Archive step, sends nothing on read and uses its exact reviewed key", async () => {
+  const saved = interruptedSave();
+  const store = operationStore();
+  const h = await harness((path) => {
+    if (path === "/api/workshop/target")
+      return json({ ...context(), tracks: context().tracks.slice(1), pending_source_save: saved });
+    if (path.endsWith("/pair/archive"))
+      return json({ success: true, operation_id: 301, operation: archiveOperation }, 202, {
+        Location: "/api/operations/301",
+      });
+  }, store);
+  await h.t.initialize();
+  await tick();
+  assert.equal(h.c.getSnapshot().receipt?.status, "settled", h.c.getSnapshot().notice);
+  assert.equal(h.t.getSnapshot().retained[0]?.phase, "ready");
+  const posts = () => h.calls.filter(x => x.init.method === "POST");
+  assert.equal(posts().length, 0);
+  await h.t.runTask("child");
+  assert.equal(posts().length, 1);
+  assert.deepEqual(JSON.parse(posts()[0].init.body), saved.tasks[0].body);
+  assert.equal(new Headers(posts()[0].init.headers).get("Idempotency-Key"), "child");
+  assert.equal(new Headers(posts()[0].init.headers).get("X-Workshop-Parent"), "parent");
+  assert.equal(h.t.getSnapshot().retained[0].phase, "complete");
+});
+
+test("reload reattaches a running source receipt without replaying either request", async () => {
+  const saved = interruptedSave();
+  saved.children.push({ key: "child", operation: { ...archiveOperation, state: "running", result: null } });
+  const store = operationStore();
+  const h = await harness((path) => path === "/api/workshop/target" ?
+    json({ ...context(), tracks: context().tracks.slice(1), pending_source_save: saved }) : null, store);
+  await h.t.initialize();
+  assert.equal(h.t.getSnapshot().retained[0]?.phase, "accepted");
+  store.accept(archiveOperation);
+  await tick();
+  assert.equal(h.t.getSnapshot().retained[0]?.phase, "complete");
+  assert.equal(h.calls.filter(x => x.init.method === "POST").length, 0);
+});
+
+test("reload of a running source save waits for target proof and adopts its verified result", async () => {
+  const saved = interruptedSave(), terminal = saved.operation;
+  saved.operation = operation(300, "running");
+  const store = operationStore();
+  const h = await harness(path => path === "/api/workshop/target"
+    ? json({ ...context(), pending_source_save: saved }) : null, store);
+  await h.t.initialize();
+  assert.equal(h.c.getSnapshot().receipt.status, "accepted");
+  assert.equal(h.t.getSnapshot().retained.length, 0);
+  store.accept(terminal);
+  await tick();
+  assert.deepEqual(h.c.getSnapshot().working.map(row => row.uri), saved.track_uris);
+  assert.equal(h.t.getSnapshot().retained[0].phase, "ready");
+  assert.equal(h.calls.filter(x => x.init.method === "POST").length, 0);
+});
