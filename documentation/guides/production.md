@@ -263,6 +263,114 @@ first. Keep the upgraded worker draining the queue, with scheduling disabled,
 until all active operations have settled, including deferred and recovering
 work. Then switch the API and worker back and resume admission.
 
+## Offline release evidence replay
+
+`scripts/release_status.py` is an advisory checker for an operator-supplied
+release timeline. It reads local JSON and reports the next evidence check or
+human step. The existing production procedures still apply. The checker
+contacts no providers and never applies a migration, changes a hold, deploys
+an artifact, or promotes an alias.
+
+Use one operator host and keep the ledger in a durable, private location
+outside the checkout and application database. Record the environment, release
+owner and immutable candidate identity. Keep the candidate's full commit SHA
+distinct from the pull request head and the tested merge revision. Identify each
+staged and serving artifact by its deployment ID. Set
+`previous_web_deployment_id` to the independently confirmed live web deployment
+before the release. The checker requires this exact prior ID and
+`previous_route_verified` before returning `review_promotion`. A branch name
+or a green CI run alone cannot identify what is serving. Store only necessary
+identifiers, timestamps and bounded evidence. Keep credentials, connection URLs, user
+content and operation payloads out of the ledger.
+
+The operator supplies the policy, observation sources and UTC timestamps. The
+checker has no downtime default. Supply evidence for exclusive ownership and an
+externally enforced deployment freeze. The local ledger revision check can
+detect conflicting ledger updates on the operator host. It cannot fence a
+concurrent release or automatic deployment. Dashboard health alone cannot
+establish schema compatibility, process exit, scheduler ownership or routing.
+
+- Before crossing a schema boundary, establish that incompatible consumers are
+  stopped or fenced. Verify graceful exit and reconcile active operations and
+  leases. A pin or an elapsed drain timeout is insufficient evidence. Preserve
+  pending work and operation receipts.
+- On a failed or partial migration, keep affected traffic and dependent services
+  held. Verify that migration execution ended and inspect the committed schema
+  against the ordered revisions. Keep incompatible consumers stopped. If the
+  candidate service fails after the schema advances, require compatible recovery
+  evidence before continuing.
+- Record intent before the operator acts and observe its effect afterward. If a
+  reply is lost, reconcile the actual effect before considering another attempt.
+  A resolved action uses the original ID and kind. Include a `resolution`
+  with `outcome`, `verified_by` and an `evidence_id` for the terminal evidence
+  checked by the release owner. For promotion, `applied` requires the candidate
+  alias. `no_effect` requires positive proof the action ended without effect
+  and the verified prior alias is still live. Seeing the prior alias by itself
+  leaves the action unresolved. Conflicting terminal reports or a report that
+  disagrees with the observed route require reconciliation. Have the release
+  owner record a fresh, route-consistent outcome with a new `evidence_id`
+  and list the conflicting evidence IDs in `resolution.reconciles`. Include
+  the previously accepted receipt if there is one. A cleared action returns
+  to advisory checks.
+- Before marking the release complete, verify the serving artifacts, routing and
+  compatible service state after policy restoration. Keep any unresolved hold
+  visible with its owner and review deadline. Use `hold_resolutions` to record
+  each verified release of a hold by its exact `id` and `owner`, the matching
+  `verified_by` and an `evidence_id`. Omitting a hold, recording a policy
+  restoration or passing a review deadline leaves the obligation in place.
+  Use references to independently checked evidence. The checker evaluates the
+  supplied attestations locally. The operator is responsible for checking their
+  source and authority.
+
+`observe`, `status` and `resume` use current UTC by default. Use `--now`
+with an explicit time zone for synthetic replay. `observe` rejects timestamps
+later than the recording clock. The 300-second window governs whether resolution
+evidence was fresh when recorded and whether the latest snapshot is fresh at
+read time. Those checks are independent. Stale observations can add adverse facts
+and cannot resolve them. `status` and `resume` leave the ledger unchanged.
+The JSON reports the candidate, expected schema, planned
+deployments, latest supplied observation and its evidence status. A stale or
+conflicting observation remains visible for diagnosis. The report also includes
+one `next_action`, any retained holds and the ledger revision. `advisory` is
+always `true` and `effects` is always empty.
+
+Use the fixture below as the version 1 JSON input example. Each observation is
+a full snapshot. Leave a check absent until the operator has evidence for it.
+Supply the current ledger revision to `observe` and a later observation time
+with a higher sequence for the same source. A different release or environment
+is rejected. Candidate, owner or database drift within the same release holds
+advancement. Holds and pending actions observed during that drift still require
+reconciliation after matching evidence returns. The original target stays intact.
+Start a fresh synthetic ledger with the updated fixture. Keep earlier prototype
+ledgers as history and reconcile any outstanding work before handoff.
+
+From the repository root, replay the first observation from the synthetic
+release fixture in a fresh private temporary directory.
+
+```sh
+replay_dir=$(mktemp -d) || exit 1
+python3 - "$replay_dir" <<'PYTHON'
+import json
+from pathlib import Path
+import sys
+
+fixture = json.loads(Path("tests/fixtures/releases/390.json").read_text())
+replay_dir = Path(sys.argv[1])
+(replay_dir / "target.json").write_text(json.dumps(fixture["target"]))
+(replay_dir / "first.json").write_text(
+    json.dumps(fixture["timeline"][0]["observation"])
+)
+PYTHON
+python3 scripts/release_status.py start "$replay_dir/ledger.json" "$replay_dir/target.json"
+python3 scripts/release_status.py observe "$replay_dir/ledger.json" "$replay_dir/first.json" \
+  --expect-revision 0 --now 2026-12-15T14:26:00Z
+python3 scripts/release_status.py status "$replay_dir/ledger.json" --now 2026-12-15T14:26:00Z
+python3 scripts/release_status.py resume "$replay_dir/ledger.json" --now 2026-12-15T14:26:00Z
+```
+
+The two reads report the next action as `verify_control` and leave the ledger
+revision unchanged. The fixture exercises the checker with invented evidence.
+
 ## Rolling back
 
 ### Code

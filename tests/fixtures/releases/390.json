@@ -1,0 +1,611 @@
+{
+  "description": "Synthetic scenario inspired by PR #390, including simulated failures.",
+  "now": "2026-12-15T14:26:00Z",
+  "target": {
+    "schema_version": 1,
+    "release_id": "synthetic-390",
+    "environment": "fixture",
+    "owner": "fixture-operator",
+    "candidate_sha": "1111111111111111111111111111111111111111",
+    "candidate_tree": "2222222222222222222222222222222222222222",
+    "tested_pr_head_sha": "3333333333333333333333333333333333333333",
+    "tested_merge_sha": "1111111111111111111111111111111111111111",
+    "check_run_ids": [
+      "fixture-check-1"
+    ],
+    "database_id": "fixture-db",
+    "schema_path": [
+      "121000000009",
+      "ae35f178db91",
+      "c85ca8307c16"
+    ],
+    "artifacts": {
+      "api": {
+        "deployment_id": "api-candidate",
+        "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "worker": {
+        "deployment_id": "worker-candidate",
+        "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "web": {
+        "deployment_id": "web-candidate",
+        "digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      }
+    },
+    "previous_web_deployment_id": "web-old"
+  },
+  "timeline": [
+    {
+      "label": "Checks recorded",
+      "observation": {
+        "schema_version": 1,
+        "release_id": "synthetic-390",
+        "environment": "fixture",
+        "owner": "fixture-operator",
+        "candidate_sha": "1111111111111111111111111111111111111111",
+        "database_id": "fixture-db",
+        "source": "fixture-inventory",
+        "sequence": 1,
+        "observed_at": "2026-12-15T14:25:01Z",
+        "serving": {
+          "api": "api-old",
+          "worker": "worker-old",
+          "web": "web-old"
+        },
+        "schema_revision": "121000000009",
+        "checks": {
+          "candidate_checks": true,
+          "previous_route_verified": true
+        },
+        "holds": [
+          {
+            "id": "web-auto-promotion",
+            "owner": "fixture-operator",
+            "reason": "fixture-release",
+            "review_at": "2026-12-15T14:30:00Z"
+          }
+        ]
+      },
+      "next_action": "verify_control"
+    },
+    {
+      "label": "Control established",
+      "observation": {
+        "schema_version": 1,
+        "release_id": "synthetic-390",
+        "environment": "fixture",
+        "owner": "fixture-operator",
+        "candidate_sha": "1111111111111111111111111111111111111111",
+        "database_id": "fixture-db",
+        "source": "fixture-inventory",
+        "sequence": 2,
+        "observed_at": "2026-12-15T14:25:02Z",
+        "serving": {
+          "api": "api-old",
+          "worker": "worker-old",
+          "web": "web-old"
+        },
+        "schema_revision": "121000000009",
+        "checks": {
+          "candidate_checks": true,
+          "exclusive_control": true,
+          "producers_closed": true,
+          "previous_route_verified": true
+        },
+        "holds": [
+          {
+            "id": "web-auto-promotion",
+            "owner": "fixture-operator",
+            "reason": "fixture-release",
+            "review_at": "2026-12-15T14:30:00Z"
+          }
+        ]
+      },
+      "next_action": "confirm_drain"
+    },
+    {
+      "label": "Old processes drained",
+      "observation": {
+        "schema_version": 1,
+        "release_id": "synthetic-390",
+        "environment": "fixture",
+        "owner": "fixture-operator",
+        "candidate_sha": "1111111111111111111111111111111111111111",
+        "database_id": "fixture-db",
+        "source": "fixture-inventory",
+        "sequence": 3,
+        "observed_at": "2026-12-15T14:25:03Z",
+        "serving": {
+          "api": null,
+          "worker": null,
+          "web": "web-old"
+        },
+        "schema_revision": "121000000009",
+        "checks": {
+          "candidate_checks": true,
+          "exclusive_control": true,
+          "producers_closed": true,
+          "old_consumers_exited": true,
+          "previous_route_verified": true
+        },
+        "holds": [
+          {
+            "id": "web-auto-promotion",
+            "owner": "fixture-operator",
+            "reason": "fixture-release",
+            "review_at": "2026-12-15T14:30:00Z"
+          }
+        ]
+      },
+      "next_action": "inspect_migration"
+    },
+    {
+      "label": "Migration started",
+      "observation": {
+        "schema_version": 1,
+        "release_id": "synthetic-390",
+        "environment": "fixture",
+        "owner": "fixture-operator",
+        "candidate_sha": "1111111111111111111111111111111111111111",
+        "database_id": "fixture-db",
+        "source": "fixture-inventory",
+        "sequence": 4,
+        "observed_at": "2026-12-15T14:25:04Z",
+        "serving": {
+          "api": null,
+          "worker": null,
+          "web": "web-old"
+        },
+        "schema_revision": "121000000009",
+        "checks": {
+          "candidate_checks": true,
+          "exclusive_control": true,
+          "producers_closed": true,
+          "old_consumers_exited": true,
+          "previous_route_verified": true
+        },
+        "holds": [
+          {
+            "id": "web-auto-promotion",
+            "owner": "fixture-operator",
+            "reason": "fixture-release",
+            "review_at": "2026-12-15T14:30:00Z"
+          }
+        ],
+        "action": {
+          "id": "fixture-migration",
+          "kind": "migration",
+          "state": "pending"
+        }
+      },
+      "next_action": "reconcile_action"
+    },
+    {
+      "label": "Partial schema after failure",
+      "observation": {
+        "schema_version": 1,
+        "release_id": "synthetic-390",
+        "environment": "fixture",
+        "owner": "fixture-operator",
+        "candidate_sha": "1111111111111111111111111111111111111111",
+        "database_id": "fixture-db",
+        "source": "fixture-inventory",
+        "sequence": 5,
+        "observed_at": "2026-12-15T14:25:05Z",
+        "serving": {
+          "api": null,
+          "worker": null,
+          "web": "web-old"
+        },
+        "schema_revision": "ae35f178db91",
+        "checks": {
+          "candidate_checks": true,
+          "exclusive_control": true,
+          "producers_closed": true,
+          "old_consumers_exited": true,
+          "previous_route_verified": true
+        },
+        "holds": [
+          {
+            "id": "web-auto-promotion",
+            "owner": "fixture-operator",
+            "reason": "fixture-release",
+            "review_at": "2026-12-15T14:30:00Z"
+          }
+        ],
+        "action": {
+          "id": "fixture-migration",
+          "kind": "migration",
+          "state": "resolved",
+          "resolution": {
+            "outcome": "applied",
+            "verified_by": "fixture-operator",
+            "evidence_id": "fixture-migration-verified"
+          }
+        }
+      },
+      "next_action": "inspect_migration"
+    },
+    {
+      "label": "Target schema verified",
+      "observation": {
+        "schema_version": 1,
+        "release_id": "synthetic-390",
+        "environment": "fixture",
+        "owner": "fixture-operator",
+        "candidate_sha": "1111111111111111111111111111111111111111",
+        "database_id": "fixture-db",
+        "source": "fixture-inventory",
+        "sequence": 6,
+        "observed_at": "2026-12-15T14:25:06Z",
+        "serving": {
+          "api": null,
+          "worker": null,
+          "web": "web-old"
+        },
+        "schema_revision": "c85ca8307c16",
+        "checks": {
+          "candidate_checks": true,
+          "exclusive_control": true,
+          "producers_closed": true,
+          "old_consumers_exited": true,
+          "schema_verified": true,
+          "previous_route_verified": true
+        },
+        "holds": [
+          {
+            "id": "web-auto-promotion",
+            "owner": "fixture-operator",
+            "reason": "fixture-release",
+            "review_at": "2026-12-15T14:30:00Z"
+          }
+        ]
+      },
+      "next_action": "verify_api"
+    },
+    {
+      "label": "Candidate API ready",
+      "observation": {
+        "schema_version": 1,
+        "release_id": "synthetic-390",
+        "environment": "fixture",
+        "owner": "fixture-operator",
+        "candidate_sha": "1111111111111111111111111111111111111111",
+        "database_id": "fixture-db",
+        "source": "fixture-inventory",
+        "sequence": 7,
+        "observed_at": "2026-12-15T14:25:07Z",
+        "serving": {
+          "api": "api-candidate",
+          "worker": null,
+          "web": "web-old"
+        },
+        "schema_revision": "c85ca8307c16",
+        "checks": {
+          "candidate_checks": true,
+          "exclusive_control": true,
+          "producers_closed": true,
+          "old_consumers_exited": true,
+          "schema_verified": true,
+          "api_ready": true,
+          "previous_route_verified": true
+        },
+        "holds": [
+          {
+            "id": "web-auto-promotion",
+            "owner": "fixture-operator",
+            "reason": "fixture-release",
+            "review_at": "2026-12-15T14:30:00Z"
+          }
+        ]
+      },
+      "next_action": "verify_worker"
+    },
+    {
+      "label": "Replacement healthy while scheduler checks are pending",
+      "observation": {
+        "schema_version": 1,
+        "release_id": "synthetic-390",
+        "environment": "fixture",
+        "owner": "fixture-operator",
+        "candidate_sha": "1111111111111111111111111111111111111111",
+        "database_id": "fixture-db",
+        "source": "fixture-inventory",
+        "sequence": 8,
+        "observed_at": "2026-12-15T14:25:08Z",
+        "serving": {
+          "api": "api-candidate",
+          "worker": "worker-candidate",
+          "web": "web-old"
+        },
+        "schema_revision": "c85ca8307c16",
+        "checks": {
+          "candidate_checks": true,
+          "exclusive_control": true,
+          "producers_closed": true,
+          "old_consumers_exited": true,
+          "schema_verified": true,
+          "api_ready": true,
+          "worker_ready": true,
+          "previous_route_verified": true
+        },
+        "holds": [
+          {
+            "id": "web-auto-promotion",
+            "owner": "fixture-operator",
+            "reason": "fixture-release",
+            "review_at": "2026-12-15T14:30:00Z"
+          }
+        ]
+      },
+      "next_action": "verify_worker"
+    },
+    {
+      "label": "Candidate scheduler active",
+      "observation": {
+        "schema_version": 1,
+        "release_id": "synthetic-390",
+        "environment": "fixture",
+        "owner": "fixture-operator",
+        "candidate_sha": "1111111111111111111111111111111111111111",
+        "database_id": "fixture-db",
+        "source": "fixture-inventory",
+        "sequence": 9,
+        "observed_at": "2026-12-15T14:25:09Z",
+        "serving": {
+          "api": "api-candidate",
+          "worker": "worker-candidate",
+          "web": "web-old"
+        },
+        "schema_revision": "c85ca8307c16",
+        "checks": {
+          "candidate_checks": true,
+          "exclusive_control": true,
+          "producers_closed": true,
+          "old_consumers_exited": true,
+          "schema_verified": true,
+          "api_ready": true,
+          "worker_ready": true,
+          "scheduler_ready": true,
+          "previous_route_verified": true
+        },
+        "holds": [
+          {
+            "id": "web-auto-promotion",
+            "owner": "fixture-operator",
+            "reason": "fixture-release",
+            "review_at": "2026-12-15T14:30:00Z"
+          }
+        ]
+      },
+      "next_action": "verify_web"
+    },
+    {
+      "label": "Staged web and compatibility verified",
+      "observation": {
+        "schema_version": 1,
+        "release_id": "synthetic-390",
+        "environment": "fixture",
+        "owner": "fixture-operator",
+        "candidate_sha": "1111111111111111111111111111111111111111",
+        "database_id": "fixture-db",
+        "source": "fixture-inventory",
+        "sequence": 10,
+        "observed_at": "2026-12-15T14:25:10Z",
+        "serving": {
+          "api": "api-candidate",
+          "worker": "worker-candidate",
+          "web": "web-old"
+        },
+        "schema_revision": "c85ca8307c16",
+        "checks": {
+          "candidate_checks": true,
+          "exclusive_control": true,
+          "producers_closed": true,
+          "old_consumers_exited": true,
+          "schema_verified": true,
+          "api_ready": true,
+          "worker_ready": true,
+          "scheduler_ready": true,
+          "staged_web_ready": true,
+          "client_compatible": true,
+          "previous_route_verified": true
+        },
+        "holds": [
+          {
+            "id": "web-auto-promotion",
+            "owner": "fixture-operator",
+            "reason": "fixture-release",
+            "review_at": "2026-12-15T14:30:00Z"
+          }
+        ]
+      },
+      "next_action": "review_promotion"
+    },
+    {
+      "label": "Promotion reply lost",
+      "observation": {
+        "schema_version": 1,
+        "release_id": "synthetic-390",
+        "environment": "fixture",
+        "owner": "fixture-operator",
+        "candidate_sha": "1111111111111111111111111111111111111111",
+        "database_id": "fixture-db",
+        "source": "fixture-inventory",
+        "sequence": 11,
+        "observed_at": "2026-12-15T14:25:11Z",
+        "serving": {
+          "api": "api-candidate",
+          "worker": "worker-candidate",
+          "web": "web-old"
+        },
+        "schema_revision": "c85ca8307c16",
+        "checks": {
+          "candidate_checks": true,
+          "exclusive_control": true,
+          "producers_closed": true,
+          "old_consumers_exited": true,
+          "schema_verified": true,
+          "api_ready": true,
+          "worker_ready": true,
+          "scheduler_ready": true,
+          "staged_web_ready": true,
+          "client_compatible": true,
+          "previous_route_verified": true
+        },
+        "holds": [
+          {
+            "id": "web-auto-promotion",
+            "owner": "fixture-operator",
+            "reason": "fixture-release",
+            "review_at": "2026-12-15T14:30:00Z"
+          }
+        ],
+        "action": {
+          "id": "fixture-promotion",
+          "kind": "promotion",
+          "state": "unknown"
+        }
+      },
+      "next_action": "reconcile_action"
+    },
+    {
+      "label": "Alias points to candidate after reconciliation",
+      "observation": {
+        "schema_version": 1,
+        "release_id": "synthetic-390",
+        "environment": "fixture",
+        "owner": "fixture-operator",
+        "candidate_sha": "1111111111111111111111111111111111111111",
+        "database_id": "fixture-db",
+        "source": "fixture-inventory",
+        "sequence": 12,
+        "observed_at": "2026-12-15T14:25:12Z",
+        "serving": {
+          "api": "api-candidate",
+          "worker": "worker-candidate",
+          "web": "web-candidate"
+        },
+        "schema_revision": "c85ca8307c16",
+        "checks": {
+          "candidate_checks": true,
+          "exclusive_control": true,
+          "producers_closed": true,
+          "old_consumers_exited": true,
+          "schema_verified": true,
+          "api_ready": true,
+          "worker_ready": true,
+          "scheduler_ready": true,
+          "staged_web_ready": true,
+          "client_compatible": true
+        },
+        "holds": [
+          {
+            "id": "web-auto-promotion",
+            "owner": "fixture-operator",
+            "reason": "fixture-release",
+            "review_at": "2026-12-15T14:30:00Z"
+          }
+        ],
+        "action": {
+          "id": "fixture-promotion",
+          "kind": "promotion",
+          "state": "resolved",
+          "resolution": {
+            "outcome": "applied",
+            "verified_by": "fixture-operator",
+            "evidence_id": "fixture-promotion-verified"
+          }
+        }
+      },
+      "next_action": "verify_routing"
+    },
+    {
+      "label": "Routing verified while hold remains",
+      "observation": {
+        "schema_version": 1,
+        "release_id": "synthetic-390",
+        "environment": "fixture",
+        "owner": "fixture-operator",
+        "candidate_sha": "1111111111111111111111111111111111111111",
+        "database_id": "fixture-db",
+        "source": "fixture-inventory",
+        "sequence": 13,
+        "observed_at": "2026-12-15T14:25:13Z",
+        "serving": {
+          "api": "api-candidate",
+          "worker": "worker-candidate",
+          "web": "web-candidate"
+        },
+        "schema_revision": "c85ca8307c16",
+        "checks": {
+          "candidate_checks": true,
+          "exclusive_control": true,
+          "producers_closed": true,
+          "old_consumers_exited": true,
+          "schema_verified": true,
+          "api_ready": true,
+          "worker_ready": true,
+          "scheduler_ready": true,
+          "staged_web_ready": true,
+          "client_compatible": true,
+          "routing_verified": true
+        },
+        "holds": [
+          {
+            "id": "web-auto-promotion",
+            "owner": "fixture-operator",
+            "reason": "fixture-release",
+            "review_at": "2026-12-15T14:30:00Z"
+          }
+        ]
+      },
+      "next_action": "review_retained_hold"
+    },
+    {
+      "label": "Original policy verified after restoration",
+      "observation": {
+        "schema_version": 1,
+        "release_id": "synthetic-390",
+        "environment": "fixture",
+        "owner": "fixture-operator",
+        "candidate_sha": "1111111111111111111111111111111111111111",
+        "database_id": "fixture-db",
+        "source": "fixture-inventory",
+        "sequence": 14,
+        "observed_at": "2026-12-15T14:25:14Z",
+        "serving": {
+          "api": "api-candidate",
+          "worker": "worker-candidate",
+          "web": "web-candidate"
+        },
+        "schema_revision": "c85ca8307c16",
+        "checks": {
+          "candidate_checks": true,
+          "exclusive_control": true,
+          "producers_closed": true,
+          "old_consumers_exited": true,
+          "schema_verified": true,
+          "api_ready": true,
+          "worker_ready": true,
+          "scheduler_ready": true,
+          "staged_web_ready": true,
+          "client_compatible": true,
+          "routing_verified": true,
+          "policy_restored": true
+        },
+        "holds": [],
+        "hold_resolutions": [
+          {
+            "id": "web-auto-promotion",
+            "owner": "fixture-operator",
+            "verified_by": "fixture-operator",
+            "evidence_id": "fixture-policy-restored"
+          }
+        ]
+      },
+      "next_action": "none"
+    }
+  ]
+}
