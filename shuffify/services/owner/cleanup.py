@@ -104,10 +104,8 @@ def _identity(command):
     return fingerprint(facts)
 
 
-def _read(context, playlist, *, write=False):
-    workspace, owner, binding = targets.current_binding(context)
-    observed = targets.guarded_read(context, workspace, binding,
-                                lambda api: read_preview_baseline(api, playlist, owner), write=write)
+def _read(api, playlist, owner):
+    observed = read_preview_baseline(api, playlist, owner)
     return list(observed.track_uris), observed.snapshot_id
 
 
@@ -129,7 +127,7 @@ def _task(storage, workspace, playlist, desired, task):
     return command
 
 
-def build(context, body, observed, *, archive_removed):
+def build(context, body, observed, *, archive_removed, guarded_api):
     """No source effects at Save. No new copy of the target in each linked task."""
     workspace, playlist, rows = context.workspace_id, body["playlist"], body["rows"]
     desired = [r["uri"] for r in rows]
@@ -149,7 +147,9 @@ def build(context, body, observed, *, archive_removed):
     if returning or archive_removed:
         archive = selections._archive(workspace, playlist)["archive_playlist_id"]
         if returning:
-            view = selections.list_archived_tracks(context, {"playlist_ref": body["playlist_ref"]})
+            view = selections.list_archived_tracks(
+                context, {"playlist_ref": body["playlist_ref"]}, guarded_api=guarded_api,
+            )
             if any(r["archive_revision"] != view["revision"] for r in returning):
                 raise ToolError("review_changed")
             proposed.append(dict(kind="return", source_id=archive, track_uris=[r["uri"] for r in returning]))
@@ -165,7 +165,7 @@ def build(context, body, observed, *, archive_removed):
         source = fields["source_id"]
         if source and source not in current:
             direct_order.check_available(context, source)
-            current[source] = _read(context, source, write=True)[0]
+            current[source] = _read(guarded_api, source, targets.current_binding(context)[1])[0]
         before = current.get(source, [])
         if fields["kind"] == "append":
             if len(before) + len(fields["track_uris"]) > MAX_PLAYLIST_TRACKS:
@@ -279,7 +279,7 @@ def _status(command, last, source, target):
 
 def _inspect(context, ref, *, write=False, browser_api=None, expected_parent=None):
     workspace = context.workspace_id
-    binding = targets.current_binding(context)[2]
+    workspace_row, owner, binding = targets.current_binding(context)
     parent, index = divmod(parse_ref("workshop.cleanup", workspace, ref) or 0, 4)
     if expected_parent is not None and parent != expected_parent:
         raise ToolError("not_found")
@@ -289,15 +289,14 @@ def _inspect(context, ref, *, write=False, browser_api=None, expected_parent=Non
     task = saved.cleanup[index]
     command = _task(db.session, workspace, saved.playlist_id, saved.track_uris, task)
 
-    def read(playlist):
-        if browser_api is None:
-            return _read(context, playlist, write=write)
-        _, owner, _ = targets.current_binding(context)
-        observed = read_preview_baseline(browser_api, playlist, owner)
-        return list(observed.track_uris), observed.snapshot_id
+    def read(api):
+        target = _read(api, saved.playlist_id, owner)
+        source = _read(api, task.source_id, owner) if task.source_id else ([], None)
+        return target, source
 
-    target, target_snapshot = read(saved.playlist_id)
-    source, source_snapshot = read(task.source_id) if task.source_id else ([], None)
+    orders = (read(browser_api) if browser_api is not None else
+              targets.guarded_read(context, workspace_row, binding, read, write=write))
+    (target, target_snapshot), (source, source_snapshot) = orders
     last = _last(db.session, workspace, parent, index)
     status = _status(command, last, source, target)
     if status == "ready" and any(direct_order.blocked_reason(context, p) for p in command.reserved_targets):

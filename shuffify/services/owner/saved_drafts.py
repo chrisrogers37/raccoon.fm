@@ -71,25 +71,29 @@ def list_saved_drafts(context, arguments):
 
 def get_saved_draft(context, arguments):
     request = parse(schema.SessionGet, arguments)
-    agent_grants.lock_current_grant(db.session, context)
-    binding = targets.current_binding(context)[2]
-    row, summary = _resolve(context, binding, request.session_ref)
-    uris = _tracks(row)
-    key = summary.revision.encode()
-    start, total = _page_bounds(request, key, len(uris))
-    end = min(total, start + request.limit)
     workspace, owner, binding = targets.current_binding(context)
+    row, reviewed = _resolve(context, binding, request.session_ref)
+    playlist = row.playlist_id
     from shuffify.services.owner.library import _COLLABORATION
 
     def role(api):
-        metadata = api.get_playlist_summary(row.playlist_id, include_revision=True)
+        metadata = api.get_playlist_summary(playlist, include_revision=True)
         if (metadata.get("owner") or {}).get("id") == owner:
             return "playlist"
         if metadata.get("collaborative") is True:
             return _COLLABORATION
         raise ToolError("not_found")
 
+    # Dispatch takes its own workspace lock. Hold ours only after Spotify has
+    # answered, then prove the exact session is still the one we inspected.
     access = targets.guarded_read(context, workspace, binding, role)
+    row, summary = _resolve(context, binding, request.session_ref, lock=True)
+    if summary.revision != reviewed.revision or row.playlist_id != playlist:
+        raise ToolError("review_changed")
+    uris = _tracks(row)
+    key = summary.revision.encode()
+    start, total = _page_bounds(request, key, len(uris))
+    end = min(total, start + request.limit)
     return schema.SessionDetail(
         **summary.model_dump(), playlist_ref=targets.seal_reference(context, binding, row.playlist_id, role=access),
         removed_identity=not valid_map(row.occurrence_map, uris),

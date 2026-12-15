@@ -152,7 +152,7 @@ def _track_uri(entry):
     return row["uri"]
 
 
-def search_tracks(context, arguments, *, selected=None):
+def search_tracks(context, arguments, *, selected=None, guarded_api=None):
     request = parse(TrackSearch, arguments)
     workspace, _, binding = targets.current_binding(context)
 
@@ -168,7 +168,9 @@ def search_tracks(context, arguments, *, selected=None):
                 uris.append(None)
         return uris
 
-    uris = targets.guarded_read(context, workspace, binding, read)
+    # Composite Workshop edits share one guarded provider read. Only its
+    # outer boundary takes the final workspace lock after the last page.
+    uris = read(guarded_api) if guarded_api is not None else targets.guarded_read(context, workspace, binding, read)
     revision = _revision(context, binding, "catalog", request.model_dump(), uris)
     items = _choices(context, "catalog", revision, uris, offset=request.offset)
     if selected is not None:
@@ -258,7 +260,7 @@ def _archive(workspace_id, playlist):
     return {**pair_ref(pair), "target": playlist, "created_at": utc_text(pair.created_at)}
 
 
-def list_archived_tracks(context, arguments, *, selected=None):
+def list_archived_tracks(context, arguments, *, selected=None, guarded_api=None):
     request = parse(ArchiveList, arguments)
     workspace, owner, binding = targets.current_binding(context)
     playlist = targets.open_reference(context, binding, request.playlist_ref)
@@ -269,7 +271,7 @@ def list_archived_tracks(context, arguments, *, selected=None):
         return _inspect(context, binding, api, request, archive["archive_playlist_id"], owner,
                         archive=archive, selected=selected)
 
-    result = targets.guarded_read(context, workspace, binding, read)
+    result = read(guarded_api) if guarded_api is not None else targets.guarded_read(context, workspace, binding, read)
     if _archive(workspace.id, playlist) != archive:
         raise ToolError("unavailable", retryable=True)
     return result.model_dump(mode="json")
@@ -295,7 +297,7 @@ def _playlists(context, binding, api, request):
     return ExternalPage(mode="search", playlists=results, tracks=None, next_cursor=cursor)
 
 
-def find_external_playlist(context, arguments, *, selected=None):
+def find_external_playlist(context, arguments, *, selected=None, guarded_api=None):
     request = parse(ExternalGet, arguments)
     workspace, owner, binding = targets.current_binding(context)
 
@@ -311,4 +313,5 @@ def find_external_playlist(context, arguments, *, selected=None):
         page = _inspect(context, binding, api, request, playlist, owner, selected=selected)
         return ExternalPage(mode="playlist", playlists=[], tracks=page, next_cursor=page.next_cursor)
 
-    return targets.guarded_read(context, workspace, binding, read).model_dump(mode="json")
+    result = read(guarded_api) if guarded_api is not None else targets.guarded_read(context, workspace, binding, read)
+    return result.model_dump(mode="json")

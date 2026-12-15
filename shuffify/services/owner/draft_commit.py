@@ -4,6 +4,7 @@ from contextlib import ExitStack
 
 from shuffify.models.db import db
 from shuffify.schemas.owner.drafts import DraftCommit
+from shuffify.services import agent_playlist_targets as targets
 from shuffify.services import agent_reorder
 from shuffify.services.agent_read import ToolError, utc_text
 from shuffify.services.agent_reorder_preview import validated_moves, validated_occurrences
@@ -22,15 +23,23 @@ ACTION = "workshop.commit"
 
 def _review(context, request):
     row, body = drafts.load(context, request.draft_ref, request.expected_revision)
-    binding, playlist, state = drafts.current(context, body["playlist_ref"], write=True)
-    if playlist != body["playlist"] or state.revision != body["baseline"]:
-        raise ToolError("review_changed")
-    drafts._check(body)
-    direct_order.check_available(context, playlist)
+    workspace, _, binding = targets.current_binding(context)
+    playlist = body["playlist"]
+
+    def read(api):
+        _, target, state = drafts.current(context, body["playlist_ref"], guarded_api=api)
+        if target != playlist or state.revision != body["baseline"]:
+            raise ToolError("review_changed")
+        drafts._check(body)
+        direct_order.check_available(context, playlist)
+        return state, cleanup.build(
+            context, body, state.observed, archive_removed=request.archive_removed, guarded_api=api,
+        )
+
+    state, (tasks, summaries) = targets.guarded_read(context, workspace, binding, read, write=True)
     observed = state.observed
     pins = list(state.locks.values())
     rows = body["rows"]
-    tasks, summaries = cleanup.build(context, body, observed, archive_removed=request.archive_removed)
     sources = [r["position"] - 1 if r["source"] == "live" else None for r in rows]
     count = len(observed.track_uris)
     inserted = sources.count(None)

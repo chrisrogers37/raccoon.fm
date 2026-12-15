@@ -110,6 +110,9 @@ def test_one_due_occurrence_admits_the_root_with_its_run_and_a_repeat_is_safe(wo
     approve(world, bindings)
     with worker(db_app, OperationRepository(), scheduler_clock) as runner:
         assert runner.ready.wait(2)
+        # ready signals timer installation. Wait through the startup graph scan
+        # before using the test database's single SQLite connection on this thread.
+        refreshed(runner)
         first = fire(runner, bindings[1])
         again = fire(runner, bindings[1])
     assert first.state == again.state == "admitted" and first.operation_id == again.operation_id

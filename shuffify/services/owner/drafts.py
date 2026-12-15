@@ -136,12 +136,15 @@ def discard_draft(context, arguments):
     return {"status": "discarded"}
 
 
-def current(context, playlist_ref, *, write=False):
+def current(context, playlist_ref, *, write=False, guarded_api=None):
     workspace, owner, binding = targets.current_binding(context)
     playlist, owned = selections.workshop_target(context, binding, playlist_ref)
-    observed = targets.guarded_read(
-        context, workspace, binding, lambda api: selections.workshop_baseline(api, playlist, owner, owned), write=write,
-    )
+
+    def read(api):
+        return selections.workshop_baseline(api, playlist, owner, owned)
+
+    observed = (read(guarded_api) if guarded_api is not None
+                else targets.guarded_read(context, workspace, binding, read, write=write))
     state = PinState(context, (workspace, owner, binding, playlist), observed)
     if state.unresolved:
         raise ToolError("pin_unresolved")
@@ -170,14 +173,14 @@ def _from_page(page, positions, refs, source):
     return [_row(source, choices[ref], positions[choices[ref]], ref=ref) for ref in refs]
 
 
-def _selected(context, edit, pages):
+def _selected(context, edit, pages, api):
     # Frozen, normalized models include the full window, selector and defaults. The page
     # belongs only to this stage request. Check each edit's references, including repeats.
     query = edit.catalog or edit.external
     if query not in pages:
         selected = {}
         resolve = selections.search_tracks if edit.catalog else selections.find_external_playlist
-        page = resolve(context, query.model_dump(exclude_unset=True), selected=selected)
+        page = resolve(context, query.model_dump(exclude_unset=True), selected=selected, guarded_api=api)
         pages[query] = (page, selected)
     page, selected = pages[query]
     if edit.catalog:
@@ -187,7 +190,7 @@ def _selected(context, edit, pages):
     return _from_page(page["tracks"], selected, edit.occurrence_refs, "external")
 
 
-def _edit(context, body, edit, observed, pages):
+def _edit(context, body, edit, observed, pages, api):
     rows = body["rows"]
     if edit.op in ("move", "remove"):
         if edit.position > len(rows) or (edit.op == "move" and edit.to > len(rows)):
@@ -200,7 +203,7 @@ def _edit(context, body, edit, observed, pages):
 
         rows[:] = saved_drafts.restore_rows(context, edit, body["playlist"], observed)
     else:
-        additions = _selected(context, edit, pages)
+        additions = _selected(context, edit, pages, api)
         if edit.op == "replace":
             rows.clear()
         if edit.op == "missing":
@@ -218,14 +221,14 @@ def _edit(context, body, edit, observed, pages):
         raise ToolError("invalid_input")
 
 
-def _open(context, request):
+def _open(context, request, *, guarded_api=None):
     if request.draft_ref:
         _, body = load(context, request.draft_ref, request.expected_revision)
         playlist_ref = body["playlist_ref"]
     else:
         body = None
         playlist_ref = request.playlist_ref
-    binding, playlist, state = current(context, playlist_ref)
+    binding, playlist, state = current(context, playlist_ref, guarded_api=guarded_api)
     if body:
         if (hasattr(request, "playlist_ref")
                 and selections.workshop_target(context, binding, request.playlist_ref)[0] != playlist):
@@ -245,10 +248,16 @@ def _open(context, request):
 
 def stage_draft(context, arguments):
     request = parse(schema.Stage, arguments)
-    binding, observed, body = _open(context, request)
-    pages = {}
-    for edit in request.edits:
-        _edit(context, body, edit, observed, pages)
+    workspace, _, binding = targets.current_binding(context)
+
+    def read(api):
+        _, observed, body = _open(context, request, guarded_api=api)
+        pages = {}
+        for edit in request.edits:
+            _edit(context, body, edit, observed, pages, api)
+        return observed, body
+
+    observed, body = targets.guarded_read(context, workspace, binding, read)
     _check(body)
     return _store(context, binding, body, request, observed)
 
@@ -298,9 +307,17 @@ def stage_pending(context, arguments):
 
 def stage_archived(context, arguments):
     request = parse(schema.StageArchive, arguments)
-    binding, observed, body = _open(context, request)
+    workspace, _, binding = targets.current_binding(context)
     positions = {}
-    page = selections.list_archived_tracks(context, {"playlist_ref": body["playlist_ref"]}, selected=positions)
+
+    def read(api):
+        _, observed, body = _open(context, request, guarded_api=api)
+        page = selections.list_archived_tracks(
+            context, {"playlist_ref": body["playlist_ref"]}, selected=positions, guarded_api=api,
+        )
+        return observed, body, page
+
+    observed, body, page = targets.guarded_read(context, workspace, binding, read)
     if request.archive_revision != page["revision"]:
         raise ToolError("review_changed")
     used = {r["ref"] for r in body["rows"] if r["source"] == "archive"}

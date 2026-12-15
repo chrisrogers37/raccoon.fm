@@ -131,6 +131,36 @@ def test_session_lifecycle_preserves_exact_preview_and_quota(choices):
     assert not _read(choices, "list_saved_drafts", **listing)["items"]
 
 
+def test_saved_draft_rechecks_revision_after_last_provider_read(choices, monkeypatch):
+    from uuid import uuid4
+
+    from shuffify.models import db
+    from shuffify.services import agent_grants
+
+    _grant(choices)
+    saved = _apply(choices, _write(choices, "preview_saved_draft", **_which(_stage(choices)), name="Night"))
+    summary = choices.api.get_playlist_summary
+    lock = agent_grants.lock_current_grant
+    events = []
+
+    def concurrent_edit(*args, **kwargs):
+        events.append("provider")
+        metadata = summary(*args, **kwargs)
+        WorkshopSession.query.one().revision = str(uuid4())
+        db.session.flush()
+        return metadata
+
+    def record_lock(*args, **kwargs):
+        events.append("lock")
+        return lock(*args, **kwargs)
+
+    monkeypatch.setattr(choices.api, "get_playlist_summary", concurrent_edit)
+    monkeypatch.setattr(agent_grants, "lock_current_grant", record_lock)
+    monkeypatch.setattr("shuffify.services.agent_playlist_targets.lock_current_grant", record_lock)
+    _read(choices, "get_saved_draft", session_ref=saved["session_ref"], error="review_changed")
+    assert events[:2] == ["provider", "lock"]
+
+
 def test_save_cannot_use_edited_or_discarded_version(choices):
     from tests.routes.test_mcp_read_tools import call
 
