@@ -199,6 +199,29 @@ class DurableJournal:
                            "baselines": current["baselines"],
                            "local_before": current["local_before"]})
 
+    def expect_verification(self, action_count):
+        """Persist the end of a frozen action list with its plans, before any dispatch.
+
+        Each action creates one plan, possibly with multiple batches. A crash after
+        the last acknowledgement must be distinguishable from a completed prefix.
+        """
+        current = self.doc.get("boundaries", {}).get("current")
+        if not current or not action_count:
+            return
+        end = current["start"] + action_count
+        if "verification_end" not in current:
+            current["verification_end"] = end
+            self.doc["boundaries"]["revision"] += 1
+        elif current["verification_end"] != end:
+            raise NeedsAttention("prepared_intent_changed")
+
+    def _verifying(self):
+        current = self.doc.get("boundaries", {}).get("current")
+        if self._retry_phase() != "forward" or not current or current.get("verification_end") != len(self.doc["plans"]):
+            return False
+        batches = [item for step in self.doc["plans"][current["start"]:] for item in step["batches"]]
+        return bool(batches) and all(item["state"] == "acknowledged" for item in batches)
+
     def verify_step(self, name, *, on_verified=None):
         """Freshly reconcile the complete ledger without dispatching forward work."""
         self.check_pending_control()
@@ -235,6 +258,7 @@ class DurableJournal:
         accepted = {**current, "state": "accepted", "end": len(document["plans"]), "result": deepcopy(result),
                     "local_steps": sorted(set(receipts) - set(current["local_before"]))}
         accepted.pop("verified", None)
+        accepted.pop("verification_end", None)
         boundaries["accepted"].append(accepted)
         boundaries["current"] = None
         boundaries["revision"] += 1
@@ -352,8 +376,8 @@ class DurableJournal:
         except SQLAlchemyError as error:
             # A failed save (including clearing the last retry) cannot authorize
             # rollback. Resume from whichever checkpoint actually committed.
-            retry = previous_retry or self.doc.get("read_retry")
-            if not self._verification_after_writes(retry):
+            retry = previous_retry or self.doc.get("read_retry", {})
+            if not retry or not self._verifying():
                 raise
             due = datetime.now(timezone.utc) + timedelta(seconds=5)
             if retry.get("next_attempt_at"):
@@ -407,14 +431,6 @@ class DurableJournal:
     def _parked_verifications(self, retry):
         prefix = self._read_key("verify", "")
         return (budget for key, budget in retry.get("parked", {}).items() if key.startswith(prefix))
-
-    def _verification_after_writes(self, retry):
-        if not retry or self._retry_phase() != "forward":
-            return False
-        pending = retry.get("key", "").startswith(self._read_key("verify", "")) or any(
-            self._parked_verifications(retry)
-        )
-        return pending and self.compensation_has_effects()
 
     def _retry_cutoff(self, retry):
         # Another read can temporarily own the retry while verification is still
@@ -530,7 +546,7 @@ class DurableJournal:
             self.doc.setdefault("abort", {"reason": "read_retry_exhausted", "result": deepcopy(result)})
         # Final verification precedes the verified step checkpoint. Persist the hold
         # with the abort so a restart cannot mistake it for permission to roll back.
-        if self._verification_after_writes(retry):
+        if self._verifying():
             self._attention("read_retry_exhausted")
         else:
             self._save()

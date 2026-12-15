@@ -412,8 +412,7 @@ def test_swap_verification_hold_checkpoint_outage(routine, resumed_swap, monkeyp
     assert len(routine.world.writes) == 4
 
 
-@pytest.mark.parametrize("outage", ["initial", "rate_limit", "reconciliation_release", "verification_release"])
-def test_swap_retry_checkpoint_outage_preserves_writes_until_acceptance(routine, monkeypatch, outage):
+def swap_with_failed_checkpoint(routine, monkeypatch, outage):
     from shuffify.services.operations import journal
 
     row, _ = routine.enqueue("rotate", origin="scheduler", params={"target_size": 3, "rotation_count": 1})
@@ -447,9 +446,11 @@ def test_swap_retry_checkpoint_outage_preserves_writes_until_acceptance(routine,
         retry = document.get("read_retry", {})
         saving_retry = first_retry and retry
         clearing_reconciliation = outage == "reconciliation_release" and retry and "key" not in retry
-        clearing_verification = outage == "verification_release" and not retry
+        clearing_verification = outage in ("verification_release", "lost_release_reply") and not retry
         if not failed and (saving_retry or clearing_reconciliation or clearing_verification):
             failed = True
+            if outage == "lost_release_reply":
+                checkpoint(lease, document, **options)
             patch.setattr(journal, "datetime", SlowSave)
             raise OperationalError("Saving read retry", {}, Exception())
         return checkpoint(lease, document, **options)
@@ -464,9 +465,62 @@ def test_swap_retry_checkpoint_outage_preserves_writes_until_acceptance(routine,
     if outage == "rate_limit":
         assert waiting.lease_expires_at.replace(tzinfo=timezone.utc) >= started + timedelta(seconds=119)
     make_due(routine, row.id)
+    return row
+
+
+@pytest.mark.parametrize("outage", ["initial", "rate_limit", "reconciliation_release", "verification_release"])
+def test_swap_retry_checkpoint_outage_preserves_writes_until_acceptance(routine, monkeypatch, outage):
+    row = swap_with_failed_checkpoint(routine, monkeypatch, outage)
     completed = routine.run(row)
     assert completed.state == "succeeded"
     assert "accept.rotate" in completed.journal["runtime"]["local_steps"]
+    assert len(routine.world.writes) == 4
+
+
+@pytest.mark.parametrize("interruption", ["initial", "lost_release_reply", "prefix", "last_ack", "proof"])
+def test_interrupted_swap_only_compensates_a_partial_swap_on_read_exhaustion(routine, monkeypatch, interruption):
+    if interruption in ("initial", "lost_release_reply"):
+        row = swap_with_failed_checkpoint(routine, monkeypatch, interruption)
+    else:
+        row, _ = routine.enqueue("rotate", origin="scheduler", params={"target_size": 3, "rotation_count": 1})
+        checkpoint = routine.repository.checkpoint
+
+        def stop_after_save(lease, document, **options):
+            result = checkpoint(lease, document, **options)
+            current = document.get("boundaries", {}).get("current") or {}
+            count = document.get("progress", {}).get("batches_done", 0)
+            if {"prefix": count == 2, "last_ack": count == 4, "proof": current.get("verified")}[interruption]:
+                raise Crash()
+            return result
+
+        with monkeypatch.context() as patch, pytest.raises(Crash):
+            patch.setattr(routine.repository, "checkpoint", stop_after_save)
+            routine.run(row)
+        expire_lease(routine.repository, row.id)
+
+    # Recovery cannot read, but Spotify would be healthy again for compensation.
+    read = routine.world.read
+    failures = READ_DEADLINE_LIMIT
+
+    def unavailable(resource):
+        nonlocal failures
+        if not failures:
+            return read(resource)
+        failures -= 1
+        raise SpotifyDeadlineError("Recovery read deadline")
+
+    monkeypatch.setattr(routine.world, "read", unavailable)
+    for _ in range(READ_DEADLINE_LIMIT - 1):
+        routine.run(row, finished=False)
+        make_due(routine, row.id)
+    completed = routine.run(row)
+    if interruption == "prefix":
+        assert completed.state == "rolled_back"
+        assert routine.world.playlists["target"]["track_uris"] == [uri(1), uri(2), uri(3)]
+        assert routine.world.playlists["archive"]["track_uris"] == [uri(6)]
+        return
+    assert completed.state == "needs_attention"
+    assert completed.journal["recovery"]["reason"] == "read_retry_exhausted"
     assert len(routine.world.writes) == 4
 
 
