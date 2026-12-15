@@ -1,5 +1,6 @@
 """Parity vectors for the browser preflight and authoritative Worker plan."""
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -12,23 +13,71 @@ VECTORS = json.loads(
 )
 
 
+_DATE_SCOPE_BY_OUTCOME = {
+    ("unchanged", None): "keep",
+    ("move", None): "keep",
+    ("replace", None): "reset_all",
+    (None, "positional_save_too_large"): "blocked",
+}
+_MODES = {"unchanged", "move", "replace", "add", "remove"}
+
+
+def _expand_recipe(case):
+    recipe = case["recipe"]
+    size = recipe["size"]
+    assert type(size) is int and size == 555
+    assert type(recipe["duplicate"]) is bool
+    baseline = [f"spotify:track:{i:022d}" for i in range(size)]
+    if recipe["duplicate"]:
+        baseline[-1] = baseline[0]
+    dates = [f"2026-01-01T00:{i // 60:02d}:{i % 60:02d}Z" for i in range(size)]
+    if recipe["order"] == "reverse":
+        assert set(recipe) == {"size", "duplicate", "order"}
+        sources = list(reversed(range(size)))
+    else:
+        assert recipe["order"] == "rotate"
+        assert set(recipe) == {"size", "duplicate", "order", "left"}
+        left = recipe["left"]
+        assert type(left) is int and left in {0, 1, 19, 20}
+        sources = [*range(left, size), *range(left)]
+    desired = [baseline[i] for i in sources]
+    snapshot = case["snapshot"]
+    encoded = json.dumps(
+        [baseline, dates, snapshot, desired, sources],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    assert hashlib.sha256(encoded).hexdigest() == case["input_sha256"]
+    changed_slots = [
+        slot for slot, source in enumerate(sources, start=1) if source != slot - 1
+    ]
+    expected_slots = [
+        slot for start, end in case["changed_slots"] for slot in range(start, end + 1)
+    ]
+    assert changed_slots == expected_slots
+    return baseline, desired, sources, dates, snapshot
+
+
 @pytest.mark.parametrize("case", VECTORS, ids=[case["label"] for case in VECTORS])
 def test_shared_preflight(case):
-    plan = plan_workshop_save(case["baseline"], case["desired"], case["sources"], case["dates"], case.get("snapshot"))
-    assert (plan.error or plan.mode) == case["result"]
-
-
-@pytest.mark.parametrize("duplicate", [False, True])
-@pytest.mark.parametrize("moves", [1, 19, 20, 554])
-def test_555_track_preflight_keeps_the_worker_request_budget(duplicate, moves):
-    uris = [str(i) for i in range(555)]
-    if duplicate:
-        uris[-1] = uris[0]
-    if moves == 554:
-        sources = list(reversed(range(555)))
+    is_recipe = "recipe" in case
+    if is_recipe:
+        baseline, desired, sources, dates, snapshot = _expand_recipe(case)
     else:
-        sources = [*range(moves, 555), *range(moves)]
-    plan = plan_workshop_save(uris, [uris[i] for i in sources], sources, [str(i) for i in range(555)], "one")
-    assert (plan.error or plan.mode) == (
-        "move" if moves <= 19 else "positional_save_too_large" if duplicate else "replace"
-    )
+        baseline = case["baseline"]
+        desired = case["desired"]
+        sources = case["sources"]
+        dates = case["dates"]
+        snapshot = case.get("snapshot")
+
+    plan = plan_workshop_save(baseline, desired, sources, dates, snapshot)
+    expected = case["result"]
+    outcome = (plan.mode, plan.error)
+    if expected in _MODES:
+        assert outcome == (expected, None)
+    else:
+        assert outcome == (None, expected)
+
+    if is_recipe:
+        # Interpret the decision only. This planner does not perform any writes.
+        assert _DATE_SCOPE_BY_OUTCOME[outcome] == case["date_scope"]
