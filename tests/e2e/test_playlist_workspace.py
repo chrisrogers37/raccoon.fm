@@ -319,6 +319,13 @@ def test_saved_order_with_duplicates_reloads_the_selected_copies(fake, open_sess
     page.get_by_label("Draft name", exact=True).fill(DRAFT_NAME)
     page.get_by_role("button", name="Save named draft", exact=True).click()
     expect(_panel(page).get_by_role("heading", name=DRAFT_NAME, exact=True)).to_be_visible()
+    # Saving a named copy leaves the Spotify draft dirty. Explicitly reset
+    # the editor so a load must recover the saved occurrence identities.
+    _close_tool(page)
+    page.get_by_role("button", name="Discard draft changes", exact=True).click()
+    page.get_by_role("dialog").get_by_role("button", name="Discard draft", exact=True).click()
+    expect(_rows(page)).to_have_count(len(unchanged["uris"]))
+    assert _uris(page) == unchanged["uris"]
     page.reload(wait_until="networkidle")
     _open_tool(page, "Saved drafts")
     with page.expect_response(lambda r: "/workshop/sessions/" in r.url and r.request.method == "GET") as response:

@@ -343,20 +343,22 @@ def test_workshop_privacy_preserves_draft_and_snapshot_requires_resolution(
         _panel(page).locator(f'[data-snapshot-id="{snapshot_id}"]').get_by_role(
             "button", name="Restore now", exact=True
         ).click()
-        dialog = page.get_by_role("dialog", name="Keep your local draft?")
-        expect(dialog.get_by_role("button", name="Review & save", exact=True)).to_be_visible()
+        _heading(page, "Review snapshot restore")
+        expect(_panel(page)).to_contain_text("Closing this review keeps them.")
+        assert _uris(page) == draft and APP + restore_path not in posts
+        restore = _panel(page).get_by_role("button", name="Restore snapshot now", exact=True)
+        restore.click()
+        dialog = page.get_by_role("dialog", name="Replace your unsaved draft?", exact=True)
+        confirm = dialog.get_by_role("button", name="Restore and replace draft", exact=True)
+        expect(confirm).to_be_visible()
         page.screenshot(path=tmp_path / f"restore-draft-conflict-{width}.png", full_page=True)
         page.keyboard.press("Escape")
         expect(dialog).to_be_hidden()
+        assert fake.uris(TARGET) == original and _uris(page) == draft
+        restore.click()
+        expect(confirm).to_be_visible()
         assert APP + restore_path not in posts and _uris(page) == draft
-        _panel(page).locator(f'[data-snapshot-id="{snapshot_id}"]').get_by_role(
-            "button", name="Restore now", exact=True
-        ).click()
-        dialog.get_by_role("button", name="Discard", exact=True).click()
-        expect(_panel(page).get_by_role("heading", name="Review snapshot restore", exact=True)).to_be_visible()
-        assert _uris(page) == original and APP + restore_path not in posts
-        run = _panel(page).get_by_role("button", name="Restore snapshot now", exact=True)
-        _run_accepted(page, run, restore_path, alice)
+        _run_accepted(page, confirm, restore_path, alice)
         assert fake.uris(TARGET) == desired and _uris(page) == desired
         assert posts.count(APP + restore_path) == 1
         assert visit.problems == []
