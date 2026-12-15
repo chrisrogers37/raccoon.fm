@@ -16,6 +16,7 @@ async function start(
   page: Page,
   lost = false,
   restorationReview: OperationRestoreContext = review as OperationRestoreContext,
+  workspace?: { id: number },
 ) {
   const context = structuredClone(activity);
   const run = context.executions[0]!;
@@ -69,10 +70,19 @@ async function start(
       body: request.postDataJSON(),
       key: request.headers()["idempotency-key"] ?? null,
     });
-    if (path === "/api/session") return route.fulfill({ json: signedIn });
+    if (path === "/api/session") {
+      if (!workspace) return route.fulfill({ json: signedIn });
+      const grant = (workspace.id === signedIn.workspace.id ? "a" : "b").repeat(64);
+      return route.fulfill({ json: {
+        ...signedIn,
+        workspace: { ...signedIn.workspace, id: workspace.id },
+        setup: { ...signedIn.setup, spotify_grant_scope: grant },
+      } });
+    }
     if (path.startsWith("/api/activity/feed")) {
       const source = parseActivityContext(context);
-      return route.fulfill({ json: fixtureFeed(request.url(), fixtureEntries(source), source) });
+      const feed = fixtureFeed(request.url(), fixtureEntries(source), source);
+      return route.fulfill({ json: workspace ? { ...feed, workspace_id: workspace.id } : feed });
     }
     if (path === "/api/library") return route.fulfill({ json: library });
     if (path === "/api/operations/7")
@@ -361,11 +371,8 @@ test("the review distinguishes protected dependencies and metadata-only changes 
 test("the same actor sees a retained comparison and receipt only in the originating workspace", async ({
   page,
 }) => {
-  const calls = await start(page);
-  let workspaceId = signedIn.workspace.id;
-  await page.route("**/api/session", (route) =>
-    route.fulfill({ json: { ...signedIn, workspace: { ...signedIn.workspace, id: workspaceId } } }),
-  );
+  const workspace = { id: signedIn.workspace.id };
+  const calls = await start(page, false, undefined, workspace);
   const expired = {
     status: 401,
     json: {
@@ -377,32 +384,31 @@ test("the same actor sees a retained comparison and receipt only in the originat
   };
   // A status read refreshes the session while the accepted receipt is open.
   await page.route("**/api/operations/8", (route) => {
-    workspaceId = signedIn.workspace.id + 1;
+    workspace.id = signedIn.workspace.id + 1;
     return route.fulfill(expired);
   });
   const historical = page.getByRole("button", { name: "View operation #7", exact: true });
   const retained = page.getByRole("button", { name: "View restoration for operation #7", exact: true });
   const comparison = page.getByRole("region", { name: "Reviewed restoration comparison" });
-  const close = panel(page).getByRole("button", { name: "Close", exact: true });
   await historical.click();
   const reviewed = await comparison.innerText();
   await panel(page).getByRole("checkbox").check();
   await panel(page).getByRole("button", { name: "Restore reviewed changes", exact: true }).click();
-  await expect(panel(page).getByText("Confirm the original workspace", { exact: true })).toBeVisible();
+  // Changing workspace remounts the task provider. No previous task may stay open.
+  await expect(panel(page)).toHaveCount(0);
+  await expect(historical).toBeVisible();
   await expect(comparison).toHaveCount(0);
-  await expect(panel(page)).not.toContainText("operation #7", { ignoreCase: true });
-  await expect(panel(page)).not.toContainText("Restoration operation #8");
-  await close.click();
+  await expect(page.getByRole("heading", { name: "Restoration operation #8" })).toHaveCount(0);
   await expect(retained).toHaveCount(0);
 
   // Opening the historical ID in B must read it again. That read returns us to A.
   await page.route("**/api/operations/7", (route) => {
-    workspaceId = signedIn.workspace.id;
+    workspace.id = signedIn.workspace.id;
     return route.fulfill(expired);
   });
   await historical.click();
-  await expect(panel(page).getByText("Confirm the original workspace", { exact: true })).toBeVisible();
-  await close.click();
+  await expect(retained).toBeVisible();
+  await expect(panel(page)).toHaveCount(0);
   await retained.click();
   await expect(comparison).toBeVisible();
   expect(await comparison.innerText()).toBe(reviewed);

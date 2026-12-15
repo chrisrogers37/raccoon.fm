@@ -155,6 +155,13 @@ def test_private_settings_decisions(owner, alice, fake, connection, surface, rec
     request, = parse_qs(urlsplit(pending.headers["Location"]).query)["request"]
     ref = connection[1].split("/")[-1]
     state = alice.ok("get", "/account/status")
+    for read in (owner.cli, owner.mcp):
+        status = read("account get")
+        assert status["account_state"] == state["state"] == "active"
+        assert status["connected"] == state["connected"] and status["setup_step"] == "ready"
+        assert status["can_pause"] and not status["can_resume"]
+        assert status["queued_count"] == status["running_count"] == 0
+        assert "purge_at" not in status
     profile = owner.run("auth", "status")
     address = alice.ok("get", "/activity/email")["recipient"]
     resolve = "/api/owner/web/v1/continuations/resolve"

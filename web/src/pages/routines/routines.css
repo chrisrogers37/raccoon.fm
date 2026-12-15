@@ -7,6 +7,8 @@
     min-width: 0;
   }
   .sh-graph-editor summary {
+    min-block-size: var(--sh-space-control);
+    align-content: center;
     cursor: pointer;
     font-weight: 600;
     color: var(--sh-accent);

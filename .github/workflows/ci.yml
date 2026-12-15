@@ -95,6 +95,10 @@ jobs:
           npm run test:settings-browser
           npm run test:settings-fixtures
 
+      - name: Restoration across workspaces and screen sizes
+        working-directory: web
+        run: npm run test:restoration-browser
+
       - name: Settings page screens
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7, v7.0.2
