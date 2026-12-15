@@ -548,6 +548,35 @@ def test_swap_post_write_checkpoint_outage_defers_without_compensation(routine, 
     assert len(routine.world.writes) == 4
 
 
+@pytest.mark.parametrize("fail_at", [1, 2], ids=["control", "baseline"])
+def test_swap_verification_journal_read_outage_preserves_writes(routine, monkeypatch, fail_at):
+    row, _ = routine.enqueue("rotate", origin="scheduler", params={"target_size": 3, "rotation_count": 1})
+    verify = rotate.verify_resources
+    get = routine.repository.get
+    reads = 0
+
+    def fail_once(*args, **kwargs):
+        nonlocal reads
+        reads += 1
+        if reads == fail_at:
+            raise OperationalError("Reading the verification journal", {}, Exception())
+        return get(*args, **kwargs)
+
+    def verify_during_outage(runtime, desired, label):
+        with monkeypatch.context() as patch:
+            patch.setattr(routine.repository, "get", fail_once)
+            return verify(runtime, desired, label)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rotate, "verify_resources", verify_during_outage)
+        routine.run(row, finished=False)
+    assert reads == fail_at and len(routine.world.writes) == 4
+    make_due(routine, row.id)
+    completed = routine.run(row)
+    assert completed.state == "succeeded" and "accept.rotate" in completed.journal["runtime"]["local_steps"]
+    assert len(routine.world.writes) == 4
+
+
 def test_exhausted_verification_without_writes_does_not_hold_playlists(routine, monkeypatch):
     routine.world.playlists["archive"]["track_uris"] = []
     row, _ = routine.enqueue("rotate", origin="scheduler", params={"target_size": 3, "rotation_count": 1})

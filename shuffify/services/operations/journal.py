@@ -370,19 +370,26 @@ class DurableJournal:
         for step in self._plans():
             step["batches_done"] = sum(item["state"] == "acknowledged" for item in step["batches"])
 
-    def _save(self, *, previous_retry=None):
+    def defer_verification_io(self, error, *, retry=None):
+        """Resume from the last committed checkpoint, never undo a completed write set for a DB outage."""
+        if not self._verifying():
+            return
+        retry = retry or self.doc.get("read_retry", {})
+        due = datetime.now(timezone.utc) + timedelta(seconds=5)
+        if retry.get("next_attempt_at"):
+            due = max(due, datetime.fromisoformat(retry["next_attempt_at"]))
+        raise OperationDeferred(due) from error
+
+    def _save(self, *, previous_retry=None, acknowledging=False):
         try:
             self._write_checkpoint()
         except SQLAlchemyError as error:
-            # From the last acknowledgement through verification, a failed save
-            # cannot authorize rollback, even before the first read retry.
-            if not self._verifying():
-                raise
+            # Acknowledgements and retries can also occur outside the executor,
+            # during recovery. Leave proof publication to the runtime.
             retry = previous_retry or self.doc.get("read_retry", {})
-            due = datetime.now(timezone.utc) + timedelta(seconds=5)
-            if retry.get("next_attempt_at"):
-                due = max(due, datetime.fromisoformat(retry["next_attempt_at"]))
-            raise OperationDeferred(due) from error
+            if retry or acknowledging:
+                self.defer_verification_io(error, retry=retry)
+            raise
 
     def _write_checkpoint(self):
         self._progress()
@@ -962,7 +969,7 @@ class DurableJournal:
         item.update(state="acknowledged", snapshot_id=snapshot)
         if direct:
             item["direct_ack"] = True
-        self._save()
+        self._save(acknowledging=True)
 
     def resume(self, *, on_verified=None):
         if self.doc["status"] in {"needs_attention", "failed"}:
