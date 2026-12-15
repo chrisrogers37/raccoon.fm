@@ -127,10 +127,10 @@ test("same-target history handoff refreshes a surviving controller and preserves
   ).toBeVisible();
   await closeInbox(page);
   await page.getByRole("button", { name: "Switch playlist", exact: true }).click();
-  await page.getByRole("link", { name: /Next playlist: Morning Collection/ }).click();
+  await page.getByRole("link", { name: /^Morning Collection/ }).click();
   await page.getByRole("button", { name: "Switch playlist", exact: true }).click();
   await page
-    .getByRole("link", { name: /Previous playlist: Evening Collection/ })
+    .getByRole("link", { name: /^Evening Collection/ })
     .click();
   const tools = page.getByRole("button", { name: "Playlist tools", exact: true });
   await tools.click();
@@ -192,7 +192,7 @@ for (const timing of [
     await closeInbox(page);
     await page.getByRole("button", { name: "Switch playlist", exact: true }).click();
     await page
-      .getByRole("link", { name: /Previous playlist: Evening Collection/ })
+      .getByRole("link", { name: /^Evening Collection/ })
       .click();
     const draft = page.getByRole("list", { name: "Draft tracks" });
     await draft
@@ -232,7 +232,7 @@ for (const timing of [
     await closeInbox(page);
     await page.getByRole("button", { name: "Switch playlist", exact: true }).click();
     await page
-      .getByRole("link", { name: /Previous playlist: Evening Collection/ })
+      .getByRole("link", { name: /^Evening Collection/ })
       .click();
     await expect(draft.getByText("Night Drive", { exact: true })).toBeVisible();
   });

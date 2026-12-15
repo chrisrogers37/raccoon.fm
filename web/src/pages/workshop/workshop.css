@@ -18,8 +18,7 @@
 .sh-workshop-header,
 .sh-workshop-links,
 .sh-workshop-commands,
-.sh-workshop-action-buttons,
-.sh-workshop-neighbors {
+.sh-workshop-action-buttons {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -69,10 +68,6 @@
 .sh-workshop-text {
   color: var(--sh-muted);
   text-underline-offset: 3px;
-}
-.sh-workshop-neighbors {
-  flex-basis: 100%;
-  font-size: 0.875rem;
 }
 .sh-workshop-time::before {
   content: " · ";
@@ -480,7 +475,8 @@
   display: block;
   color: var(--sh-muted);
 }
-.sh-picker-choice [aria-current] > small {
+.sh-picker-choice [aria-current] small span {
+  display: block;
   color: var(--sh-accent);
 }
 .sh-picker-choice .sh-artwork-frame {
@@ -491,6 +487,58 @@
 .sh-picker-choice figcaption {
   grid-area: 1/3;
   margin: 0;
+}
+/* Keep the switcher heading and search available throughout long lists. */
+.sh-panel-narrow .sh-task-panel:has(.sh-picker) {
+  max-height: calc(100dvh - var(--sh-space-nav) - 24px);
+}
+.sh-task-panel:has(.sh-picker) .sh-panel-header {
+  padding: 8px 16px;
+}
+.sh-task-panel .sh-panel-body:has(.sh-picker) {
+  display: flex;
+  padding: 12px;
+  overflow-y: auto;
+}
+.sh-task-panel .sh-picker {
+  margin: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sh-task-panel .sh-picker-search .sh-field {
+  flex-basis: 8rem;
+}
+.sh-task-panel .sh-workshop-picker {
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  min-height: 88px;
+  padding: 4px;
+  margin: -4px;
+}
+.sh-task-panel .sh-picker-choice :focus-visible {
+  outline-offset: -3px;
+}
+/* On narrow cards, share the metadata line with the Spotify link so
+   the name can use the full width beside the cover. */
+@container (width < 352px) {
+  .sh-picker-choice > :is(a, span) {
+    grid-column: 1 / -1;
+    padding: 10px 8px 0 58px;
+  }
+  .sh-picker-choice small {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    align-content: center;
+    column-gap: 6px;
+    min-height: 48px;
+    padding-right: 96px;
+  }
+  .sh-picker-choice figcaption {
+    align-self: end;
+  }
 }
 @container (width >= 660px) {
   .sh-workshop-hub .sh-workshop-picker {
@@ -646,14 +694,14 @@
 }
 .sh-workshop-move-form label > span {
   position: absolute;
-  left: 8px;
+  left: 0.4rem;
   pointer-events: none;
   color: var(--sh-muted);
 }
 .sh-workshop-move-form input {
-  width: 80px;
+  width: 5.25rem;
   min-width: 0;
-  padding: 0 4px 0 20px;
+  padding: 0 4px 0 1.3rem;
   font-variant-numeric: tabular-nums;
   appearance: textfield;
 }
@@ -700,21 +748,20 @@
     gap: 2px;
   }
   .sh-workshop-move-form {
-    flex: 1;
+    flex: 1 0 5.8rem;
     gap: 2px;
-    flex-wrap: nowrap;
   }
   .sh-workshop-move-form label {
-    flex: 1;
+    flex: 1 0 3rem;
   }
   .sh-workshop-move-form input {
     width: 100%;
     min-width: 44px;
-    padding-left: 13px;
+    padding-left: 1rem;
     font-size: 1rem;
   }
   .sh-workshop-move-form label > span {
-    left: 3px;
+    left: 0.2rem;
   }
   .sh-workshop-selection .sh-tools-row-lock {
     margin: 0;
@@ -739,8 +786,10 @@
 }
 
 @container (width < 320px) {
-  .sh-workshop-links .sh-workshop-open,
-  .sh-workshop-selection .sh-workshop-lock-hint {
+  .sh-workshop-links a {
+    min-width: 44px;
+  }
+  .sh-workshop-links .sh-workshop-open {
     position: absolute;
     clip-path: inset(50%);
     width: 1px;

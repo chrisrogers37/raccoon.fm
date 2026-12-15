@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { MouseEvent } from "react";
 import { Link } from "react-router";
 import type { ApiClient } from "../../api/client";
 import { ApiRequestError, retryDeadline } from "../../api/errors";
@@ -76,10 +77,15 @@ export function PlaylistPicker({
   api,
   actor,
   current = null,
+  onChoose,
 }: {
   api: ApiClient;
   actor: string;
   current?: string | null;
+  onChoose?: (
+    event: MouseEvent<HTMLAnchorElement>,
+    playlist: PickerPlaylist,
+  ) => void;
 }) {
   const entry = useMemo(() => entryFor(api, actor), [api, actor]);
   const [query, setQuery] = useState(""),
@@ -111,16 +117,6 @@ export function PlaylistPicker({
   }, [api, entry, refresh, current]);
   const q = query.trim().toLocaleLowerCase();
   const filtered = rows?.filter((p) => p.name.toLocaleLowerCase().includes(q));
-  const index = rows?.findIndex((p) => p.id === current) ?? -1;
-  const neighbor = (row: Choice | undefined, label: string) =>
-    row && (
-      <Link
-        className="sh-workshop-text"
-        to={`/workshop/${encodeURIComponent(row.id)}`}
-      >
-        {label}: {row.name} {row.cue}
-      </Link>
-    );
   return (
     <div className="sh-picker">
       <div className="sh-picker-search">
@@ -177,12 +173,6 @@ export function PlaylistPicker({
           Check hidden playlists in Library
         </Link>
       )}
-      {index >= 0 && !q && rows && rows.length > 1 && (
-        <nav className="sh-workshop-neighbors" aria-label="Playlist navigation">
-          {neighbor(rows[index - 1], "Previous playlist")}
-          {neighbor(rows[index + 1], "Next playlist")}
-        </nav>
-      )}
       {!!filtered?.length && (
         <ul className="sh-workshop-picker">
           {filtered.map((p) => {
@@ -194,18 +184,19 @@ export function PlaylistPicker({
                   {p.track_count === null
                     ? "Count unavailable"
                     : `${p.track_count} ${p.track_count === 1 ? "track" : "tracks"}`}
+                  {p.id === current && <span>Current playlist</span>}
                 </small>
               </span>
             );
             return (
               <li className="sh-picker-choice" key={p.id}>
                 {p.id === current ? (
-                  <span aria-current="page">
-                    {identity}
-                    <small>Current playlist</small>
-                  </span>
+                  <span aria-current="page">{identity}</span>
                 ) : (
-                  <Link to={`/workshop/${encodeURIComponent(p.id)}`}>
+                  <Link
+                    to={`/workshop/${encodeURIComponent(p.id)}`}
+                    onClick={(event) => onChoose?.(event, p)}
+                  >
                     {identity}
                   </Link>
                 )}

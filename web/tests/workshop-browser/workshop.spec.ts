@@ -262,6 +262,96 @@ test("lost admission retains exact request; inspection match cannot authorize a 
   ).toBeDisabled();
   expect(calls.filter((c) => c.path.endsWith("/commit"))).toHaveLength(1);
 });
+
+test("comparison matches a newly added track despite its Spotify added date", async ({
+  page,
+}) => {
+  const calls = await start(page, "workshop-lost");
+  const added = workshopTrack(3, "2026-01-01T12:01:00Z");
+  const baseline = workshopContext().tracks;
+  let spotify = [...baseline, added];
+  await page.route("**/api/workshop/search", (route) =>
+    route.fulfill({
+      json: {
+        success: true,
+        query: added.name,
+        offset: 0,
+        limit: 10,
+        tracks: [{ ...added, added_at: null }],
+        more: false,
+      },
+    }),
+  );
+  await page.route("**/api/workshop/target/current-state", (route) =>
+    route.fulfill({
+      json: {
+        success: true,
+        representable: true,
+        current_track_uris: spotify.map((track) => track.uri),
+        current_tracks: spotify,
+        loaded_at: "2026-01-01T12:02:00Z",
+      },
+    }),
+  );
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await click("Add tracks");
+  await page
+    .getByRole("searchbox", { name: "Track, artist or album" })
+    .fill(added.name);
+  await click("Search tracks");
+  await click("Add to draft");
+  await click("Close");
+  await reviewSave(page);
+  await expect(
+    page.getByText("We couldn’t confirm whether saving started."),
+  ).toBeVisible();
+
+  await click("Check current Spotify");
+  const task = page.locator("section.sh-task-panel:not([hidden])");
+  await expect(task).toContainText("Current order matches this draft.");
+  await expect(task).toContainText(
+    "Added dates differ between Spotify and this draft.",
+  );
+  await expect(task).toContainText(
+    "A match cannot confirm a pending save or its history.",
+  );
+  await expect(task).not.toContainText("First difference at");
+  await expect(
+    task.getByRole("button", { name: "Reload from Spotify" }),
+  ).toBeDisabled();
+  const writes = calls.filter((c) => c.path.endsWith("/commit"));
+  expect(writes).toHaveLength(1);
+  expect(JSON.parse(writes[0]!.body!).track_uris).toEqual(
+    spotify.map((track) => track.uri),
+  );
+
+  spotify = [
+    workshopTrack(1, "2026-01-01T12:01:00Z"),
+    baseline[1]!,
+    baseline[2]!,
+    workshopTrack(4),
+  ];
+  await click("Check current Spotify");
+  await expect(task).toContainText("First difference at #4");
+  await expect(task).toContainText("Current Spotify · Example Track 4");
+  await expect(task).toContainText("Local draft · Example Track 3");
+
+  spotify = baseline;
+  await click("Check current Spotify");
+  await expect(task).toContainText("First difference at #4");
+  await expect(task).toContainText("Current Spotify · No track");
+  await click("Close");
+  await expect(task.getByRole("heading", { name: "Save result" })).toBeVisible();
+  await expect(
+    task.getByRole("button", { name: "Check current Spotify", exact: true }),
+  ).toBeFocused();
+  await expect(
+    task.getByRole("button", { name: "Retry this exact request", exact: true }),
+  ).toBeVisible();
+  expect(calls.filter((c) => c.path.endsWith("/commit"))).toHaveLength(1);
+});
+
 async function edit(page: Page) {
   await page
     .locator("[data-occurrence]")
@@ -377,13 +467,22 @@ test("Actions initial focus chooses an enabled control; invalid position remains
   await expect(
     page.getByRole("button", { name: "Move down", exact: true }),
   ).toBeFocused();
-  await page.getByLabel("Move to position", { exact: true }).fill("");
-  await page.getByRole("button", { name: "Move", exact: true }).click();
-  await expect(
-    page.getByLabel("Move to position", { exact: true }),
-  ).toHaveAttribute("aria-invalid", "true");
-  await page.getByLabel("Move to position", { exact: true }).fill("99");
-  await page.getByLabel("Move to position", { exact: true }).press("Enter");
+  const input = page.getByLabel("Move to position", { exact: true });
+  const rows = page.locator("[data-occurrence]");
+  const key = await rows.first().getAttribute("data-occurrence");
+  for (const invalid of ["", "99", "-25", "2.9"]) {
+    await input.fill(invalid);
+    await page.getByRole("button", { name: "Move", exact: true }).click();
+    await expect(input).toHaveAttribute("aria-invalid", "true");
+    await expect(page.locator("#position-error")).toHaveText(
+      "Enter a position from 1 to 3.",
+    );
+    await expect(rows.first()).toHaveAttribute("data-occurrence", key!);
+    await expect(page.getByRole("button", { name: "Review changes" })).toBeDisabled();
+  }
+  await input.fill("3");
+  await input.press("Enter");
+  await expect(rows.last()).toHaveAttribute("data-occurrence", key!);
   await expect(page.locator("[data-occurrence]").last()).toContainText(
     "First Light",
   );
@@ -575,6 +674,41 @@ test("save chosen from navigation review never automatically leaves after comple
   ).toContainText("succeeded");
   await expect(page).toHaveURL(/\/workshop\/target$/);
 });
+
+for (const scenario of ["workshop-happy", "workshop-lost"] as const) {
+  test(`playlist switch after saving is explicit (${scenario})`, async ({ page }) => {
+    const calls = await start(page, scenario);
+    await edit(page);
+    await page.getByRole("button", { name: "Switch playlist" }).click();
+    await page
+      .locator(".sh-picker-choice")
+      .getByRole("link", { name: /^Morning Collection/ })
+      .click();
+    await page.getByRole("button", { name: "Review & save", exact: true }).click();
+    await page.getByRole("button", { name: "Save to Spotify", exact: true }).click();
+
+    const result = page.getByRole("region", { name: "Retained operation" });
+    const next = result.getByRole("link", { name: "Continue to Morning Collection" });
+    await expect(result).toContainText(
+      scenario === "workshop-happy"
+        ? "Playlist saved to Spotify."
+        : "We couldn’t confirm whether saving started.",
+    );
+    await expect(page).toHaveURL(/\/workshop\/target$/);
+    expect(calls.some((call) => call.path === "/api/workshop/morning")).toBe(false);
+    if (scenario === "workshop-happy") {
+      await expect(next).toHaveAttribute("href", "/workshop/morning");
+      await next.click();
+      await expect(page.getByRole("heading", { name: "Morning Collection" })).toBeVisible();
+      await expect(page).toHaveURL(/\/workshop\/morning$/);
+    } else {
+      await expect(next).toHaveCount(0);
+      await expect(result.getByRole("button", { name: "Retry this exact request" })).toBeVisible();
+    }
+    expect(calls.filter((call) => call.path.endsWith("/commit"))).toHaveLength(1);
+  });
+}
+
 test("partial result exposes exact reviewed orders and keeps adoption blocked", async ({
   page,
 }) => {
@@ -827,15 +961,12 @@ test("acknowledging a playlist hold unblocks a fresh save in the same Workshop",
   await expect(
     page.getByRole("region", { name: "Retained operation" }),
   ).toContainText("partial");
-  await page.keyboard.press("Escape");
-  const save = page.getByRole("button", {
-    name: "Review changes",
-    exact: true,
-  });
-  await expect(save).toBeDisabled();
   let released = false;
+  const holdRequests: string[] = [];
   await page.route("**/api/playlist/target/operation-review", async (route) => {
-    if (route.request().method() === "POST") released = true;
+    const method = route.request().method();
+    holdRequests.push(method);
+    if (method === "POST") released = true;
     await route.fulfill({
       json: {
         success: true,
@@ -848,17 +979,25 @@ test("acknowledging a playlist hold unblocks a fresh save in the same Workshop",
     if (released) receipt.operation.recovery.acknowledged_targets = ["target"];
     await route.fulfill({ json: receipt });
   });
-  await page
-    .getByRole("button", { name: "Playlist tools", exact: true })
-    .click();
-  await page.getByRole("button", { name: "Review playlist hold" }).click();
-  await page
-    .getByRole("button", { name: "Keep current playlist and release hold" })
-    .click();
+  const result = page.getByRole("region", { name: "Retained operation" });
+  await expect(result).toContainText("This playlist is on hold after the partial save.");
+  await result.getByRole("button", { name: "Check current Spotify" }).click();
+  const compare = page.getByRole("region", { name: "Compare draft with Spotify" });
+  await expect(compare).toContainText("Review the hold in Save result before reloading.");
   await expect(
-    page.getByText("Released the reviewed hold on this playlist."),
-  ).toBeVisible();
+    compare.getByRole("button", { name: "Reload from Spotify" }),
+  ).toBeDisabled();
+  expect(holdRequests).toEqual([]);
+  await compare.getByRole("button", { name: "Close" }).click();
+  await result.getByRole("button", { name: "Review playlist hold" }).click();
+  const release = result.getByRole("button", { name: "Keep current playlist and release hold" });
+  await expect(release).toBeVisible();
+  expect(holdRequests).toEqual(["GET"]);
+  await release.click();
+  await expect(result).toContainText("The playlist hold was released.");
+  expect(holdRequests).toEqual(["GET", "POST"]);
   await page.keyboard.press("Escape");
+  const save = page.getByRole("button", { name: "Review changes", exact: true });
   await expect(save).toBeEnabled();
   const nextKey: string[] = [];
   await page.route("**/api/workshop/target/commit", async (route) => {
@@ -1027,6 +1166,53 @@ test("Stay preserves the filter and the exact choice in Switch playlist", async 
   await expect(choice).toBeFocused();
 });
 
+test("a scrolled playlist switcher keeps search and Close in view and resets on reopen", async ({
+  page,
+}) => {
+  const name = "Williamsburg Sunday Morning Jazz, Soul, and Coffee Shop Sessions (Live Versions)";
+  const playlists = [
+    { id: "target", name: "Evening Collection" },
+    { id: "morning", name },
+    ...Array.from({ length: 98 }, (_, i) => ({ id: "p" + i, name: "Road Trip " + i })),
+  ];
+  await page.route("**/api/user-playlists*", (route) =>
+    route.fulfill({ json: { success: true, playlists } }),
+  );
+  await start(page, "workshop-happy", "/workshop/target", 0, true);
+  const open = page.getByRole("button", { name: "Switch playlist" });
+  await open.click();
+  const search = page.getByLabel("Find a playlist");
+  const list = page.locator(".sh-workshop-picker");
+  const close = page.getByRole("button", { name: "Close", exact: true });
+  await expect(search).toBeFocused();
+  await expect(page.getByRole("link", { name: /^Williamsburg/ })).toHaveCount(1);
+  await expect(page.getByRole("navigation", { name: "Playlist navigation" })).toHaveCount(0);
+  await expect(list.locator("li").nth(2)).toBeInViewport({ ratio: 1 });
+  await list.evaluate((el) => el.scrollTo(0, 2050));
+  await expect(list.locator("li").first()).not.toBeInViewport();
+  await expect(search).toBeInViewport({ ratio: 1 });
+  await expect(close).toBeInViewport({ ratio: 1 });
+  await close.click();
+  await open.click();
+  await expect(search).toBeFocused();
+  await expect(search).toBeInViewport({ ratio: 1 });
+  await expect(list.locator("li").first()).toBeInViewport({ ratio: 1 });
+});
+test("reverse tab from the editing bar returns to the same song", async ({ page }) => {
+  await start(page, "workshop-happy", "/workshop/target", 555);
+  const finder = page.getByRole("searchbox", { name: /Find song/ });
+  await finder.fill("#200");
+  await finder.press("Enter");
+  const trigger = page.locator("[data-row-actions]").nth(199);
+  await expect(trigger).toBeFocused();
+  await trigger.press("Enter");
+  const up = page.getByRole("button", { name: "Move up" });
+  await expect(up).toBeFocused();
+  await up.press("Shift+Tab");
+  await expect(trigger).toBeFocused();
+  await expect(trigger).toBeInViewport({ ratio: 1 });
+  await expect(page.locator("#workshop-selection")).toHaveCount(0);
+});
 test("find, jump, move and undo keep the exact song and its control visible", async ({
   page,
 }) => {

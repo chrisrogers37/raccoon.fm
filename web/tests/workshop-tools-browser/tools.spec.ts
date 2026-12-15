@@ -103,6 +103,30 @@ test("all seven dynamic algorithms retain controls and preview only the local du
     "2026-02-01T12:00:00Z",
   ]);
 });
+test("the narrow editing bar shows immediate lock effects and keeps enlarged move controls separate", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await start(page);
+  await page.locator("[data-row-actions]").nth(1).click();
+  const hint = page.getByText("Applies now", { exact: true });
+  await expect(hint).toBeInViewport({ ratio: 1 });
+  await expect(hint).toHaveCSS("clip-path", "none");
+  await page.evaluate(() => {
+    document.styleSheets[0]!.insertRule("html { font-size: 200% !important; }");
+  });
+  await page.getByRole("button", { name: "Move down", exact: true }).click();
+  const input = page.getByLabel("Move to position");
+  await expect(input).toHaveValue("3");
+  const layout = await input.evaluate((el) => {
+    const prefix = el.previousElementSibling!.getBoundingClientRect();
+    const field = el.getBoundingClientRect();
+    const move = el.closest("form")!.querySelector("button")!.getBoundingClientRect();
+    return {
+      prefixClear: prefix.right <= field.left + parseFloat(getComputedStyle(el).paddingLeft),
+      separate: field.right <= move.left || field.bottom <= move.top,
+    };
+  });
+  expect(layout).toEqual({ prefixClear: true, separate: true });
+});
 test("distinct-date copies use ordinary lock cycling and an unknown reply requires GET without repeating POST", async ({
   page,
 }) => {
@@ -1089,4 +1113,34 @@ test("the direct shuffle shortcut previews once without saving", async ({page}) 
   await expect.poll(() => calls.filter(c => c.path.endsWith("/preview-shuffle")).length).toBe(1);
   await expect(page.getByRole("button", {name:"Review changes", exact:true})).toBeEnabled();
   expect(calls.some(c => c.path.endsWith("/commit"))).toBe(false);
+});
+
+test("both shuffle controls explain why drafts with fewer than two tracks cannot shuffle", async ({ page }) => {
+  const calls = await start(page);
+  const rows = page.locator("[data-occurrence]");
+  const removeLast = async () => {
+    await rows.last().getByRole("button", { name: /^Actions for / }).click();
+    await page.getByRole("button", { name: "Remove from draft", exact: true }).click();
+  };
+  const quickPreview = page.getByRole("button", { name: "Preview shuffle", exact: true });
+  const checkFeedback = async (reason: string) => {
+    await expect(quickPreview).toBeDisabled();
+    await expect(quickPreview).toHaveAccessibleDescription(reason);
+    await expect(page.getByText(reason, { exact: true })).toBeVisible();
+    await open(page, "Shuffle options");
+    const toolPreview = panel(page).getByRole("button", { name: "Preview shuffle", exact: true });
+    await expect(toolPreview).toBeDisabled();
+    await expect(toolPreview).toHaveAccessibleDescription(reason);
+    await expect(panel(page).getByText(reason, { exact: true })).toBeVisible();
+    await close(page);
+  };
+
+  await removeLast();
+  await removeLast();
+  await expect(rows).toHaveCount(1);
+  await checkFeedback("A shuffle needs at least two tracks.");
+  await removeLast();
+  await expect(rows).toHaveCount(0);
+  await checkFeedback("Add tracks before previewing a shuffle.");
+  expect(calls.some(({ path }) => path.endsWith("/preview-shuffle"))).toBe(false);
 });

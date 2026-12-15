@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { useMemo, useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
 import { useSession } from "../../auth/SessionProvider";
 import { Button, Select } from "../../components/ui/controls";
 import { State } from "../../components/ui/States";
@@ -19,6 +20,7 @@ import { hasIndistinguishableCopies } from "./core/draft-identity";
 import { remap, sameObservedRows } from "./core/occurrences";
 import { OperationRestoration } from "../../components/results/OperationRestoration";
 import { useClock } from "../library/hooks";
+import { PlaylistHold } from "./PlaylistHold";
 export function ActorTask({
   actor,
   children,
@@ -72,11 +74,14 @@ export function OrderView({
   );
 }
 
-export type ReviewIntent =
+export type PlaylistDestination = { id: string; name: string };
+
+export type ReviewIntent = (
   | { mode: "compare" }
   | { mode: "review"; reviewId: number }
   | { mode: "result"; reviewId: number | null }
-  | { mode: "error"; message: string };
+  | { mode: "error"; message: string }
+) & { destination?: PlaylistDestination | undefined };
 
 function Orders({
   before,
@@ -225,6 +230,18 @@ function Summary({ r }: { r: ReviewedAction }) {
   );
 }
 
+function canReviewPartialHold(receipt: Receipt | null, playlistId: string) {
+  return (
+    receipt?.result?.target_status === "partial" &&
+    receipt.operation?.state === "needs_attention" &&
+    receipt.operation.targets.includes(playlistId) &&
+    !receipt.operation.recovery.available &&
+    !receipt.operation.recovery.resolved_operation_id &&
+    !receipt.operation.recovery.restoration_operation_id &&
+    receiptNeedsAttention(receipt)
+  );
+}
+
 function Comparison({ controller: c }: { controller: WorkshopController }) {
   const s = useWorkshop(c),
     now = useClock(s.retryUntil),
@@ -238,14 +255,19 @@ function Comparison({ controller: c }: { controller: WorkshopController }) {
     void c.checkCurrent();
   }, [c]);
   const current = s.observation?.id !== previous.current ? s.observation : null;
-  const matches = current && sameObservedRows(current.tracks, s.working);
-  const first =
-    current?.tracks.findIndex(
-      (t, i) =>
-        s.working[i]?.uri !== t.uri ||
-        (s.working[i]?.track.added_at ?? null) !== (t.added_at ?? null),
-    ) ?? -1;
-  const index = first < 0 ? (current?.tracks.length ?? 0) : first;
+  const firstDifferentUri =
+    current?.track_uris.findIndex((uri, i) => s.working[i]?.uri !== uri) ?? -1;
+  const matches =
+    firstDifferentUri === -1 && current?.track_uris.length === s.working.length;
+  const index =
+    firstDifferentUri < 0 ? (current?.track_uris.length ?? 0) : firstDifferentUri;
+  const currentRows =
+    current?.tracks.map((track, i) => ({
+      key: String(i),
+      uri: track.uri,
+      track,
+    })) ?? [];
+  const reload = c.permission("history");
   return (
     <section className="sh-workshop-panel-stack">
       <p>
@@ -264,11 +286,17 @@ function Comparison({ controller: c }: { controller: WorkshopController }) {
         <>
           <strong>
             {matches
-              ? hasIndistinguishableCopies(s.working)
-                ? "The song order matches. Spotify cannot distinguish identical copies."
-                : "Current order matches this draft."
+              ? "Current order matches this draft."
               : "Current order differs from this draft."}
           </strong>
+          {matches && !sameObservedRows(current.tracks, s.working) && (
+            <p>Added dates differ between Spotify and this draft.</p>
+          )}
+          {matches &&
+            (hasIndistinguishableCopies(s.working) ||
+              hasIndistinguishableCopies(currentRows)) && (
+              <p>Spotify cannot distinguish identical copies.</p>
+            )}
           <p>
             Current Spotify · {current.tracks.length} tracks
             <br />
@@ -287,11 +315,7 @@ function Comparison({ controller: c }: { controller: WorkshopController }) {
           )}
           <p className="sh-caption">Checked {current.loaded_at}</p>
           <Orders
-            before={current.tracks.map((track, i) => ({
-              key: String(i),
-              uri: track.uri,
-              track,
-            }))}
+            before={currentRows}
             after={s.working}
             labels={["Current Spotify", "Local draft"]}
           />
@@ -309,34 +333,43 @@ function Comparison({ controller: c }: { controller: WorkshopController }) {
         Check current Spotify
       </Button>
       {current && (
-        <Button
-          variant="secondary"
-          disabled={!c.permission("history").allowed || !!error}
-          onClick={async () => {
-            if (
-              !(await confirm({
-                title: "Reload from Spotify?",
-                message:
-                  "Discard unsaved edits and staged source changes and load the Spotify order shown here? This only changes your local draft.",
-                confirmLabel: "Discard edits and reload",
-                danger: true,
-              }))
-            )
-              return;
-            const latest = c.getSnapshot();
-            if (
-              latest.observation?.id !== current.id ||
-              s.revision !== latest.revision ||
-              s.sourceRevision !== latest.sourceRevision ||
-              !c.adoptCurrent(current.id)
-            )
-              setError(
-                "The draft or comparison changed. Check Spotify again before reloading.",
-              );
-          }}
-        >
-          Reload from Spotify
-        </Button>
+        <>
+          {!reload.allowed && (
+            <p>
+              {canReviewPartialHold(s.receipt, c.playlistId)
+                ? "This playlist is on hold after the partial save. Review the hold in Save result before reloading."
+                : reload.reason}
+            </p>
+          )}
+          <Button
+            variant="secondary"
+            disabled={!reload.allowed || !!error}
+            onClick={async () => {
+              if (
+                !(await confirm({
+                  title: "Reload from Spotify?",
+                  message:
+                    "Discard unsaved edits and staged source changes and load the Spotify order shown here? This only changes your local draft.",
+                  confirmLabel: "Discard edits and reload",
+                  danger: true,
+                }))
+              )
+                return;
+              const latest = c.getSnapshot();
+              if (
+                latest.observation?.id !== current.id ||
+                s.revision !== latest.revision ||
+                s.sourceRevision !== latest.sourceRevision ||
+                !c.adoptCurrent(current.id)
+              )
+                setError(
+                  "The draft or comparison changed. Check Spotify again before reloading.",
+                );
+            }}
+          >
+            Reload from Spotify
+          </Button>
+        </>
       )}
       {error && <p role="alert">{error}</p>}
     </section>
@@ -390,7 +423,7 @@ export function ReviewPanel({
   controller: WorkshopController;
   intent: ReviewIntent;
   taskId: string;
-  openCompare: () => void;
+  openCompare: (trigger: HTMLElement) => void;
   openResults: () => void;
   review: () => Promise<void>;
   openTool: WorkshopToolContext["openTool"];
@@ -425,6 +458,17 @@ export function ReviewPanel({
   const staleResult =
     intent.mode === "result" &&
     intent.reviewId !== (s.receipt?.review.id ?? null);
+  const destination =
+    relevant?.review.kind === "commit" &&
+    relevant.status === "settled" &&
+    relevant.operation?.state === "succeeded" &&
+    (relevant.result?.target_status === "saved" ||
+      relevant.result?.target_status === "already_applied") &&
+    !relevant.restoredBy &&
+    !relevant.holdAcknowledged &&
+    !c.hasRetainedWork()
+      ? intent.destination
+      : undefined;
   return (
     <ActorTask actor={c.actor}>
       <div className="sh-workshop-panel-stack">
@@ -543,6 +587,14 @@ export function ReviewPanel({
                 <h3>{relevant.review.target.name}</h3>
                 <strong>{outcome(relevant)}</strong>
                 <p role="status">{relevant.message}</p>
+                {destination && (
+                  <Link
+                    className="sh-button-secondary"
+                    to={`/workshop/${encodeURIComponent(destination.id)}`}
+                  >
+                    Continue to {destination.name}
+                  </Link>
+                )}
                 <details className="sh-workshop-details">
                   <summary>Operation details</summary>
                   <dl>
@@ -592,9 +644,24 @@ export function ReviewPanel({
                     after={relevant.review.desired}
                   />
                 )}
-                <Button variant="secondary" onClick={openCompare}>
+                <Button
+                  variant="secondary"
+                  onClick={(event) => openCompare(event.currentTarget)}
+                >
                   Check current Spotify
                 </Button>
+                {canReviewPartialHold(relevant, c.playlistId) && (
+                  <>
+                    <p>
+                      This playlist is on hold after the partial save. Review
+                      the current playlist before deciding whether to release it.
+                    </p>
+                    <PlaylistHold
+                      playlistId={c.playlistId}
+                      refreshHolds={c.refreshPlaylistHolds}
+                    />
+                  </>
+                )}
                 {now < relevant.retryUntil && (
                   <p>
                     Try again in {Math.ceil((relevant.retryUntil - now) / 1000)}

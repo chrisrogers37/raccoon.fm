@@ -369,7 +369,7 @@ export function createToolsController(
     if (
       state.algorithm.busy ||
       waiting("algorithm") ||
-      !core.getSnapshot().working.length ||
+      core.getSnapshot().working.length < 2 ||
       !core.permission("preview").allowed
     )
       return false;

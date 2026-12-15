@@ -286,7 +286,6 @@ export function createWorkshopController(
     return (
       token &&
       token.revision === s.revision &&
-      token.configRevision === s.configRevision &&
       token.lockRevision === s.lockRevision &&
       token.sourceRevision === s.sourceRevision
     );
@@ -332,7 +331,6 @@ export function createWorkshopController(
             kind,
             before: state.working,
             revision: state.revision + 1,
-            configRevision: state.configRevision,
             lockRevision: state.lockRevision,
             sourceRevision: state.sourceRevision,
           }

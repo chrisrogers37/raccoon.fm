@@ -5,6 +5,12 @@ import { ToolFeedback, useRetry, useTools } from "./hooks";
 import { parameterErrors } from "./model";
 import type { Algorithm } from "../../../api/contracts";
 
+function trackCountReason(count: number) {
+  if (count === 0) return "Add tracks before previewing a shuffle.";
+  if (count === 1) return "A shuffle needs at least two tracks.";
+  return "";
+}
+
 export function QuickShuffle({ controller: c, openTool }: WorkshopToolContext) {
   const { t, state, workshop } = useTools(c),
     tasks = useTasks(),
@@ -16,9 +22,7 @@ export function QuickShuffle({ controller: c, openTool }: WorkshopToolContext) {
     wait = useRetry(s.retryUntil);
   const reason = !permission.allowed
     ? permission.reason
-    : !workshop.working.length
-      ? "Add tracks before previewing a shuffle."
-      : "";
+    : trackCountReason(workshop.working.length);
   const invalid =
     !selected ||
     Object.keys(parameterErrors(selected as Algorithm, s.values)).length > 0;
@@ -66,6 +70,9 @@ export function AlgorithmTool({ controller: c }: WorkshopToolContext) {
     ),
     permission = c.permission("preview"),
     wait = useRetry(s.retryUntil);
+  const reason = !permission.allowed
+    ? permission.reason
+    : trackCountReason(workshop.working.length);
   return (
     <div className="sh-tools-stack">
       <p>
@@ -146,9 +153,6 @@ export function AlgorithmTool({ controller: c }: WorkshopToolContext) {
               }
             </Field>
           ))}
-        {!workshop.working.length && (
-          <p>Add tracks to this draft before previewing a shuffle.</p>
-        )}
         <p className="sh-tools-muted">
           Held rows stay exactly where they are; another copy of the same track
           can still move. Changing draft tracks or locks while a preview loads
@@ -158,21 +162,14 @@ export function AlgorithmTool({ controller: c }: WorkshopToolContext) {
         <Button
           type="submit"
           busy={s.busy}
-          aria-disabled={
-            !permission.allowed ||
-            !selected ||
-            !workshop.working.length ||
-            wait > 0
-          }
-          aria-describedby={
-            !permission.allowed ? "tools-preview-rights" : undefined
-          }
+          aria-disabled={!!reason || !selected || wait > 0}
+          aria-describedby={reason ? "tools-preview-unavailable" : undefined}
         >
           {s.busy ? "Preparing preview…" : "Preview shuffle"}
         </Button>
-        {!permission.allowed && (
-          <p id="tools-preview-rights" className="sh-tools-muted">
-            {permission.reason}
+        {reason && (
+          <p id="tools-preview-unavailable" className="sh-tools-muted">
+            {reason}
           </p>
         )}
       </form>

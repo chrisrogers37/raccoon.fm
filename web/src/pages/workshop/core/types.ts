@@ -247,7 +247,6 @@ export interface WorkshopState {
     readonly kind: "move" | "shuffle";
     readonly before: readonly Occurrence[];
     readonly revision: number;
-    readonly configRevision: number;
     readonly lockRevision: number;
     readonly sourceRevision: number;
   };

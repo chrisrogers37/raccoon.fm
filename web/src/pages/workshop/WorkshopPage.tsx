@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import {
   Fragment,
   useCallback,
@@ -7,7 +7,7 @@ import {
   useMemo,
   useRef,
 } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { ApiRequestError } from "../../api/errors";
 import { useServices, useSession } from "../../auth/SessionProvider";
 import { useAnnouncer } from "../../a11y/Announcer";
@@ -28,7 +28,12 @@ import type { ReviewedAction, ToolId } from "./core/types";
 import { useWorkshop, WorkshopWorkspaceContext } from "./workspace";
 import type { WorkshopTool, WorkshopToolContext } from "./workspace";
 import { TrackList } from "./TrackList";
-import { ReviewPanel, ActorTask, type ReviewIntent } from "./ReviewPanel";
+import {
+  ReviewPanel,
+  ActorTask,
+  type PlaylistDestination,
+  type ReviewIntent,
+} from "./ReviewPanel";
 import { NamedDrafts } from "./NamedDrafts";
 import { PlaylistHold } from "./PlaylistHold";
 import { PlaylistPicker } from "./PlaylistPicker";
@@ -102,6 +107,7 @@ export function WorkshopPage({
   const s = useWorkshop(c),
     now = useClock(s.retryUntil),
     tasks = useTasks(),
+    navigate = useNavigate(),
     { confirm } = useConfirm(),
     announce = useAnnouncer(),
     heading = useRef<HTMLHeadingElement>(null),
@@ -110,6 +116,10 @@ export function WorkshopPage({
     decision = useDraftDecision(),
     notice = useRef(""),
     events = useRef(0);
+  const reviewedDestination = useRef<{
+    reviewId: number;
+    playlist: PlaylistDestination;
+  } | null>(null);
   const totalTime = useMemo(() => {
     let ms = 0;
     for (const row of s.working) {
@@ -142,6 +152,7 @@ export function WorkshopPage({
   function openIntent(
     intent: ReviewIntent,
     trigger: HTMLElement | null = toolsButton.current,
+    mode: "replace" | "push" = "replace",
   ) {
     if (!c.accessConfirmed()) return;
     const id = JSON.stringify([
@@ -155,44 +166,56 @@ export function WorkshopPage({
         ?.focus();
       return;
     }
-    void tasks.openTask({
-      id,
-      title:
-        intent.mode === "compare"
-          ? "Compare draft with Spotify"
-          : intent.mode === "result"
-            ? "Save result"
-            : intent.mode === "error"
-              ? "Review unavailable"
-              : "Review changes",
-      trigger,
-      fallback: heading.current,
-      content: (
-        <ReviewPanel
-          controller={c}
-          taskId={id}
-          intent={intent}
-          openCompare={() => openIntent({ mode: "compare" }, trigger)}
-          openResults={() => openResults(trigger)}
-          review={review}
-          openTool={openTool}
-        />
-      ),
-    });
+    void tasks.openTask(
+      {
+        id,
+        title:
+          intent.mode === "compare"
+            ? "Compare draft with Spotify"
+            : intent.mode === "result"
+              ? "Save result"
+              : intent.mode === "error"
+                ? "Review unavailable"
+                : "Review changes",
+        trigger,
+        fallback: heading.current,
+        content: (
+          <ReviewPanel
+            controller={c}
+            taskId={id}
+            intent={intent}
+            openCompare={(button) =>
+              openIntent({ mode: "compare" }, button, "push")
+            }
+            openResults={() => openResults(trigger)}
+            review={() => review(intent.destination)}
+            openTool={openTool}
+          />
+        ),
+      },
+      mode,
+    );
   }
   function openCompare() {
     openIntent({ mode: "compare" });
   }
   function openResults(trigger: HTMLElement | null = toolsButton.current) {
+    const reviewId = c.getSnapshot().receipt?.review.id ?? null;
+    const selection = reviewedDestination.current;
     openIntent(
-      { mode: "result", reviewId: c.getSnapshot().receipt?.review.id ?? null },
+      {
+        mode: "result",
+        reviewId,
+        destination:
+          selection?.reviewId === reviewId ? selection.playlist : undefined,
+      },
       trigger,
     );
   }
   function openReview(r: ReviewedAction) {
     openIntent({ mode: "review", reviewId: r.id });
   }
-  async function review() {
+  async function review(destination?: PlaylistDestination) {
     const active = document.activeElement;
     const trigger =
       active instanceof HTMLElement &&
@@ -201,7 +224,10 @@ export function WorkshopPage({
         : toolsButton.current;
     try {
       const r = await c.prepareReview();
-      openIntent({ mode: "review", reviewId: r.id }, trigger);
+      reviewedDestination.current = destination
+        ? { reviewId: r.id, playlist: destination }
+        : null;
+      openIntent({ mode: "review", reviewId: r.id, destination }, trigger);
     } catch (e) {
       if (!c.accessConfirmed()) return;
       announce(
@@ -213,10 +239,42 @@ export function WorkshopPage({
           mode: "error",
           message:
             e instanceof Error ? e.message : "The draft could not be reviewed.",
+          destination,
         },
         trigger,
       );
     }
+  }
+  function choosePlaylist(
+    event: MouseEvent<HTMLAnchorElement>,
+    { id, name }: PlaylistDestination,
+  ) {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey ||
+      !c.accessConfirmed() ||
+      !c.hasDraft() ||
+      c.hasUnresolvedReceipt() ||
+      c.hasRetainedSourceWork()
+    )
+      return;
+    event.preventDefault();
+    event.currentTarget.focus({ preventScroll: true });
+    void decision.ask("switch playlists").then((choice) => {
+      if (
+        !c.accessConfirmed() ||
+        c.hasUnresolvedReceipt() ||
+        c.hasRetainedSourceWork()
+      )
+        return;
+      if (choice === "review") void review({ id, name });
+      if (choice === "discard" && c.discardLocal())
+        void navigate(`/workshop/${encodeURIComponent(id)}`);
+    });
   }
   handlers.current = { review, openResults, ask: decision.ask };
   const resolveDraft = useCallback(
@@ -432,7 +490,6 @@ export function WorkshopPage({
                           onClick={(e) =>
                             void tasks.openTask({
                               id: `workshop-picker-${c.actor}`,
-                              scrollKey: `${c.actor}:workshop:picker`,
                               title: "Switch playlist",
                               trigger: e.currentTarget,
                               fallback: heading.current,
@@ -445,6 +502,7 @@ export function WorkshopPage({
                                       c.workspaceId,
                                     ])}
                                     current={c.playlistId}
+                                    onChoose={choosePlaylist}
                                   />
                                 </ActorTask>
                               ),

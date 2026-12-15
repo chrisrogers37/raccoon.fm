@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { findKeys } from "./core/find";
 import type { ReactNode, RefObject } from "react";
-import Sortable from "sortablejs";
+import { attachTrackDragging } from "./trackDragging";
 import { duration } from "./tools/model";
 import { Artwork } from "../../components/Artwork";
 import { Button, Input } from "../../components/ui/controls";
@@ -287,44 +287,7 @@ export function TrackList({
   useEffect(() => {
     const node = list.current;
     if (!node) return;
-    let dragRevision = 0;
-    const sortable = Sortable.create(node, {
-      animation: 0,
-      forceFallback: false,
-      handle: ".sh-workshop-drag",
-      draggable: "[data-occurrence]",
-      onStart: () => {
-        dragRevision = c.getSnapshot().revision;
-      },
-      onEnd: (event) => {
-        const key = event.item.dataset.occurrence;
-        const current = c.getSnapshot();
-        const shown = new Map(
-          Array.from(node.children).map((row) => [
-            (row as HTMLElement).dataset.occurrence,
-            row,
-          ]),
-        );
-        current.working.forEach((row) => {
-          const element = shown.get(row.key);
-          if (element) node.append(element);
-        });
-        if (
-          current.revision === dragRevision &&
-          key &&
-          event.newDraggableIndex !== undefined
-        )
-          move(key, event.newDraggableIndex + 1);
-        requestAnimationFrame(() => {
-          node.querySelectorAll<HTMLElement>("[style]").forEach((el) => {
-            if (!el.getAttribute("style")?.trim()) el.removeAttribute("style");
-          });
-          if (!node.getAttribute("style")?.trim())
-            node.removeAttribute("style");
-        });
-      },
-    });
-    return () => sortable.destroy();
+    return attachTrackDragging(node, c, move, focusControl);
   }, [c]);
   const index = active ? s.working.findIndex((row) => row.key === active) : -1;
   const selected = s.working[index];
@@ -561,7 +524,13 @@ function TrackActions({
       id="workshop-selection"
       aria-label={`${row.track.name} occurrence ${position} actions`}
       onKeyDown={(e) => {
-        if (e.key === "Escape") {
+        // The shared controls follow the entire list in DOM order. Step back
+        // to the invoking row instead of the final song.
+        const reverseOut =
+          e.key === "Tab" &&
+          e.shiftKey &&
+          e.target === e.currentTarget.querySelector("button:enabled, input:enabled");
+        if (e.key === "Escape" || reverseOut) {
           e.preventDefault();
           onClose();
         }
@@ -603,14 +572,13 @@ function TrackActions({
           onSubmit={(e) => {
             e.preventDefault();
             const n = Number(value);
-            if (!value.trim() || !Number.isFinite(n)) {
+            if (!Number.isInteger(n) || n < 1 || n > total) {
               setError(`Enter a position from 1 to ${total}.`);
               return;
             }
             setError("");
-            const destination = Math.max(1, Math.min(total, Math.trunc(n)));
-            if (onMove(destination, (e.nativeEvent as SubmitEvent).submitter))
-              setValue(String(destination));
+            if (onMove(n, (e.nativeEvent as SubmitEvent).submitter))
+              setValue(String(n));
           }}
         >
           <label>
@@ -627,7 +595,10 @@ function TrackActions({
               disabled={disabled}
               inputMode="numeric"
               value={value}
-              onChange={(e) => setValue(e.currentTarget.value)}
+              onChange={(e) => {
+                setValue(e.currentTarget.value);
+                setError("");
+              }}
             />
           </label>
           <Button variant="secondary" type="submit" disabled={disabled}>

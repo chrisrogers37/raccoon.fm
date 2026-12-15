@@ -846,10 +846,24 @@ test("undo restores the exact pre-shuffle copies and keeps preceding changes", a
   assert.equal(c.hasDraft(), true);
   assert.equal(calls.length, size);
 });
-test("undo ends at changes to locks, configuration, source, draft content, session or submission", async () => {
+test("configuration changes invalidate a review while keeping its draft reorder undoable", async () => {
+  const { c, calls } = await harness();
+  const original = c.getSnapshot().working;
+  c.moveOccurrence(original[2].key, 1);
+  const review = await c.prepareReview();
+  assert.equal(c.reviewIsCurrent(), true);
+
+  c.configurationChanged();
+
+  assert.equal(c.reviewIsCurrent(), false);
+  assert.equal(await c.submitReviewed(review.id), false);
+  assert.equal(calls.some(({ path }) => path.endsWith("/commit")), false);
+  assert.equal(c.undoOrder(), true);
+  assert.deepEqual(c.getSnapshot().working, original);
+});
+test("undo ends at changes to locks, source staging, draft content, session or submission", async () => {
   for (const mutate of [
     (c) => c.setLocks({}),
-    (c) => c.configurationChanged(),
     (c) => c.removeOccurrence(c.getSnapshot().working[0].key),
     (c) => c.discardLocal(),
     (c) => c.clearOrderUndo(),
