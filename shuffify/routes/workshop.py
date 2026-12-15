@@ -8,12 +8,18 @@ import re
 
 from flask import jsonify, request, session
 from pydantic import ValidationError
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
+from shuffify import is_db_available
 from shuffify.error_handlers import format_validation_error, json_error_response
+from shuffify.models.db import db
 from shuffify.routes import (
     api_bp,
+    get_db_workspace,
     json_error,
     json_success,
+    no_store,
     require_auth_and_db,
     require_session_and_db,
     validate_json,
@@ -45,10 +51,11 @@ from shuffify.services.workshop_commit_service import (
 )
 from shuffify.services.workshop_finalize_service import WorkshopFinalizeService
 from shuffify.services.workshop_recovery import capture_source_plan
+from shuffify.services.workshop_request_status import lookup_request_status
 from shuffify.services.workshop_save_plan import plan_workshop_save
 from shuffify.services.workshop_session_service import WorkshopSessionConflict
 from shuffify.spotify.api import MAX_PLAYLIST_TRACKS, TOO_MANY_TRACKS
-from shuffify.spotify.exceptions import SpotifyError, spotify_failure_of
+from shuffify.spotify.exceptions import SpotifyError, SpotifyRefreshUnavailable, spotify_failure_of
 from shuffify.spotify.url_parser import (
     parse_spotify_playlist_url,
 )
@@ -165,7 +172,34 @@ def workshop_commit(playlist_id, workspace=None):
             )
         except ValueError:
             return _commit_preflight_error("The linked playlist steps need a fresh review.", 400)
-    return enqueue_command(workspace, "workshop_commit", intent, build)
+    return enqueue_command(workspace, "workshop_commit", intent, build, record_workshop_request=True)
+
+
+@api_bp.get("/workshop/<playlist_id>/request-status")
+@no_store
+def workshop_request_status(playlist_id):
+    """Read whether the exact original Workshop save was accepted."""
+    unresolved = {"success": True, "status": "unresolved"}
+    if not is_db_available():
+        return jsonify(unresolved), 503
+    try:
+        workspace = get_db_workspace()
+        if workspace is None:
+            return json_error("Please log in first.", 401)
+
+        key = request.headers.get("Idempotency-Key", "")
+        digest = request.headers.get("X-Workshop-Request-Digest", "")
+        if request.args.getlist("kind") != ["workshop_commit"]:
+            return json_error("Use the workshop_commit request kind.", 400)
+        if not key.strip() or len(key) > 128:
+            return json_error("Use an idempotency key of 1 to 128 characters.", 400)
+        if not re.fullmatch(r"[0-9a-f]{64}", digest):
+            return json_error("Use a lowercase SHA-256 request digest.", 400)
+
+        with Session(db.engine) as storage:
+            return jsonify(lookup_request_status(storage, workspace, playlist_id, key, digest))
+    except (SQLAlchemyError, SpotifyRefreshUnavailable):
+        return jsonify(unresolved), 503
 
 
 @api_bp.route("/workshop/<playlist_id>/current-state")
