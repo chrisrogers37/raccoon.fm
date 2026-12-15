@@ -522,22 +522,27 @@ def test_interrupted_swap_only_compensates_a_partial_swap_on_read_exhaustion(rou
     assert len(routine.world.writes) == 4
 
 
-def test_swap_lost_last_ack_checkpoint_reply_defers_without_compensation(routine, monkeypatch):
+@pytest.mark.parametrize("outage", ["lost_ack_reply", "reconciliation", "status"])
+def test_swap_post_write_checkpoint_outage_defers_without_compensation(routine, monkeypatch, outage):
     row, _ = routine.enqueue("rotate", origin="scheduler", params={"target_size": 3, "rotation_count": 1})
     checkpoint = routine.repository.checkpoint
-    failed = False
+    saves = 0
+    fail_at = {"lost_ack_reply": 1, "reconciliation": 2, "status": 3}[outage]
 
-    def lose_reply(lease, document, **options):
-        nonlocal failed
-        result = checkpoint(lease, document, **options)
-        if not failed and document.get("progress", {}).get("batches_done") == 4:
-            failed = True
-            raise OperationalError("Lost acknowledgement checkpoint reply", {}, Exception())
-        return result
+    def fail_once(lease, document, **options):
+        nonlocal saves
+        if document.get("progress", {}).get("batches_done") == 4:
+            saves += 1
+            if saves == fail_at:
+                if outage == "lost_ack_reply":
+                    checkpoint(lease, document, **options)
+                raise OperationalError("Saving completed swap", {}, Exception())
+        return checkpoint(lease, document, **options)
 
-    monkeypatch.setattr(routine.repository, "checkpoint", lose_reply)
-    routine.run(row, finished=False)
-    assert failed and len(routine.world.writes) == 4
+    with monkeypatch.context() as patch:
+        patch.setattr(routine.repository, "checkpoint", fail_once)
+        routine.run(row, finished=False)
+    assert saves == fail_at and len(routine.world.writes) == 4
     make_due(routine, row.id)
     assert routine.run(row).state == "succeeded"
     assert len(routine.world.writes) == 4
