@@ -146,6 +146,7 @@ export class InboxBackend {
   private async read(url: URL) {
     const { pathname } = url;
     if (pathname === "/api/session") return json(this.session);
+    if (pathname === "/api/user-playlists") return this.workshop(pathname, "GET");
     if (pathname === "/api/account/status") {
       return this.session.signed_in
         ? json({

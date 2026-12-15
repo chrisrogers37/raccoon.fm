@@ -126,7 +126,9 @@ def _command(schema, values):
 
 
 @_database_read
-def capture_raids(storage, workspace_id, playlist_id, *, source_playlist_id, target_track_uris, track_ids):
+def capture_raids(
+    storage, workspace_id, playlist_id, *, source_playlist_id, target_track_uris, track_ids, source_review=None,
+):
     """Freeze the exact selected owned pending/promoted IDs; repeated IDs select one row."""
     with storage.no_autoflush:
         _owner(storage, workspace_id)
@@ -140,6 +142,7 @@ def capture_raids(storage, workspace_id, playlist_id, *, source_playlist_id, tar
             "source_binding": binding,
             "target_track_uris": target_track_uris,
             "pending_rows": rows,
+            "source_review": source_review,
         },
     )
 
@@ -179,7 +182,9 @@ def capture_append(
 
 
 @_database_read
-def capture_restore(storage, workspace_id, playlist_id, *, source_playlist_id, target_track_uris, track_uris):
+def capture_restore(
+    storage, workspace_id, playlist_id, *, source_playlist_id, target_track_uris, track_uris, source_review=None,
+):
     """Capture cleanup of an already saved target, distinct from an actual unarchive move."""
     return _archive(
         storage,
@@ -189,6 +194,7 @@ def capture_restore(storage, workspace_id, playlist_id, *, source_playlist_id, t
         source_playlist_id=source_playlist_id,
         target_track_uris=target_track_uris,
         track_uris=track_uris,
+        source_review=source_review,
     )
 
 
@@ -221,7 +227,10 @@ def recapture(storage, workspace_id, captured):
     """Fresh owned reads before first preparation; never follow a replacement source."""
     values = {"source_playlist_id": captured.source_playlist_id, "target_track_uris": captured.target_track_uris}
     if isinstance(captured, FinalizeRaidsCommand):
-        current = capture_raids(storage, workspace_id, captured.playlist_id, track_ids=captured.track_ids, **values)
+        current = capture_raids(
+            storage, workspace_id, captured.playlist_id,
+            track_ids=captured.track_ids, source_review=captured.source_review, **values,
+        )
     elif isinstance(captured, ArchiveAppendCommand):
         current = capture_append(
             storage,
@@ -232,7 +241,10 @@ def recapture(storage, workspace_id, captured):
             **values,
         )
     elif isinstance(captured, FinalizeRestoreCommand):
-        current = capture_restore(storage, workspace_id, captured.playlist_id, track_uris=captured.track_uris, **values)
+        current = capture_restore(
+            storage, workspace_id, captured.playlist_id,
+            track_uris=captured.track_uris, source_review=captured.source_review, **values,
+        )
     else:
         raise ValueError("Unsupported finalizer command")
     return assert_revalidated(captured, current)

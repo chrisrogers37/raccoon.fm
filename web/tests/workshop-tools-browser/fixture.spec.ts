@@ -99,6 +99,6 @@ test("fixture unconfirmed restore preserves known operation and unknown provider
     "First Light",
   ]);
   await expect(
-    page.getByRole("button", { name: "Review & save", exact: true }),
+    page.getByRole("button", { name: "Review changes", exact: true }),
   ).toBeDisabled();
 });

@@ -1,3 +1,11 @@
+import { pendingSave, sourcePlan } from "./recovery.ts";
+import {
+  encodeDraft,
+  recoverDraftWrite,
+  rememberDraftWrite,
+  restoreDraft,
+} from "./draft-identity.ts";
+import { commitPreflight } from "./save-plan.ts";
 import { validateSourceReview, continuationRequests } from "./source-review.ts";
 import type {
   ManualDraftMutation,
@@ -30,7 +38,6 @@ import {
   verifiedRestore,
 } from "./client.ts";
 import {
-  commitBaselineAddedAt,
   commitSources,
   freeze,
   moveOccurrence,
@@ -46,7 +53,9 @@ import {
 } from "./occurrences.ts";
 import { receiptNeedsAttention, workshopPermission } from "./permissions.ts";
 import type {
+  CommitBody,
   DeepReadonly,
+  NamedDraftWrite,
   Occurrence,
   PermissionGroup,
   PreviewInput,
@@ -82,6 +91,12 @@ export function createWorkshopController(
     listeners = new Set<() => void>(),
     baselineReplacementListeners = new Set<BaselineReplacementListener>(),
     tools = new Map<ToolId | "named-drafts", object>();
+  const draftStorageKey = `workshop.saved-draft.v1:${JSON.stringify([actor, workspaceId, playlistId])}`;
+  let pendingDraft = workspaceId == null ? null : recoverDraftWrite(draftStorageKey);
+  function retainPendingDraft(write: NamedDraftWrite | null) {
+    pendingDraft = write;
+    if (workspaceId != null) rememberDraftWrite(draftStorageKey, write);
+  }
   let state: WorkshopState = {
     phase: "idle",
     context: null,
@@ -99,6 +114,7 @@ export function createWorkshopController(
     retainedSourceWork: [],
     sourceHandoff: null,
     sourceError: "",
+    orderUndo: null,
     reviewing: false,
     review: null,
     receipt: null,
@@ -109,7 +125,7 @@ export function createWorkshopController(
     drafts: [],
     draftsLoaded: false,
     draftsBusy: false,
-    draftsUnknown: false,
+    draftsUnknown: pendingDraft !== null,
     draftsError: "",
   };
   let loading: Promise<boolean> | null = null,
@@ -118,18 +134,20 @@ export function createWorkshopController(
     source: SourceCoordinator | null = null,
     sourceOff: (() => void) | null = null,
     draftTicket = 0;
-  let pendingDraft: {
-    kind: "save" | "delete";
-    id?: number;
-    name: string;
-    uris: string[];
-    beforeIds: number[];
-  } | null = null;
   let atomicDepth = 0,
     notificationPending = false;
   let resolveHeldRows: ResolveHeldRows | null = null;
   const update = (patch: Partial<WorkshopState>) => {
     const next = { ...state, ...patch };
+    if (
+      next.orderUndo &&
+      (patch.baseline ||
+        next.phase !== "ready" ||
+        !authenticated() ||
+        next.receipt?.status === "submitting" ||
+        !undoMatches(next))
+    )
+      next.orderUndo = null;
     // Publish the new rows and their holds together. An observation can reuse a
     // draft key for a different occurrence of the same Spotify track.
     if (
@@ -157,7 +175,10 @@ export function createWorkshopController(
       }
     }
   }
-  function replaceBaseline(patch: Partial<WorkshopState>, reason: "reload" | "save") {
+  function replaceBaseline(
+    patch: Partial<WorkshopState>,
+    reason: "reload" | "save",
+  ) {
     atomic(() => {
       if (baselineReplacementListeners.size) {
         const previous = state.baseline;
@@ -168,7 +189,8 @@ export function createWorkshopController(
     });
   }
   const authenticated = () =>
-    workspaceId !== null && confirmedWorkspace(session.getSnapshot(), actor) === workspaceId;
+    workspaceId !== null &&
+    confirmedWorkspace(session.getSnapshot(), actor) === workspaceId;
   const accessConfirmed = () => state.phase === "ready" && authenticated();
   const hasRetainedSourceWork = () =>
     !!state.sourceHandoff ||
@@ -223,10 +245,20 @@ export function createWorkshopController(
           message: `Operation ${receipt.operationId} was restored by operation ${resolution.operationId}. Original result facts are retained; review the current draft before another change.`,
         },
       });
-    else if (receipt && !receipt.holdAcknowledged && claim?.relation === "original" &&
-      claim.operationId === receipt.operationId && claim.acknowledgedTargets?.includes(playlistId)) {
+    else if (
+      receipt &&
+      !receipt.holdAcknowledged &&
+      claim?.relation === "original" &&
+      claim.operationId === receipt.operationId &&
+      claim.acknowledgedTargets?.includes(playlistId)
+    ) {
       update({
-        receipt: { ...receipt, holdAcknowledged: true, message: "The playlist hold was released. Review any draft changes before saving." },
+        receipt: {
+          ...receipt,
+          holdAcknowledged: true,
+          message:
+            "The playlist hold was released. Review any draft changes before saving.",
+        },
         review: null,
       });
     } else update({});
@@ -253,8 +285,68 @@ export function createWorkshopController(
     receiptNeedsAttention(state.receipt);
   const hasRetainedWork = () =>
     hasDraft() || hasRetainedSourceWork() || hasUnresolvedReceipt();
-  const changed = (rows: readonly Occurrence[]) =>
+  function undoMatches(s: WorkshopState) {
+    const token = s.orderUndo;
+    return (
+      token &&
+      token.revision === s.revision &&
+      (token.kind !== "remove" || token.configRevision === s.configRevision) &&
+      token.lockRevision === s.lockRevision &&
+      token.sourceRevision === s.sourceRevision
+    );
+  }
+  function clearOrderUndo() {
+    if (state.orderUndo) update({ orderUndo: null });
+  }
+  function canUndoOrder() {
+    return (
+      !!undoMatches(state) &&
+      accessConfirmed() &&
+      permission("draft").allowed &&
+      !state.reviewing &&
+      !hasUnresolvedReceipt() &&
+      !hasRetainedSourceWork()
+    );
+  }
+  function undoOrder() {
+    const token = state.orderUndo;
+    if (!token || !canUndoOrder()) return false;
+    if (token.kind === "remove") {
+      atomic(() => {
+        changed(token.before);
+        token.restoreStaging?.();
+        update({ review: null, notice: "Removed song restored to its original position." });
+      });
+      return true;
+    }
+    // Validate a reorder as a permutation of the exact original occurrences.
+    const remaining = new Map(state.working.map((row) => [row.key, row.uri]));
+    if (
+      remaining.size !== state.working.length ||
+      token.before.length !== remaining.size
+    )
+      return false;
+    for (const row of token.before) {
+      if (remaining.get(row.key) !== row.uri) return false;
+      remaining.delete(row.key);
+    }
+    atomic(() => {
+      changed(token.before);
+      update({ review: null, notice: "Last reorder undone." });
+    });
+    return true;
+  }
+  const changed = (rows: readonly Occurrence[], kind?: "move" | "shuffle") =>
     update({
+      orderUndo: kind
+        ? {
+            kind,
+            before: state.working,
+            revision: state.revision + 1,
+            lockRevision: state.lockRevision,
+            sourceRevision: state.sourceRevision,
+          }
+        : null,
       working: [...rows],
       revision: state.revision + 1,
       notice: "Draft changes are local until you review and save.",
@@ -314,8 +406,10 @@ export function createWorkshopController(
         const context = await client.context();
         if (generation !== loadGeneration) return false;
         if (!authenticated()) throw Error("The signed-in workspace changed.");
+        const pending = !hasRetainedWork() && source ? pendingSave(context, playlistId) : null;
         const readIsCurrent =
-          baseline === state.baseline && readGeneration === currentReadGeneration;
+          baseline === state.baseline &&
+          readGeneration === currentReadGeneration;
         const rows =
           readIsCurrent && (!state.context || !hasRetainedWork())
             ? observedOccurrences(state.working, context.tracks)
@@ -325,9 +419,12 @@ export function createWorkshopController(
           context.snapshot_id !== undefined &&
           context.snapshot_id !== state.baselineSnapshotId;
         if (snapshotChanged) currentReadGeneration++;
-        update({
+        const loaded: Partial<WorkshopState> = {
           context,
-          ...(snapshotChanged && { baselineSnapshotId: undefined, observation: null }),
+          ...(snapshotChanged && {
+            baselineSnapshotId: undefined,
+            observation: null,
+          }),
           ...(rows && {
             baseline: rows,
             baselineSnapshotId: context.snapshot_id,
@@ -339,11 +436,19 @@ export function createWorkshopController(
           phase: "ready",
           error: null,
           retryUntil: cooling() ? state.retryUntil : 0,
-        });
+        };
+        if (state.context && rows) replaceBaseline(loaded, "reload");
+        else update(loaded);
+        if (pending && rows && source && state.receipt?.operationId !== pending.operation.id)
+          recoverSourceSave(pending, source);
         return true;
       } catch (e) {
         if (generation === loadGeneration)
-          update({ phase: "error", error: asError(e), retryUntil: retryHint(e) });
+          update({
+            phase: "error",
+            error: asError(e),
+            retryUntil: retryHint(e),
+          });
         return false;
       } finally {
         if (generation === loadGeneration) loading = null;
@@ -365,7 +470,7 @@ export function createWorkshopController(
       return false;
     }
     const next = moveOccurrence(rows, key, position);
-    changed(next);
+    if (!sameRows(rows, next)) changed(next, "move");
     return true;
   }
   function remove(key: string) {
@@ -375,14 +480,26 @@ export function createWorkshopController(
     const beforeCount = state.working.filter(
       (r) => r.uri === removed.uri,
     ).length;
-    manualChange(removeOccurrence(state.working, key), {
-      kind: "remove",
-      occurrence: removed,
-      beforeCount,
-      afterCount: beforeCount - 1,
-      baselineCount: state.baseline.filter((r) => r.uri === removed.uri).length,
-      beforeRevision: state.revision,
-      afterRevision: state.revision + 1,
+    const before = state.working;
+    const restoreStaging = source?.captureRemovalUndo?.();
+    atomic(() => {
+      manualChange(removeOccurrence(before, key), {
+        kind: "remove",
+        occurrence: removed,
+        beforeCount,
+        afterCount: beforeCount - 1,
+        baselineCount: state.baseline.filter((r) => r.uri === removed.uri).length,
+        beforeRevision: state.revision,
+        afterRevision: state.revision + 1,
+      });
+      if (!state.sourceError && (!source?.manualDraftMutation || restoreStaging))
+        update({
+          orderUndo: {
+            kind: "remove", before, ...(restoreStaging && { restoreStaging }), revision: state.revision,
+            lockRevision: state.lockRevision, sourceRevision: state.sourceRevision,
+            configRevision: state.configRevision,
+          },
+        });
     });
     return true;
   }
@@ -391,6 +508,7 @@ export function createWorkshopController(
     args: {
       expectedRevision: number;
       expectedLockRevision?: number;
+      undoKind?: "shuffle";
       tracks?: readonly DeepReadonly<WorkshopTrack>[];
       discardStaging?: boolean;
       /** Rows already matched to `next` by identity; skips URI matching. */
@@ -416,7 +534,11 @@ export function createWorkshopController(
       return false;
     }
     if (args.discardStaging) discardStaging();
-    changed(args.rows ? [...args.rows] : remap(state.working, next, args.tracks));
+    const replacement = args.rows
+      ? [...args.rows]
+      : remap(state.working, next, args.tracks);
+    if (!args.undoKind || !sameRows(state.working, replacement))
+      changed(replacement, args.undoKind);
     return true;
   }
   function append(
@@ -521,10 +643,19 @@ export function createWorkshopController(
       if (held.size && [...held].some((i) => rows![i]?.key !== input.keys[i]))
         return refused();
     }
-    return replace(next, {
-      expectedRevision: input.draftRevision,
-      expectedLockRevision: input.lockRevision,
-      ...(rows ? { rows } : {}),
+    return atomic(() => {
+      const applied = replace(next, {
+        expectedRevision: input.draftRevision,
+        expectedLockRevision: input.lockRevision,
+        undoKind: "shuffle",
+        ...(rows ? { rows } : {}),
+      });
+      if (applied) {
+        const preflight = getCommitPreflight();
+        if ("error" in preflight)
+          update({ notice: `Shuffle preview applied to this draft. ${preflight.message}` });
+      }
+      return applied;
     });
   }
   function setLocks(
@@ -571,6 +702,64 @@ export function createWorkshopController(
   }
   const reviewCoordinators = new Map<number, SourceCoordinator>();
   const handedOff = new Set<number>();
+  function commitBody(): CommitBody {
+    return {
+      baseline_track_uris: uris(state.baseline),
+      track_uris: uris(state.working),
+      ...commitSources(state.baseline, state.working),
+      baseline_added_at: state.baseline.map((row) => row.track.added_at ?? null),
+      ...(state.baselineSnapshotId ? { baseline_snapshot_id: state.baselineSnapshotId } : {}),
+    };
+  }
+  const getCommitPreflight = () => commitPreflight(commitBody());
+  // An operation already complete on entry must not overwrite a later Spotify
+  // read. If it finishes while we're watching the old baseline, adopt the
+  // verified result exactly as for a save started on this page.
+  const recovered = new Map<number, { watchingBaseline: boolean }>();
+  function recoverSourceSave(
+    pending: NonNullable<ReturnType<typeof pendingSave>>,
+    coordinator: SourceCoordinator,
+  ) {
+    const { operation, key, tasks, children, track_uris, baseline_track_uris } = pending;
+    const body = { track_uris, baseline_track_uris };
+    const sourceReview = { tasks };
+    const reservation = admissions.reserveReviewedContinuations(
+      {
+        key,
+        feature: "workshop",
+        label: "Recover playlist save",
+        resources: spotifyResources(playlistId),
+        expected: { kind: "workshop_commit", target: playlistId },
+        path: `/api/workshop/${encodeURIComponent(playlistId)}/commit`,
+        body: { encoding: "json", value: body },
+      },
+      continuationRequests(playlistId, sourceReview),
+      actor,
+    );
+    const baseline = remap(state.baseline, baseline_track_uris);
+    const desired = remap(state.baseline, track_uris);
+    const review: ReviewedAction = freeze({
+      ...snapshotReviewBase(), key, kind: "commit" as const, sourceReview, body,
+      preflight: pending.reviewed_mode ? { mode: pending.reviewed_mode } : commitPreflight(body),
+      baseline, desired, summary: summarizeRows(baseline, desired),
+    });
+    reviewCoordinators.set(review.id, coordinator);
+    recovered.set(operation.id, {
+      watchingBaseline: !terminalOperationStates.has(operation.state) &&
+        sameOrder(uris(state.baseline), baseline_track_uris),
+    });
+    atomic(() => {
+      update({
+        receipt: {
+          review, status: "accepted", operationId: operation.id, busyId: null,
+          operation, result: null, retryUntil: 0,
+          message: "Checking the interrupted save and its linked playlist steps.",
+        },
+      });
+      reservation.restore(operation, children, actor);
+      reconcileReceipt();
+    });
+  }
   async function prepareReview() {
     if (refuse("review")) throw Error(state.notice);
     if (state.reviewing) throw Error("A review is already being prepared.");
@@ -587,18 +776,22 @@ export function createWorkshopController(
       update({ notice: message });
       throw Error(message);
     }
-    const rowSources = commitSources(state.baseline, state.working);
+    const body = commitBody();
+    const preflight = commitPreflight(body);
     const captured = freeze({
       ...snapshotReviewBase(),
       kind: "commit" as const,
       sourceReview: { tasks: [] },
+      preflight,
       body: {
-        baseline_track_uris: uris(state.baseline),
-        track_uris: uris(state.working),
-        ...rowSources,
-        ...commitBaselineAddedAt(state.baseline, rowSources.sources),
+        ...body,
+        ...("mode" in preflight ? { reviewed_mode: preflight.mode } : {}),
       },
     });
+    if ("error" in preflight) {
+      update({ review: captured });
+      return captured;
+    }
     update({ reviewing: true, notice: "" });
     try {
       const scope = await client.sourceContext(
@@ -656,9 +849,9 @@ export function createWorkshopController(
       update({ reviewing: false });
     }
   }
-  async function prepareSnapshotRestore(snapshotId: number) {
+  async function prepareSnapshotRestore(snapshotId: number, previewWithDraft = false) {
     if (refuse("snapshot")) throw Error(state.notice);
-    if (hasDraft())
+    if (hasDraft() && !previewWithDraft)
       throw Error(
         "Resolve the independent local draft and source staging before restoring a snapshot.",
       );
@@ -733,7 +926,9 @@ export function createWorkshopController(
           playlistId,
           review.kind === "commit" ? [] : review.context.resources,
           // A commit reserves each source atomically through its own continuation.
-          review.kind === "commit" ? [] : review.staging.map((s) => s.source_playlist_id),
+          review.kind === "commit"
+            ? []
+            : review.staging.map((s) => s.source_playlist_id),
         ),
         expected: {
           kind:
@@ -755,6 +950,9 @@ export function createWorkshopController(
           value:
             review.kind === "commit"
               ? {
+                  ...(review.sourceReview.tasks.length
+                    ? { source_plan: sourcePlan(review.sourceReview) }
+                    : {}),
                   baseline_track_uris: [...review.body.baseline_track_uris],
                   track_uris: [...review.body.track_uris],
                   ...(review.body.sources
@@ -762,6 +960,12 @@ export function createWorkshopController(
                     : {}),
                   ...(review.body.baseline_added_at
                     ? { baseline_added_at: [...review.body.baseline_added_at] }
+                    : {}),
+                  ...(review.body.baseline_snapshot_id
+                    ? { baseline_snapshot_id: review.body.baseline_snapshot_id }
+                    : {}),
+                  ...(review.body.reviewed_mode
+                    ? { reviewed_mode: review.body.reviewed_mode }
                     : {}),
                 }
               : review.kind === "privacy"
@@ -809,6 +1013,8 @@ export function createWorkshopController(
         },
       });
       operations.accept(op);
+      // A different surface may already have published this terminal operation.
+      reconcileReceipt();
     } catch (e) {
       const error = asError(e),
         unknown =
@@ -850,6 +1056,10 @@ export function createWorkshopController(
       update({
         notice: "This review is out of date. Review the current draft again.",
       });
+      return false;
+    }
+    if (r.kind === "commit" && "error" in r.preflight) {
+      update({ notice: r.preflight.message });
       return false;
     }
     await dispatch(r);
@@ -908,25 +1118,32 @@ export function createWorkshopController(
       return false;
     return atomic(() => deliverSourceHandoff(proof));
   }
-  operations.subscribe(() => {
+  function reconcileReceipt() {
     const receipt = state.receipt;
     if (!receipt?.operationId) return;
     const observed = operations.getSnapshot().get(receipt.operationId);
     if (!observed?.operation) return;
     const op = observed.operation;
     const claim = admissions.getSnapshot().get(receipt.review.key);
-    const expected = receipt.review.kind === "commit"
-      ? "workshop_commit"
-      : receipt.review.kind === "privacy" ? "visibility" : receipt.review.kind;
+    const expected =
+      receipt.review.kind === "commit"
+        ? "workshop_commit"
+        : receipt.review.kind === "privacy"
+          ? "visibility"
+          : receipt.review.kind;
     if (
       claim?.relation !== "original" ||
       claim.operationId !== receipt.operationId ||
-      op.kind !== expected || !op.targets.includes(playlistId)
-    ) return;
-    if (receipt.operation?.state === op.state && receipt.operation === op)
+      op.kind !== expected ||
+      !op.targets.includes(playlistId)
+    )
       return;
-    const terminal = terminalOperationStates.has(op.state),
-      result = targetResult(op.result);
+    const terminal = terminalOperationStates.has(op.state);
+    // An exact replay may already be terminal at admission. Object identity
+    // only deduplicates a result after its effects have been applied.
+    if (receipt.operation === op && (!terminal || receipt.status === "settled"))
+      return;
+    const result = targetResult(op.result);
     let patch: Partial<WorkshopState> = {
       receipt: {
         ...receipt,
@@ -939,7 +1156,10 @@ export function createWorkshopController(
             : `Operation ${op.id}: ${op.state.replaceAll("_", " ")}.`,
       },
     };
-    if (terminal && receipt.review.kind !== "privacy") {
+    const recovery = recovered.get(op.id);
+    const restoring = !!recovery;
+    const useResult = !recovery || recovery.watchingBaseline;
+    if (terminal && useResult && receipt.review.kind !== "privacy") {
       // An inspection begun before a possible write cannot supply a new baseline.
       currentReadGeneration++;
       patch = { ...patch, baselineSnapshotId: undefined, observation: null };
@@ -987,6 +1207,7 @@ export function createWorkshopController(
         }
       } else if (
         receipt.review.kind === "commit" &&
+        useResult &&
         result &&
         ["saved", "already_applied"].includes(result.target_status) &&
         result.saved_tracks !== null &&
@@ -1012,7 +1233,10 @@ export function createWorkshopController(
       }
     }
     atomic(() => {
-      if (commitSaved) replaceBaseline(patch, "save");
+      if (receipt.review.kind === "snapshot_restore" && patch.baseline) {
+        discardStaging();
+        replaceBaseline(patch, "save");
+      } else if (commitSaved) replaceBaseline(patch, "save");
       else update(patch);
       if (
         receipt.review.kind === "commit" &&
@@ -1029,6 +1253,7 @@ export function createWorkshopController(
           "original"
       ) {
         const proof = freeze({
+          ...(restoring && { recovered: true }),
           actor,
           target: receipt.review.target,
           reviewId: receipt.review.id,
@@ -1045,9 +1270,15 @@ export function createWorkshopController(
             op,
             accessConfirmed() ? actor : null,
           )
-        )
+        ) {
           deliverSourceHandoff(proof);
-        else
+          if (restoring) {
+            const matches = sameOrder(uris(state.baseline), proof.savedTrackUris);
+            update({ notice: matches
+              ? "Recovered a previous save. Open Review save results to finish its linked playlist steps."
+              : "The previous save finished with a different order. Compare with Spotify before continuing." });
+          }
+        } else
           update({
             sourceHandoff: proof,
             sourceError:
@@ -1055,7 +1286,8 @@ export function createWorkshopController(
           });
       }
     });
-  });
+  }
+  operations.subscribe(reconcileReceipt);
   async function checkCurrent() {
     if (state.checking || !accessConfirmed() || cooling()) return false;
     const generation = currentReadGeneration,
@@ -1066,8 +1298,10 @@ export function createWorkshopController(
       if (!authenticated()) throw Error("The signed-in account changed.");
       if (generation !== currentReadGeneration || baseline !== state.baseline)
         return false;
-      const snapshotChanged = state.baselineSnapshotId !== undefined &&
-        ((value.snapshot_id !== undefined && value.snapshot_id !== state.baselineSnapshotId) ||
+      const snapshotChanged =
+        state.baselineSnapshotId !== undefined &&
+        ((value.snapshot_id !== undefined &&
+          value.snapshot_id !== state.baselineSnapshotId) ||
           !sameObservedRows(value.tracks, baseline));
       if (snapshotChanged) currentReadGeneration++;
       update({
@@ -1121,11 +1355,12 @@ export function createWorkshopController(
     if (
       state.receipt?.review.kind !== "privacy" &&
       (state.receipt?.status === "submitting" ||
-        state.receipt?.status === "accepted")
+        state.receipt?.status === "accepted" ||
+        state.receipt?.status === "unknown")
     ) {
       update({
         notice:
-          "An accepted Spotify operation cannot be cancelled by discarding the draft.",
+          "Resolve the pending Spotify save before discarding the draft.",
       });
       return false;
     }
@@ -1139,38 +1374,37 @@ export function createWorkshopController(
     });
     return true;
   }
+  function stillCurrent(captured: WorkshopState) {
+    return (
+      accessConfirmed() &&
+      !cooling() &&
+      captured.revision === state.revision &&
+      captured.lockRevision === state.lockRevision &&
+      captured.sourceRevision === state.sourceRevision &&
+      captured.baseline === state.baseline &&
+      captured.baselineSnapshotId === state.baselineSnapshotId
+    );
+  }
+  async function readDrafts() {
+    const { drafts, applied } = await client.drafts(pendingDraft?.writeId);
+    if (!authenticated()) return false;
+    if (applied) retainPendingDraft(null);
+    update({
+      drafts,
+      draftsLoaded: true,
+      draftsUnknown: pendingDraft !== null,
+      draftsError: pendingDraft
+        ? "No saved result yet. You can safely retry the same request."
+        : "",
+      ...(applied ? { notice: "The previous saved draft change is confirmed." } : {}),
+    });
+    return true;
+  }
   async function loadDrafts() {
     if (state.draftsBusy || !authenticated() || cooling()) return false;
     update({ draftsBusy: true, draftsError: "" });
     try {
-      const drafts = await client.drafts();
-      if (!authenticated()) return false;
-      let unknown = state.draftsUnknown;
-      if (pendingDraft) {
-        const p = pendingDraft;
-        const match =
-          p.kind === "delete"
-            ? !drafts.some((d) => d.id === p.id)
-            : drafts.some(
-                (d) =>
-                  (p.id ? d.id === p.id : !p.beforeIds.includes(d.id)) &&
-                  d.session_name === p.name &&
-                  sameOrder(d.track_uris, p.uris),
-              );
-        if (match) {
-          unknown = false;
-          pendingDraft = null;
-        }
-      }
-      update({
-        drafts,
-        draftsLoaded: true,
-        draftsUnknown: unknown,
-        draftsError: unknown
-          ? "The previous local change is still unconfirmed. Inspect the saved drafts before repeating it."
-          : "",
-      });
-      return true;
+      return await readDrafts();
     } catch (e) {
       update({ retryUntil: retryHint(e), draftsError: asError(e).message });
       return false;
@@ -1178,101 +1412,172 @@ export function createWorkshopController(
       update({ draftsBusy: false });
     }
   }
-  async function saveDraft(name: string, id?: number) {
-    if (
-      state.draftsBusy ||
-      state.draftsUnknown ||
-      cooling() ||
-      refuse("history")
-    )
+  async function writeDraft(write: NamedDraftWrite) {
+    const retrying = pendingDraft !== null;
+    retainPendingDraft(write);
+    let saved;
+    try {
+      saved = await client.writeDraft(write);
+    } catch (e) {
+      // A refusal before reaching the named draft service (for example, an
+      // expired session) cannot resolve an earlier ambiguous attempt.
+      const authoritativeRefusal = e instanceof ApiRequestError &&
+        ["saved_draft_not_found", "draft_revision_conflict"].includes(e.error.error_code);
+      if (!isOutcomeUnknown(e) && (!retrying || authoritativeRefusal))
+        retainPendingDraft(null);
+      if (authoritativeRefusal && authenticated()) {
+        try {
+          await readDrafts();
+        } catch {
+          // Preserve the conflict message even if refreshing the list fails.
+        }
+      }
+      update({
+        draftsUnknown: pendingDraft !== null,
+        retryUntil: retryHint(e),
+        draftsError: asError(e).message,
+      });
+      return false;
+    }
+    retainPendingDraft(null);
+    if (!authenticated()) return false;
+    if (write.kind === "delete") {
+      update({ drafts: state.drafts.filter((d) => d.id !== write.id) });
+    } else if (saved?.draft_write_id === write.writeId) {
+      update({
+        drafts: [saved, ...state.drafts.filter((d) => d.id !== saved.id)],
+        draftsLoaded: true,
+      });
+    } else {
+      // An exact retry can confirm a past write after someone else changed or
+      // deleted that draft. Show the current list, without reconstructing it.
+      try {
+        await readDrafts();
+      } catch (e) {
+        update({ retryUntil: retryHint(e), draftsError: asError(e).message });
+      }
+    }
+    update({
+      draftsUnknown: false,
+      notice: write.kind === "delete"
+        ? "Saved draft deleted."
+        : `Draft “${write.name}” saved.`,
+    });
+    return true;
+  }
+  async function saveDraft(name: string, id?: number, revision?: string) {
+    if (state.draftsBusy || state.draftsUnknown || cooling() || refuse("history"))
       return false;
     name = name.trim();
     if (!name) {
       update({ draftsError: "Give this draft a name." });
       return false;
     }
-    const order = uris(state.working);
+    if (id !== undefined && !revision) return false;
+    draftTicket++;
+    const captured = state,
+      order = uris(state.working);
     update({ draftsBusy: true, draftsError: "" });
     try {
-      const saved = await client.saveDraft(name, order, id);
-      if (!authenticated()) return false;
-      update({
-        drafts: [saved, ...state.drafts.filter((d) => d.id !== saved.id)],
-        draftsLoaded: true,
-        notice: `Draft “${saved.session_name}” saved. Spotify was not changed.`,
-      });
-      return true;
+      const map = await encodeDraft(
+        playlistId,
+        captured.baseline,
+        captured.working,
+        captured.baselineSnapshotId,
+      );
+      if (!stillCurrent(captured) || !permission("history").allowed) {
+        update({
+          draftsError:
+            "This draft changed while saving. Check the order and save again.",
+        });
+        return false;
+      }
+      const write = { writeId: crypto.randomUUID(), name, order, map };
+      return await writeDraft(id === undefined
+        ? { kind: "create", ...write }
+        : { kind: "update", id, revision: revision!, ...write });
     } catch (e) {
-      const unknown = isOutcomeUnknown(e);
-      if (unknown)
-        pendingDraft = {
-          kind: "save",
-          ...(id ? { id } : {}),
-          name,
-          uris: order,
-          beforeIds: state.drafts.map((d) => d.id),
-        };
-      update({
-        draftsUnknown: unknown,
-        retryUntil: retryHint(e),
-        draftsError: asError(e).message,
-      });
+      update({ draftsError: asError(e).message });
       return false;
     } finally {
       update({ draftsBusy: false });
     }
   }
-  async function deleteDraft(id: number) {
-    if (
-      state.draftsBusy ||
-      state.draftsUnknown ||
-      cooling() ||
-      refuse("history")
-    )
+  async function deleteDraft(id: number, revision: string) {
+    if (state.draftsBusy || state.draftsUnknown || cooling() || refuse("history"))
       return false;
+    draftTicket++;
     update({ draftsBusy: true, draftsError: "" });
     try {
-      await client.deleteDraft(id);
-      if (!authenticated()) return false;
-      update({
-        drafts: state.drafts.filter((d) => d.id !== id),
-        notice: "Saved draft deleted. Spotify was not changed.",
+      return await writeDraft({
+        kind: "delete", id, revision, writeId: crypto.randomUUID(),
       });
-      return true;
-    } catch (e) {
-      const unknown = isOutcomeUnknown(e);
-      if (unknown)
-        pendingDraft = {
-          kind: "delete",
-          id,
-          name: "",
-          uris: [],
-          beforeIds: [],
-        };
-      update({
-        draftsUnknown: unknown,
-        retryUntil: retryHint(e),
-        draftsError: asError(e).message,
-      });
+    } finally {
+      update({ draftsBusy: false });
+    }
+  }
+  async function retryDraftWrite() {
+    if (!pendingDraft || state.draftsBusy || cooling() || refuse("history"))
       return false;
+    draftTicket++;
+    update({ draftsBusy: true, draftsError: "" });
+    try {
+      return await writeDraft(pendingDraft);
     } finally {
       update({ draftsBusy: false });
     }
   }
   async function loadNamedDraft(id: number, allowReplace = false) {
-    if (cooling() || refuse("draft")) return false;
+    if (
+      cooling() ||
+      state.draftsBusy ||
+      refuse("draft") ||
+      refuse("history") ||
+      hasUnresolvedReceipt() ||
+      hasRetainedSourceWork()
+    )
+      return false;
     const ticket = ++draftTicket,
-      revision = state.revision,
-      sourceRevision = state.sourceRevision;
+      captured = state;
+    const valid = () =>
+      ticket === draftTicket &&
+      stillCurrent(captured) &&
+      permission("draft").allowed &&
+      permission("history").allowed &&
+      !state.draftsBusy &&
+      !hasUnresolvedReceipt() &&
+      !hasRetainedSourceWork();
+    update({ draftsError: "" });
     try {
       const saved = await client.draft(id);
+      if (!valid()) return false;
+      const listed = captured.drafts.find((d) => d.id === id);
       if (
-        ticket !== draftTicket ||
-        sourceRevision !== state.sourceRevision ||
-        revision !== state.revision ||
-        refuse("draft")
-      )
+        listed &&
+        listed.revision !== saved.revision
+      ) {
+        update({
+          draftsError:
+            "That saved draft changed. Refresh saved drafts before loading it.",
+        });
         return false;
+      }
+      if (
+        !saved.occurrence_map &&
+        (!listed || !allowReplace || Object.keys(captured.locks).length)
+      ) {
+        update({
+          draftsError:
+            "This older draft only stores the order. Confirm the order and check for locked tracks first.",
+        });
+        return false;
+      }
+      const rows = await restoreDraft(
+        saved,
+        captured.baseline,
+        captured.baselineSnapshotId,
+      );
+      if (!valid()) return false;
       if (hasDraft() && !allowReplace) {
         update({
           draftsError:
@@ -1280,12 +1585,23 @@ export function createWorkshopController(
         });
         return false;
       }
-      return replace(saved.track_uris, {
-        expectedRevision: revision,
-        discardStaging: true,
+      return atomic(() => {
+        const applied = replace(saved.track_uris, {
+          expectedRevision: captured.revision,
+          expectedLockRevision: captured.lockRevision,
+          discardStaging: true,
+          rows,
+        });
+        if (applied)
+          update({
+            review: null,
+            notice: `Draft “${saved.session_name}” loaded. Review the order before saving to Spotify.`,
+          });
+        return applied;
       });
     } catch (e) {
-      update({ retryUntil: retryHint(e), draftsError: asError(e).message });
+      if (valid())
+        update({ retryUntil: retryHint(e), draftsError: asError(e).message });
       return false;
     }
   }
@@ -1342,13 +1658,20 @@ export function createWorkshopController(
     hasDraft,
     hasRetainedSourceWork,
     retrySourceHandoff,
-    refreshPlaylistHolds: () => admissions.refreshPlaylistHolds(playlistId, () => authenticated() ? actor : null),
+    refreshPlaylistHolds: () =>
+      admissions.refreshPlaylistHolds(playlistId, () =>
+        authenticated() ? actor : null,
+      ),
     moveOccurrence: move,
+    clearOrderUndo,
+    canUndoOrder,
+    undoOrder,
     removeOccurrence: remove,
     appendTracks: append,
     replaceDraftOrder: replace,
     getPreviewInput,
     applyPreview,
+    getCommitPreflight,
     setLocks,
     configurationChanged,
     prepareReview,
@@ -1366,6 +1689,7 @@ export function createWorkshopController(
     loadDrafts,
     saveDraft,
     deleteDraft,
+    retryDraftWrite,
     loadNamedDraft,
     reviewIsCurrent: () => !!state.review && validateReview(state.review),
     retainTool: <T extends object>(
@@ -1390,7 +1714,11 @@ export function getWorkshopController(
     cache = new Map();
     controllers.set(api, cache);
   }
-  const key = JSON.stringify([actor, confirmedWorkspace(session.getSnapshot(), actor), playlistId]);
+  const key = JSON.stringify([
+    actor,
+    confirmedWorkspace(session.getSnapshot(), actor),
+    playlistId,
+  ]);
   let c = cache.get(key);
   if (!c) {
     c = createWorkshopController(api, session, actor, playlistId);

@@ -3,10 +3,12 @@ export function Artwork({
   src,
   name,
   spotifyUrl,
+  compact = false,
 }: {
   src: string | null;
   name: string;
   spotifyUrl: string;
+  compact?: boolean;
 }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [src]);
@@ -16,12 +18,25 @@ export function Artwork({
     destination.hostname !== "open.spotify.com"
   )
     throw Error("Artwork requires an official Spotify backlink.");
+  const logo = (
+    <img
+      className="sh-spotify-logo"
+      src="/images/spotify-logo-white.svg"
+      alt="Spotify"
+      width="80"
+      height="24"
+    />
+  );
   return (
-    <figure className="sh-artwork" data-spotify-artwork>
+    <figure
+      className={compact ? "sh-artwork sh-artwork-compact" : "sh-artwork"}
+      data-spotify-artwork
+    >
       <div className="sh-artwork-frame">
         {src && !failed ? (
           <img
             className="sh-artwork-image"
+            loading={compact ? "lazy" : undefined}
             src={src}
             alt={name}
             onError={() => setFailed(true)}
@@ -32,20 +47,19 @@ export function Artwork({
             role="img"
             aria-label={`No artwork available for ${name}`}
           >
-            No artwork
+            {compact ? "♫" : "No artwork"}
           </div>
         )}
       </div>
       <figcaption>
-        <img
-          className="sh-spotify-logo"
-          src="/images/spotify-logo-white.svg"
-          alt="Spotify"
-          width="80"
-          height="24"
-        />
-        <a href={destination.href} target="_blank" rel="noopener noreferrer">
-          Open {name} on Spotify
+        {!compact && logo}
+        <a
+          aria-label={compact ? `Open ${name} on Spotify` : undefined}
+          href={destination.href}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {compact ? logo : `Open ${name} on Spotify`}
         </a>
       </figcaption>
     </figure>

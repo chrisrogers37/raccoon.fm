@@ -33,17 +33,20 @@ test("source review freezes exact IDs, full duplicate order and same-resource re
     [uri(1), uri(2)],
     {
       target: { id: "target", name: "Target" },
-      raid: { id: "shared", name: "Source" },
+      raid: { id: "shared", name: "Source", snapshot_id: "shared-1", baseline_track_uris: [uri(2), uri(4), uri(4)] },
       archive: {
         id: "shared",
         name: "Archive",
-        baseline_track_uris: [uri(1), uri(1), uri(2), uri(4)],
+        snapshot_id: "shared-1",
+        baseline_track_uris: [uri(2), uri(4), uri(4)],
       },
     },
     () => `key-${++key}`,
   );
   assert.deepEqual(work.tasks[0].body.track_ids, [7]);
-  assert.deepEqual(work.tasks[2].body.baseline_track_uris, [uri(4)]);
+  assert.deepEqual(work.tasks[0].body.source_review, { snapshot_id: "shared-1", track_uris: [] });
+  assert.deepEqual(work.tasks[1].body.source_review, { snapshot_id: "shared-1", track_uris: [uri(2)] });
+  assert.deepEqual(work.tasks[2].body.baseline_track_uris, [uri(4), uri(4)]);
   assert.deepEqual(
     work.tasks[2].dependsOn,
     work.tasks.slice(0, 2).map((x) => x.id),
@@ -70,6 +73,14 @@ test("source review refuses a missing staged URI and never silently follows repl
     /missing/i,
   );
 });
+test("review refuses a single archive or collection selection when the source has another copy", () => {
+  const source = { id: "shared", name: "Source", snapshot_id: "shared-1", baseline_track_uris: [uri(1), uri(2), uri(2), uri(1)] };
+  const context = { target: { id: "target", name: "Target" }, raid: source, archive: source };
+  for (const entry of staging.slice(0, 2)) {
+    assert.throws(() => prepareTasks([entry], [uri(1), uri(2)], context), /multiple copies/);
+  }
+});
+
 test("archive queue counts saved removed occurrences and append-back cancels only excess copies", () => {
   let queue = removeArchiveCopy([], uri(1), 1, 2);
   queue = removeArchiveCopy(queue, uri(1), 0, 2);

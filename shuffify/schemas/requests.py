@@ -8,8 +8,9 @@ import json
 import re
 from typing import Annotated, Any, Dict, List, Literal, Optional
 
-from pydantic import AfterValidator, BaseModel, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, Field, StrictInt, field_validator, model_validator
 
+from shuffify.services.workshop_save_plan import WorkshopSaveMode
 from shuffify.shuffle_algorithms.registry import ShuffleRegistry
 from shuffify.spotify.api import MAX_PLAYLIST_TRACKS
 
@@ -205,6 +206,9 @@ def check_row_provenance(baseline, desired, sources, baseline_added_at):
         raise ValueError("baseline_added_at must name one date per baseline row")
 
 
+WorkshopBaselineSnapshot = Annotated[str, Field(min_length=1, max_length=256, pattern=r"\S")]
+
+
 class WorkshopCommitRequest(BaseModel):
     """Schema for committing workshop changes to Spotify."""
 
@@ -220,7 +224,7 @@ class WorkshopCommitRequest(BaseModel):
         max_length=MAX_PLAYLIST_TRACKS,
         description="Ordered list of track URIs to save",
     )
-    sources: Optional[List[Optional[int]]] = Field(
+    sources: Optional[List[Optional[StrictInt]]] = Field(
         default=None,
         max_length=MAX_PLAYLIST_TRACKS,
         description=(
@@ -233,6 +237,9 @@ class WorkshopCommitRequest(BaseModel):
         max_length=MAX_PLAYLIST_TRACKS,
         description="Ordered added_at of the baseline rows (null when unknown)",
     )
+
+    baseline_snapshot_id: WorkshopBaselineSnapshot | None = None
+    reviewed_mode: WorkshopSaveMode | None = None
 
     @model_validator(mode="after")
     def validate_sources(self):

@@ -64,8 +64,17 @@ def test_raid_review_keep_and_dismiss(alice, fake):
     staged = before + [t["track_uri"] for t in kept]
     alice.write(f"/workshop/{MORNING_MIX}/commit", json={"baseline_track_uris": before, "track_uris": staged})
     assert_inbox(alice, {MORNING_MIX: pending, OLD_FAITHFUL: other})
-    alice.write(f"/playlist/{MORNING_MIX}/pending-raids/finalize", json={"track_ids": [t["id"] for t in kept],
-              "source_playlist_id": link["raid_playlist_id"], "target_track_uris": staged})
+    review = alice.ok("get", f"/workshop/{MORNING_MIX}/source-context?raid=1&archive=0")["raid"]
+    selected = {t["track_uri"] for t in kept}
+    alice.write(f"/playlist/{MORNING_MIX}/pending-raids/finalize", json={
+        "track_ids": [t["id"] for t in kept],
+        "source_playlist_id": link["raid_playlist_id"],
+        "target_track_uris": staged,
+        "source_review": {
+            "snapshot_id": review["snapshot_id"],
+            "track_uris": [uri for uri in review["baseline_track_uris"] if uri in selected],
+        },
+    })
     assert_inbox(alice, {MORNING_MIX: dismissed + left, OLD_FAITHFUL: other})
 
     # Between Alice's overview and her Workshop read, a second session dismisses a find.

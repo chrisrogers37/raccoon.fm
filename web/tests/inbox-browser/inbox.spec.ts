@@ -359,7 +359,7 @@ test("a refused Workshop handoff hides a retained receipt and allows leaving unt
   const draft = page.getByRole("list", { name: "Draft tracks" });
   await draft.getByRole("button", { name: /Actions for Night Drive/ }).click();
   await button(page, "Move up").click();
-  await button(page, "Review & save").click();
+  await button(page, "Review changes").click();
   await button(page, "Save to Spotify").click();
   const retry = button(page, "Retry this exact request");
   await expect(retry).toBeVisible();
@@ -406,7 +406,7 @@ test("a clean return to the same Workshop shows tracks promoted since the first 
   await page.keyboard.press("Escape");
   await expect(draft.getByRole("listitem")).toHaveCount(4);
   await expect(draft.getByText("Evening arrival", { exact: true })).toBeVisible();
-  await expect(button(page, "Discard draft changes")).toBeDisabled();
+  await expect(button(page, "Discard draft changes")).toHaveCount(0);
 });
 
 test("Workshop context 401 waits for manual retry after the same session reconnects", async ({

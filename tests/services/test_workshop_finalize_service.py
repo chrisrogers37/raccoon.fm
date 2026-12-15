@@ -1,5 +1,6 @@
 """Source recovery uses real scoped DB records and an in-memory Spotify fake."""
 
+from hashlib import sha256
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -32,13 +33,17 @@ MODULE = "shuffify.services.workshop_finalize_service"
 
 class SourceAPI:
     def __init__(self):
-        self.playlists = {"target": [A, B], "raid": [A, A, C], "archive": [C, C]}
+        self.playlists = {"target": [A, B], "raid": [A, C], "archive": [C, C]}
         self.names = {key: key.title() + " playlist" for key in self.playlists}
         self.owners = {key: "alice" for key in self.playlists}
         self.reads = []
         self.writes = []
         self.read_hook = None
         self.write_hook = None
+
+    @property
+    def revisions(self):
+        return {key: sha256(repr(tracks).encode()).hexdigest() for key, tracks in self.playlists.items()}
 
     def get_playlist(self, playlist_id, skip_cache=False):
         assert skip_cache
@@ -48,7 +53,7 @@ class SourceAPI:
         return {
             "name": self.names[playlist_id],
             "owner": {"id": self.owners[playlist_id]},
-            "snapshot_id": repr(self.playlists[playlist_id]),
+            "snapshot_id": self.revisions[playlist_id],
             "items": {"total": len(self.playlists[playlist_id])},
         }
 
@@ -138,7 +143,11 @@ def test_context_reads_requested_resources_with_authorized_server_names(ctx):
     assert body == {
         "success": True,
         "target": {"id": "target", "name": "Target playlist"},
-        "raid": {"id": "raid", "name": "Raid playlist"},
+        "raid": {
+            "id": "raid", "name": "Raid playlist",
+            "snapshot_id": ctx.api.revisions["raid"],
+            "baseline_track_uris": ctx.api.playlists["raid"],
+        },
         "archive": None,
     }
     pair.assert_not_called()
@@ -151,6 +160,7 @@ def test_context_captures_duplicate_archive_baseline_without_locks(ctx):
         body, code = ctx.service.source_context("target", ctx.workspace)
     assert code == 200
     assert body["archive"]["baseline_track_uris"] == [C, C]
+    assert body["archive"]["snapshot_id"] == ctx.api.revisions["archive"]
     lock.assert_not_called()
 
 
@@ -174,7 +184,7 @@ def test_context_reports_database_read_provenance(ctx):
     assert "secret" not in str(body)
 
 
-def test_raid_removes_all_collection_occurrences_before_db_transition(ctx):
+def test_raid_removes_selected_collection_track_before_db_transition(ctx):
     def write(action, playlist_id, uris):
         assert ctx.record.status == PendingRaidStatus.PENDING
         assert playlist_id == "raid"  # Never discovery provenance or target.
@@ -329,11 +339,14 @@ def test_raid_inspect_never_removes_or_transitions(ctx):
     assert ctx.record.status == PendingRaidStatus.PENDING
 
 
-def test_restore_removes_all_occurrences_and_replay_verifies_absence(ctx):
+def test_restore_refuses_multiple_matches_and_replay_verifies_absence(ctx):
     ctx.api.playlists["archive"] = [A, C, A]
+    assert restore(ctx).error_code == "ambiguous_source_selection"
+    assert ctx.api.writes == []
+    ctx.api.playlists["archive"] = [A, C]
     first = restore(ctx)
     assert first.status == "complete"
-    assert first.affected_count == 2
+    assert first.affected_count == 1
     assert first.to_dict()["restored_count"] == 1
     verified = restore(ctx)
     assert verified.status == "not_required"
@@ -450,11 +463,11 @@ def test_finalizers_authorize_source_before_writing(ctx, finalize):
 
 
 def test_complete_reader_checks_every_source_page_before_removal(ctx):
-    ctx.api.playlists["archive"] = [C] * 60 + [A] * 45
+    ctx.api.playlists["archive"] = [A] + [C] * 60 + [A]
     result = restore(ctx)
-    assert result.status == "complete"
-    assert result.affected_count == 45
-    assert ctx.api.playlists["archive"] == [C] * 60
+    assert result.error_code == "ambiguous_source_selection"
+    assert ctx.api.writes == []
+    assert ctx.api.playlists["archive"] == [A] + [C] * 60 + [A]
 
 
 @pytest.mark.parametrize("endpoint", ["finalize"])
@@ -479,6 +492,7 @@ def test_real_finalizer_route_handles_201_captured_records_without_target_rewrit
                 "source_playlist_id": "raid",
                 "target_track_uris": uris,
                 "track_ids": [record.id for record in records],
+                "source_review": {"snapshot_id": ctx.api.revisions["raid"], "track_uris": uris},
             },
         )
     assert response.status_code == 200
@@ -616,9 +630,14 @@ def test_verified_noop_retry_does_not_duplicate_actual_activity(
     else:
         payload["track_uris"] = [A]
     if kind == "restore":
-        ctx.api.playlists["archive"] = [A, C, A]
+        ctx.api.playlists["archive"] = [A, C]
     if kind == "append":
         payload["baseline_track_uris"] = [C, C]
+    else:
+        payload["source_review"] = {
+            "snapshot_id": ctx.api.revisions[payload["source_playlist_id"]],
+            "track_uris": [A],
+        }
     activities = ActivityLog.query.filter_by(workspace_id=ctx.workspace.id, playlist_id="target")
     before = activities.count()
     with (
@@ -632,8 +651,9 @@ def test_verified_noop_retry_does_not_duplicate_actual_activity(
         assert initial.get_json()["status"] == "complete"
         assert initial.get_json()["affected_count"] > 0
         assert activities.count() == before + 1
-        replay = post_and_run(client, ctx.api, api_path(f"/playlist/target/{path}"), json=payload)
-    assert replay.status_code == 200
+        db.session.expire_all()
+        replay = client.post(api_path(f"/playlist/target/{path}"), json={**payload, "inspect_only": True})
+    assert replay.status_code == 200, replay.get_json()
     assert replay.get_json()["success"] is True
     assert replay.get_json()["status"] == "not_required"
     assert replay.get_json()["affected_count"] == 0

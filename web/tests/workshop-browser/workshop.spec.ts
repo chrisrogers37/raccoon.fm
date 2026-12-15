@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { workshopContext } from "../../src/fixtures/workshop";
+import { workshopContext, workshopTrack } from "../../src/fixtures/workshop";
 import { createWorkshopFixtures } from "../../src/fixtures/workshop";
 import signedIn from "../../fixtures/valid/session-signed-in.json" with { type: "json" };
 import type { Page } from "@playwright/test";
@@ -66,6 +66,8 @@ async function start(
   page: Page,
   scenario = "workshop-happy",
   path = "/workshop/target",
+  size = 0,
+  customPicker = false,
 ) {
   const handler = createWorkshopFixtures(scenario);
   const calls: {
@@ -89,6 +91,16 @@ async function start(
       body: req.postData(),
       key: req.headers()["idempotency-key"] ?? null,
     });
+    if (customPicker && path.startsWith("/api/user-playlists"))
+      return route.fallback();
+    if (size && path === "/api/workshop/target") {
+      const context = workshopContext();
+      context.tracks = Array.from({ length: size }, (_, i) =>
+        workshopTrack(i + 1),
+      );
+      context.playlist.total_tracks = size;
+      return route.fulfill({ json: context });
+    }
     const r =
       (await handler(path, req.method(), init)) ??
       new Response(
@@ -118,6 +130,10 @@ async function start(
     });
   });
   await page.goto(path);
+  if (path === "/workshop") {
+    await expect(page.getByLabel("Find a playlist")).toBeFocused();
+    return calls;
+  }
   if (scenario === "workshop-read-error" || scenario === "workshop-not-found")
     return calls;
   await expect(
@@ -144,11 +160,13 @@ test("one duplicate occurrence moves/removes by keyboard, review sends one froze
     .click();
   await expect(rows).toHaveCount(2);
   await page
-    .getByRole("button", { name: "Review & save", exact: true })
+    .getByRole("button", { name: "Review changes", exact: true })
     .click();
   await expect(
-    page.getByRole("heading", { name: "Review save", exact: true }),
+    page.getByRole("heading", { name: "Review changes", exact: true }),
   ).toBeVisible();
+  await expect(page.getByText(/Saving will replace every entry in this playlist/)).toBeVisible();
+  await expect(page.getByText(/new added dates to all 2 entries/)).toBeVisible();
   await page
     .getByRole("button", { name: "Save to Spotify", exact: true })
     .dblclick();
@@ -191,7 +209,10 @@ test("named drafts save/load/delete without a Spotify write and retain panel scr
   page,
 }) => {
   const calls = await start(page);
-  await page.getByRole("button", { name: "Named drafts", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Playlist tools", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Saved drafts", exact: true }).click();
   await page.getByLabel("Draft name", { exact: true }).fill("Evening draft");
   await page
     .getByRole("button", { name: "Save named draft", exact: true })
@@ -224,7 +245,7 @@ test("lost admission retains exact request; inspection match cannot authorize a 
     .getByRole("button", { name: "Remove from draft", exact: true })
     .click();
   await page
-    .getByRole("button", { name: "Review & save", exact: true })
+    .getByRole("button", { name: "Review changes", exact: true })
     .click();
   await page
     .getByRole("button", { name: "Save to Spotify", exact: true })
@@ -243,6 +264,96 @@ test("lost admission retains exact request; inspection match cannot authorize a 
   ).toBeDisabled();
   expect(calls.filter((c) => c.path.endsWith("/commit"))).toHaveLength(1);
 });
+
+test("comparison matches a newly added track despite its Spotify added date", async ({
+  page,
+}) => {
+  const calls = await start(page, "workshop-lost");
+  const added = workshopTrack(3, "2026-01-01T12:01:00Z");
+  const baseline = workshopContext().tracks;
+  let spotify = [...baseline, added];
+  await page.route("**/api/workshop/search", (route) =>
+    route.fulfill({
+      json: {
+        success: true,
+        query: added.name,
+        offset: 0,
+        limit: 10,
+        tracks: [{ ...added, added_at: null }],
+        more: false,
+      },
+    }),
+  );
+  await page.route("**/api/workshop/target/current-state", (route) =>
+    route.fulfill({
+      json: {
+        success: true,
+        representable: true,
+        current_track_uris: spotify.map((track) => track.uri),
+        current_tracks: spotify,
+        loaded_at: "2026-01-01T12:02:00Z",
+      },
+    }),
+  );
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await click("Add tracks");
+  await page
+    .getByRole("searchbox", { name: "Track, artist or album" })
+    .fill(added.name);
+  await click("Search tracks");
+  await click("Add to draft");
+  await click("Close");
+  await reviewSave(page);
+  await expect(
+    page.getByText("We couldn’t confirm whether saving started."),
+  ).toBeVisible();
+
+  await click("Check current Spotify");
+  const task = page.locator("section.sh-task-panel:not([hidden])");
+  await expect(task).toContainText("Current order matches this draft.");
+  await expect(task).toContainText(
+    "Added dates differ between Spotify and this draft.",
+  );
+  await expect(task).toContainText(
+    "A match cannot confirm a pending save or its history.",
+  );
+  await expect(task).not.toContainText("First difference at");
+  await expect(
+    task.getByRole("button", { name: "Reload from Spotify" }),
+  ).toBeDisabled();
+  const writes = calls.filter((c) => c.path.endsWith("/commit"));
+  expect(writes).toHaveLength(1);
+  expect(JSON.parse(writes[0]!.body!).track_uris).toEqual(
+    spotify.map((track) => track.uri),
+  );
+
+  spotify = [
+    workshopTrack(1, "2026-01-01T12:01:00Z"),
+    baseline[1]!,
+    baseline[2]!,
+    workshopTrack(4),
+  ];
+  await click("Check current Spotify");
+  await expect(task).toContainText("First difference at #4");
+  await expect(task).toContainText("Current Spotify · Example Track 4");
+  await expect(task).toContainText("Local draft · Example Track 3");
+
+  spotify = baseline;
+  await click("Check current Spotify");
+  await expect(task).toContainText("First difference at #4");
+  await expect(task).toContainText("Current Spotify · No track");
+  await click("Close");
+  await expect(task.getByRole("heading", { name: "Save result" })).toBeVisible();
+  await expect(
+    task.getByRole("button", { name: "Check current Spotify", exact: true }),
+  ).toBeFocused();
+  await expect(
+    task.getByRole("button", { name: "Retry this exact request", exact: true }),
+  ).toBeVisible();
+  expect(calls.filter((c) => c.path.endsWith("/commit"))).toHaveLength(1);
+});
+
 async function edit(page: Page) {
   await page
     .locator("[data-occurrence]")
@@ -255,7 +366,7 @@ async function edit(page: Page) {
 }
 async function reviewSave(page: Page) {
   await page
-    .getByRole("button", { name: "Review & save", exact: true })
+    .getByRole("button", { name: "Review changes", exact: true })
     .click();
   await page
     .getByRole("button", { name: "Save to Spotify", exact: true })
@@ -358,13 +469,22 @@ test("Actions initial focus chooses an enabled control; invalid position remains
   await expect(
     page.getByRole("button", { name: "Move down", exact: true }),
   ).toBeFocused();
-  await page.getByLabel("Move to position", { exact: true }).fill("");
-  await page.getByRole("button", { name: "Move", exact: true }).click();
-  await expect(
-    page.getByLabel("Move to position", { exact: true }),
-  ).toHaveAttribute("aria-invalid", "true");
-  await page.getByLabel("Move to position", { exact: true }).fill("99");
-  await page.getByLabel("Move to position", { exact: true }).press("Enter");
+  const input = page.getByLabel("Move to position", { exact: true });
+  const rows = page.locator("[data-occurrence]");
+  const key = await rows.first().getAttribute("data-occurrence");
+  for (const invalid of ["", "99", "-25", "2.9"]) {
+    await input.fill(invalid);
+    await page.getByRole("button", { name: "Move", exact: true }).click();
+    await expect(input).toHaveAttribute("aria-invalid", "true");
+    await expect(page.locator("#position-error")).toHaveText(
+      "Enter a position from 1 to 3.",
+    );
+    await expect(rows.first()).toHaveAttribute("data-occurrence", key!);
+    await expect(page.getByRole("button", { name: "Review changes" })).toBeDisabled();
+  }
+  await input.fill("3");
+  await input.press("Enter");
+  await expect(rows.last()).toHaveAttribute("data-occurrence", key!);
   await expect(page.locator("[data-occurrence]").last()).toContainText(
     "First Light",
   );
@@ -389,7 +509,9 @@ test("a move keeps focus on the control used and falls back when it is disabled"
         ),
     );
   const control = (name: string) =>
-    rows.nth(1).getByRole("button", { name, exact: true });
+    page
+      .locator("#workshop-selection")
+      .getByRole("button", { name, exact: true });
   await rows
     .first()
     .getByRole("button", { name: /^Actions/ })
@@ -404,11 +526,15 @@ test("a move keeps focus on the control used and falls back when it is disabled"
   await page.keyboard.press("Enter");
   await expect(rows.nth(2)).toHaveAttribute("data-occurrence", moving);
   await expect(
-    rows.nth(2).getByRole("button", { name: "Move down", exact: true }),
+    page
+      .locator("#workshop-selection")
+      .getByRole("button", { name: "Move down", exact: true }),
   ).toBeDisabled();
   await settle();
   await expect(
-    rows.nth(2).getByRole("button", { name: "Move up", exact: true }),
+    page
+      .locator("#workshop-selection")
+      .getByRole("button", { name: "Move up", exact: true }),
   ).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(rows.nth(1)).toHaveAttribute("data-occurrence", moving);
@@ -417,27 +543,41 @@ test("a move keeps focus on the control used and falls back when it is disabled"
   await page.keyboard.press("Enter");
   await expect(rows.first()).toHaveAttribute("data-occurrence", moving);
   await expect(
-    rows.first().getByRole("button", { name: "Move up", exact: true }),
+    page
+      .locator("#workshop-selection")
+      .getByRole("button", { name: "Move up", exact: true }),
   ).toBeDisabled();
   await settle();
   await expect(
-    rows.first().getByRole("button", { name: "Move down", exact: true }),
+    page
+      .locator("#workshop-selection")
+      .getByRole("button", { name: "Move down", exact: true }),
   ).toBeFocused();
-  const form = rows.first().getByLabel("Move to position", { exact: true });
+  const form = page
+    .locator("#workshop-selection")
+    .getByLabel("Move to position", { exact: true });
   await expect(form).toHaveValue("1");
   await form.fill("2");
-  await rows.first().getByRole("button", { name: "Move", exact: true }).click();
+  await page
+    .locator("#workshop-selection")
+    .getByRole("button", { name: "Move", exact: true })
+    .click();
   await expect(rows.nth(1)).toHaveAttribute("data-occurrence", moving);
   await settle();
   await expect(
-    rows.nth(1).getByRole("button", { name: "Move", exact: true }),
+    page
+      .locator("#workshop-selection")
+      .getByRole("button", { name: "Move", exact: true }),
   ).toBeFocused();
 });
 test("named draft loading asks before replacing dirty work and preserves baseline", async ({
   page,
 }) => {
   const calls = await start(page);
-  await page.getByRole("button", { name: "Named drafts", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Playlist tools", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Saved drafts", exact: true }).click();
   await page
     .getByLabel("Draft name", { exact: true })
     .fill("Original arrangement");
@@ -449,7 +589,10 @@ test("named draft loading asks before replacing dirty work and preserves baselin
   ).toBeVisible();
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await edit(page);
-  await page.getByRole("button", { name: "Named drafts", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Playlist tools", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Saved drafts", exact: true }).click();
   await page
     .getByRole("button", { name: "Load Original arrangement", exact: true })
     .click();
@@ -477,7 +620,10 @@ test("long playlist clears sticky footer, has no overflow, and survives panel cl
   const row = await page.locator("[data-occurrence]").last().boundingBox(),
     footer = await page.locator(".sh-workshop-draft-footer").boundingBox();
   expect(row!.y + row!.height).toBeLessThanOrEqual(footer!.y + 1);
-  await page.getByRole("button", { name: "Named drafts", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Playlist tools", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Saved drafts", exact: true }).click();
   await page.getByLabel("Draft name", { exact: true }).fill("Retained note");
   await page.setViewportSize({ width: 960, height: 900 });
   await expect(page.getByLabel("Draft name", { exact: true })).toHaveValue(
@@ -530,6 +676,41 @@ test("save chosen from navigation review never automatically leaves after comple
   ).toContainText("succeeded");
   await expect(page).toHaveURL(/\/workshop\/target$/);
 });
+
+for (const scenario of ["workshop-happy", "workshop-lost"] as const) {
+  test(`playlist switch after saving is explicit (${scenario})`, async ({ page }) => {
+    const calls = await start(page, scenario);
+    await edit(page);
+    await page.getByRole("button", { name: "Switch playlist" }).click();
+    await page
+      .locator(".sh-picker-choice")
+      .getByRole("link", { name: /^Morning Collection/ })
+      .click();
+    await page.getByRole("button", { name: "Review & save", exact: true }).click();
+    await page.getByRole("button", { name: "Save to Spotify", exact: true }).click();
+
+    const result = page.getByRole("region", { name: "Retained operation" });
+    const next = result.getByRole("link", { name: "Continue to Morning Collection" });
+    await expect(result).toContainText(
+      scenario === "workshop-happy"
+        ? "Playlist saved to Spotify."
+        : "We couldn’t confirm whether saving started.",
+    );
+    await expect(page).toHaveURL(/\/workshop\/target$/);
+    expect(calls.some((call) => call.path === "/api/workshop/morning")).toBe(false);
+    if (scenario === "workshop-happy") {
+      await expect(next).toHaveAttribute("href", "/workshop/morning");
+      await next.click();
+      await expect(page.getByRole("heading", { name: "Morning Collection" })).toBeVisible();
+      await expect(page).toHaveURL(/\/workshop\/morning$/);
+    } else {
+      await expect(next).toHaveCount(0);
+      await expect(result.getByRole("button", { name: "Retry this exact request" })).toBeVisible();
+    }
+    expect(calls.filter((call) => call.path.endsWith("/commit"))).toHaveLength(1);
+  });
+}
+
 test("partial result exposes exact reviewed orders and keeps adoption blocked", async ({
   page,
 }) => {
@@ -563,7 +744,7 @@ test("empty playlist and signed-in missing playlist have explicit states", async
   await start(page, "workshop-empty");
   await expect(page.locator("[data-occurrence]")).toHaveCount(0);
   await expect(
-    page.getByRole("button", { name: "Review & save", exact: true }),
+    page.getByRole("button", { name: "Review changes", exact: true }),
   ).toBeDisabled();
   await start(page, "workshop-not-found");
   await expect(
@@ -729,7 +910,9 @@ test("initial viewport keeps the first track details and Actions above the foote
   expect(actions!.y + actions!.height).toBeLessThanOrEqual(footer!.y);
 });
 
-test("a playlist hold is reviewed on demand and released only after confirmation", async ({ page }) => {
+test("a playlist hold is reviewed on demand and released only after confirmation", async ({
+  page,
+}) => {
   const calls = await start(page);
   const url = "/api/playlist/target/operation-review";
   expect(calls.some((call) => call.path === url)).toBe(false);
@@ -738,66 +921,545 @@ test("a playlist hold is reviewed on demand and released only after confirmation
   await page.route(`**${url}`, async (route) => {
     const request = route.request();
     methods.push(request.method());
-    if (request.method() === "POST") expect(request.postDataJSON()).toEqual({ review });
-    await route.fulfill({ json: { success: true, review, message: "Released the reviewed hold on this playlist." } });
+    if (request.method() === "POST")
+      expect(request.postDataJSON()).toEqual({ review });
+    await route.fulfill({
+      json: {
+        success: true,
+        review,
+        message: "Released the reviewed hold on this playlist.",
+      },
+    });
   });
-  await page.getByRole("button", { name: "Tools", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Playlist tools", exact: true })
+    .click();
   await page.getByRole("button", { name: "Review playlist hold" }).click();
-  await expect(page.getByRole("link", { name: "Open current playlist on Spotify" })).toHaveAttribute("href", "https://open.spotify.com/playlist/target");
+  await expect(
+    page.getByRole("link", { name: "Open current playlist on Spotify" }),
+  ).toHaveAttribute("href", "https://open.spotify.com/playlist/target");
   expect(methods).toEqual(["GET"]);
-  await page.getByRole("button", { name: "Keep current playlist and release hold" }).click();
-  await expect(page.getByText("Released the reviewed hold on this playlist.")).toBeVisible();
+  await page
+    .getByRole("button", { name: "Keep current playlist and release hold" })
+    .click();
+  await expect(
+    page.getByText("Released the reviewed hold on this playlist."),
+  ).toBeVisible();
   expect(methods).toEqual(["GET", "POST"]);
 });
 
-test("acknowledging a playlist hold unblocks a fresh save in the same Workshop", async ({ page }) => {
+test("acknowledging a playlist hold unblocks a fresh save in the same Workshop", async ({
+  page,
+}) => {
   const calls = await start(page, "workshop-partial");
   await edit(page);
-  const terminal = page.waitForResponse(async (response) =>
-    response.url().endsWith("/api/operations/2001") &&
-    (await response.json()).operation?.state === "needs_attention",
+  const terminal = page.waitForResponse(
+    async (response) =>
+      response.url().endsWith("/api/operations/2001") &&
+      (await response.json()).operation?.state === "needs_attention",
   );
   await reviewSave(page);
   const receipt = await (await terminal).json();
-  await expect(page.getByRole("region", { name: "Retained operation" })).toContainText("partial");
-  await page.keyboard.press("Escape");
-  const save = page.getByRole("button", { name: "Review & save", exact: true });
-  await expect(save).toBeDisabled();
+  await expect(
+    page.getByRole("region", { name: "Retained operation" }),
+  ).toContainText("partial");
   let released = false;
+  const holdRequests: string[] = [];
   await page.route("**/api/playlist/target/operation-review", async (route) => {
-    if (route.request().method() === "POST") released = true;
-    await route.fulfill({ json: {
-      success: true,
-      review: { signature: "a".repeat(64), version: 1, issued_at: 1 },
-      message: "Released the reviewed hold on this playlist.",
-    } });
+    const method = route.request().method();
+    holdRequests.push(method);
+    if (method === "POST") released = true;
+    await route.fulfill({
+      json: {
+        success: true,
+        review: { signature: "a".repeat(64), version: 1, issued_at: 1 },
+        message: "Released the reviewed hold on this playlist.",
+      },
+    });
   });
   await page.route("**/api/operations/2001", async (route) => {
     if (released) receipt.operation.recovery.acknowledged_targets = ["target"];
     await route.fulfill({ json: receipt });
   });
-  await page.getByRole("button", { name: "Tools", exact: true }).click();
-  await page.getByRole("button", { name: "Review playlist hold" }).click();
-  await page.getByRole("button", { name: "Keep current playlist and release hold" }).click();
-  await expect(page.getByText("Released the reviewed hold on this playlist.")).toBeVisible();
+  const result = page.getByRole("region", { name: "Retained operation" });
+  await expect(result).toContainText("This playlist is on hold after the partial save.");
+  await result.getByRole("button", { name: "Check current Spotify" }).click();
+  const compare = page.getByRole("region", { name: "Compare draft with Spotify" });
+  await expect(compare).toContainText("Review the hold in Save result before reloading.");
+  await expect(
+    compare.getByRole("button", { name: "Reload from Spotify" }),
+  ).toBeDisabled();
+  expect(holdRequests).toEqual([]);
+  await compare.getByRole("button", { name: "Close" }).click();
+  await result.getByRole("button", { name: "Review playlist hold" }).click();
+  const release = result.getByRole("button", { name: "Keep current playlist and release hold" });
+  await expect(release).toBeVisible();
+  expect(holdRequests).toEqual(["GET"]);
+  await release.click();
+  await expect(result).toContainText("The playlist hold was released.");
+  expect(holdRequests).toEqual(["GET", "POST"]);
   await page.keyboard.press("Escape");
+  const save = page.getByRole("button", { name: "Review changes", exact: true });
   await expect(save).toBeEnabled();
   const nextKey: string[] = [];
   await page.route("**/api/workshop/target/commit", async (route) => {
     const key = route.request().headers()["idempotency-key"];
     if (!key) throw new Error("Expected a fresh submission key");
     nextKey.push(key);
-    const operation = { ...receipt.operation, id: 2002, state: "queued", result: null };
-    await route.fulfill({ status: 202, json: { success: true, operation_id: 2002, operation } });
+    const operation = {
+      ...receipt.operation,
+      id: 2002,
+      state: "queued",
+      result: null,
+    };
+    await route.fulfill({
+      status: 202,
+      json: { success: true, operation_id: 2002, operation },
+    });
   });
   await page.route("**/api/operations/2002", async (route) => {
-    const operation = { ...receipt.operation, id: 2002, state: "succeeded",
-      result: { ...receipt.operation.result, success: true, target_status: "saved", error_code: null,
-        message: "Second save completed." } };
+    const operation = {
+      ...receipt.operation,
+      id: 2002,
+      state: "succeeded",
+      result: {
+        ...receipt.operation.result,
+        success: true,
+        target_status: "saved",
+        error_code: null,
+        message: "Second save completed.",
+      },
+    };
     await route.fulfill({ json: { success: true, operation } });
   });
   await reviewSave(page);
-  await expect(page.getByRole("region", { name: "Retained operation" })).toContainText("Second save completed.");
+  await expect(
+    page.getByRole("region", { name: "Retained operation" }),
+  ).toContainText("Second save completed.");
   expect(nextKey).toHaveLength(1);
-  expect(nextKey[0]).not.toBe(calls.find((call) => call.path.endsWith("/commit"))?.key);
+  expect(nextKey[0]).not.toBe(
+    calls.find((call) => call.path.endsWith("/commit"))?.key,
+  );
+});
+
+test("long drafts keep time, editing controls and neighboring songs visible", async ({
+  page,
+}) => {
+  const mobile = page.viewportSize()!.width < 600;
+  if (!mobile) await page.setViewportSize({ width: 1320, height: 720 });
+  const calls = await start(page, "workshop-happy", "/workshop/target", 555);
+  const rows = page.locator("[data-occurrence]");
+  await expect(rows).toHaveCount(555);
+  await page.evaluate(() => document.fonts.ready);
+  const last = await rows.nth(mobile ? 3 : 5).boundingBox();
+  expect(last!.y + last!.height).toBeLessThanOrEqual(
+    (await page.locator(".sh-workshop-draft-footer").boundingBox())!.y,
+  );
+  const visible = () =>
+    rows.evaluateAll((elements) => {
+      const top = document
+        .querySelector(".sh-app-nav")!
+        .getBoundingClientRect().bottom;
+      const bottom = document
+        .querySelector(".sh-workshop-draft-footer")!
+        .getBoundingClientRect().top;
+      return elements.flatMap((el) => {
+        const { y, height } = el.getBoundingClientRect();
+        return y >= top && y + height <= bottom
+          ? [[el.getAttribute("data-occurrence"), y, height]]
+          : [];
+      });
+    });
+  const before = await visible();
+  const required = mobile ? 5 : 8;
+  expect(before.length).toBeGreaterThanOrEqual(required);
+  for (const index of [1, required - 1]) {
+    await rows.nth(index).locator("[data-row-actions]").click();
+    await expect(
+      page.getByRole("button", { name: "Move up", exact: true }),
+    ).toBeFocused();
+    await expect(rows.nth(index)).toHaveAttribute("data-selected", "true");
+    await expect(page.locator("#workshop-selection")).toHaveCount(1);
+    expect((await visible()).slice(0, required)).toEqual(
+      before.slice(0, required),
+    );
+    await page.keyboard.press("Escape");
+    await expect(rows.nth(index).locator("[data-row-actions]")).toBeFocused();
+  }
+  await expect(rows.first().locator("[data-duration]:visible")).toHaveText(
+    mobile ? "· 3:03" : "3:03",
+  );
+  await page
+    .getByRole("button", { name: "Playlist tools", exact: true })
+    .click();
+  const chooser = page.locator("section.sh-task-panel:not([hidden])");
+  await expect(
+    chooser.getByRole("button", { name: /^(Add tracks|Preview shuffle)$/ }),
+  ).toHaveCount(0);
+  await expect(
+    chooser.getByRole("button", { name: "Compare draft with Spotify" }),
+  ).toBeVisible();
+  expect(calls.filter((x) => x.method !== "GET")).toEqual([]);
+});
+
+test("the picker fits three desktop columns and distinguishes duplicate names across refresh", async ({
+  page,
+}) => {
+  const phone = page.viewportSize()!.width < 600;
+  if (!phone) await page.setViewportSize({ width: 1320, height: 720 });
+  const playlists = Array.from({ length: 100 }, (_, i) => ({
+    id: "p" + i,
+    name: "Mix " + i,
+    track_count: i,
+  }));
+  playlists[16] = { id: "x1234", name: "Sunset", track_count: 0 };
+  playlists[17] = { id: "y1234", name: "Sunset", track_count: 1 };
+  playlists[18] = { id: "foo", name: "🎧".repeat(40), track_count: 99 };
+  await page.route("**/api/user-playlists*", (route) =>
+    route.request().url().includes("refresh=1")
+      ? route.fulfill({
+          status: 503,
+          json: {
+            success: false,
+            error_code: "busy",
+            message: "Please wait",
+            category: "error",
+          },
+        })
+      : route.fulfill({ json: { success: true, playlists } }),
+  );
+  await start(page, "workshop-happy", "/workshop", 0, true);
+  const choices = page.locator(".sh-picker-choice");
+  await expect(choices).toHaveCount(100);
+  await page.evaluate(() => document.fonts.ready);
+  const boxes = await choices.evaluateAll((els) =>
+    els.map((el) => el.getBoundingClientRect().toJSON()),
+  );
+  expect(boxes.filter((r) => r.top === boxes[0].top)).toHaveLength(
+    phone ? 1 : 3,
+  );
+  if (!phone) expect(boxes[14].bottom).toBeLessThanOrEqual(720);
+  const search = page.getByLabel("Find a playlist");
+  await search.fill(" sunset ");
+  await expect(choices).toHaveCount(2);
+  await expect(choices.nth(1)).toContainText("ID ending y1234");
+  await expect(
+    choices.nth(1).getByRole("link", { name: /Open Sunset/ }),
+  ).toHaveAttribute("href", "https://open.spotify.com/playlist/y1234");
+  await page.getByRole("button", { name: "Refresh playlists" }).click();
+  await expect(page.getByText(/Showing previous results/)).toBeVisible();
+  await expect(search).toHaveValue(" sunset ");
+  await page.getByRole("button", { name: "Clear search" }).click();
+  await expect(search).toBeFocused();
+  await expect(choices).toHaveCount(100);
+});
+test("Stay preserves the filter and the exact choice in Switch playlist", async ({
+  page,
+}) => {
+  await start(page);
+  await edit(page);
+  await page.getByRole("button", { name: "Switch playlist" }).click();
+  const search = page.getByLabel("Find a playlist");
+  await search.fill("morning");
+  const choice = page.locator(".sh-picker-choice > a").first();
+  await choice.press("Enter");
+  await page.getByRole("button", { name: "Stay", exact: true }).click();
+  await expect(search).toHaveValue("morning");
+  await expect(choice).toBeFocused();
+});
+
+test("a scrolled playlist switcher keeps search and Close in view and resets on reopen", async ({
+  page,
+}) => {
+  const name = "Williamsburg Sunday Morning Jazz, Soul, and Coffee Shop Sessions (Live Versions)";
+  const playlists = [
+    { id: "target", name: "Evening Collection" },
+    { id: "morning", name },
+    ...Array.from({ length: 98 }, (_, i) => ({ id: "p" + i, name: "Road Trip " + i })),
+  ];
+  await page.route("**/api/user-playlists*", (route) =>
+    route.fulfill({ json: { success: true, playlists } }),
+  );
+  await start(page, "workshop-happy", "/workshop/target", 0, true);
+  const open = page.getByRole("button", { name: "Switch playlist" });
+  await open.click();
+  const search = page.getByLabel("Find a playlist");
+  const list = page.locator(".sh-workshop-picker");
+  const close = page.getByRole("button", { name: "Close", exact: true });
+  await expect(search).toBeFocused();
+  await expect(page.getByRole("link", { name: /^Williamsburg/ })).toHaveCount(1);
+  await expect(page.getByRole("navigation", { name: "Playlist navigation" })).toHaveCount(0);
+  await expect(list.locator("li").nth(2)).toBeInViewport({ ratio: 1 });
+  await list.evaluate((el) => el.scrollTo(0, 2050));
+  await expect(list.locator("li").first()).not.toBeInViewport();
+  await expect(search).toBeInViewport({ ratio: 1 });
+  await expect(close).toBeInViewport({ ratio: 1 });
+  await close.click();
+  await open.click();
+  await expect(search).toBeFocused();
+  await expect(search).toBeInViewport({ ratio: 1 });
+  await expect(list.locator("li").first()).toBeInViewport({ ratio: 1 });
+});
+test("reverse tab from the editing bar returns to the same song", async ({ page }) => {
+  await start(page, "workshop-happy", "/workshop/target", 555);
+  const finder = page.getByRole("searchbox", { name: /Find song/ });
+  await finder.fill("#200");
+  await finder.press("Enter");
+  const trigger = page.locator("[data-row-actions]").nth(199);
+  await expect(trigger).toBeFocused();
+  await trigger.press("Enter");
+  const up = page.getByRole("button", { name: "Move up" });
+  await expect(up).toBeFocused();
+  await up.press("Shift+Tab");
+  await expect(trigger).toBeFocused();
+  await expect(trigger).toBeInViewport({ ratio: 1 });
+  await expect(page.locator("#workshop-selection")).toHaveCount(0);
+});
+test("find, jump, move and undo keep the exact song and its control visible", async ({
+  page,
+}) => {
+  const calls = await start(page, "workshop-happy", "/workshop/target", 555);
+  const search = page.getByRole("searchbox", { name: /Find song/ });
+  await search.fill("#555");
+  await search.press("Enter");
+  const rows = page.locator("[data-occurrence]");
+  await expect(rows).toHaveCount(555);
+  await expect(rows.last().locator("[data-row-actions]")).toBeFocused();
+  const id = await rows.last().getAttribute("data-occurrence");
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Return to matches" }).click();
+  await expect(search).toBeFocused();
+  await search.fill("#1");
+  await search.press("Enter");
+  await expect(rows.first().locator("[data-row-actions]")).toBeFocused();
+  await page.keyboard.press("Enter");
+  const input = page.getByLabel("Move to position", { exact: true });
+  for (const position of [555, 1]) {
+    await input.fill(String(position));
+    await input.press("Enter");
+    await expect(
+      page
+        .locator("#workshop-selection")
+        .getByRole("button", { name: "Move", exact: true }),
+    ).toBeFocused();
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const target = document.activeElement!;
+          const box = target.getBoundingClientRect();
+          const selected = document
+            .querySelector("[data-selected]")!
+            .getBoundingClientRect();
+          const footer = document
+            .querySelector(".sh-workshop-draft-footer")!
+            .getBoundingClientRect();
+          return (
+            selected.top >=
+              document.querySelector(".sh-app-nav")!.getBoundingClientRect()
+                .bottom &&
+            selected.bottom <= footer.top &&
+            box.top >= footer.top &&
+            box.bottom <= innerHeight &&
+            target.contains(
+              document.elementFromPoint(
+                box.x + box.width / 2,
+                box.y + box.height / 2,
+              ),
+            )
+          );
+        }),
+      )
+      .toBe(true);
+  }
+  await page.getByRole("button", { name: "Undo move" }).click();
+  await expect(rows.last()).not.toHaveAttribute("data-occurrence", id!);
+  await expect(rows.last()).toContainText("First Light");
+  await expect(
+    page.getByRole("button", { name: "Move up", exact: true }),
+  ).toBeFocused();
+  await expect(rows.last()).toBeInViewport({ ratio: 1 });
+  expect(calls.some((x) => x.method !== "GET")).toBe(false);
+});
+
+test("a single long move has a concise review, on-demand orders and an independent read-only comparison", async ({
+  page,
+}) => {
+  if (page.viewportSize()!.width > 600)
+    await page.setViewportSize({ width: 1320, height: 720 });
+  const calls = await start(page, "workshop-happy", "/workshop/target", 555);
+  await page.locator("[data-row-actions]").first().click();
+  const move = page.getByLabel("Move to position", { exact: true });
+  await move.fill("555");
+  await move.press("Enter");
+  await expect(page.locator("[data-occurrence]").last()).toContainText(
+    "First Light",
+  );
+  await page
+    .getByRole("button", { name: "Review changes", exact: true })
+    .click();
+  const task = page.locator("section.sh-task-panel:not([hidden])");
+  await expect(task).toContainText("#1 → #555");
+  await expect(task.locator(".sh-workshop-order li")).toHaveCount(0);
+  const save = task.getByRole("button", { name: "Save to Spotify" });
+  await expect(save).toBeInViewport({ ratio: 1 });
+  await task.getByText("View full orders").click();
+  await expect(task.locator(".sh-workshop-order li")).toHaveCount(555);
+  await expect(task.locator(".sh-workshop-order li").last()).toContainText(
+    "First Light",
+  );
+  await task.getByLabel("Order to show").selectOption("before");
+  await expect(task.locator(".sh-workshop-order li").first()).toContainText(
+    "First Light",
+  );
+  await task.getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("button", { name: "Playlist tools" }).click();
+  await task
+    .getByRole("button", { name: "Compare draft with Spotify" })
+    .click();
+  await expect(task).toContainText("First difference at #1");
+  await expect(save).toHaveCount(0);
+  await expect(
+    task.getByRole("button", { name: /Retry this exact/ }),
+  ).toHaveCount(0);
+  expect(calls.filter((x) => x.path.endsWith("/current-state"))).toHaveLength(
+    1,
+  );
+  expect(calls.filter((x) => x.method !== "GET")).toHaveLength(0);
+});
+
+test("a saved draft survives reload with the second repeated song intact", async ({
+  page,
+}) => {
+  const calls = await start(page);
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await edit(page);
+  await click("Playlist tools");
+  await click("Saved drafts");
+  await page.getByLabel("Draft name", { exact: true }).fill("Keep February");
+  await click("Save named draft");
+  await expect(
+    page.getByRole("heading", { name: "Keep February" }),
+  ).toBeVisible();
+  await page.reload();
+  await click("Playlist tools");
+  await click("Saved drafts");
+  await click("Load Keep February");
+  await expect(page.locator("[data-occurrence]")).toHaveCount(2);
+  await click("Close");
+  await click("Review changes");
+  expect(calls.filter((c) => c.path.endsWith("/commit"))).toHaveLength(0);
+  await click("Save to Spotify");
+  await expect
+    .poll(() => calls.filter((c) => c.path.endsWith("/commit")).length)
+    .toBe(1);
+  expect(
+    JSON.parse(calls.find((c) => c.path.endsWith("/commit"))!.body!).sources,
+  ).toEqual([1, 2]);
+});
+
+test("comparison qualifies tied copies and never shows a stale match after a failed refresh", async ({
+  page,
+}) => {
+  const calls = await start(page);
+  await page.route("**/api/workshop/target", (route) => {
+    const ctx = workshopContext();
+    ctx.tracks[2] = workshopTrack(1);
+    return route.fulfill({ json: ctx });
+  });
+  await page.reload();
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await click("Playlist tools");
+  await click("Compare draft with Spotify");
+  const task = page.locator("section.sh-task-panel:not([hidden])");
+  await expect(task).toContainText(
+    "Spotify cannot distinguish identical copies",
+  );
+  await page.route("**/api/workshop/target/current-state", (route) =>
+    route.fulfill({
+      status: 503,
+      json: {
+        success: false,
+        error_code: "upstream_unavailable",
+        message: "The current order could not be read.",
+        category: "error",
+      },
+    }),
+  );
+  await click("Check current Spotify");
+  await expect(task).toContainText("The current order could not be read.");
+  await expect(task).not.toContainText("order matches");
+  await expect(
+    task.getByRole("button", { name: /Save to Spotify|Reload from Spotify/ }),
+  ).toHaveCount(0);
+  expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
+});
+
+test("a draft request interrupted before delivery can be retried after a reload", async ({ page }) => {
+  const calls = await start(page);
+  const click = (name: string) => page.getByRole("button", { name, exact: true }).click();
+  await click("Playlist tools");
+  await click("Saved drafts");
+  await expect(page.getByText("No named drafts yet.")).toBeVisible();
+  let interrupted: string | null = null;
+  await page.route("**/api/workshop/target/sessions", async (route) => {
+    if (route.request().method() !== "POST" || interrupted !== null) return route.fallback();
+    interrupted = route.request().postData();
+    return route.abort();
+  });
+  await page.getByLabel("Draft name", { exact: true }).fill("Interrupted draft");
+  await click("Save named draft");
+  await expect(page.getByRole("button", { name: "Retry saved draft change" })).toBeVisible();
+
+  await page.reload();
+  await click("Playlist tools");
+  await click("Saved drafts");
+  await expect(page.getByText("No saved result yet.", { exact: false })).toBeVisible();
+  await click("Retry saved draft change");
+  await expect(page.getByRole("heading", { name: "Interrupted draft" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retry saved draft change" })).toHaveCount(0);
+  const posts = calls.filter((request) =>
+    request.path === "/api/workshop/target/sessions" && request.method === "POST",
+  );
+  expect(posts).toHaveLength(1);
+  expect(posts[0]?.body).toBe(interrupted);
+});
+
+test("after a position move, review returns to that exact song and the finder stays reachable", async ({ page }) => {
+  await start(page, "workshop-happy", "/workshop/target", 555);
+  const search = page.getByRole("searchbox", { name: /Find song/ });
+  await search.fill("#250");
+  await search.press("Enter");
+  const rows = page.locator("[data-occurrence]");
+  const moved = await rows.nth(249).getAttribute("data-occurrence");
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Move down", exact: true }).click();
+  await expect(rows.nth(250)).toHaveAttribute("data-occurrence", moved!);
+  await expect(page.getByRole("button", { name: "Return to matches" })).toBeVisible();
+  await page.getByRole("button", { name: "Review changes", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Save to Spotify", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(rows.nth(250).locator("[data-row-actions]")).toBeFocused();
+  await expect(rows.nth(250)).toBeInViewport();
+});
+
+test("Compare distinguishes a later remote edit from an earlier local move", async ({ page }) => {
+  const calls = await start(page, "workshop-happy", "/workshop/target", 4);
+  const rows = page.locator("[data-occurrence]");
+  await rows.first().locator("[data-row-actions]").click();
+  await page.getByRole("button", { name: "Move down", exact: true }).click();
+  const current = [1, 2, 4, 3].map(n => workshopTrack(n));
+  await page.route("**/api/workshop/target/current-state", route => route.fulfill({
+    json: {
+      success: true, representable: true, current_track_uris: current.map(track => track.uri),
+      current_tracks: current, loaded_at: "2026-01-01T13:00:00Z",
+    },
+  }));
+  await page.getByRole("button", { name: "Playlist tools" }).click();
+  await page.getByRole("button", { name: "Compare draft with Spotify" }).click();
+  const task = page.locator("section.sh-task-panel:not([hidden])");
+  await expect(task).toContainText("First difference at #1");
+  await expect(task).toContainText("2 positions differ from the original playlist. #3, #4");
+  expect(calls.filter(call => call.method !== "GET")).toHaveLength(0);
 });

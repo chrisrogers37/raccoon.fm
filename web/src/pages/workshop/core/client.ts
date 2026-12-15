@@ -1,18 +1,22 @@
+import { parseSourceContext } from "./source-review.ts";
+import { isDraftMap } from "./draft-identity.ts";
 import { loadReview } from "../../library/api.ts";
 import type { ApiClient } from "../../../api/client.ts";
 import type {
   JsonRecord,
-  PlaylistRef,
+  PlaylistSummary,
+  UserPlaylistsContext,
   Operation,
   WorkshopContext,
   WorkshopTrack,
 } from "../../../api/contracts.ts";
 import { ProtocolError } from "../../../api/errors.ts";
-import { digest, record, trackURI } from "../../../api/guards.ts";
+import { count, digest, record, trackURI } from "../../../api/guards.ts";
 import type {
   CommitBody,
   CurrentObservation,
   NamedDraft,
+  NamedDraftWrite,
   SnapshotRestoreReview,
   TargetResult,
   VisibilityReview,
@@ -157,13 +161,20 @@ export function targetResult(facts: JsonRecord | null): TargetResult | null {
     facts,
   };
 }
-function draft(v: unknown, target: string): NamedDraft {
+function draft(
+  v: unknown,
+  target: string,
+  id?: number,
+  list = false,
+): NamedDraft {
   if (
     !record(v) ||
     !Number.isSafeInteger(v.id) ||
     Number(v.id) < 1 ||
+    (id !== undefined && v.id !== id) ||
     v.playlist_id !== target ||
     typeof v.session_name !== "string" ||
+    typeof v.revision !== "string" || !v.revision.trim() || v.revision.length > 64 ||
     !strings(v.track_uris) ||
     !v.track_uris.every(trackURI) ||
     v.track_count !== v.track_uris.length ||
@@ -173,6 +184,25 @@ function draft(v: unknown, target: string): NamedDraft {
     throw new ProtocolError(
       "The saved draft is incomplete or belongs to a different playlist.",
     );
+  if (
+    v.occurrence_map != null &&
+    !isDraftMap(v.occurrence_map, v.track_uris.length)
+  ) {
+    if (!list)
+      throw new ProtocolError(
+        record(v.occurrence_map) && v.occurrence_map.version !== 1
+          ? "This saved draft uses an unsupported version."
+          : "This saved draft has invalid track references.",
+      );
+    return {
+      ...v,
+      occurrence_map: null,
+      mapUnavailable:
+        record(v.occurrence_map) && v.occurrence_map.version !== 1
+          ? "version"
+          : "references",
+    } as unknown as NamedDraft;
+  }
   return v as unknown as NamedDraft;
 }
 export function parseSnapshotReview(
@@ -255,23 +285,11 @@ export function createWorkshopClient(api: ApiClient, target: string) {
   return {
     context: async () => parseContext(await completed(base), target),
     current: async () => parseCurrent(await completed(`${base}/current-state`)),
-    sourceContext: async (raid: boolean, archive: boolean) => {
-      const v = await completed<{
-        success: true;
-        target: PlaylistRef;
-        raid: PlaylistRef | null;
-        archive: (PlaylistRef & { baseline_track_uris: string[] }) | null;
-      }>(`${base}/source-context?raid=${+raid}&archive=${+archive}`);
-      if (
-        !record(v.target) ||
-        v.target.id !== target ||
-        typeof v.target.name !== "string" ||
-        !(v.raid === null || record(v.raid)) ||
-        !(v.archive === null || record(v.archive))
-      )
-        throw new ProtocolError("Source review names a different target.");
-      return v;
-    },
+    sourceContext: async (raid: boolean, archive: boolean) =>
+      parseSourceContext(
+        await completed(`${base}/source-context?raid=${+raid}&archive=${+archive}`),
+        target,
+      ),
     commit: (body: CommitBody, key: string) =>
       queued(`${base}/commit`, body, key),
     visibilityReview: async (publicValue: boolean) =>
@@ -305,13 +323,17 @@ export function createWorkshopClient(api: ApiClient, target: string) {
         },
         key,
       ),
-    drafts: async () => {
-      const v = await completed<{ success: true; sessions: NamedDraft[] }>(
-        `${base}/sessions`,
+    drafts: async (writeId?: string) => {
+      const v = await completed<{ success: true; sessions: NamedDraft[]; applied_write_id?: string | null }>(
+        `${base}/sessions${writeId ? `?draft_write_id=${encodeURIComponent(writeId)}` : ""}`,
       );
-      if (!Array.isArray(v.sessions))
+      if (!Array.isArray(v.sessions) ||
+          (writeId && v.applied_write_id !== null && v.applied_write_id !== writeId))
         throw new ProtocolError("Saved drafts are unavailable.");
-      return v.sessions.map((d) => draft(d, target));
+      return {
+        drafts: v.sessions.map((d) => draft(d, target, undefined, true)),
+        applied: !!writeId && v.applied_write_id === writeId,
+      };
     },
     draft: async (id: number) =>
       draft(
@@ -321,47 +343,78 @@ export function createWorkshopClient(api: ApiClient, target: string) {
           )
         ).session,
         target,
+        id,
       ),
-    saveDraft: async (name: string, uris: readonly string[], id?: number) =>
-      draft(
-        (
-          await completed<{ success: true; session: NamedDraft }>(
-            id ? `/api/workshop/sessions/${id}` : `${base}/sessions`,
-            {
-              method: id ? "PUT" : "POST",
-              json: { session_name: name, track_uris: uris },
-            },
-          )
-        ).session,
-        target,
-      ),
-    deleteDraft: (id: number) =>
-      completed(`/api/workshop/sessions/${id}`, { method: "DELETE" }),
+    writeDraft: async (write: NamedDraftWrite) => {
+      const body = {
+        draft_write_id: write.writeId,
+        ...(write.kind !== "create" ? { expected_revision: write.revision } : {}),
+        ...(write.kind !== "delete" ? {
+          session_name: write.name,
+          track_uris: write.order,
+          occurrence_map: write.map,
+        } : {}),
+      };
+      const result = await completed<{ success: true; draft_write_id: string; session?: NamedDraft | null }>(
+        write.kind === "create" ? `${base}/sessions` : `/api/workshop/sessions/${write.id}`,
+        { method: { create: "POST", update: "PUT", delete: "DELETE" }[write.kind], json: body },
+      );
+      if (result.draft_write_id !== write.writeId)
+        throw new ProtocolError("The server did not confirm the saved draft request.");
+      if (write.kind === "delete" || !result.session) return null;
+      return draft(result.session, target, write.kind === "update" ? write.id : undefined);
+    },
   };
 }
 export type WorkshopClient = ReturnType<typeof createWorkshopClient>;
-export async function loadPicker(api: ApiClient): Promise<PlaylistRef[]> {
-  const r = await api.request<{ success: true; playlists: PlaylistRef[] }>(
-    "/api/user-playlists",
+export type PickerPlaylist = Omit<PlaylistSummary, "track_count"> & {
+  track_count: number | null;
+};
+export async function loadPicker(
+  api: ApiClient,
+  refresh = false,
+): Promise<PickerPlaylist[]> {
+  const r = await api.request<UserPlaylistsContext>(
+    refresh ? "/api/user-playlists?refresh=1" : "/api/user-playlists",
     { cache: "no-store" },
   );
-  if (
-    r.status !== "completed" ||
-    !Array.isArray(r.data.playlists) ||
-    !r.data.playlists.every(
-      (p) =>
-        record(p) && typeof p.id === "string" && typeof p.name === "string",
+  const bad = () => new ProtocolError("The playlist list could not be loaded.");
+  if (r.status !== "completed" || !Array.isArray(r.data.playlists)) throw bad();
+  const seen = new Set<string>();
+  return r.data.playlists.flatMap((p) => {
+    if (
+      !record(p) ||
+      typeof p.id !== "string" ||
+      !/^[A-Za-z0-9_-]+$/.test(p.id) ||
+      typeof p.name !== "string"
     )
-  )
-    throw new ProtocolError("Your playlist list could not be loaded.");
-  return r.data.playlists;
+      throw bad();
+    if (seen.has(p.id)) return [];
+    seen.add(p.id);
+    return {
+      id: p.id,
+      name: p.name.trim() || "Untitled playlist",
+      image_url:
+        typeof p.image_url === "string" &&
+        /^https:\/\/([\w-]+\.)+(scdn\.co|spotifycdn\.com)\//i.test(p.image_url)
+          ? p.image_url
+          : null,
+      track_count: count(p.track_count) ? p.track_count : null,
+      spotify_url:
+        "https://open.spotify.com/playlist/" + encodeURIComponent(p.id),
+    };
+  });
 }
 
 /** Direct snapshot results expose observed resource order and playlist tracks, never Workshop batch counts. */
 export function verifiedRestore(
   operation: Operation,
   review: ReviewedAction,
-): { track_uris: string[]; tracks: WorkshopTrack[]; snapshot_id?: string } | null {
+): {
+  track_uris: string[];
+  tracks: WorkshopTrack[];
+  snapshot_id?: string;
+} | null {
   if (
     review.kind !== "snapshot_restore" ||
     operation.state !== "succeeded" ||

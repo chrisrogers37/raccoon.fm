@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { checks, start, open, close, panel } from "./helpers";
-import { workshopTrack } from "../../src/fixtures/workshop";
+import { workshopContext, workshopTrack } from "../../src/fixtures/workshop";
 checks();
 test("a busy Workshop save displays refusal without the other operation's result", async ({ page }, info) => {
   await start(page);
@@ -24,10 +24,11 @@ test("a busy Workshop save displays refusal without the other operation's result
   });
   await page.locator("[data-occurrence]").first().getByRole("button", {name: /^Actions/}).click();
   await page.getByRole("button", {name: "Remove from draft", exact: true}).click();
-  await page.getByRole("button", {name: "Review & save", exact: true}).click();
+  await page.getByRole("button", {name: "Review changes", exact: true}).click();
   await page.getByRole("button", {name: "Save to Spotify", exact: true}).click();
   const receipt = page.getByRole("region", {name: "Retained operation", exact: true});
   await expect.poll(() => blockerObserved).toBe(true);
+  await receipt.getByText("Operation details", {exact:true}).click();
   await expect(receipt.getByText("refused", {exact: true})).toBeVisible();
   await expect(receipt.getByText("Blocking operation", {exact: true})).toBeVisible();
   await expect(receipt.getByText("Operation result details", {exact: true})).toHaveCount(0);
@@ -102,6 +103,30 @@ test("all seven dynamic algorithms retain controls and preview only the local du
     "2026-02-01T12:00:00Z",
   ]);
 });
+test("the narrow editing bar shows immediate lock effects and keeps enlarged move controls separate", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await start(page);
+  await page.locator("[data-row-actions]").nth(1).click();
+  const hint = page.getByText("Applies now", { exact: true });
+  await expect(hint).toBeInViewport({ ratio: 1 });
+  await expect(hint).toHaveCSS("clip-path", "none");
+  await page.evaluate(() => {
+    document.styleSheets[0]!.insertRule("html { font-size: 200% !important; }");
+  });
+  await page.getByRole("button", { name: "Move down", exact: true }).click();
+  const input = page.getByLabel("Move to position");
+  await expect(input).toHaveValue("3");
+  const layout = await input.evaluate((el) => {
+    const prefix = el.previousElementSibling!.getBoundingClientRect();
+    const field = el.getBoundingClientRect();
+    const move = el.closest("form")!.querySelector("button")!.getBoundingClientRect();
+    return {
+      prefixClear: prefix.right <= field.left + parseFloat(getComputedStyle(el).paddingLeft),
+      separate: field.right <= move.left || field.bottom <= move.top,
+    };
+  });
+  expect(layout).toEqual({ prefixClear: true, separate: true });
+});
 test("distinct-date copies use ordinary lock cycling and an unknown reply requires GET without repeating POST", async ({
   page,
 }) => {
@@ -110,17 +135,15 @@ test("distinct-date copies use ordinary lock cycling and an unknown reply requir
   const sibling = page.locator("[data-occurrence]").nth(2);
   await expect(sibling).toContainText("First Light");
   await first.getByRole("button", { name: /^Actions for / }).click();
-  await first
-    .getByRole("button", { name: "Lock for 30 days", exact: true })
+  await page.locator("#workshop-selection").getByRole("button", { name: "Lock for 30 days", exact: true })
     .click();
   await expect(
-    first.getByText("The lock change may have completed.", { exact: false }),
+    page.locator("#workshop-selection").getByText("The lock change may have completed.", { exact: false }),
   ).toBeVisible();
   await expect(
-    first.getByRole("button", { name: "Refresh locks", exact: true }),
+    page.locator("#workshop-selection").getByRole("button", { name: "Refresh locks", exact: true }),
   ).toBeVisible();
-  await first
-    .getByRole("button", { name: "Lock for 30 days", exact: true })
+  await page.locator("#workshop-selection").getByRole("button", { name: "Lock for 30 days", exact: true })
     .dispatchEvent("click");
   expect(calls.filter((c) => c.path.endsWith("/locks/toggle"))).toHaveLength(1);
   const sent = JSON.parse(
@@ -129,24 +152,22 @@ test("distinct-date copies use ordinary lock cycling and an unknown reply requir
   expect(sent.position).toBe(0);
   expect(sent.added_at).toBe("2026-01-01T12:00:00Z");
   expect(sent).not.toHaveProperty("expected_snapshot_id");
-  await first
-    .getByRole("button", { name: "Refresh locks", exact: true })
+  await page.locator("#workshop-selection").getByRole("button", { name: "Refresh locks", exact: true })
     .click();
   await expect(
-    first.getByRole("button", { name: "Lock permanently", exact: true }),
+    page.locator("#workshop-selection").getByRole("button", { name: "Lock permanently", exact: true }),
   ).toBeVisible();
   // The original row alone is held; the sibling copy stays movable.
   await expect(first.getByRole("button", { name: /^Drag / })).toBeDisabled();
   await expect(sibling.getByRole("button", { name: /^Drag / })).toBeEnabled();
-  await first
-    .getByRole("button", { name: "Lock permanently", exact: true })
+  await page.locator("#workshop-selection").getByRole("button", { name: "Lock permanently", exact: true })
     .click();
   await expect(
-    first.getByRole("button", { name: "Unlock", exact: true }),
+    page.locator("#workshop-selection").getByRole("button", { name: "Unlock", exact: true }),
   ).toBeVisible();
-  await first.getByRole("button", { name: "Unlock", exact: true }).click();
+  await page.locator("#workshop-selection").getByRole("button", { name: "Unlock", exact: true }).click();
   await expect(
-    first.getByRole("button", { name: "Lock for 30 days", exact: true }),
+    page.locator("#workshop-selection").getByRole("button", { name: "Lock for 30 days", exact: true }),
   ).toBeVisible();
   expect(calls.filter((c) => c.path.endsWith("/locks/toggle"))).toHaveLength(3);
 });
@@ -187,16 +208,16 @@ test("a stale same-date pin preserves the draft until same-tab Reload and uses t
 
   const rows = page.locator("[data-occurrence]");
   await rows.nth(1).getByRole("button", { name: /^Actions/ }).click();
-  await rows.nth(1).getByRole("button", { name: "Remove from draft", exact: true }).click();
+  await page.locator("#workshop-selection").getByRole("button", { name: "Remove from draft", exact: true }).click();
   const openRow = async (position: number) => {
     const row = rows.nth(position);
     await row.getByRole("button", { name: /^Actions/ }).click();
-    return row.getByRole("button", { name: "Lock for 30 days", exact: true });
+    return page.locator("#workshop-selection").getByRole("button", { name: "Lock for 30 days", exact: true });
   };
   const stale = await openRow(0);
   await stale.click();
   await expect(stale).toBeDisabled();
-  await expect(rows.first()).toContainText("Check current Spotify, then Reload from Spotify");
+  await expect(page.locator("#workshop-selection")).toContainText("Check current Spotify, then Reload from Spotify");
   await stale.dispatchEvent("click");
   expect(sent).toEqual([{
     track_uri: original.uri, position: 0, added_at: original.added_at,
@@ -204,8 +225,7 @@ test("a stale same-date pin preserves the draft until same-tab Reload and uses t
   }]);
   await expect(rows).toHaveCount(2);
 
-  await rows.first().getByRole("button", { name: "Open Spotify comparison" }).click();
-  await panel(page).getByRole("button", { name: "Check current Spotify", exact: true }).click();
+  await page.locator("#workshop-selection").getByRole("button", { name: "Open Spotify comparison" }).click();
   const reload = panel(page).getByRole("button", { name: "Reload from Spotify", exact: true });
   await reload.click();
   const confirmation = page.getByRole("dialog", { name: "Reload from Spotify?" });
@@ -269,8 +289,8 @@ test("Refresh locks cannot make a stale same-date pin safe to change by ID", asy
   await close(page);
   const oldRow = page.locator("[data-occurrence]").nth(2);
   await oldRow.getByRole("button", { name: /^Actions/ }).click();
-  await expect(oldRow.getByRole("button", { name: "Lock for 30 days", exact: true })).toBeDisabled();
-  await expect(oldRow.getByRole("button", { name: "Open Spotify comparison" })).toBeEnabled();
+  await expect(page.locator("#workshop-selection").getByRole("button", { name: "Lock for 30 days", exact: true })).toBeDisabled();
+  await expect(page.locator("#workshop-selection").getByRole("button", { name: "Open Spotify comparison" })).toBeEnabled();
   expect(sent).toHaveLength(1);
 });
 test("an unresolved dated lock can be removed without unlocking the other lock", async ({ page }) => {
@@ -345,8 +365,8 @@ test("overlapping dated and legacy pins only offer removal by their own saved ID
     locks = [dated, unrelated];
     return route.fulfill({ json: { success: true, count: 1 } });
   });
-  await page.getByRole("button", { name: "Compare Spotify", exact: true }).click();
-  await panel(page).getByRole("button", { name: "Check current Spotify", exact: true }).click();
+  await page.getByRole("button", { name: "Playlist tools", exact: true }).click();
+  await page.getByRole("button", { name: "Compare draft with Spotify", exact: true }).click();
   await panel(page).getByRole("button", { name: "Reload from Spotify", exact: true }).click();
   await page.getByRole("dialog", { name: "Reload from Spotify?" })
     .getByRole("button", { name: "Discard edits and reload", exact: true }).click();
@@ -355,7 +375,7 @@ test("overlapping dated and legacy pins only offer removal by their own saved ID
   const disputedRow = page.locator("[data-occurrence]").nth(2);
   await expect(disputedRow.getByRole("button", { name: /^Drag/ })).toBeEnabled();
   await disputedRow.getByRole("button", { name: /^Actions/ }).click();
-  const rowAction = disputedRow.getByRole("button", { name: "Lock for 30 days", exact: true });
+  const rowAction = page.locator("#workshop-selection").getByRole("button", { name: "Lock for 30 days", exact: true });
   await expect(rowAction).toBeDisabled();
   await rowAction.dispatchEvent("click");
   await open(page, "Track locks");
@@ -406,8 +426,8 @@ test("incomplete sibling dates preserve preview holds and disable an unanchored 
     pin = { ...pin, lock_tier: "super" };
     return route.fulfill({ json: { success: true, lock: pin } });
   });
-  await page.getByRole("button", { name: "Compare Spotify", exact: true }).click();
-  await panel(page).getByRole("button", { name: "Check current Spotify", exact: true }).click();
+  await page.getByRole("button", { name: "Playlist tools", exact: true }).click();
+  await page.getByRole("button", { name: "Compare draft with Spotify", exact: true }).click();
   await panel(page).getByRole("button", { name: "Reload from Spotify", exact: true }).click();
   await page.getByRole("dialog", { name: "Reload from Spotify?" })
     .getByRole("button", { name: "Discard edits and reload", exact: true }).click();
@@ -416,9 +436,9 @@ test("incomplete sibling dates preserve preview holds and disable an unanchored 
   const row = page.locator("[data-occurrence]").first();
   await expect(row).toContainText("Held");
   await row.getByRole("button", { name: /^Actions/ }).click();
-  const rowAction = row.getByRole("button", { name: "Lock permanently", exact: true });
+  const rowAction = page.locator("#workshop-selection").getByRole("button", { name: "Lock permanently", exact: true });
   await expect(rowAction).toBeDisabled();
-  await expect(row).toContainText("Reload from Spotify to refresh the dates");
+  await expect(page.locator("#workshop-selection")).toContainText("Reload from Spotify to refresh the dates");
   await rowAction.dispatchEvent("click");
   await open(page, "Track locks");
   const cardAction = panel(page).getByRole("button", { name: "Lock permanently", exact: true });
@@ -458,8 +478,8 @@ test("Reload and Newest First keep the pinned dated copy through save in the sam
   const rows = page.locator("[data-occurrence]");
   const originalActions = rows.first();
   await originalActions.getByRole("button", { name: /^Actions/ }).click();
-  await originalActions.getByRole("button", { name: "Lock for 30 days", exact: true }).click();
-  await expect(originalActions.getByRole("button", { name: "Lock permanently", exact: true })).toBeEnabled();
+  await page.locator("#workshop-selection").getByRole("button", { name: "Lock for 30 days", exact: true }).click();
+  await expect(page.locator("#workshop-selection").getByRole("button", { name: "Lock permanently", exact: true })).toBeEnabled();
   await expect(originalActions.getByRole("button", { name: /^Drag/ })).toBeDisabled();
 
   let current = reloaded;
@@ -495,8 +515,8 @@ test("Reload and Newest First keep the pinned dated copy through save in the sam
     } } });
   });
 
-  await page.getByRole("button", { name: "Compare Spotify", exact: true }).click();
-  await panel(page).getByRole("button", { name: "Check current Spotify", exact: true }).click();
+  await page.getByRole("button", { name: "Playlist tools", exact: true }).click();
+  await page.getByRole("button", { name: "Compare draft with Spotify", exact: true }).click();
   await panel(page).getByRole("button", { name: "Reload from Spotify", exact: true }).click();
   await page.getByRole("dialog", { name: "Reload from Spotify?" })
     .getByRole("button", { name: "Discard edits and reload", exact: true }).click();
@@ -518,7 +538,7 @@ test("Reload and Newest First keep the pinned dated copy through save in the sam
   expect(preview.locked_positions).toEqual({ 1: original.uri });
   expect(preview.tracks.map((t: { added_at: string }) => t.added_at))
     .toEqual(reloaded.map((t) => t.added_at));
-  await page.getByRole("button", { name: "Review & save", exact: true }).click();
+  await page.getByRole("button", { name: "Review changes", exact: true }).click();
   await panel(page).getByRole("button", { name: "Save to Spotify", exact: true }).click();
   await expect(panel(page).getByRole("region", { name: "Retained operation" }))
     .toContainText("Playlist saved to Spotify.");
@@ -564,9 +584,9 @@ test("catalog pagination preserves exact IDs and adding twice never duplicates o
   const added = page.locator("[data-occurrence]").last();
   await added.getByRole("button", { name: /^Actions for / }).click();
   await expect(
-    added.getByRole("button", { name: "Lock for 30 days", exact: true }),
+    page.locator("#workshop-selection").getByRole("button", { name: "Lock for 30 days", exact: true }),
   ).toBeDisabled();
-  await expect(added.getByText("Save this track to the playlist first.")).toBeVisible();
+  await expect(page.locator("#workshop-selection").getByText("Save this track to the playlist first.")).toBeVisible();
   expect(calls.filter((c) => c.path.endsWith("/locks/toggle"))).toHaveLength(0);
   expect(calls.filter((c) => c.path.endsWith("/commit"))).toHaveLength(0);
   expect(
@@ -750,10 +770,7 @@ test("active lock read failure blocks editing until explicit retry and supports 
     .getByRole("button", { name: /^Actions for / });
   await actions.focus();
   await page.keyboard.press("Enter");
-  const lock = page
-    .locator("[data-occurrence]")
-    .first()
-    .getByRole("button", { name: "Lock for 30 days", exact: true });
+  const lock = page.locator("#workshop-selection").getByRole("button", { name: "Lock for 30 days", exact: true });
   await lock.focus();
   await page.keyboard.press("Enter");
   const rows = page.locator("[data-occurrence]");
@@ -761,10 +778,16 @@ test("active lock read failure blocks editing until explicit retry and supports 
   await expect(rows.nth(2)).not.toContainText("Held");
   await page.keyboard.press("Escape");
   await expect(actions).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Close actions", exact: true })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.first()).toContainText("Held");
+  await expect(actions).toBeFocused();
   const siblingActions = rows.nth(2).getByRole("button", { name: /^Actions for / });
   await siblingActions.focus();
   await page.keyboard.press("Enter");
-  const siblingLock = rows.nth(2).getByRole("button", { name: "Lock for 30 days", exact: true });
+  const siblingLock = page.locator("#workshop-selection").getByRole("button", { name: "Lock for 30 days", exact: true });
   await expect(siblingLock).toBeEnabled();
   await siblingLock.focus();
   await page.keyboard.press("Enter");
@@ -777,7 +800,7 @@ test("active lock read failure blocks editing until explicit retry and supports 
     { track_uri: workshopTrack(1).uri, position: 2, added_at: "2026-02-01T12:00:00Z" },
   ]);
   await open(page, "Shuffle options");
-  await page
+  await panel(page)
     .getByRole("button", { name: "Preview shuffle", exact: true })
     .click();
   await expect
@@ -795,13 +818,20 @@ test("late preview with changed options is discarded and panel closure restores 
   page,
 }) => {
   await start(page, "workshop-tools-preview-stale");
+  let finishRead!: () => void;
+  const changed = new Promise<void>(resolve => { finishRead = resolve; });
+  await page.route("**/preview-shuffle", async route => {
+    await changed;
+    await route.fallback();
+  });
   await open(page, "Shuffle options");
-  await page
+  await panel(page)
     .getByRole("button", { name: "Preview shuffle", exact: true })
     .click();
   await page
     .getByRole("spinbutton", { name: "Number of tracks to keep at start" })
     .fill("2");
+  finishRead();
   await expect(
     panel(page).getByText("The draft, locks or options changed.", {
       exact: false,
@@ -822,7 +852,7 @@ test("invalid preview permutation is refused and snapshot view read failure has 
 }) => {
   await start(page, "workshop-tools-preview-invalid");
   await open(page, "Shuffle options");
-  await page
+  await panel(page)
     .getByRole("button", { name: "Preview shuffle", exact: true })
     .click();
   await expect(
@@ -844,8 +874,7 @@ test("manual snapshot preserves an empty draft rather than substituting Spotify 
   for (let i = 0; i < 3; i++) {
     const row = page.locator("[data-occurrence]").first();
     await row.getByRole("button", { name: /^Actions for / }).click();
-    await row
-      .getByRole("button", { name: "Remove from draft", exact: true })
+    await page.locator("#workshop-selection").getByRole("button", { name: "Remove from draft", exact: true })
       .click();
   }
   await expect(page.locator("[data-occurrence]")).toHaveCount(0);
@@ -867,49 +896,30 @@ test("manual snapshot preserves an empty draft rather than substituting Spotify 
   ).toEqual([]);
   expect(calls.filter((c) => c.path.endsWith("/commit"))).toHaveLength(0);
 });
-test("restore resolves dirty draft with Stay, Review-and-save, or Discard before one reviewed accepted restore", async ({
-  page,
-}) => {
+test("a failed or closed preview keeps the draft until a verified snapshot replaces it", async ({ page }) => {
   const calls = await start(page);
-  const row = page.locator("[data-occurrence]").first();
-  await row.getByRole("button", { name: /^Actions for / }).click();
-  await row
-    .getByRole("button", { name: "Remove from draft", exact: true })
-    .click();
-  await open(page, "Snapshots");
+  const rows = page.locator("[data-occurrence]");
+  await rows.first().getByRole("button", { name: /^Actions for / }).click();
+  await page.getByRole("button", { name: "Remove from draft", exact: true }).click();
   const restore = () =>
-    panel(page)
-      .locator('[data-snapshot-id="31"]')
-      .getByRole("button", { name: "Restore now", exact: true });
-  await restore().click();
-  await expect(page.getByRole("dialog")).toContainText(
-    "Keep your local draft?",
-  );
-  await page.getByRole("button", { name: "Stay", exact: true }).click();
-  expect(calls.filter((c) => c.path.endsWith("/restore-context"))).toHaveLength(
-    0,
-  );
-  await restore().click();
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: "Review & save", exact: true })
-    .click();
-  await expect(
-    page.getByRole("heading", { name: "Reviewed order", exact: true }),
-  ).toBeVisible();
-  expect(calls.filter((c) => c.path.endsWith("/restore-context"))).toHaveLength(
-    0,
-  );
-  await close(page);
+    panel(page).locator('[data-snapshot-id="31"]').getByRole("button", { name: "Restore now", exact: true }).click();
+  await page.route("**/snapshots/31/restore-context", route => route.fulfill({
+    status: 503,
+    json: { success: false, category: "error", error_code: "unavailable", message: "Preview unavailable." },
+  }), {times: 1});
   await open(page, "Snapshots");
-  await restore().click();
-  await page.getByRole("button", { name: "Discard", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "Review snapshot restore", exact: true }),
-  ).toBeVisible();
-  await page
-    .getByRole("button", { name: "Restore snapshot now", exact: true })
-    .dblclick();
+  await restore();
+  await expect(panel(page)).toContainText("Preview unavailable.");
+  await expect(rows).toHaveCount(2);
+  await restore();
+  await expect(panel(page)).toContainText("Closing this review keeps them.");
+  await close(page);
+  await expect(rows).toHaveCount(2);
+  expect(calls.filter(c => c.path.endsWith("/restore"))).toHaveLength(0);
+  await open(page, "Snapshots");
+  await restore();
+  await page.getByRole("button", { name: "Restore snapshot now", exact: true }).click();
+  await page.getByRole("button", { name: "Restore and replace draft", exact: true }).click();
   await expect(
     panel(page)
       .getByRole("region", { name: "Retained operation", exact: true })
@@ -975,8 +985,7 @@ test("privacy uses the shared metadata review and leaves an edited local track d
   const calls = await start(page);
   const row = page.locator("[data-occurrence]").first();
   await row.getByRole("button", { name: /^Actions for / }).click();
-  await row
-    .getByRole("button", { name: "Remove from draft", exact: true })
+  await page.locator("#workshop-selection").getByRole("button", { name: "Remove from draft", exact: true })
     .click();
   await open(page, "Playlist details");
   await page
@@ -1033,7 +1042,7 @@ test.describe("visual evidence", () => {
       path: new URL(`${info.project.name}-workshop.png`, root).pathname,
       fullPage: true,
     });
-    await page.getByRole("button", { name: "Tools", exact: true }).click();
+    await page.getByRole("button", { name: "Playlist tools", exact: true }).click();
     const options = page.getByRole("button", {
       name: "Shuffle options",
       exact: true,
@@ -1052,6 +1061,7 @@ test.describe("visual evidence", () => {
     await page.waitForTimeout(350);
     await page.keyboard.press("Escape");
     await expect(options).toBeFocused();
+    await close(page);
     await open(page, "Add tracks");
     await page
       .getByRole("searchbox", { name: "Track, artist or album" })
@@ -1088,4 +1098,80 @@ test.describe("visual evidence", () => {
     });
     await page.waitForTimeout(350);
   });
+});
+
+test("the direct shuffle shortcut previews once without saving", async ({page}) => {
+  const calls = await start(page);
+  const preview = page.getByRole("button", {name:"Preview shuffle", exact:true});
+  await expect(preview).toHaveAccessibleDescription(/Changes this draft only/);
+  await preview.click();
+  await expect.poll(() => calls.filter(c => c.path.endsWith("/preview-shuffle")).length).toBe(1);
+  await expect(page.getByRole("button", {name:"Review changes", exact:true})).toBeEnabled();
+  expect(calls.some(c => c.path.endsWith("/commit"))).toBe(false);
+});
+
+test("both shuffle controls explain why drafts with fewer than two tracks cannot shuffle", async ({ page }) => {
+  const calls = await start(page);
+  const rows = page.locator("[data-occurrence]");
+  const removeLast = async () => {
+    await rows.last().getByRole("button", { name: /^Actions for / }).click();
+    await page.getByRole("button", { name: "Remove from draft", exact: true }).click();
+  };
+  const quickPreview = page.getByRole("button", { name: "Preview shuffle", exact: true });
+  const checkFeedback = async (reason: string) => {
+    await expect(quickPreview).toBeDisabled();
+    await expect(quickPreview).toHaveAccessibleDescription(reason);
+    await expect(page.getByText(reason, { exact: true })).toBeVisible();
+    await open(page, "Shuffle options");
+    const toolPreview = panel(page).getByRole("button", { name: "Preview shuffle", exact: true });
+    await expect(toolPreview).toBeDisabled();
+    await expect(toolPreview).toHaveAccessibleDescription(reason);
+    await expect(panel(page).getByText(reason, { exact: true })).toBeVisible();
+    await close(page);
+  };
+
+  await removeLast();
+  await removeLast();
+  await expect(rows).toHaveCount(1);
+  await checkFeedback("A shuffle needs at least two tracks.");
+  await removeLast();
+  await expect(rows).toHaveCount(0);
+  await checkFeedback("Add tracks before previewing a shuffle.");
+  expect(calls.some(({ path }) => path.endsWith("/preview-shuffle"))).toBe(false);
+});
+
+test("an oversized shuffle with a repeated song warns at preview and blocks Save", async ({ page }) => {
+  const calls = await start(page);
+  const context = workshopContext();
+  context.snapshot_id = "reviewed-large-playlist";
+  context.tracks = Array.from({ length: 555 }, (_, i) => workshopTrack(i + 1));
+  context.tracks[554] = workshopTrack(1, "2026-02-01T12:00:00Z");
+  context.playlist.total_tracks = context.tracks.length;
+  context.algorithms = [{
+    class_name: "BasicShuffle",
+    name: "Basic",
+    description: "Shuffle tracks.",
+    parameters: {},
+  }];
+  await page.route("**/api/workshop/target", route => route.fulfill({ json: context }));
+  await page.route("**/api/workshop/target/preview-shuffle", route => route.fulfill({
+    json: {
+      success: true,
+      shuffled_uris: context.tracks.map((row) => row.uri).reverse(),
+      shuffled_sources: context.tracks.map((_, i) => i).reverse(),
+      algorithm_name: "Basic",
+    },
+  }));
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Evening Collection", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Preview shuffle", exact: true }).click();
+  const notice = page.locator(".sh-workshop-notice");
+  await expect(notice).toContainText(/Shuffle preview applied.*too many Spotify requests/);
+  await page.getByRole("button", { name: "Review changes", exact: true }).click();
+  await expect(panel(page).getByRole("alert")).toContainText("too many Spotify requests");
+  await expect(panel(page).getByRole("button", { name: "Save to Spotify", exact: true })).toBeDisabled();
+  await close(page);
+  await page.getByRole("button", { name: "Undo shuffle", exact: true }).click();
+  await expect(notice.filter({ hasText: "too many Spotify requests" })).toHaveCount(0);
+  expect(calls.some((call) => call.path.endsWith("/commit"))).toBe(false);
 });

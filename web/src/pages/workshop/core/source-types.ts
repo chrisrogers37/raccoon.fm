@@ -5,11 +5,19 @@ import type {
   SourceStagingSnapshot,
 } from "./types.ts";
 
+export type ObservedSource = DeepReadonly<PlaylistRef & {
+  snapshot_id: string;
+  baseline_track_uris: string[];
+}>;
 export type SourceContext = DeepReadonly<{
   target: PlaylistRef;
-  raid: PlaylistRef | null;
-  archive: (PlaylistRef & { baseline_track_uris: string[] }) | null;
+  raid: ObservedSource | null;
+  archive: ObservedSource | null;
 }>;
+export interface SourceRemovalReview {
+  readonly snapshot_id: string;
+  readonly track_uris: readonly string[];
+}
 export interface SourcePrepareInput {
   readonly actor: string;
   readonly target: DeepReadonly<PlaylistRef>;
@@ -41,13 +49,17 @@ export type SourceReviewedTask = DeepReadonly<
     (
       | {
           kind: "raid_promotion";
-          body: SourceTaskBody & { track_ids: readonly number[] };
+          body: SourceTaskBody & {
+            track_ids: readonly number[];
+            source_review: SourceRemovalReview | null;
+          };
         }
       | {
           kind: "archive_restore";
           body: SourceTaskBody & {
             source_playlist_id: string;
             track_uris: readonly string[];
+            source_review: SourceRemovalReview;
           };
         }
       | {
@@ -69,6 +81,8 @@ export interface SourceReviewedWork {
  * Failure/ambiguity needs explicit Finish/review, never an automatic retry/new key.
  */
 export interface SourceTargetConfirmation {
+  /** Present after opening a persisted receipt. Never auto-run a recovered step. */
+  readonly recovered?: boolean;
   readonly actor: string;
   readonly target: DeepReadonly<PlaylistRef>;
   readonly reviewId: number;

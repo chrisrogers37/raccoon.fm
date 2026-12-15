@@ -67,6 +67,7 @@ from shuffify.services.workshop_commit_service import (
     UnsupportedPlaylistItems,
     WorkshopCommitService,
 )
+from shuffify.services.workshop_recovery import pending_source_save
 from shuffify.services.workspace_control import lock_claim_control, require_current_grant
 from shuffify.spotify.dispatch_guard import SpotifyDispatchBlocked, SpotifyDispatchBusyCancel
 from shuffify.spotify.exceptions import (
@@ -356,23 +357,21 @@ def routine_starter_visit(workspace=None):
     return json_success("Starter visit recorded.", **visit)
 
 
-def _workshop_pin_snapshot(api, playlist_id, spotify_id, tracks):
-    """Only certify cached Workshop positions when they agree with one fresh Spotify revision."""
-    # Opening a playlist with distinct tracks reuses the cached pages. A user
-    # selecting an undated track can obtain its revision with Check current Spotify.
-    if len({row["uri"] for row in tracks}) == len(tracks):
-        return None
+def _workshop_baseline(api, playlist_id, spotify_id, tracks):
+    """Read ambiguous positions and their version together, never certify a cached copy by URI."""
     keys = [(row["uri"], occurrence_date_from_spotify(row.get("added_at"))) for row in tracks]
     if all(date is not None for _, date in keys) and len(set(keys)) == len(keys):
-        return None
+        return tracks, None
     try:
         observed = WorkshopCommitService(api).read_complete(playlist_id, spotify_id)
     except (IncompletePlaylistRead, UnsupportedPlaylistItems, SpotifyDispatchBusyCancel,
             SpotifyRateLimitError, SpotifyReadTransientError):
-        return None
-    if keys == [(row["uri"], occurrence_date_from_spotify(row.get("added_at"))) for row in observed.tracks]:
-        return observed.snapshot_id
-    return None
+        return tracks, None
+    if keys != [(row["uri"], occurrence_date_from_spotify(row.get("added_at"))) for row in observed.tracks]:
+        return tracks, None
+    # The stable observation owns all positional evidence. The current-state
+    # reader omits artist URLs, an optional display detail in Workshop.
+    return [dict(row, artist_urls=[]) for row in observed.tracks], observed.snapshot_id
 
 
 @api_bp.route("/workshop/<playlist_id>")
@@ -401,11 +400,13 @@ def workshop_context(playlist_id, api=None, workspace=None):
     sources, _pairs = load_schedule_context(workspace)
     data = playlist.to_dict()
     tracks = data.pop("tracks")
-    snapshot_id = _workshop_pin_snapshot(api, playlist_id, workspace.spotify_connection.spotify_id, tracks)
+    tracks, snapshot_id = _workshop_baseline(api, playlist_id, workspace.spotify_connection.spotify_id, tracks)
+    pending = pending_source_save(db.session, workspace, playlist_id)
     return json_success(
         "Workshop loaded.", playlist=data, tracks=tracks, algorithms=ShuffleService.list_algorithms(),
         **({"snapshot_id": snapshot_id} if snapshot_id else {}),
         upstream_sources=sources,
+        **({"pending_source_save": pending} if pending else {}),
         previous={"id": previous["id"], "name": previous["name"]} if previous else None,
         next={"id": following["id"], "name": following["name"]} if following else None,
         recently_loaded=recently_loaded(session.get("external_playlist_history")),

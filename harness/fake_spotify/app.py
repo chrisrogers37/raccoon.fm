@@ -533,8 +533,11 @@ def _register_api(app: Flask) -> None:
             raise APIError(400, f"You can remove a maximum of {MAX_WRITE_ITEMS} tracks per request.")
         if not all(isinstance(i.get("uri"), str) for i in items):
             raise APIError(400, "Every item needs a uri")
-        _store().remove(playlist, [i["uri"] for i in items])
-        return jsonify(snapshot_id=playlist.snapshot_id)
+        with _store().lock:
+            if g.body.get("snapshot_id", playlist.snapshot_id) != playlist.snapshot_id:
+                raise APIError(400, "Snapshot changed")
+            _store().remove(playlist, [i["uri"] for i in items])
+            return jsonify(snapshot_id=playlist.snapshot_id)
 
     @app.get("/v1/tracks/<id>")  # named as in Spotify's schema, as every route parameter is
     def track(id):

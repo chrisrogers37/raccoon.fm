@@ -31,7 +31,10 @@ def apply(runtime, prepared, label):
         resource, values = action['resource'], action['track_uris']
         baseline = expected_baseline(runtime, resource, action['before'])
         options = {'position': action['position']} if action['kind'] == 'add' else {}
-        getattr(runtime.journal, 'ensure_' + action['kind'])(resource, values, expected_baseline=baseline, **options)
+        journal_options = {'snapshot_bound': True} if action.get('snapshot_bound') else {}
+        getattr(runtime.journal, 'ensure_' + action['kind'])(
+            resource, values, expected_baseline=baseline, **options, **journal_options,
+        )
         if not getattr(runtime.api, 'playlist_' + action['kind'] + '_items')(resource, values, **options):
             raise JobExecutionError(f"{label} playlist_{action['kind']}_items returned falsy")
     runtime.check_pending_control()

@@ -59,7 +59,7 @@ def _open_tool(page, name):
     }.get(name, name)
     button = page.get_by_role("button", name=name, exact=True)
     if not button.is_visible():
-        page.get_by_role("button", name="Tools", exact=True).click()
+        page.get_by_role("button", name="Playlist tools", exact=True).click()
     button.click()
     expect(_panel(page).get_by_role("heading", name=name, exact=True)).to_be_visible()
 
@@ -78,7 +78,7 @@ def _open_inbox(page):
 def _remove_row(page, index=0):
     row = _rows(page).nth(index)
     row.get_by_role("button", name=re.compile("^Actions for ")).click()
-    row.get_by_role("button", name="Remove from draft", exact=True).click()
+    page.locator("#workshop-selection").get_by_role("button", name="Remove from draft", exact=True).click()
 
 
 def _preview(page):
@@ -90,8 +90,8 @@ def _preview(page):
 
 
 def _review(page):
-    page.get_by_role("button", name="Review & save", exact=True).click()
-    expect(_panel(page).get_by_role("heading", name="Review save", exact=True)).to_be_visible()
+    page.get_by_role("button", name="Review changes", exact=True).click()
+    expect(_panel(page).get_by_role("heading", name="Review changes", exact=True)).to_be_visible()
     expect(_panel(page).get_by_role("button", name="Save to Spotify", exact=True)).to_be_visible()
     return _panel(page).inner_text()
 
@@ -183,7 +183,7 @@ def test_morning_mix_previews_keeps_options_adds_a_track_and_saves_once_after_re
     draft = _uris(page)
     assert fake.playlist(MORNING_MIX) == unchanged and s.writes("POST", _commit(MORNING_MIX)) == []
     summary = _review(page)
-    assert "Added occurrences" in summary and "Reviewed desired order" in summary
+    assert "added" in summary and "View full orders" in summary
     _close_tool(page)
     assert _uris(page) == draft and fake.playlist(MORNING_MIX) == unchanged
     _review(page)
@@ -212,9 +212,9 @@ def test_on_repeat_moves_and_removes_one_occurrence_by_keyboard(fake, open_sessi
     row = _rows(page).nth(1)
     row.get_by_role("button", name=re.compile("^Actions for ")).focus()
     page.keyboard.press("Enter")
-    expect(row.get_by_role("button", name="Move up", exact=True)).to_be_focused()
+    expect(page.locator("#workshop-selection").get_by_role("button", name="Move up", exact=True)).to_be_focused()
     page.keyboard.press("Tab")
-    expect(row.get_by_role("button", name="Move down", exact=True)).to_be_focused()
+    expect(page.locator("#workshop-selection").get_by_role("button", name="Move down", exact=True)).to_be_focused()
     page.keyboard.press("Enter")
     row = page.locator(f'[data-occurrence="{key}"]')
     expect(_rows(page).nth(2)).to_have_attribute("data-occurrence", key)
@@ -224,21 +224,21 @@ def test_on_repeat_moves_and_removes_one_occurrence_by_keyboard(fake, open_sessi
     # selecting its text and typing, so the 1 follows the 3 and the row goes last. Two frames pass before each focus
     # check so it proves the handoff rather than the focus the keypress already left on the control.
     _settle(page)
-    expect(row.get_by_role("button", name="Move down", exact=True)).to_be_focused()
-    expect(row.get_by_label("Move to position", exact=True)).to_have_value("3")
+    expect(page.locator("#workshop-selection").get_by_role("button", name="Move down", exact=True)).to_be_focused()
+    expect(page.locator("#workshop-selection").get_by_label("Move to position", exact=True)).to_have_value("3")
     assert _shown(page)[2] == [key, uri]
     page.keyboard.press("Enter")
     expect(_rows(page).nth(3)).to_have_attribute("data-occurrence", key)
     _settle(page)
-    expect(row.get_by_role("button", name="Move down", exact=True)).to_be_focused()
-    expect(row.get_by_label("Move to position", exact=True)).to_have_value("4")
-    row.get_by_label("Move to position", exact=True).fill("1")
-    row.get_by_role("button", name="Move", exact=True).press("Enter")
+    expect(page.locator("#workshop-selection").get_by_role("button", name="Move down", exact=True)).to_be_focused()
+    expect(page.locator("#workshop-selection").get_by_label("Move to position", exact=True)).to_have_value("4")
+    page.locator("#workshop-selection").get_by_label("Move to position", exact=True).fill("1")
+    page.locator("#workshop-selection").get_by_role("button", name="Move", exact=True).press("Enter")
     expect(_rows(page).nth(0)).to_have_attribute("data-occurrence", key)
     _settle(page)
-    expect(row.get_by_role("button", name="Move", exact=True)).to_be_focused()
+    expect(page.locator("#workshop-selection").get_by_role("button", name="Move", exact=True)).to_be_focused()
     assert _shown(page)[0] == [key, uri]
-    row.get_by_role("button", name="Remove from draft", exact=True).click()
+    page.locator("#workshop-selection").get_by_role("button", name="Remove from draft", exact=True).click()
     expect(_rows(page)).to_have_count(9)
     assert key not in [value[0] for value in _shown(page)]
     assert Counter(_uris(page)) == Counter(before) - Counter([uri])
@@ -267,7 +267,7 @@ def test_long_haul_scrolls_with_the_page_and_its_last_row_clears_the_footer(fake
     assert fake.playlist(LONG_HAUL) == unchanged
     _review(page)
     _close_tool(page)
-    expect(page.get_by_role("button", name="Review & save", exact=True)).to_be_focused()
+    expect(page.get_by_role("button", name="Review changes", exact=True)).to_be_focused()
     expect(_rows(page)).to_have_count(249)
     _review(page)
     _save_to_spotify(page, LONG_HAUL)
@@ -284,7 +284,7 @@ def test_setup_deep_links_open_their_task_and_return_focus_to_its_tool(fake, ope
     page.goto(f"{WORKSHOP}?setup={kind}", wait_until="networkidle")
     expect(_panel(page).get_by_role("heading", name=title, exact=True)).to_be_visible()
     page.keyboard.press("Escape")
-    expect(page.get_by_role("button", name="Tools", exact=True)).to_be_focused()
+    expect(page.get_by_role("button", name="Playlist tools", exact=True)).to_be_focused()
     assert s.sent == [] and fake.playlist(MORNING_MIX) == unchanged
     s.assert_clean()
 
@@ -308,6 +308,36 @@ def test_a_setup_step_closed_from_its_end_returns_to_its_tool_with_the_opener_in
 
 
 @pytest.mark.parametrize("width,height", SIZES)
+def test_saved_order_with_duplicates_reloads_the_selected_copies(fake, open_session, width, height):
+    unchanged = fake.playlist(ON_REPEAT)
+    s = open_session(width, height)
+    page = s.page
+    page.goto(f"{APP}/workshop/{ON_REPEAT}", wait_until="networkidle")
+    _remove_row(page)
+    saved = _uris(page)
+    _open_tool(page, "Saved drafts")
+    page.get_by_label("Draft name", exact=True).fill(DRAFT_NAME)
+    page.get_by_role("button", name="Save named draft", exact=True).click()
+    expect(_panel(page).get_by_role("heading", name=DRAFT_NAME, exact=True)).to_be_visible()
+    # Saving a named copy leaves the Spotify draft dirty. Explicitly reset
+    # the editor so a load must recover the saved occurrence identities.
+    _close_tool(page)
+    page.get_by_role("button", name="Discard draft changes", exact=True).click()
+    page.get_by_role("dialog").get_by_role("button", name="Discard draft", exact=True).click()
+    expect(_rows(page)).to_have_count(len(unchanged["uris"]))
+    assert _uris(page) == unchanged["uris"]
+    page.reload(wait_until="networkidle")
+    _open_tool(page, "Saved drafts")
+    with page.expect_response(lambda r: "/workshop/sessions/" in r.url and r.request.method == "GET") as response:
+        page.get_by_role("button", name=f"Load {DRAFT_NAME}", exact=True).click()
+    assert response.value.json()["session"]["occurrence_map"]["sources"] == list(range(1, 10))
+    expect(_rows(page)).to_have_count(len(saved))
+    assert _uris(page) == saved
+    assert s.writes("POST", _commit(ON_REPEAT)) == [] and fake.playlist(ON_REPEAT) == unchanged
+    s.assert_clean()
+
+
+@pytest.mark.parametrize("width,height", SIZES)
 def test_saved_draft_saves_loads_over_a_draft_after_asking_and_deletes_without_writing_spotify(
     fake, open_session, width, height
 ):
@@ -317,13 +347,13 @@ def test_saved_draft_saves_loads_over_a_draft_after_asking_and_deletes_without_w
     page.goto(WORKSHOP, wait_until="networkidle")
     _remove_row(page)
     saved = _uris(page)
-    page.get_by_role("button", name="Named drafts", exact=True).click()
+    _open_tool(page, "Saved drafts")
     page.get_by_label("Draft name", exact=True).fill(DRAFT_NAME)
     page.get_by_role("button", name="Save named draft", exact=True).click()
     expect(_panel(page).get_by_role("heading", name=DRAFT_NAME, exact=True)).to_be_visible()
     _close_tool(page)
     _remove_row(page)
-    page.get_by_role("button", name="Named drafts", exact=True).click()
+    _open_tool(page, "Saved drafts")
     page.get_by_role("button", name=f"Load {DRAFT_NAME}", exact=True).click()
     dialog = page.get_by_role("dialog")
     expect(dialog).to_contain_text("Load saved draft?")

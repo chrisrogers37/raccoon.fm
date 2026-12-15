@@ -76,8 +76,16 @@ def queued(db_app):
             response.status_code = 400
             response._content = b'{"error":{"message":"Bad request"}}'
             return response
-        assert method == "PUT" and url.endswith("/playlists/playlist/items")
-        if "range_start" in body:
+        assert url.endswith("/playlists/playlist/items")
+        if method == "POST":
+            position = body.get("position", len(world.uris))
+            world.uris[position:position] = list(body["uris"])
+            world.stamps[position:position] = ["ADDED"] * len(body["uris"])
+        elif method == "DELETE":
+            kept = [(uri, date) for uri, date in world.rows() if uri not in {item["uri"] for item in body["items"]}]
+            world.uris = [uri for uri, _ in kept]
+            world.stamps = [stamp for _, stamp in kept]
+        elif "range_start" in body:
             if world.apply_moves:
                 start, before = body["range_start"], body["insert_before"]
                 for rows in (world.uris, world.stamps):
@@ -96,9 +104,9 @@ def queued(db_app):
     api._http._session.request = transport
     repository, store, scope = OperationRepository(), HistoryStore(), get_history_scope({})
 
-    def accept(desired, sources, baseline=None, added_at=None, *, claim=True, reviewed_pins=None):
+    def accept(desired, sources, baseline=None, added_at=None, *, claim=True, reviewed_pins=None, **review):
         command = {"playlist_id": "playlist", "baseline_track_uris": list(world.uris if baseline is None else baseline),
-                   "track_uris": desired, "sources": sources}
+                   "track_uris": desired, "sources": sources, **review}
         if added_at is not None:
             command["baseline_added_at"] = added_at
         if reviewed_pins is not None:
@@ -157,6 +165,15 @@ def _large_duplicate_playlist(world, size=3_000):
     return world.rows()
 
 
+@pytest.fixture
+def fixed_lease_clock(queued, monkeypatch):
+    # Heartbeats are off in these request-count tests. Measure the provider
+    # budget independently of how long the thousands of fake rows take on CI.
+    instant = datetime.now(timezone.utc)
+    monkeypatch.setattr(queued.repository, "_now", lambda session: instant)
+
+
+@pytest.mark.usefixtures("fixed_lease_clock")
 def test_registered_worker_verifies_one_move_within_the_request_budget(queued):
     before = _large_duplicate_playlist(queued.world, size=2_550)
     sources = [*range(1, len(before)), 0]
@@ -243,6 +260,7 @@ def test_worker_waits_for_final_revision_without_resending_either_move(queued, m
     assert queued.world.stamps == [STAMPS[name] for name in "NOKHI"]
 
 
+@pytest.mark.usefixtures("fixed_lease_clock")
 def test_large_positional_save_over_budget_aborts_before_freezing_or_writing(queued):
     before = _large_duplicate_playlist(queued.world)
     sources = list(reversed(range(len(before))))
@@ -306,13 +324,55 @@ def test_recovery_of_a_lost_http_response_leaves_the_same_uri_swap_unverified(qu
     assert queued.world.rows() == [(X, STAMPS["N"]), (X, STAMPS["O"]), (K, STAMPS["K"]), (H, STAMPS["H"])]
 
 
-def test_swap_of_indistinguishable_copies_is_already_applied(queued):
+@pytest.mark.parametrize("stamp", [STAMPS["O"], None])
+def test_swap_of_indistinguishable_copies_is_refused(queued, stamp):
     queued.world.uris[:] = [X, X]
-    queued.world.stamps[:] = [STAMPS["O"], STAMPS["O"]]
-    _operation, lease = queued.accept([X, X], [1, 0])
-    result = run(queued.runtime(lease))
-    assert result.result["target_status"] == "already_applied"
+    queued.world.stamps[:] = [stamp, stamp]
+    _operation, lease = queued.accept([X, X], [1, 0], added_at=[stamp, stamp],
+                                     reviewed_mode="move", baseline_snapshot_id="1")
+    with pytest.raises(OperationAborted) as raised:
+        run(queued.runtime(lease))
+    assert raised.value.result["target_status"] == "not_written"
+    assert raised.value.result["error_code"] == "indistinguishable_occurrences"
     assert queued.world.requests == []
+
+
+def test_versioned_copy_choice_refuses_an_intervening_indistinguishable_swap(queued):
+    queued.world.uris[:] = [X, K, X]
+    stamps = queued.world.stamps[:] = [STAMPS["O"], STAMPS["K"], STAMPS["O"]]
+    queued.world.revision += 1  # Spotify shows the same rows after exchanging the equal copies.
+    _operation, lease = queued.accept([X, X, K], [0, 2, 1], added_at=stamps,
+                                     reviewed_mode="move", baseline_snapshot_id="1")
+    with pytest.raises(OperationAborted) as raised:
+        run(queued.runtime(lease))
+    assert raised.value.result["error_code"] == "stale_draft"
+    assert queued.world.requests == []
+
+
+@pytest.mark.parametrize(("mode", "sources", "desired", "method", "expected_dates"), [
+    ("move", [2, 0, 1], [FOURTH, K, H], "PUT", ["I", "K", "H"]),
+    ("add", [0, None, 1, 2], [K, X, H, FOURTH], "POST", ["K", None, "H", "I"]),
+    ("remove", [0, 2], [K, FOURTH], "DELETE", ["K", "I"]),
+])
+def test_reviewed_writes_keep_existing_dates(queued, mode, sources, desired, method, expected_dates):
+    stamps = queued.world.stamps[:] = [STAMPS[key] for key in ("K", "H", "I")]
+    queued.world.uris[:] = [K, H, FOURTH]
+    _, lease = queued.accept(desired, sources, added_at=stamps, reviewed_mode=mode, baseline_snapshot_id="1")
+    result = run(queued.runtime(lease))
+    assert result.result["target_status"] == "saved"
+    assert [sent for sent, _ in queued.world.requests] == [method]
+    assert queued.world.rows() == list(zip(desired, [STAMPS[key] if key else "ADDED" for key in expected_dates]))
+
+
+def test_reviewed_replacement_recreates_the_selected_survivors(queued):
+    queued.world.uris[:] = [X, H, X]
+    stamps = queued.world.stamps[:] = [STAMPS["O"], STAMPS["H"], STAMPS["N"]]
+    _, lease = queued.accept([H, X], [1, 2], added_at=stamps,
+                             reviewed_mode="replace", baseline_snapshot_id="1")
+    result = run(queued.runtime(lease))
+    assert result.result["target_status"] == "saved"
+    assert queued.world.requests == [("PUT", {"uris": [H, X]})]
+    assert queued.world.rows() == [(H, "REPLACED"), (X, "REPLACED")]
 
 
 def test_a_move_spotify_acknowledges_but_did_not_apply_is_not_a_verified_save(queued):

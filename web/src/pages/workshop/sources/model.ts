@@ -1,3 +1,4 @@
+import { reviewSourceRemoval } from "../core/source-review.ts";
 import type { JsonRecord, WorkshopTrack } from "../../../api/contracts.ts";
 import { ProtocolError } from "../../../api/errors.ts";
 import { count, id as positive, record } from "../../../api/guards.ts";
@@ -56,6 +57,16 @@ export function prepareTasks(
       throw Error(
         "Some staged tracks are missing from the draft. Add them back or discard staging.",
       );
+    if (
+      entry.kind === "archive_restore" &&
+      tasks.some(
+        (task) =>
+          task.kind === "raid_promotion" &&
+          task.source?.id === source?.id &&
+          task.body.source_review?.track_uris.length,
+      )
+    )
+      throw Error("Inbox and Archive are linked to the same playlist. Save each source change separately.");
     const token = key();
     const base = {
       id: token,
@@ -73,7 +84,11 @@ export function prepareTasks(
         ...base,
         kind: entry.kind,
         label: "Finish pending tracks",
-        body: { ...body, track_ids: entry.pending_rows.map((x) => x.id) },
+        body: {
+          ...body,
+          track_ids: entry.pending_rows.map((x) => x.id),
+          source_review: source ? reviewSourceRemoval(source, selected, entry.kind) : null,
+        },
       });
     else if (entry.kind === "archive_restore")
       tasks.push({
@@ -84,6 +99,7 @@ export function prepareTasks(
           ...body,
           source_playlist_id: source!.id,
           track_uris: [...selected],
+          source_review: reviewSourceRemoval(source!, selected, entry.kind),
         },
       });
     else {

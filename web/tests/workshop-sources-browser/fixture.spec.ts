@@ -32,11 +32,11 @@ test("source fixture panels load through production routes with retained staging
   ).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(
-    panel(page).getByRole("heading", { level: 2, name: "Workshop tools", exact: true }),
+    panel(page).getByRole("heading", { level: 2, name: "Playlist tools", exact: true }),
   ).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(
-    page.getByRole("button", { name: "Tools", exact: true }),
+    page.getByRole("button", { name: "Playlist tools", exact: true }),
   ).toBeFocused();
   await expect(page.locator("[data-occurrence]")).toHaveCount(4);
 });
@@ -51,7 +51,7 @@ test("fixture source failure preserves saved target and explicit reviewed cleanu
     .click();
   await close(page);
   await page
-    .getByRole("button", { name: "Review & save", exact: true })
+    .getByRole("button", { name: "Review changes", exact: true })
     .click();
   await panel(page)
     .getByRole("button", { name: "Save to Spotify", exact: true })

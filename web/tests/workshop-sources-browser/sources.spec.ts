@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { checks, start, open, close, panel } from "./helpers";
+import { workshopContext, workshopTrack } from "../../src/fixtures/workshop";
 checks();
 test("one common Save freezes source review and finishes target before its exact pending cleanup", async ({
   page,
@@ -12,7 +13,7 @@ test("one common Save freezes source review and finishes target before its exact
   expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
   await close(page);
   await page
-    .getByRole("button", { name: "Review & save", exact: true })
+    .getByRole("button", { name: "Review changes", exact: true })
     .click();
   await expect(
     panel(page).getByText("Finish pending tracks", { exact: false }),
@@ -86,8 +87,7 @@ test("explicit Finish review replaces only the failed source key and releases it
   const calls = await start(page, "workshop-sources-finalize-failed");
   const row = page.locator("[data-occurrence]").first();
   await row.getByRole("button", { name: /^Actions for / }).click();
-  await row
-    .getByRole("button", { name: "Remove from draft", exact: true })
+  await page.locator("#workshop-selection").getByRole("button", { name: "Remove from draft", exact: true })
     .click();
   await open(page, "Archive");
   await panel(page)
@@ -96,7 +96,7 @@ test("explicit Finish review replaces only the failed source key and releases it
     .click();
   await close(page);
   await page
-    .getByRole("button", { name: "Review & save", exact: true })
+    .getByRole("button", { name: "Review changes", exact: true })
     .click();
   await expect(
     panel(page).getByText("Finish archiving removed tracks", { exact: false }),
@@ -159,7 +159,7 @@ test("archive bootstrap failure holds manual editing until explicit settings rea
   const row = page.locator("[data-occurrence]").first();
   await row.getByRole("button", { name: /^Actions/ }).click();
   await expect(
-    row.getByRole("button", { name: "Remove from draft", exact: true }),
+    page.locator("#workshop-selection").getByRole("button", { name: "Remove from draft", exact: true }),
   ).toBeDisabled();
   await page
     .getByRole("button", { name: "Retry archive settings read", exact: true })
@@ -172,41 +172,45 @@ test("archive bootstrap failure holds manual editing until explicit settings rea
   ).toHaveCount(0);
   await row.getByRole("button", { name: /^Actions/ }).click();
   await expect(
-    row.getByRole("button", { name: "Remove from draft", exact: true }),
+    page.locator("#workshop-selection").getByRole("button", { name: "Remove from draft", exact: true }),
   ).toBeEnabled();
   expect(calls.filter((x) => x.method === "POST")).toHaveLength(0);
 });
-test("archive Add all stages duplicate physical rows but appends missing target URIs once", async ({
+test("single and bulk archive restore preserve duplicate rows while a unique row can be restored", async ({
   page,
 }) => {
-  const calls = await start(page);
+  const calls = await start(page, "workshop-sources-duplicate-archive");
   await open(page, "Archive");
   await expect(panel(page).locator("[data-archive-row]")).toHaveCount(3);
-  await panel(page)
-    .getByRole("button", { name: "Add all to draft", exact: true })
-    .click();
-  await expect(panel(page).locator("[data-archive-row]")).toHaveCount(0);
+  const add = panel(page).getByRole("button", { name: "Add to draft", exact: true });
+  await add.first().click();
+  await expect(panel(page).getByText(/track has multiple copies/)).toBeVisible();
+  await panel(page).getByRole("button", { name: "Add all to draft", exact: true }).click();
+  await expect(panel(page).getByText(/archive has duplicate tracks/)).toBeVisible();
+  await expect(panel(page).locator("[data-archive-row]")).toHaveCount(3);
+  await add.nth(1).click();
   await close(page);
-  await expect(page.locator("[data-occurrence]")).toHaveCount(5);
-  await page
-    .getByRole("button", { name: "Review & save", exact: true })
-    .click();
-  await panel(page)
-    .getByRole("button", { name: "Save to Spotify", exact: true })
-    .click();
-  await expect
-    .poll(
-      () => calls.filter((x) => x.path.endsWith("/finalize-restore")).length,
-    )
-    .toBe(1);
-  const body = JSON.parse(
-    calls.find((x) => x.path.endsWith("/finalize-restore"))!.body!,
-  );
-  expect(body.track_uris).toEqual(
-    [6, 7, 6].map((x) => `spotify:track:${String(x).padStart(22, "0")}`),
-  );
-  expect(body.target_track_uris).toHaveLength(5);
+  await expect(page.locator("[data-occurrence]")).toHaveCount(4);
+  await page.getByRole("button", { name: "Review changes", exact: true }).click();
+  await expect(panel(page).getByText("1 track will be removed from Evening archive.")).toBeVisible();
+  await panel(page).getByRole("button", { name: "Save to Spotify", exact: true }).click();
+  await expect.poll(() => calls.filter((x) => x.path.endsWith("/finalize-restore")).length).toBe(1);
+  const body = JSON.parse(calls.find((x) => x.path.endsWith("/finalize-restore"))!.body!);
+  const selected = ["spotify:track:0000000000000000000007"];
+  expect(body.track_uris).toEqual(selected);
+  expect(body.source_review).toEqual({ snapshot_id: "archive-1", track_uris: selected });
+  await close(page);
+  await open(page, "Archive");
+  await expect(
+    panel(page).getByRole("article").filter({ hasText: "Finish archive restorations" })
+      .getByText("Source task completed.", { exact: true }).first(),
+  ).toBeVisible();
+  const remaining = panel(page).locator("[data-archive-row]");
+  await expect(remaining).toHaveCount(2);
+  await expect(remaining.nth(0)).toHaveAttribute("data-archive-row", /0006-0$/);
+  await expect(remaining.nth(1)).toHaveAttribute("data-archive-row", /0006-1$/);
 });
+
 test("staged archive keeps its old identity across relink and changes only after an explicit new review", async ({
   page,
 }) => {
@@ -232,7 +236,7 @@ test("staged archive keeps its old identity across relink and changes only after
   ).toBeVisible();
   await close(page);
   await page
-    .getByRole("button", { name: "Review & save", exact: true })
+    .getByRole("button", { name: "Review changes", exact: true })
     .click();
   await expect(
     panel(page)
@@ -258,7 +262,7 @@ test("staged archive keeps its old identity across relink and changes only after
     .click();
   await close(page);
   await page
-    .getByRole("button", { name: "Review & save", exact: true })
+    .getByRole("button", { name: "Review changes", exact: true })
     .click();
   await panel(page)
     .getByRole("button", { name: "Save to Spotify", exact: true })
@@ -279,11 +283,10 @@ test("unknown archive append keeps its saved target and separate inspection neve
   const calls = await start(page, "workshop-sources-append-unknown");
   const row = page.locator("[data-occurrence]").first();
   await row.getByRole("button", { name: /^Actions/ }).click();
-  await row
-    .getByRole("button", { name: "Remove from draft", exact: true })
+  await page.locator("#workshop-selection").getByRole("button", { name: "Remove from draft", exact: true })
     .click();
   await page
-    .getByRole("button", { name: "Review & save", exact: true })
+    .getByRole("button", { name: "Review changes", exact: true })
     .click();
   await panel(page)
     .getByRole("button", { name: "Save to Spotify", exact: true })
@@ -581,7 +584,7 @@ test("a proved unstarted source refusal retains its facts and needs fresh exact 
     .click();
   await close(page);
   await page
-    .getByRole("button", { name: "Review & save", exact: true })
+    .getByRole("button", { name: "Review changes", exact: true })
     .click();
   await panel(page)
     .getByRole("button", { name: "Save to Spotify", exact: true })
@@ -821,6 +824,8 @@ test("confirmed dismissal survives source rollback and refresh without presentin
 test("read retry re-enables after the complete hint but waits for an explicit click", async ({
   page,
 }) => {
+  const startAt = Date.parse("2026-01-03T12:00:00Z");
+  await page.clock.setFixedTime(startAt);
   const calls = await start(page, "workshop-sources-read-rate");
   await open(page, "Inbox");
   const retry = panel(page).getByRole("button", {
@@ -828,6 +833,7 @@ test("read retry re-enables after the complete hint but waits for an explicit cl
     exact: true,
   });
   await expect(retry).toBeDisabled();
+  await page.clock.setFixedTime(startAt + 1200);
   await expect(retry).toBeEnabled();
   expect(calls.filter((x) => x.path.endsWith("/pending-raids"))).toHaveLength(
     1,
@@ -872,7 +878,7 @@ test("verified manual Add refreshes the displayed target only from matching fres
   await expect(page.locator("[data-occurrence] h3")).toHaveText(tracks.map((track) => track.name));
   expect(writes).toBe(1);
   expect(reads).toBe(1);
-  await expect(page.getByRole("button", {name: "Review & save", exact: true})).toBeDisabled();
+  await expect(page.getByRole("button", {name: "Review changes", exact: true})).toBeDisabled();
 });
 
 
@@ -921,3 +927,91 @@ for (const state of ["queued", "succeeded", "failed"] as const) {
     await expect(panel(page).getByRole("button", { name: "Run reviewed action", exact: true })).toHaveCount(0);
   });
 }
+
+for (const source of ["Archive", "Inbox"] as const) {
+  test(`reload after a target save resumes ${source} only on explicit request`, async ({ page }) => {
+    const calls = await start(page);
+    const archive = source === "Archive";
+    if (archive) {
+      await page.locator("[data-occurrence]").first().locator("[data-row-actions]").click();
+      await page.getByRole("button", { name: "Remove from draft", exact: true }).click();
+    } else {
+      await open(page, "Inbox");
+      await panel(page).locator('[data-pending-id="11"]')
+        .getByRole("button", { name: "Add to draft", exact: true }).click();
+      await close(page);
+    }
+    const op = {
+      id: 6001, kind: "workshop_commit", state: "running", targets: ["target"],
+      started_at: null, completed_at: null, progress: {}, result: null,
+      recovery: { available: false, action: null, reason: null },
+    };
+    const status = "**/api/operations/6001";
+    await page.route(status, route => route.fulfill({ json: { success: true, operation: op } }));
+    const firstRead = page.waitForResponse(status);
+    await page.getByRole("button", { name: "Review changes", exact: true }).click();
+    await panel(page).getByRole("button", { name: "Save to Spotify", exact: true }).click();
+    await firstRead;
+    const parent = calls.find(call => call.path.endsWith("/commit"))!;
+    const order = JSON.parse(parent.body!);
+    expect(order.source_plan.steps).toHaveLength(1);
+    const step = order.source_plan.steps[0];
+    const context = workshopContext();
+    context.tracks = order.track_uris.map((u: string) => workshopTrack(Number(u.split(":").at(-1))));
+    const pending = {
+      ...order, key: parent.key,
+      operation: { ...op, state: "succeeded", result: {
+        success: true, target_status: "saved", saved_track_uris: order.track_uris,
+        confirmed_batches: 1, total_batches: 1,
+      } },
+      children: [],
+      tasks: [{
+        id: step.key, key: step.key, kind: step.kind,
+        label: archive ? "Finish archiving removed tracks" : "Finish pending tracks",
+        source: { id: step.body.source_playlist_id, name: step.source_name },
+        selectedCount: 1, dependsOn: [], body: { ...step.body, target_track_uris: order.track_uris },
+      }],
+    };
+    await page.route("**/api/workshop/target", route => route.fulfill({
+      json: { ...context, pending_source_save: pending },
+    }));
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Review save results", exact: true })).toBeVisible();
+    await expect(page.locator("[data-occurrence]")).toHaveCount(order.track_uris.length);
+    await open(page, source);
+    const posts = () => calls.filter(call => call.method === "POST");
+    const resume = panel(page).getByRole("button", { name: "Run reviewed cleanup", exact: true });
+    await expect(resume).toBeVisible();
+    expect(posts()).toHaveLength(1);
+    await resume.click();
+    await expect(panel(page).getByRole("article").getByText("Source task completed.", { exact: true }).first())
+      .toBeVisible();
+    expect(posts()).toHaveLength(2);
+    expect(posts()[1]!.key).toBe(step.key);
+    expect(JSON.parse(posts()[1]!.body!)).toEqual(pending.tasks[0]!.body);
+  });
+}
+
+test("delayed review cannot replace a newer playlist search", async ({ page }) => {
+  const calls = await start(page);
+  await page.locator("[data-occurrence]").first().locator("[data-row-actions]").click();
+  await page.getByRole("button", { name: "Remove from draft", exact: true }).click();
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/workshop/target/source-context?*", async route => {
+    await gate;
+    await route.fallback();
+  });
+  const read = page.waitForRequest("**/api/workshop/target/source-context?*");
+  await page.getByRole("button", { name: "Review changes", exact: true }).click();
+  await read;
+  await page.getByRole("button", { name: "Switch playlist" }).click();
+  const search = page.getByLabel("Find a playlist");
+  await search.fill("morning");
+  const response = page.waitForResponse("**/api/workshop/target/source-context?*");
+  release();
+  await response;
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue("morning");
+  expect(calls.filter(c => c.method === "POST")).toHaveLength(0);
+});

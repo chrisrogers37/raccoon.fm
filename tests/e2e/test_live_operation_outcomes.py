@@ -260,7 +260,7 @@ def test_workshop_collect_keeps_a_draft_and_drip_saves_it_before_a_fresh_review(
         assert drip_url not in posts and fake.uris(TARGET) == original
         page.screenshot(path=tmp_path / f"drip-draft-conflict-{width}.png", full_page=True)
         dialog.get_by_role("button", name="Review & save", exact=True).click()
-        expect(_panel(page).get_by_role("heading", name="Review save", exact=True)).to_be_visible()
+        expect(_panel(page).get_by_role("heading", name="Review changes", exact=True)).to_be_visible()
         _workshop()._save_to_spotify(page, TARGET)
         assert fake.uris(TARGET) == original[1:]
         assert posts.count(commit_url) == 1 and drip_url not in posts
@@ -382,7 +382,7 @@ def test_workshop_draft_leave_offers_save_discard_or_stay(alice, fake, live_brow
         assert page.url == workshop and _workshop()._uris(page) == original[1:]
         _nav_to_settings(page)
         leave.get_by_role("button", name="Review & save", exact=True).click()
-        expect(_panel(page).get_by_role("heading", name="Review save", exact=True)).to_be_visible()
+        expect(_panel(page).get_by_role("heading", name="Review changes", exact=True)).to_be_visible()
         assert page.url == workshop and fake.uris(TARGET) == original
         _workshop()._close_tool(page)
         _nav_to_settings(page)

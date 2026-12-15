@@ -457,14 +457,18 @@ def test_changed_pending_identity_refuses_before_db_receipt_or_source_auth(inbox
     assert ActivityLog.query.count() == 0
 
 
-def test_source_removal_count_reports_physical_occurrences_independently_of_db_rows(inbox):
-    inbox.world.playlists["collection"]["track_uris"] = [uri(4), uri(4), uri(4), uri(5)]
+def test_ambiguous_collection_copy_keeps_inbox_receipt_without_a_spotify_write(inbox):
+    tracks = [uri(4), uri(4), uri(4), uri(5)]
+    inbox.world.playlists["collection"]["track_uris"] = tracks.copy()
     completed = inbox.run_dismiss(inbox.enqueue_dismiss())
     result = completed.journal["result"]
-    assert completed.state == "succeeded"
-    assert result["dismissed_count"] == 2 and result["source_removed_count"] == 4
-    assert inbox.world.playlists["collection"]["track_uris"] == []
-    assert len(inbox.world.writes) == 1
+    assert completed.state == "failed"
+    assert result["database_status"] == "complete"
+    assert result["dismissed_count"] == 2 and result["source_removed_count"] == 0
+    assert result["error_code"] == "ambiguous_source_selection"
+    assert "multiple copies" in result["message"]
+    assert inbox.world.playlists["collection"]["track_uris"] == tracks
+    assert inbox.world.writes == []
 
 
 def test_rejected_later_cleanup_batch_restores_only_source_and_keeps_accepted_db_receipt(inbox):

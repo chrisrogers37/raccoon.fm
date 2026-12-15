@@ -16,6 +16,7 @@ from shuffify.services.operations.executors.finalizers import (
     FinalizeRestoreConfig,
     FinalizeRow,
     FinalizerRejected,
+    SourceRemovalReview,
     execute_archive_append,
     execute_finalize_raids,
     execute_finalize_restore,
@@ -66,6 +67,7 @@ def _config(runtime, command):
     if isinstance(command, FinalizeRaidsCommand):
         return FinalizeRaidsConfig(
             **values,
+            source_review=_source_review(command),
             pending_rows=tuple(
                 FinalizeRow(row.id, runtime.workspace.id, command.playlist_id, row.track_uri, row.status)
                 for row in command.pending_rows
@@ -74,7 +76,12 @@ def _config(runtime, command):
     values["track_uris"] = tuple(command.track_uris)
     if isinstance(command, ArchiveAppendCommand):
         return ArchiveAppendConfig(**values, baseline_track_uris=tuple(command.baseline_track_uris))
-    return FinalizeRestoreConfig(**values)
+    return FinalizeRestoreConfig(**values, source_review=_source_review(command))
+
+
+def _source_review(command):
+    review = command.source_review
+    return SourceRemovalReview(review.snapshot_id, tuple(review.track_uris)) if review else None
 
 
 def _commit(runtime, command, storage, applied):

@@ -135,10 +135,10 @@ for (const item of pages) test(`${item.id} has keyboard, accessibility-tree and 
 test("workspace tools return keyboard focus to their trigger", async ({ page }) => {
   await endpoints(page, true);
   await page.goto("/workshop/target");
-  const tools = page.getByRole("button", { name: "Tools", exact: true });
+  const tools = page.getByRole("button", { name: "Playlist tools", exact: true });
   await tools.focus();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { name: "Workshop tools", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Playlist tools", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(tools).toBeFocused();
   await expect(page.locator("section.sh-task-panel:visible")).toHaveCount(0);

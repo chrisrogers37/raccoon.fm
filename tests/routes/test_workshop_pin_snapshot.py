@@ -57,7 +57,14 @@ def test_bootstrap_certifies_only_ambiguous_rows_in_the_rendered_order(auth_clie
             api.get_playlist_items_raw.assert_not_called()
         observed = auth_client.get("/api/workshop/pl1/current-state")
     assert response.status_code == observed.status_code == 200
-    assert response.json["tracks"] == tracks
+    # A certified snapshot must describe the actual rows from that read,
+    # including their display metadata. Otherwise keep the original cache.
+    rendered = response.json["tracks"]
+    assert [(row["uri"], row["added_at"]) for row in rendered] == [(duplicate, date) for date in dates]
+    if expected:
+        assert rendered == [dict(row, artist_urls=[]) for row in observed.json["current_tracks"]]
+    else:
+        assert rendered == tracks
     assert response.json.get("snapshot_id") == expected
     assert observed.json["snapshot_id"] == "fresh"
     assert [row["added_at"] for row in observed.json["current_tracks"]] == observed_dates

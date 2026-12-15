@@ -77,13 +77,25 @@ Landing copy, five fictional sample tracks and the Raid/Drip/Rotate/Schedules wa
 
 `npm run test:public-browser` tests the production build on port 4174 in Chromium at 360/1440px, with a synthetic signed-out session supplied by the test runner. It checks actual raw HTML, no-JavaScript reading/navigation/native validation, hydration, legal copy, consent keyboard submission, exact login fields, route heading/title/current links, preview/undo, reduced motion, branding, artwork tokens, 44px targets and strict CSP. It writes public screenshots to `evidence/`. The separate foundation browser matrix still exercises its fixture build at 4173. Run them sequentially because both build the same `dist/` directory.
 
+Find in playlist matches song, artist or album. Use #555 for a position and Return to matches after a jump. Undo reverses just the last move, removal or shuffle and keeps earlier edits.
+
+The Workshop picker searches names locally. Switching reuses summaries for this account and workspace. The hub rechecks on entry and Refresh playlists requests a fresh list. A failed refresh labels the previous list.
+
 The Workshop hub and playlist workspace share one occurrence draft, reviewed save pipeline and retained operation receipt. Named drafts, current-state inspection, snapshot restoration and visibility use the same task and navigation controls.
 
-Workshop tools include algorithm previews, URI locks, catalog and external additions, snapshot history and playlist details. All draft changes return through the shared reviewed save pipeline.
+Select a song or choose Actions to use the shared editing bar. Move by one or enter a destination. Escape returns to that song. A lock takes effect immediately in raccoon.fm. The count and total time reflect the draft, with the total hidden if a duration is unavailable.
+
+Use Add tracks and Preview shuffle directly in Workshop. Playlist tools groups shuffle options, track locks, imports, Inbox, Archive, routines, saved drafts, comparison, snapshots and playlist details. All draft changes return through the shared reviewed save pipeline.
 
 Spotify requests reserve shared actor and playlist claims before admission. Uncertain replies retain their exact request body and key across page navigation; only an explicit retry resends that request.
 
-Workshop Save freezes its target order and source continuations in one review. Verified target completion permits that initial continuation chain; uncertainty retains its original identities and requires an explicit follow-up review.
+Review changes shows exact draft edits before saving. Compare draft with Spotify makes a fresh read and never submits a request. Review save results opens the original operation, even when another draft is in progress. A matching order alone cannot resolve an uncertain save.
+
+Saved drafts store a versioned occurrence map alongside the URI list. The map binds positions to an ordered baseline and the intended order. Ambiguous dates require a snapshot observed with the same tracks. Added songs keep their stored titles and artist names. Updates and deletions require the displayed draft revision. A write receipt lets the browser check or retry the same request after a lost reply, including after reload in the same tab. Older drafts remain viewable. Loading an older order requires confirmation and refuses ambiguous copies. Drafts exclude locks and pending source changes.
+
+For rollout, apply both additive migrations through `c85ca8307c16`, then roll out the API and drain older writers before deploying the web client. Older clients omit the required revision on update and delete. Keep a compatible client and API together. The previous API refuses to start against a newer Alembic head. Prefer a forward fix that retains both migrations, since downgrading would discard occurrence maps and draft write receipts.
+
+Workshop Save freezes its target order and source continuations in one review. Verified target completion permits the first cleanup attempt. The queued target retains each reviewed Archive or Inbox request and its original key. Reopening the same playlist on the same account shows any unfinished steps under Review save results. Reopening never sends a write. Run reviewed cleanup continues the original request, and a fresh review after a confirmed failure links its new key to the same save. A source whose selection became ambiguous or changed version cannot be cleaned up automatically. When a replacement save is necessary, review explains that Spotify will reset added dates.
 
 Owned operations with known unresolved effects can open a fresh restoration comparison. Confirmation queues the exact server-issued review and retains the same request key until admission is known; original receipts and drafts remain available throughout.
 

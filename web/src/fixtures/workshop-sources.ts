@@ -111,7 +111,10 @@ export function createWorkshopSourcesFixtures(scenario: string) {
     created_at: "2026-01-01T12:00:00Z",
     resolved_at: null,
   }));
-  let archive = [uri(6), uri(7), uri(6)],
+  let archive = [uri(6), uri(7), uri(scenario === "workshop-sources-duplicate-archive" ? 6 : 8)],
+    archiveRevision = 1,
+    collection = pending.map((row) => row.track_uri),
+    collectionRevision = 1,
     current = [uri(1), uri(2), uri(1)],
     pairReads = 0,
     nextId = 6000,
@@ -197,20 +200,41 @@ export function createWorkshopSourcesFixtures(scenario: string) {
       const append = kind === "workshop_archive_append",
         promote = kind === "workshop_finalize_raids",
         resource = body.source_playlist_id as string | null;
+      const selected = new Set(
+        promote
+          ? pending
+              .filter((row) => (body.track_ids as number[]).includes(row.id))
+              .map((row) => row.track_uri)
+          : (body.track_uris as string[]),
+      );
+      const source = promote ? collection : archive;
+      const snapshot = promote ? `collection-${collectionRevision}` : `archive-${archiveRevision}`;
+      const matches = source.filter((u) => selected.has(u));
+      const review = body.source_review as { snapshot_id: string; track_uris: string[] } | undefined;
+      const scopeChanged = !append && resource !== null && (
+        review?.snapshot_id !== snapshot ||
+        JSON.stringify(review.track_uris) !== JSON.stringify(matches) ||
+        new Set(matches).size !== matches.length
+      );
       const failed =
-          scenario === "workshop-sources-finalize-failed" &&
-          finalizerResults++ === 0,
+          scopeChanged ||
+          (scenario === "workshop-sources-finalize-failed" && finalizerResults++ === 0),
         unknown = append && scenario === "workshop-sources-append-unknown";
       if (!failed && !unknown) {
-        if (promote)
+        if (promote) {
           pending = pending.filter(
             (x) => !(body.track_ids as number[]).includes(x.id),
           );
-        else if (append) archive.push(...(body.track_uris as string[]));
-        else
-          archive = archive.filter(
-            (u) => !(body.track_uris as string[]).includes(u),
-          );
+          if (resource && matches.length) {
+            collection = collection.filter((u) => !selected.has(u));
+            collectionRevision++;
+          }
+        } else {
+          archive = append
+            ? [...archive, ...(body.track_uris as string[])]
+            : archive.filter((u) => !selected.has(u));
+          archiveRevision++;
+        }
       }
       const count = promote
         ? (body.track_ids as number[]).length
@@ -238,10 +262,12 @@ export function createWorkshopSourcesFixtures(scenario: string) {
           affected_count: unknown ? null : failed ? 0 : count,
           error_code: unknown
             ? "needs_attention"
-            : failed
-              ? "write_rejected"
-              : null,
-          retryable: failed,
+            : scopeChanged
+              ? "source_changed"
+              : failed
+                ? "write_rejected"
+                : null,
+          retryable: failed && !scopeChanged,
           message: unknown
             ? "Archive append outcome is unknown. Inspect the original source before another action."
             : failed
@@ -485,13 +511,19 @@ export function createWorkshopSourcesFixtures(scenario: string) {
         target: { id: "target", name: "Evening Collection" },
         raid:
           url.searchParams.get("raid") === "1" && link
-            ? { id: link.raid_playlist_id, name: link.raid_playlist_name }
+            ? {
+                id: link.raid_playlist_id,
+                name: link.raid_playlist_name,
+                snapshot_id: `collection-${collectionRevision}`,
+                baseline_track_uris: collection,
+              }
             : null,
         archive:
           url.searchParams.get("archive") === "1" && pair
             ? {
                 id: pair.archive_playlist_id,
                 name: pair.archive_playlist_name,
+                snapshot_id: `archive-${archiveRevision}`,
                 baseline_track_uris: archive,
               }
             : null,

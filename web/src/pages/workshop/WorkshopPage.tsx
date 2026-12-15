@@ -1,12 +1,23 @@
-import type { ReactNode } from "react";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef } from "react";
-import { Link, useParams } from "react-router";
+import type { MouseEvent, ReactNode } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from "react";
+import { Link, useNavigate, useParams } from "react-router";
 import { ApiRequestError } from "../../api/errors";
 import { useServices, useSession } from "../../auth/SessionProvider";
 import { useAnnouncer } from "../../a11y/Announcer";
 import { Button } from "../../components/ui/controls";
 import { State } from "../../components/ui/States";
-import { TaskProvider, useTasks, Workspace } from "../../components/tasks/TaskPanel";
+import {
+  TaskProvider,
+  useTasks,
+  Workspace,
+} from "../../components/tasks/TaskPanel";
 import { useConfirm } from "../../components/tasks/ConfirmDialog";
 import { useNavigationBlocker } from "../../navigation/NavigationGuard";
 import { useClock } from "../library/hooks";
@@ -17,7 +28,12 @@ import type { ReviewedAction, ToolId } from "./core/types";
 import { useWorkshop, WorkshopWorkspaceContext } from "./workspace";
 import type { WorkshopTool, WorkshopToolContext } from "./workspace";
 import { TrackList } from "./TrackList";
-import { ReviewPanel, ActorTask } from "./ReviewPanel";
+import {
+  ReviewPanel,
+  ActorTask,
+  type PlaylistDestination,
+  type ReviewIntent,
+} from "./ReviewPanel";
 import { NamedDrafts } from "./NamedDrafts";
 import { PlaylistHold } from "./PlaylistHold";
 import { PlaylistPicker } from "./PlaylistPicker";
@@ -29,16 +45,23 @@ export function useWorkshopEntryController() {
     { api, session: store } = useServices(),
     session = useSession(),
     last = useRef<WorkshopController | null>(null);
-  const controller = playlistId && session.status === "ready" &&
-    session.session.signed_in && session.session.setup.spotify_connected
-    ? getWorkshopController(api, store, session.session.user.id, playlistId)
-    : null;
+  const controller =
+    playlistId &&
+    session.status === "ready" &&
+    session.session.signed_in &&
+    session.session.setup.spotify_connected
+      ? getWorkshopController(api, store, session.session.user.id, playlistId)
+      : null;
   useLayoutEffect(() => {
     if (session.status !== "pending") last.current = controller;
   }, [session.status, controller]);
   // AuthGuard hides the entry during refresh. Keep its bootstrap mounted for this target.
-  if (session.status === "pending" && last.current?.api === api &&
-      last.current.playlistId === playlistId) return last.current;
+  if (
+    session.status === "pending" &&
+    last.current?.api === api &&
+    last.current.playlistId === playlistId
+  )
+    return last.current;
   return controller;
 }
 export function WorkshopEntry({
@@ -56,11 +79,12 @@ export function WorkshopEntry({
 export function WorkshopHub() {
   const { api } = useServices(),
     s = useSession();
-  const pickerScope = s.status === "ready" && s.session.signed_in
-    ? JSON.stringify([s.session.user.id, s.session.workspace.id])
-    : null;
+  const pickerScope =
+    s.status === "ready" && s.session.signed_in
+      ? JSON.stringify([s.session.user.id, s.session.workspace.id])
+      : null;
   return (
-    <div className="sh-container sh-foundation-page">
+    <div className="sh-container sh-workshop-hub">
       <h1 className="sh-heading">Workshop</h1>
       <p>
         Choose a playlist to arrange its draft and review changes before saving.
@@ -83,52 +107,195 @@ export function WorkshopPage({
   const s = useWorkshop(c),
     now = useClock(s.retryUntil),
     tasks = useTasks(),
+    navigate = useNavigate(),
     { confirm } = useConfirm(),
     announce = useAnnouncer(),
     heading = useRef<HTMLHeadingElement>(null),
     toolsButton = useRef<HTMLButtonElement>(null),
-    reviewOpener = useRef<HTMLElement | null>(null),
+    status = useRef<HTMLParagraphElement>(null),
     decision = useDraftDecision(),
     notice = useRef(""),
     events = useRef(0);
+  const panelStack = useRef<typeof tasks.stack | null>(tasks.stack);
+  useLayoutEffect(() => {
+    panelStack.current = tasks.stack;
+    return () => { panelStack.current = null; };
+  }, [tasks.stack]);
+  const reviewedDestination = useRef<{
+    reviewId: number;
+    playlist: PlaylistDestination;
+  } | null>(null);
+  const totalTime = useMemo(() => {
+    let ms = 0;
+    for (const row of s.working) {
+      if (row.track.duration_ms == null) return null;
+      ms += row.track.duration_ms;
+    }
+    const minutes = Math.floor(ms / 60000);
+    if (!s.working.length) return null;
+    if (minutes < 1) return Math.floor(ms / 1000) + " sec";
+    return (
+      (minutes >= 60 ? Math.floor(minutes / 60) + " hr " : "") +
+      (minutes % 60) +
+      " min"
+    );
+  }, [s.working]);
   const handlers = useRef<{
     review: () => Promise<void>;
-    openReview: (r?: ReviewedAction) => void;
+    openResults: () => void;
     ask: typeof decision.ask;
-  }>({ review: async () => {}, openReview: () => {}, ask: decision.ask });
+  }>({ review: async () => {}, openResults: () => {}, ask: decision.ask });
   const accessConfirmed = c.accessConfirmed();
   const Layout = accessConfirmed ? Workspace : Fragment;
   useEffect(() => {
     if (c.getSnapshot().phase === "idle") void c.load();
+    return c.clearOrderUndo;
   }, [c]);
   useEffect(() => {
     if (!accessConfirmed) decision.cancel();
   }, [accessConfirmed]);
-  function openReview(_review?: ReviewedAction) {
+  function openIntent(
+    intent: ReviewIntent,
+    trigger: HTMLElement | null = toolsButton.current,
+    mode: "replace" | "push" = "replace",
+  ) {
     if (!c.accessConfirmed()) return;
-    void tasks.openTask({
-      id: `workshop-review-${c.actor}-${c.playlistId}`,
-      scrollKey: `${c.actor}:${c.playlistId}:review`,
-      title: "Review save",
-      trigger: reviewOpener.current ?? (document.activeElement as HTMLElement),
-      fallback: heading.current,
-      content: <ReviewPanel controller={c} />,
-    });
+    const id = JSON.stringify([
+      c.identityKey,
+      intent.mode,
+      "reviewId" in intent ? intent.reviewId : null,
+    ]);
+    const original = intent.mode === "review" ? c.getSnapshot().review : null;
+    if (tasks.stack.at(-1)?.id === id) {
+      document
+        .querySelector<HTMLElement>(".sh-task-panel:not([hidden]) h2")
+        ?.focus();
+      return;
+    }
+    void tasks.openTask(
+      {
+        id,
+        title:
+          intent.mode === "compare"
+            ? "Compare draft with Spotify"
+            : intent.mode === "result"
+              ? "Save result"
+              : intent.mode === "error"
+                ? "Review unavailable"
+                : "Review changes",
+        trigger,
+        fallback: heading.current,
+        content: (
+          <ReviewPanel
+            controller={c}
+            taskId={id}
+            intent={intent}
+            openCompare={(button) =>
+              openIntent({ mode: "compare" }, button, "push")
+            }
+            openResults={() => openResults(trigger)}
+            review={async () => {
+              if (original?.kind === "snapshot_restore") openTool("snapshots");
+              else if (original?.kind === "privacy") openTool("details");
+              else await review(intent.destination);
+            }}
+            retryLabel={
+              original?.kind === "snapshot_restore" ? "Return to snapshots" :
+                original?.kind === "privacy" ? "Return to playlist details" : "Review again"
+            }
+            openTool={openTool}
+          />
+        ),
+      },
+      mode,
+    );
   }
-  async function review() {
+  function openCompare() {
+    openIntent({ mode: "compare" });
+  }
+  function openResults(trigger: HTMLElement | null = toolsButton.current) {
+    const reviewId = c.getSnapshot().receipt?.review.id ?? null;
+    const selection = reviewedDestination.current;
+    openIntent(
+      {
+        mode: "result",
+        reviewId,
+        destination:
+          selection?.reviewId === reviewId ? selection.playlist : undefined,
+      },
+      trigger,
+    );
+  }
+  function openReview(r: ReviewedAction) {
+    openIntent({ mode: "review", reviewId: r.id });
+  }
+  async function review(destination?: PlaylistDestination) {
+    const startingPanel = panelStack.current;
+    const active = document.activeElement;
+    const trigger =
+      active instanceof HTMLElement &&
+      active.closest(".sh-workshop-draft-footer")
+        ? active
+        : toolsButton.current;
     try {
       const r = await c.prepareReview();
-      openReview(r);
+      if (!startingPanel || panelStack.current !== startingPanel) return;
+      reviewedDestination.current = destination
+        ? { reviewId: r.id, playlist: destination }
+        : null;
+      const selected = document.querySelector<HTMLElement>(
+        "[data-occurrence][data-selected] [data-row-actions]",
+      );
+      openIntent({ mode: "review", reviewId: r.id, destination }, selected ?? trigger);
     } catch (e) {
-      if (!c.accessConfirmed()) return;
+      if (!c.accessConfirmed() || !startingPanel || panelStack.current !== startingPanel) return;
       announce(
         e instanceof Error ? e.message : "The draft could not be reviewed.",
         `workshop-review-error-${++events.current}`,
       );
-      openReview();
+      openIntent(
+        {
+          mode: "error",
+          message:
+            e instanceof Error ? e.message : "The draft could not be reviewed.",
+          destination,
+        },
+        trigger,
+      );
     }
   }
-  handlers.current = { review, openReview, ask: decision.ask };
+  function choosePlaylist(
+    event: MouseEvent<HTMLAnchorElement>,
+    { id, name }: PlaylistDestination,
+  ) {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey ||
+      !c.accessConfirmed() ||
+      !c.hasDraft() ||
+      c.hasUnresolvedReceipt() ||
+      c.hasRetainedSourceWork()
+    )
+      return;
+    event.preventDefault();
+    event.currentTarget.focus({ preventScroll: true });
+    void decision.ask("switch playlists").then((choice) => {
+      if (
+        !c.accessConfirmed() ||
+        c.hasUnresolvedReceipt() ||
+        c.hasRetainedSourceWork()
+      )
+        return;
+      if (choice === "review") void review({ id, name });
+      if (choice === "discard" && c.discardLocal())
+        void navigate(`/workshop/${encodeURIComponent(id)}`);
+    });
+  }
+  handlers.current = { review, openResults, ask: decision.ask };
   const resolveDraft = useCallback(
     async (action: string) => {
       if (!c.accessConfirmed() || !c.hasDraft()) return true;
@@ -145,7 +312,7 @@ export function WorkshopPage({
     if (!c.accessConfirmed()) return true;
     if (c.hasUnresolvedReceipt() || c.hasRetainedSourceWork()) {
       const choice = await handlers.current.ask("leave this playlist", true);
-      if (choice === "review") handlers.current.openReview();
+      if (choice === "review") handlers.current.openResults();
       return choice === "discard";
     }
     return resolveDraft("leave this playlist");
@@ -165,6 +332,7 @@ export function WorkshopPage({
   const toolContext: WorkshopToolContext = {
     controller: c,
     openReview,
+    openCompare,
     resolveDraft,
     openTool,
     fallback: heading.current,
@@ -195,28 +363,82 @@ export function WorkshopPage({
     );
   }
   function openTools(trigger: HTMLElement) {
+    const group = (ids: ToolId[]) =>
+      ids.map((id) => {
+        const tool = tools.find((t) => t.id === id);
+        return (
+          tool && (
+            <Button
+              key={id}
+              variant="secondary"
+              onClick={(e) => openTool(id, e.currentTarget, "push")}
+            >
+              {tool.title}
+            </Button>
+          )
+        );
+      });
     void tasks.openTask({
       id: `workshop-${c.actor}-${c.playlistId}-tools`,
       scrollKey: `${c.actor}:${c.playlistId}:tools`,
-      title: "Workshop tools",
+      title: "Playlist tools",
       trigger,
       fallback: heading.current,
       content: (
         <ActorTask actor={c.actor}>
-          <div
-            className="sh-workshop-panel-stack"
-            aria-label="Choose a Workshop tool"
-          >
-            {tools.map((tool) => (
+          <div className="sh-workshop-panel-stack sh-workshop-chooser">
+            {tools.some((t) =>
+              ["algorithms", "locks", "external"].includes(t.id),
+            ) && (
+              <section aria-label="Arrange">
+                <h3>Arrange</h3>
+                {group(["algorithms", "locks", "external"])}
+              </section>
+            )}
+            {tools.some((t) =>
+              ["sources", "archive", "routines"].includes(t.id),
+            ) && (
+              <section aria-label="Collect">
+                <h3>Collect</h3>
+                {group(["sources", "archive", "routines"])}
+              </section>
+            )}
+            <section aria-label="History and settings">
+              <h3>History and settings</h3>
               <Button
-                key={tool.id}
                 variant="secondary"
-                onClick={(e) => openTool(tool.id, e.currentTarget, "push")}
+                onClick={() =>
+                  void tasks.openTask({
+                    id: `workshop-drafts-${c.actor}-${c.playlistId}`,
+                    scrollKey: `${c.actor}:${c.playlistId}:drafts`,
+                    title: "Saved drafts",
+                    trigger: toolsButton.current,
+                    fallback: heading.current,
+                    content: <NamedDrafts controller={c} />,
+                  })
+                }
               >
-                {tool.title}
+                Saved drafts
               </Button>
-            ))}
-            <PlaylistHold playlistId={c.playlistId} refreshHolds={c.refreshPlaylistHolds} />
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  openCompare();
+                }}
+              >
+                Compare draft with Spotify
+              </Button>
+
+              <p className="sh-caption sh-text-muted">
+                Read the latest Spotify order and see what differs. Nothing is
+                saved.
+              </p>
+              {group(["snapshots", "details"])}
+              <PlaylistHold
+                playlistId={c.playlistId}
+                refreshHolds={c.refreshPlaylistHolds}
+              />
+            </section>
           </div>
         </ActorTask>
       ),
@@ -245,112 +467,101 @@ export function WorkshopPage({
                     : "Workshop could not be loaded"
                 }
                 action={
-                  <Button
-                    disabled={now < s.retryUntil}
-                    onClick={() => void c.load()}
-                  >
-                    Try again
-                  </Button>
+                  <div className="sh-workshop-action-buttons">
+                    <Button
+                      disabled={now < s.retryUntil}
+                      onClick={() => void c.load()}
+                    >
+                      Try again
+                    </Button>
+                    {s.error instanceof ApiRequestError &&
+                      s.error.status === 404 && (
+                        <Link className="sh-workshop-text" to="/workshop">
+                          Choose another playlist
+                        </Link>
+                      )}
+                  </div>
                 }
               >
                 {s.error?.message}
               </State>
             ) : (
-              accessConfirmed && ctx && (
+              accessConfirmed &&
+              ctx && (
                 <>
                   <header className="sh-workshop-header">
-                    <div className="sh-workshop-eyebrow">Playlist Workshop</div>
-                    <h1 className="sh-heading" ref={heading} tabIndex={-1}>
-                      {ctx.playlist.name}
-                    </h1>
-                    <div className="sh-workshop-action-buttons">
-                      <a
-                        className="sh-button-secondary"
-                        href={`https://open.spotify.com/playlist/${ctx.playlist.id}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        Open on Spotify
-                      </a>
-                      <Button
-                        variant="secondary"
-                        onClick={(e) =>
-                          void tasks.openTask({
-                            id: `workshop-picker-${c.actor}`,
-                            scrollKey: `${c.actor}:workshop:picker`,
-                            title: "Switch playlist",
-                            trigger: e.currentTarget,
-                            fallback: heading.current,
-                            content: (
-                              <ActorTask actor={c.actor}>
-                                <PlaylistPicker
-                                  close={() => void tasks.closeTask()}
-                                  api={c.api}
-                                  actor={JSON.stringify([c.actor, c.workspaceId])}
-                                  current={c.playlistId}
-                                />
-                              </ActorTask>
-                            ),
-                          })
-                        }
-                      >
-                        Switch playlist
-                      </Button>
+                    <div className="sh-workshop-identity">
+                      <h1 className="sh-heading" ref={heading} tabIndex={-1}>
+                        {ctx.playlist.name}
+                      </h1>
+                      <div className="sh-workshop-links">
+                        <span>
+                          {s.working.length}{" "}
+                          {s.working.length === 1 ? "track" : "tracks"}
+                          {totalTime && (
+                            <span className="sh-workshop-time">
+                              {totalTime}
+                            </span>
+                          )}
+                        </span>
+                        <Button
+                          variant="secondary"
+                          onClick={(e) =>
+                            void tasks.openTask({
+                              id: `workshop-picker-${c.actor}`,
+                              title: "Switch playlist",
+                              trigger: e.currentTarget,
+                              fallback: heading.current,
+                              content: (
+                                <ActorTask actor={c.actor}>
+                                  <PlaylistPicker
+                                    api={c.api}
+                                    actor={JSON.stringify([
+                                      c.actor,
+                                      c.workspaceId,
+                                    ])}
+                                    current={c.playlistId}
+                                    onChoose={choosePlaylist}
+                                  />
+                                </ActorTask>
+                              ),
+                            })
+                          }
+                        >
+                          Switch playlist
+                        </Button>
+                        <a
+                          className="sh-workshop-text"
+                          href={`https://open.spotify.com/playlist/${ctx.playlist.id}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          <span className="sh-workshop-open">
+                            Open on&nbsp;
+                          </span>
+                          Spotify
+                        </a>
+                      </div>
                     </div>
-                    <div className="sh-workshop-navigation-tools">
-                      <nav
-                        className="sh-workshop-neighbors"
-                        aria-label="Playlist navigation"
-                      >
-                        {ctx.previous && (
-                          <Link
-                            className="sh-button-secondary"
-                            to={`/workshop/${encodeURIComponent(ctx.previous.id)}`}
-                          >
-                            Previous: {ctx.previous.name}
-                          </Link>
-                        )}
-                        {ctx.next && (
-                          <Link
-                            className="sh-button-secondary"
-                            to={`/workshop/${encodeURIComponent(ctx.next.id)}`}
-                          >
-                            Next: {ctx.next.name}
-                          </Link>
-                        )}
-                      </nav>
+                    <div className="sh-workshop-commands">
+                      {tools.some((t) => t.id === "catalog") && (
+                        <Button
+                          variant="secondary"
+                          onClick={(e) => openTool("catalog", e.currentTarget)}
+                        >
+                          Add tracks
+                        </Button>
+                      )}
+                      {tools
+                        .find((t) => t.id === "algorithms")
+                        ?.quickAction?.(toolContext)}
                       <Button
                         ref={toolsButton}
+                        data-workshop-tools
                         variant="secondary"
                         onClick={(e) => openTools(e.currentTarget)}
                       >
-                        Tools
-                      </Button>
-                    </div>
-                    <div className="sh-workshop-action-buttons">
-                      <Button
-                        variant="secondary"
-                        onClick={(e) =>
-                          void tasks.openTask({
-                            id: `workshop-drafts-${c.actor}-${c.playlistId}`,
-                            scrollKey: `${c.actor}:${c.playlistId}:drafts`,
-                            title: "Named drafts",
-                            trigger: e.currentTarget,
-                            fallback: heading.current,
-                            content: <NamedDrafts controller={c} />,
-                          })
-                        }
-                      >
-                        Named drafts
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        onClick={(e) => {
-                          reviewOpener.current = e.currentTarget;
-                          openReview();
-                        }}
-                      >
-                        Compare Spotify
+                        Playlist tools
                       </Button>
                     </div>
                   </header>
@@ -360,7 +571,15 @@ export function WorkshopPage({
                     </p>
                   )}
                   {s.notice && (
-                    <p className="sh-workshop-notice" role="status">
+                    <p
+                      className={
+                        s.notice ===
+                        "Draft changes are local until you review and save."
+                          ? "sh-workshop-hidden"
+                          : "sh-workshop-notice"
+                      }
+                      role="status"
+                    >
                       {s.notice}
                     </p>
                   )}
@@ -369,82 +588,103 @@ export function WorkshopPage({
                     renderActions={(row) =>
                       tools.map((tool) =>
                         tool.rowActions ? (
-                          <div key={tool.id}>
+                          <Fragment key={tool.id}>
                             {tool.rowActions(toolContext, row)}
-                          </div>
+                          </Fragment>
                         ) : null,
                       )
                     }
-                  />
-                  <footer className="sh-workshop-draft-footer">
-                    <p tabIndex={-1}>
+                  >
+                    <p ref={status} tabIndex={-1}>
                       <strong>
                         {attention
                           ? "Attention"
                           : busy
                             ? "Busy"
                             : c.hasDraft()
-                              ? "Draft"
-                              : "Ready"}
+                              ? "Draft changes"
+                              : "No unsaved changes"}
                       </strong>
-                      <span>
-                        {c.hasDraft()
-                          ? " · Local changes waiting for review"
-                          : " · Confirmed baseline"}
-                      </span>
                     </p>
                     <div className="sh-workshop-action-buttons">
-                      {receipt && (
+                      {s.orderUndo && c.canUndoOrder() && (
+                        <Button
+                          variant="secondary"
+                          onClick={() => {
+                            if (!c.undoOrder()) return;
+                            requestAnimationFrame(() => {
+                              const footer = status.current?.closest("footer");
+                              const control =
+                                footer?.querySelector<HTMLElement>(
+                                  ".sh-workshop-selection button:not(:disabled)",
+                                );
+                              (control ?? status.current)?.focus({
+                                preventScroll: true,
+                              });
+                            });
+                          }}
+                        >
+                          {s.orderUndo.kind === "remove"
+                            ? "Undo removal"
+                            : s.orderUndo.kind === "move" ? "Undo move" : "Undo shuffle"}
+                        </Button>
+                      )}
+                      {(receipt || c.hasRetainedSourceWork()) && (
                         <Button
                           variant="secondary"
                           onClick={(e) => {
-                            reviewOpener.current = e.currentTarget;
-                            openReview();
+                            openResults(e.currentTarget);
                           }}
                         >
                           Review save results
                         </Button>
                       )}
-                      <Button
-                        variant="secondary"
-                        disabled={
-                          !c.hasDraft() ||
-                          (!!busy && receipt?.review.kind !== "privacy")
-                        }
-                        onClick={async () => {
-                          if (
-                            await confirm({
-                              title: "Discard local draft changes?",
-                              message:
-                                "Restore the confirmed baseline and return uncommitted source staging. Retained saved or uncertain results stay available.",
-                              confirmLabel: "Discard draft",
-                              danger: true,
-                            })
-                          )
-                            c.discardLocal();
-                        }}
-                        aria-label="Discard draft changes"
-                      >
-                        Discard draft
-                      </Button>
+                      {c.hasDraft() && (
+                        <Button
+                          variant="secondary"
+                          disabled={
+                            (!!busy || receipt?.status === "unknown") && receipt?.review.kind !== "privacy"
+                          }
+                          onClick={async () => {
+                            if (
+                              await confirm({
+                                title: "Discard local draft changes?",
+                                message:
+                                  "Restore the confirmed baseline and return uncommitted source staging. Retained saved or uncertain results stay available.",
+                                confirmLabel: "Discard draft",
+                                danger: true,
+                              })
+                            )
+                              c.discardLocal();
+                          }}
+                          className="sh-workshop-discard"
+                          aria-label="Discard draft changes"
+                        >
+                          Discard draft
+                        </Button>
+                      )}
                       <Button
                         busy={s.reviewing}
                         disabled={
                           !c.hasDraft() || !c.permission("review").allowed
                         }
-                        onClick={(e) => {
-                          reviewOpener.current = e.currentTarget;
+                        onClick={() => {
                           void review();
                         }}
                       >
-                        Review &amp; save
+                        Review changes
                       </Button>
                     </div>
-                  </footer>
+                  </TrackList>
                 </>
               )
             )}
-            {s.phase === "error" && !ctx && <PlaylistHold playlistId={c.playlistId} refreshHolds={c.refreshPlaylistHolds} />}
+            {s.phase === "error" && !ctx && (
+              <PlaylistHold
+                playlistId={c.playlistId}
+                refreshHolds={c.refreshPlaylistHolds}
+              />
+            )}
           </div>
         </Layout>
         {accessConfirmed && decision.element}

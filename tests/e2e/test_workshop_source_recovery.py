@@ -106,20 +106,36 @@ def test_lost_archive_response_is_inspected_without_replaying_duplicates(alice, 
     assert fake.faults()[0]["fired"] == 1
 
 
-def test_restore_removes_all_occurrences_and_already_absent_retry_does_not_write(alice, fake):
+@pytest.mark.parametrize("change", ["duplicates_at_review", "duplicates_after_review", "unchanged"])
+def test_restore_only_removes_the_reviewed_copy(alice, fake, change):
     _pair(alice)
     target = fake.uris(TARGET)
-    repeated = target[0]
-    _save(alice, ARCHIVE, [], [repeated, repeated, target[1]])
-    payload = {"source_playlist_id": ARCHIVE, "target_track_uris": target, "track_uris": [repeated]}
-    result = alice.write(f"/playlist/{TARGET}/pair/finalize-restore", json=payload)
-    assert result["status"] == "complete"
-    assert result["affected_count"] == 2
-    assert fake.uris(ARCHIVE) == [target[1]]
+    selected = target[0]
+    reviewed = [selected, target[1]]
+    if change == "duplicates_at_review":
+        reviewed.append(selected)
+    _save(alice, ARCHIVE, [], reviewed)
+    context = alice.ok("get", f"/workshop/{TARGET}/source-context?raid=0&archive=1")["archive"]
+    payload = {
+        "source_playlist_id": ARCHIVE,
+        "target_track_uris": target,
+        "track_uris": [selected],
+        "source_review": {"snapshot_id": context["snapshot_id"], "track_uris": [selected]},
+    }
+    if change == "duplicates_after_review":
+        _save(alice, ARCHIVE, reviewed, reviewed + [selected])
+    saved = fake.playlist(TARGET)
     before = fake.playlist(ARCHIVE)
-    repeated_result = alice.write(f"/playlist/{TARGET}/pair/finalize-restore", json=payload)
-    assert repeated_result["status"] in ("complete", "not_required")
-    assert fake.playlist(ARCHIVE) == before
+    result = alice.queued(f"/playlist/{TARGET}/pair/finalize-restore", json=payload)
+    assert fake.playlist(TARGET) == saved
+    if change == "unchanged":
+        assert result["state"] == "succeeded", result
+        assert result["result"]["affected_count"] == 1
+        assert fake.uris(ARCHIVE) == [target[1]]
+    else:
+        assert result["state"] == "failed", result
+        assert result["result"]["error_code"] in ("ambiguous_source_selection", "source_changed")
+        assert fake.playlist(ARCHIVE) == before
 
 
 def test_captured_archive_never_follows_a_relinked_pair(alice, fake):
@@ -357,7 +373,7 @@ def test_stale_target_recovery_controls_remain_usable_in_phone_browser(alice, fa
         page.screenshot(path=tmp_path / "stale-target-phone.png", full_page=True)
         _ui()._panel(page).get_by_role("button", name="Reload from Spotify", exact=True).click()
         dialog = page.get_by_role("dialog", name="Reload from Spotify?")
-        expect(dialog).to_contain_text("discard your unsaved Workshop edits")
+        expect(dialog).to_contain_text("Discard unsaved edits and staged source changes")
         dialog.get_by_role("button", name="Discard edits and reload", exact=True).click()
         expect(_ui()._rows(page)).to_have_count(len(current))
         assert _ui()._uris(page) == current and fake.uris(TARGET) == current
@@ -367,8 +383,9 @@ def test_stale_target_recovery_controls_remain_usable_in_phone_browser(alice, fa
         visit.close()
 
 
-@pytest.mark.parametrize("reject_removal", [False, True])
-def test_shared_collection_archive_browser_orders_all_source_effects(alice, fake, recovery_browser, reject_removal):
+@pytest.mark.parametrize("scenario", ["complete", "retry", "ambiguous"])
+def test_shared_collection_archive_browser_orders_all_source_effects(alice, fake, recovery_browser, scenario):
+    reject_removal = scenario == "retry"
     _pair(alice)
     alice.write(f"/playlist/{TARGET}/raid-link", json={"create_new": False, "raid_playlist_id": ARCHIVE})
     add_playlist_source(alice, TARGET, RAID_SOURCE)
@@ -376,7 +393,8 @@ def test_shared_collection_archive_browser_orders_all_source_effects(alice, fake
     pending = alice.ok("get", f"/playlist/{TARGET}/pending-raids")["tracks"]
     assert len(pending) == 5
     original, source = fake.uris(TARGET), fake.uris(ARCHIVE)
-    _save(alice, ARCHIVE, source, source + [source[0]])
+    if scenario == "ambiguous":
+        _save(alice, ARCHIVE, source, source + [source[0]])
     shared_baseline = fake.playlist(ARCHIVE)
     visit = RecoveryVisit(recovery_browser, "desktop")
     posts = []
@@ -388,6 +406,19 @@ def test_shared_collection_archive_browser_orders_all_source_effects(alice, fake
         expect(_ui()._panel(page).locator("[data-pending-id]")).to_have_count(5)
         _ui()._panel(page).get_by_role("button", name="Add all to draft", exact=True).click()
         _ui()._close_tool(page)
+        if scenario == "ambiguous":
+            # A shared source cannot remove a specific copy of a repeated song.
+            # Even the target must stay untouched until the user resolves this.
+            draft = _ui()._uris(page)
+            before_review = posts.copy()
+            page.get_by_role("button", name="Review changes", exact=True).click()
+            expect(page.get_by_role("alert").filter(has_text="multiple copies of a selected track")).to_be_visible()
+            expect(page.get_by_role("button", name="Save to Spotify", exact=True)).to_have_count(0)
+            assert posts == before_review and _ui()._uris(page) == draft
+            assert fake.uris(TARGET) == original and fake.playlist(ARCHIVE) == shared_baseline
+            assert alice.ok("get", f"/playlist/{TARGET}/pending-raids")["tracks"] == pending
+            assert visit.problems == []
+            return
         _ui()._review(page)
         assert fake.uris(TARGET) == original
         if reject_removal:
@@ -449,10 +480,13 @@ def test_bulk_captured_inbox_above_two_hundred_finalizes_without_target_replay(a
     desired = baseline + [track["track_uri"] for track in pending]
     _save(alice, TARGET, baseline, desired)
     saved_target = fake.playlist(TARGET)
+    review = alice.ok("get", f"/workshop/{TARGET}/source-context?raid=1&archive=0")["raid"]
+    assert set(review["baseline_track_uris"]) == {track["track_uri"] for track in pending}
     result = alice.write(
         f"/playlist/{TARGET}/pending-raids/finalize",
         json={
             "source_playlist_id": ARCHIVE,
+            "source_review": {"snapshot_id": review["snapshot_id"], "track_uris": review["baseline_track_uris"]},
             "target_track_uris": desired,
             "track_ids": [track["id"] for track in pending],
         },
@@ -508,5 +542,55 @@ def test_security_rejection_keeps_archive_retry_known_unchanged(alice, fake, rec
         assert requests.count(archive_url) == 3
         assert len(session_reads) == 1
         assert visit.problems == []
+    finally:
+        visit.close()
+
+
+def test_reload_recovers_unsent_archive_step_after_lost_target_reply(alice, fake, recovery_browser):
+    """The worker finishes, but this browser never receives its target operation ID."""
+    _pair(alice)
+    original = fake.uris(TARGET)
+    visit = RecoveryVisit(recovery_browser, "desktop")
+    commit_url = APP + api_path(f"/workshop/{TARGET}/commit")
+    archive_url = APP + api_path(f"/playlist/{TARGET}/pair/archive")
+    visit.source_urls = {*visit.source_urls, commit_url}
+    posts = []
+    page = visit.page
+    page.on("request", lambda request: posts.append(request) if request.method == "POST" else None)
+
+    def lose_target_reply(route):
+        actual = route.fetch(max_redirects=0)
+        assert actual.status == 202
+        settled = alice.wait_operation(actual.headers["location"], actual.json()["operation_id"])
+        assert settled["state"] == "succeeded"
+        route.fulfill(status=502, content_type="text/plain", body="Local proxy lost acknowledgement")
+
+    try:
+        page.route(commit_url, lose_target_reply)
+        _start(visit, archive=False)
+        _ui()._remove_row(page)
+        _ui()._review(page)
+        with page.expect_response(commit_url, timeout=60000):
+            _ui()._panel(page).get_by_role("button", name="Save to Spotify", exact=True).click()
+        saved = fake.playlist(TARGET)
+        assert saved["uris"] == original[1:] and fake.uris(ARCHIVE) == []
+        page.on("dialog", lambda dialog: dialog.accept())
+        page.reload(wait_until="networkidle")
+        expect(_ui()._rows(page)).to_have_count(len(original) - 1)
+        card = _source_task(page)
+        resume = card.get_by_role("button", name="Run reviewed cleanup", exact=True)
+        expect(resume).to_be_visible()
+        assert [request.url for request in posts] == [commit_url]
+        step, = posts[0].post_data_json["source_plan"]["steps"]
+        assert step["kind"] == "archive_append" and step["body"]["track_uris"] == [original[0]]
+        resume.click()
+        expect(card).to_contain_text("1 selected · complete", timeout=45000)
+        assert [request.url for request in posts] == [commit_url, archive_url]
+        assert posts[1].headers["idempotency-key"] == step["key"]
+        assert posts[1].post_data_json == dict(step["body"], target_track_uris=original[1:])
+        assert fake.uris(ARCHIVE) == [original[0]] and fake.playlist(TARGET) == saved
+        page.reload(wait_until="networkidle")
+        expect(page.get_by_role("button", name="Review save results", exact=True)).to_have_count(0)
+        assert len(posts) == 2 and visit.problems == []
     finally:
         visit.close()

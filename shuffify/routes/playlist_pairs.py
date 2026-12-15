@@ -186,7 +186,7 @@ def _finalize_archive_task(playlist_id, workspace, *, restore):
         return rejected("Please log in first.", 401)
     service = WorkshopFinalizeService(api)
     finalize = service.finalize_restore if restore else service.append_archive
-    result = finalize(playlist_id, workspace, **req.model_dump())
+    result = finalize(playlist_id, workspace, **req.model_dump(exclude={"source_review"}))
     return jsonify(result.to_dict()), result.http_status
 
 

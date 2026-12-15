@@ -21,6 +21,13 @@ from shuffify.services.playlist_service import PlaylistAccessError, PlaylistServ
 from shuffify.services.playlist_snapshot_service import PlaylistSnapshotService
 from shuffify.services.state_service import StateService
 from shuffify.services.track_lock_service import TrackLockService
+from shuffify.services.workshop_save_plan import (
+    READ_PAGE_SIZE,
+    SAVE_PLAN_ERRORS,
+    ambiguous_groups,
+    crosses_identical_rows,
+    plan_workshop_save,
+)
 from shuffify.spotify.api import playlist_item_count
 from shuffify.spotify.exceptions import (
     SpotifyAuthError,
@@ -35,7 +42,7 @@ logger = logging.getLogger(__name__)
 _TRACK_URI = re.compile(r"spotify:track:[A-Za-z0-9]{22}")
 _LOCK_WAIT_SECONDS = 2.0
 _BATCH_SIZE = 100
-_READ_PAGE_SIZE = 50
+_READ_PAGE_SIZE = READ_PAGE_SIZE
 
 
 def _owner_id(playlist):
@@ -179,7 +186,8 @@ class WorkshopCommitService:
             )
 
     def prepare_commit(self, playlist_id, workspace, baseline_track_uris, track_uris, sources=None, *,
-                       positional=False, baseline_added_at=None, preserve_occurrences=False):
+                       positional=False, baseline_added_at=None, preserve_occurrences=False,
+                       baseline_snapshot_id=None, reviewed_mode=None):
         """Read and calculate a complete JSON action without performing any effects.
 
         The lock is owned by the caller. Each occurrence's track representation
@@ -210,8 +218,19 @@ class WorkshopCommitService:
             "tracks": deepcopy(list(observed.tracks)), "loaded_at": observed.loaded_at,
             "snapshot_id": observed.snapshot_id, "metadata": deepcopy(observed.metadata),
         }
+        if baseline_snapshot_id is not None:
+            if observed.snapshot_id != baseline_snapshot_id:
+                prepared["initial_result"] = self._stale_draft(observed)
+                return prepared
+            prepared["reviewed_snapshot_id"] = baseline_snapshot_id
+        if reviewed_mode is not None:
+            return self._prepare_reviewed(
+                prepared, observed, baseline, desired, sources, baseline_added_at, baseline_snapshot_id, reviewed_mode,
+            )
         if preserve_occurrences or (positional and self._needs_positional_move(baseline, desired, sources)):
-            return self._prepare_positional(prepared, observed, baseline, desired, sources, baseline_added_at)
+            return self._prepare_positional(
+                prepared, observed, baseline, desired, sources, baseline_added_at, baseline_snapshot_id,
+            )
         if baseline_added_at is not None and (
             observed.track_uris != baseline or observed.track_added_at != list(baseline_added_at)
         ):
@@ -219,7 +238,7 @@ class WorkshopCommitService:
         elif observed.track_uris == desired == baseline and sources is not None and None in sources:
             # A URI-only no-op cannot prove a requested removal and re-addition.
             prepared["initial_result"] = asdict(WorkshopTargetResult(
-                "not_written", "To replace a track with the same song, save the removal before adding it again.",
+                "not_written", SAVE_PLAN_ERRORS["same_uri_replacement"],
                 409, "same_uri_replacement", extra=observed.response_fields(),
             ))
         elif observed.track_uris == desired:
@@ -230,6 +249,29 @@ class WorkshopCommitService:
             prepared["initial_outcome"] = "saved"
             prepared["changed"] = True
         return prepared
+
+    def _prepare_reviewed(self, prepared, observed, baseline, desired, sources, added_at, snapshot_id, reviewed_mode):
+        plan = plan_workshop_save(baseline, desired, sources, added_at, snapshot_id)
+        if plan.error or plan.mode != reviewed_mode:
+            prepared["initial_result"] = asdict(self.save_plan_failure(plan.error or "review_mode_changed"))
+        elif observed.track_uris != baseline or observed.track_added_at != list(added_at):
+            prepared["initial_result"] = self._stale_draft(observed)
+        elif plan.mode == "unchanged":
+            prepared.update(initial_outcome="already_applied", desired_added_at=list(added_at),
+                            baseline_snapshot_id=observed.snapshot_id)
+        else:
+            prepared.update(mode=plan.mode, initial_outcome="saved", changed=True)
+            if plan.mode in {"add", "remove"}:
+                prepared.update(membership_uris=list(plan.uris), insertion_position=plan.position)
+        return prepared
+
+    @staticmethod
+    def save_plan_failure(error):
+        return WorkshopTargetResult(
+            "not_written", SAVE_PLAN_ERRORS[error],
+            422 if error == "positional_save_too_large" else 409, error,
+            requires_refresh=error in {"occurrence_snapshot_required", "review_mode_changed"},
+        )
 
     @staticmethod
     def _stale_draft(observed):
@@ -250,7 +292,7 @@ class WorkshopCommitService:
             and sorted(sources) == list(range(len(sources)))
         )
 
-    def _prepare_positional(self, prepared, observed, baseline, desired, sources, baseline_added_at=None):
+    def _prepare_positional(self, prepared, observed, baseline, desired, sources, baseline_added_at, snapshot_id):
         """Decide, from the fresh rows' own (uri, added_at), whether positional moves are needed.
 
         Equal URI lists do not mean equal rows: a swap of two copies leaves the URIs unchanged.
@@ -269,22 +311,20 @@ class WorkshopCommitService:
                 return prepared
             loaded = list(zip(baseline, baseline_added_at))
         target = [loaded[source] for source in sources]
-        if [uri for uri, _ in target] != list(desired):
+        if [uri for uri, _ in target] != list(desired) or (fresh != loaded and fresh != target):
             prepared["initial_result"] = stale
+        elif crosses_identical_rows(baseline, [stamp for _, stamp in loaded], sources):
+            prepared["initial_result"] = asdict(self.save_plan_failure("indistinguishable_occurrences"))
+        elif sources != list(range(len(sources))) and not snapshot_id and ambiguous_groups(
+            baseline, [stamp for _, stamp in loaded],
+        ):
+            prepared["initial_result"] = asdict(self.save_plan_failure("occurrence_snapshot_required"))
         elif fresh == target:
             prepared["initial_outcome"] = "already_applied"
-        elif fresh == loaded:
-            if positional_save_fits_budget(sources, read_page_size=_READ_PAGE_SIZE):
-                prepared.update(mode="move", initial_outcome="saved", changed=True)
-            else:
-                prepared["initial_result"] = asdict(WorkshopTargetResult(
-                    "not_written",
-                    "This reorder needs too many Spotify requests to save safely. Your draft is still here. "
-                    "Save smaller changes or reorder directly in Spotify.",
-                    422, "positional_save_too_large",
-                ))
+        elif positional_save_fits_budget(sources, read_page_size=_READ_PAGE_SIZE):
+            prepared.update(mode="move", initial_outcome="saved", changed=True)
         else:
-            prepared["initial_result"] = stale
+            prepared["initial_result"] = asdict(self.save_plan_failure("positional_save_too_large"))
         prepared["desired_added_at"] = [stamp for _, stamp in target]
         return prepared
 
@@ -309,6 +349,9 @@ class WorkshopCommitService:
                     return failure
                 if observed.track_uris != desired:
                     return self._unknown(0, 0, observed.response_fields())
+                snapshot = prepared.get("baseline_snapshot_id")
+                if snapshot and observed.snapshot_id != snapshot:
+                    return WorkshopTargetResult(**self._stale_draft(observed))
                 desired_added_at = prepared.get("desired_added_at")
                 sources = prepared.get("sources")
                 if ("desired_added_at" not in prepared
@@ -319,6 +362,9 @@ class WorkshopCommitService:
                     if not verify_occurrences(frozen_rows, sources, frozen_rows):
                         return self._unknown(0, 0, observed.response_fields())
                     desired_added_at = before.track_added_at
+                if (self._needs_positional_move(before.track_uris, desired, sources)
+                        and crosses_identical_rows(before.track_uris, before.track_added_at, sources)):
+                    return self.save_plan_failure("indistinguishable_occurrences")
                 if desired_added_at is not None:
                     if observed.track_added_at != desired_added_at:
                         return self._unknown(0, 0, observed.response_fields())
@@ -330,11 +376,17 @@ class WorkshopCommitService:
                 "already_applied", playlist_id, workspace, session, before, observed, 0, execution=execution,
             )
         plan_id, snapshot = None, None
-        moving = prepared.get("mode") == "move"
-        if moving and execution is None:
-            # No journal can freeze or verify the moves, and a replace would reset every added_at.
+        mode = prepared.get("mode", "replace")
+        moving = mode == "move"
+        if moving:
+            # Also protect actions frozen before the reviewed snapshot was carried into execution.
+            if crosses_identical_rows(before.track_uris, before.track_added_at, prepared["sources"]):
+                return self.save_plan_failure("indistinguishable_occurrences")
+            if not prepared.get("reviewed_snapshot_id") and ambiguous_groups(before.track_uris, before.track_added_at):
+                return self.save_plan_failure("occurrence_snapshot_required")
+        if mode != "replace" and execution is None:
             return WorkshopTargetResult(
-                "not_written", "This reorder could not be saved safely. Your draft is still here.",
+                "not_written", "This edit could not be saved safely. Your draft is still here.",
                 502, "prewrite_failed", retryable=True,
             )
         if execution is None:
@@ -350,6 +402,15 @@ class WorkshopCommitService:
                 plan_id = execution.journal.ensure_move(
                     playlist_id, desired, prepared["sources"], expected_baseline=expected,
                 )
+            elif mode == "add":
+                plan_id = execution.journal.ensure_add(
+                    playlist_id, prepared["membership_uris"], prepared["insertion_position"],
+                    expected_baseline=expected,
+                )
+            elif mode == "remove":
+                plan_id = execution.journal.ensure_remove(
+                    playlist_id, prepared["membership_uris"], expected_baseline=expected,
+                )
             else:
                 plan_id = execution.journal.ensure_replace(playlist_id, desired, expected_baseline=expected)
             snapshot = self._optional_local_step(execution, "snapshot", lambda bookkeeping: bookkeeping.snapshot(
@@ -358,7 +419,8 @@ class WorkshopCommitService:
             ))
         result = self._write_and_verify(
             playlist_id, workspace, session, before, desired, execution=execution, plan_id=plan_id,
-            sources=prepared.get("sources"), moving=moving,
+            sources=prepared.get("sources"), mode=mode,
+            membership_uris=prepared.get("membership_uris"), position=prepared.get("insertion_position"),
         )
         if snapshot is not None:
             result = replace(result, extra={**result.extra, "bookkeeping": {
@@ -515,7 +577,8 @@ class WorkshopCommitService:
         }
 
     def _write_and_verify(self, playlist_id, workspace, session, before, desired, *, execution=None, plan_id=None,
-                          sources=None, moving=False):
+                          sources=None, mode="replace", membership_uris=None, position=None):
+        moving = mode == "move"
         total = max(1, (len(desired) + _BATCH_SIZE - 1) // _BATCH_SIZE)
         if execution is not None:
             total = len(execution.journal.doc["plans"][plan_id]["batches"])
@@ -523,6 +586,10 @@ class WorkshopCommitService:
         try:
             if moving:
                 self.api.reorder_playlist_tracks(playlist_id, list(desired), list(sources))
+            elif mode == "add":
+                self.api.playlist_add_items(playlist_id, membership_uris, position)
+            elif mode == "remove":
+                self.api.playlist_remove_items(playlist_id, membership_uris)
             else:
                 self.playlists.update_playlist_tracks(playlist_id, list(desired))
             if execution is not None:
@@ -570,6 +637,13 @@ class WorkshopCommitService:
                 return self._unknown(total, total, observed.response_fields())
         if observed.track_uris != desired:
             return self._unknown(total, total, observed.response_fields())
+        if mode in {"add", "remove"}:
+            final_batch = execution.journal.doc["plans"][plan_id]["batches"][-1]
+            if observed.snapshot_id != final_batch["snapshot_id"] or any(
+                observed.tracks[slot].get("added_at") != before.tracks[source].get("added_at")
+                for slot, source in enumerate(sources) if source is not None
+            ):
+                return self._unknown(total, total, observed.response_fields())
         if execution is not None:
             execution.protect_verified("direct.publication.v1", verified)
         return self._confirmed(

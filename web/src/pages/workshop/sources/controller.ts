@@ -240,7 +240,9 @@ export function createSourcesController(
           : initial([]),
       });
     }
-    await c.load({ recheckAccess: inboxHandoff });
+    const cleanReturn = c.accessConfirmed() && !c.hasRetainedWork();
+    if (cleanReturn) bootClaim();
+    await c.load({ recheckAccess: inboxHandoff || cleanReturn });
     if (ticket !== initializationTicket || !active()) return;
     await Promise.all([loadPair(), loadStatus(), loadPending()]);
   }
@@ -369,6 +371,17 @@ export function createSourcesController(
       return false;
     const ready = visibleArchive().filter((x) => all || x.uri === trackUri);
     if (!ready.length) return false;
+    const selected = new Set(ready.map((track) => track.uri));
+    if (
+      state.archive.value.tracks.filter((track) => selected.has(track.uri)).length !== selected.size
+    ) {
+      update({
+        error: all
+          ? "This archive has duplicate tracks. Add the songs that have one copy individually."
+          : "This track has multiple copies in the archive. Workshop can only restore tracks with one copy.",
+      });
+      return false;
+    }
     const present = new Set(c.getSnapshot().working.map((x) => x.uri));
     if (!all && present.has(ready[0]!.uri)) {
       update({ message: "Track already in playlist.", error: "" });
@@ -638,7 +651,7 @@ export function createSourcesController(
     if (!unchanged()) return;
     if (!(await c.checkCurrent())) {
       update({
-        error: "The live action completed, but its current target could not be read. Compare Spotify before editing.",
+        error: "The live action completed, but its current target could not be read. Use Compare draft with Spotify before editing.",
       });
       return;
     }
@@ -884,6 +897,15 @@ export function createSourcesController(
       });
     });
   }
+  function taskAction(task: SourceTask) {
+    return newAction({
+      id: task.id, key: task.key, label: task.label,
+      kind: taskOperationKind(task.kind),
+      path: taskPath(c.playlistId, task.kind),
+      body: structuredClone(task.body) as unknown as JsonRecord,
+      resources: actionResources(task.source?.id ?? null, "read"),
+    });
+  }
   async function runTask(id: string) {
     const t = state.retained.find((x) => x.task.id === id);
     if (!t || !active() || cooling() || !["ready", "failed"].includes(t.phase))
@@ -919,17 +941,7 @@ export function createSourcesController(
         return false;
       }
     }
-    retain(
-      newAction({
-        id,
-        key: t.task.key,
-        label: t.task.label,
-        kind: taskOperationKind(t.task.kind),
-        path: taskPath(c.playlistId, t.task.kind),
-        body: structuredClone(t.task.body) as unknown as JsonRecord,
-        resources: actionResources(t.task.source?.id ?? null, "read"),
-      }),
-    );
+    retain(taskAction(t.task));
     patchTask(id, { phase: "submitting" });
     const accepted = await submit(id);
     const action = actionFor(id)!;
@@ -1012,11 +1024,23 @@ export function createSourcesController(
           inspection: null,
         })),
       ],
-      message: "Target saved. Finishing its reviewed source tasks.",
+      message: proof.recovered
+        ? "Reopened the saved target. Review unfinished steps before running them."
+        : "Target saved. Finishing its reviewed source tasks.",
     });
-    queueMicrotask(() => {
-      void continueInitial(tasks.map((t) => t.id));
-    });
+    if (proof.recovered) {
+      // Never resend from a read. Reattach accepted steps to their old receipts.
+      for (const task of tasks) {
+        const claim = admissions.getSnapshot().get(task.key);
+        if (!claim?.operationId || claim.relation !== "original") continue;
+        retain({ ...taskAction(task), phase: "accepted", operationId: claim.operationId });
+      }
+      reconcile();
+    } else {
+      queueMicrotask(() => {
+        void continueInitial(tasks.map((t) => t.id));
+      });
+    }
   }
   function canReviewRetry(id: string) {
     const retained = state.retained.find((x) => x.task.id === id),
@@ -1056,6 +1080,12 @@ export function createSourcesController(
         throw Error(
           "The original source is no longer linked. Saved work cannot follow a replacement source.",
         );
+      if (
+        retained.task.kind !== "archive_append" &&
+        bound &&
+        retained.task.body.source_review?.snapshot_id !== bound.snapshot_id
+      )
+        throw Error("The original source changed. Inspect its current tracks before making new changes.");
       const current = await c.client.current();
       assertActor();
       if (
@@ -1160,6 +1190,10 @@ export function createSourcesController(
   const coordinator = {
     snapshot,
     discard,
+    captureRemovalUndo() {
+      const { stagedPending, pendingSource, stagedRestore, archiveQueue, archiveSource } = state;
+      return () => stageUpdate({ stagedPending, pendingSource, stagedRestore, archiveQueue, archiveSource });
+    },
     subscribe(fn: () => void) {
       stagingListeners.add(fn);
       return () => stagingListeners.delete(fn);
@@ -1613,7 +1647,7 @@ export function createSourcesController(
     c.configurationChanged();
     update({
       message:
-        "Unsubmitted staging now names the explicitly reviewed source. Review & save again.",
+        "Unsubmitted staging now names the explicitly reviewed source. Review changes again.",
     });
     return true;
   }

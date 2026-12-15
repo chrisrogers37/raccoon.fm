@@ -8,6 +8,7 @@ import json
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List
+from uuid import uuid4
 
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import types
@@ -469,6 +470,9 @@ class WorkshopSession(db.Model):
     playlist_id = db.Column(db.String(255), nullable=False, index=True)
     session_name = db.Column(db.String(255), nullable=False)
     track_uris_json = db.Column(db.Text, nullable=False)
+    occurrence_map = db.Column(db.JSON(none_as_null=True), nullable=True)
+    draft_write_id = db.Column(db.String(36), nullable=True)
+    revision = db.Column(db.String(36), default=lambda: str(uuid4()), nullable=True)
     created_at = db.Column(
         UTCDateTime,
         nullable=False,
@@ -505,12 +509,20 @@ class WorkshopSession(db.Model):
         """Serialize a list of URI strings to JSON for storage."""
         self.track_uris_json = json.dumps(uris)
 
+    @property
+    def version(self) -> str:
+        """Use the stored write revision or the last update of a pre-migration row."""
+        return self.revision or f"legacy:{self.updated_at.isoformat()}"
+
     def to_dict(self) -> Dict[str, Any]:
         """Serialize the WorkshopSession to a dictionary."""
         return {
             "id": self.id,
             "playlist_id": self.playlist_id,
             "session_name": self.session_name,
+            "revision": self.version,
+            **({"draft_write_id": self.draft_write_id} if self.draft_write_id else {}),
+            **({"occurrence_map": self.occurrence_map} if self.occurrence_map is not None else {}),
             "track_uris": self.track_uris,
             "track_count": len(self.track_uris),
             "created_at": (self.created_at.isoformat() if self.created_at else None),
@@ -522,6 +534,21 @@ class WorkshopSession(db.Model):
             f"<WorkshopSession {self.id}: '{self.session_name}' "
             f"for playlist {self.playlist_id}>"
         )
+
+
+class WorkshopDraftWrite(db.Model):
+    """Compact idempotency receipt that outlives the saved draft it changed."""
+
+    __tablename__ = "workshop_draft_writes"
+
+    workspace_id = db.Column(
+        db.Integer,
+        db.ForeignKey("workspaces.id", ondelete="CASCADE", name="fk_workshop_draft_writes_workspace_id"),
+        primary_key=True,
+    )
+    write_id = db.Column(db.String(36), primary_key=True)
+    playlist_id = db.Column(db.String(255), nullable=False)
+    request_hash = db.Column(db.String(64), nullable=False)
 
 
 class UpstreamSource(db.Model):

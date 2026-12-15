@@ -664,7 +664,7 @@ test("a replacement save refreshes duplicate pins and establishes the dates for 
   });
   assert.equal(h.t.lockFor(added.key).id, 9);
   await h.t.loadLocks();
-  assert.equal(h.c.moveOccurrence(h.c.getSnapshot().working[3].key, 1), true);
+  assert.equal(h.c.moveOccurrence(h.c.getSnapshot().working[0].key, 4), true);
   const nextReview = await h.c.prepareReview();
   assert.equal(await h.c.submitReviewed(nextReview.id), true);
   const commits = h.calls.filter((c) => c.path.endsWith("/commit"));
@@ -880,7 +880,7 @@ test("a confirmed save resets the group count for the surviving pin", async () =
   const pin = lock();
   const h = await harness((path) => {
     if (path === "/api/workshop/target")
-      return json({ ...context(), algorithms, tracks: before });
+      return json({ ...context(), algorithms, tracks: before, snapshot_id: "before-save" });
     if (path.includes("/source-context?"))
       return json({ success: true, target: context().playlist, raid: null, archive: null });
     if (path.endsWith("/locks")) return json({ success: true, locks: [pin] });
@@ -1015,7 +1015,54 @@ test("pinning the second copy asks for a new pin and leaves the first pin alone"
   await h.t.toggleLock(first.key);
   assert.equal(toggled.lock_id, 1);
 });
-test("preview freezes complete duplicate metadata and cannot apply after either option or core revision changes", async () => {
+test("changing shuffle options keeps the last move or shuffle undoable", async () => {
+  const { c, t, calls } = await harness((path) =>
+    path.endsWith("/preview-shuffle")
+      ? json({
+          success: true,
+          shuffled_uris: [uri(2), uri(1), uri(1)],
+          shuffled_sources: [2, 1, 0],
+          algorithm_name: "Basic",
+        })
+      : null,
+  );
+  await t.initialize();
+  const original = c.getSnapshot().working;
+  c.moveOccurrence(original[2].key, 1);
+  t.setParameter("keep_first", "4");
+  assert.equal(c.canUndoOrder(), true);
+  t.setParameter("keep_first", "0");
+  assert.equal(c.getSnapshot().orderUndo.kind, "move");
+  assert.equal(c.undoOrder(), true);
+  assert.deepEqual(c.getSnapshot().working, original);
+
+  c.moveOccurrence(original[2].key, 1);
+  const beforeShuffle = c.getSnapshot().working;
+  assert.equal(await t.preview(), true);
+  const shuffled = c.getSnapshot().working;
+  t.selectAlgorithm(algorithms[1].class_name);
+  t.setParameter("shuffle_percentage", "75");
+  assert.deepEqual(c.getSnapshot().working, shuffled);
+  assert.equal(c.getSnapshot().orderUndo.kind, "shuffle");
+  assert.equal(c.undoOrder(), true);
+  assert.deepEqual(c.getSnapshot().working, beforeShuffle);
+  assert.equal(calls.filter(({ path }) => path.endsWith("/preview-shuffle")).length, 1);
+});
+test("preview skips the request when there are fewer than two draft tracks", async () => {
+  const { c, t, calls } = await harness();
+  await t.initialize();
+  for (const row of c.getSnapshot().working.slice(1)) {
+    assert.equal(c.removeOccurrence(row.key), true);
+  }
+  const [onlyTrack] = c.getSnapshot().working;
+  assert.equal(await t.preview(), false);
+  assert.deepEqual(c.getSnapshot().working, [onlyTrack]);
+  assert.equal(c.removeOccurrence(onlyTrack.key), true);
+  assert.equal(await t.preview(), false);
+  assert.deepEqual(c.getSnapshot().working, []);
+  assert.equal(calls.some(({ path }) => path.endsWith("/preview-shuffle")), false);
+});
+test("preview freezes complete duplicate metadata and rejects a late result after switching algorithms", async () => {
   const pending = deferred();
   const h = await harness((path) =>
     path.endsWith("/preview-shuffle") ? pending.promise : null,
@@ -1042,6 +1089,32 @@ test("preview freezes complete duplicate metadata and cannot apply after either 
   );
   assert.equal(body.tracks[0].added_at, "first");
   assert.equal(body.tracks[2].added_at, "second");
+});
+test("reverting an edited shuffle option still invalidates a pending preview", async () => {
+  const pending = deferred();
+  const { c, t } = await harness((path) =>
+    path.endsWith("/preview-shuffle") ? pending.promise : null,
+  );
+  await t.initialize();
+  const original = c.getSnapshot().working;
+  c.moveOccurrence(original[2].key, 1);
+  const beforePreview = c.getSnapshot().working;
+  const preview = t.preview();
+  t.setParameter("keep_first", "4");
+  t.setParameter("keep_first", "0");
+  pending.resolve(
+    json({
+      success: true,
+      shuffled_uris: [uri(2), uri(1), uri(1)],
+      shuffled_sources: [2, 1, 0],
+      algorithm_name: "Basic",
+    }),
+  );
+
+  assert.equal(await preview, false);
+  assert.deepEqual(c.getSnapshot().working, beforePreview);
+  assert.equal(c.undoOrder(), true);
+  assert.deepEqual(c.getSnapshot().working, original);
 });
 test("unconfirmed lock cycle is never retried; read reconciliation clears the protective claim", async () => {
   let reads = 0;

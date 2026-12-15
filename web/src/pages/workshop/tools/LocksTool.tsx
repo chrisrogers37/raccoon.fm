@@ -39,18 +39,19 @@ export function LockRowAction({
     wait = useRetry(s.retryUntil);
   return (
     <div className="sh-tools-row-lock">
-      <p>
+      <p className="sh-workshop-hidden" id="workshop-lock-help">
         {lock ? lockLabel(lock) : s.phase === "ready" && !unresolved ? "Not held" : "Lock status unconfirmed"}.
-        {" "}A lock holds only the selected row.
+        {" "}A lock holds only the selected row. Lock changes take effect immediately in raccoon.fm.
       </p>
       <Button
         variant="secondary"
+        title={lockAction(lock) + " in raccoon.fm immediately"}
         busy={s.busy}
         aria-disabled={
           !!reason || s.phase !== "ready" || s.unknown || wait > 0
         }
         aria-describedby={
-          reason ? `lock-rights-${occurrence.key}` : undefined
+          reason ? `workshop-lock-help lock-rights-${occurrence.key}` : "workshop-lock-help"
         }
         onClick={() => {
           void t.toggleLock(occurrence.key);
@@ -58,13 +59,14 @@ export function LockRowAction({
       >
         {lockAction(lock)}
       </Button>
+      <span className="sh-workshop-lock-hint">Applies now</span>
       {reason && (
         <p id={`lock-rights-${occurrence.key}`} className="sh-tools-muted">
           {reason}
         </p>
       )}
       {(needsReload || needsCompleteDates) && p.allowed && s.phase === "ready" && (
-        <Button variant="secondary" onClick={() => context.openReview()}>
+        <Button variant="secondary" onClick={() => context.openCompare()}>
           Open Spotify comparison
         </Button>
       )}
@@ -89,7 +91,7 @@ export function LockRowAction({
     </div>
   );
 }
-export function LocksTool({ controller: c, openReview }: WorkshopToolContext) {
+export function LocksTool({ controller: c, openCompare }: WorkshopToolContext) {
   const { t, state, workshop } = useTools(c),
     s = state.locks,
     p = c.permission("locks"),
@@ -210,7 +212,7 @@ export function LocksTool({ controller: c, openReview }: WorkshopToolContext) {
                   <p id={reloadHint} className="sh-tools-muted">
                     {needsCompleteDates ? pinCompleteDatesRequiredMessage : pinSnapshotRequiredMessage}
                   </p>
-                  <Button variant="secondary" onClick={() => openReview()}>
+                  <Button variant="secondary" onClick={() => openCompare()}>
                     Open Spotify comparison
                   </Button>
                 </>

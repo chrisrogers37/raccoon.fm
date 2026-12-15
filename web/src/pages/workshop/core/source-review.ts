@@ -2,9 +2,57 @@ import type {
   AdmissionRequest,
   ReviewedContinuation,
 } from "../../../operations/admissions.ts";
+import { record, trackURI } from "../../../api/guards.ts";
 import { ProtocolError } from "../../../api/errors.ts";
 import { sameOrder, freeze } from "./occurrences.ts";
-import type { SourcePrepareInput, SourceReviewedWork } from "./source-types.ts";
+import type {
+  ObservedSource,
+  SourceContext,
+  SourcePrepareInput,
+  SourceRemovalReview,
+  SourceReviewedWork,
+} from "./source-types.ts";
+
+export function parseSourceContext(value: unknown, target: string): SourceContext {
+  const source = (v: unknown) =>
+    v === null ||
+    (record(v) &&
+      typeof v.id === "string" &&
+      /^[A-Za-z0-9]{1,255}$/.test(v.id) &&
+      v.id !== target &&
+      typeof v.name === "string" &&
+      typeof v.snapshot_id === "string" &&
+      v.snapshot_id.trim() &&
+      Array.isArray(v.baseline_track_uris) &&
+      v.baseline_track_uris.every(trackURI));
+  if (
+    !record(value) ||
+    !record(value.target) ||
+    value.target.id !== target ||
+    typeof value.target.name !== "string"
+  ) {
+    throw new ProtocolError("Source review names a different target.");
+  }
+  if (!source(value.raid) || !source(value.archive)) {
+    throw new ProtocolError("The current source playlist version is unavailable.");
+  }
+  return value as unknown as SourceContext;
+}
+
+export function reviewSourceRemoval(
+  source: ObservedSource,
+  selected: readonly string[],
+  kind: "raid_promotion" | "archive_restore",
+): SourceRemovalReview {
+  const requested = new Set(selected);
+  const matches = source.baseline_track_uris.filter((uri) => requested.has(uri));
+  if (new Set(matches).size !== matches.length || requested.size !== selected.length)
+    throw Error(`${source.name} has multiple copies of a selected track. Clear its source staging to review other changes.`);
+  if (kind === "archive_restore" && matches.length !== selected.length)
+    throw Error(`${source.name} changed. Refresh Archive and select the tracks again.`);
+  return { snapshot_id: source.snapshot_id, track_uris: matches };
+}
+
 const equal = (
   a: readonly (string | number)[],
   b: readonly (string | number)[],
@@ -98,6 +146,21 @@ export function validateSourceReview(
         ))
     )
       return no();
+    if (task.kind !== "archive_append") {
+      const reviewed = task.body.source_review;
+      if (!expected) {
+        if (task.kind !== "raid_promotion" || reviewed !== null) return no();
+      } else {
+        const scope = reviewSourceRemoval(expected, selected, task.kind);
+        if (
+          !reviewed ||
+          reviewed.snapshot_id !== scope.snapshot_id ||
+          !Array.isArray(reviewed.track_uris) ||
+          !sameOrder(reviewed.track_uris, scope.track_uris)
+        )
+          return no();
+      }
+    }
     if (task.kind === "archive_append") {
       if (!input.sourceContext.archive) return no();
       const earlier = work.tasks

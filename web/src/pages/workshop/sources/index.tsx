@@ -77,7 +77,7 @@ function SetupDeepLink({ kind }: { kind: string }) {
     const frame = requestAnimationFrame(() => {
       opened.current = true;
       const trigger = document.querySelector<HTMLElement>(
-          ".sh-workshop-navigation-tools button",
+          "[data-workshop-tools]",
         ),
         fallback = document.querySelector<HTMLElement>("#main-content h1");
       void tasks.openTask(

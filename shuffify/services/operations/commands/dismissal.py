@@ -65,6 +65,12 @@ def _cleanup(runtime, command):
     def prepare():
         before = runtime.read_resource(source)
         selected = {row.track_uri for row in command.pending_rows}
+        present = [uri for uri in before["track_uris"] if uri in selected]
+        if len(set(present)) != len(present):
+            raise DismissRejected(
+                "ambiguous_source_selection",
+                "The inbox dismissal is confirmed. The collection still has multiple copies of a selected track.",
+            )
         desired = deepcopy(before)
         desired["track_uris"] = [uri for uri in before["track_uris"] if uri not in selected]
         count = len(before["track_uris"]) - len(desired["track_uris"])
@@ -75,7 +81,8 @@ def _cleanup(runtime, command):
                 {
                     "kind": "remove",
                     "resource": source,
-                    "track_uris": list(dict.fromkeys(row.track_uri for row in command.pending_rows)),
+                    "track_uris": present,
+                    "snapshot_bound": True,
                     "before": before,
                 }
             ]
@@ -89,6 +96,11 @@ def _cleanup(runtime, command):
     with Session(runtime.repository.engine) as storage:
         recapture(storage, runtime.workspace.id, command, allow_dismissed=True)
     prepared = runtime.prepare(PLAN_KEY, prepare)
+    if any(not action.get("snapshot_bound") for action in prepared["actions"]):
+        raise DismissRejected(
+            "source_review_required",
+            "The inbox dismissal is confirmed. The original collection cleanup needs review.",
+        )
     with Session(runtime.repository.engine) as storage:
         recapture(storage, runtime.workspace.id, command, allow_dismissed=True)
     return apply_cleanup(runtime, prepared, "Inbox cleanup")
@@ -168,15 +180,19 @@ class DismissHandler:
                 error_code=error.code if isinstance(error, DismissRejected) else "collection_cleanup_failed",
             )
             retained = result["database_status"] == "complete"
+            if isinstance(error, DismissRejected) and error.code in {
+                "ambiguous_source_selection", "source_review_required",
+            }:
+                message = error.message
+            elif retained:
+                message = "The inbox dismissal is confirmed. Collection cleanup did not finish."
+            elif isinstance(error, DismissRejected):
+                message = error.message
+            else:
+                message = "The inbox dismissal could not be confirmed."
             result.update(
                 success=False,
-                message=(
-                    "The inbox dismissal is confirmed. Collection cleanup did not finish."
-                    if retained
-                    else error.message
-                    if isinstance(error, DismissRejected)
-                    else "The inbox dismissal could not be confirmed."
-                ),
+                message=message,
                 http_status=error.http_status if isinstance(error, DismissRejected) else 502,
             )
             if not retained and isinstance(error, DismissRejected):

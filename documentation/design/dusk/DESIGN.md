@@ -199,32 +199,29 @@ the next scheduled action, and leave.
 
 ### Playlist workspace
 
-Workshop is one playlist workspace. Its identity header names the playlist with
-its track count, Spotify link and previous/next playlists, and offers **Switch
-playlist** (a disclosure, hidden when closed) and **Playlist details**. The action
-bar keeps **Preview shuffle** with the current method (one activation), **Shuffle
-options** and **Add tracks** visible at every width. The labelled tool bar opens
-Inbox (with its pending count), Archive, Routines and History; below 1024 px
-Add tracks and Inbox stay visible and **Playlist tools** opens an index of every
-destination. Nothing is reached by swiping or an unlabelled icon.
+Workshop shows the playlist name, working count, total time when all durations are known, **Switch playlist** and a Spotify link.
+**Add tracks** and **Preview shuffle** act on the draft. **Playlist tools** groups
+arrangement, collection, history and settings. Configure a preview under **Shuffle options**.
 
 Each destination is a task panel beside the playlist at desktop widths and a
 full-width task below them; multi-step setup (Source setup, Archive setup) uses
 `task_panel(full=true)` at every width. Panels load once, keep their inputs,
 results and scroll position, and return focus to their trigger.
 
-The track list scrolls with the page. Each row is one occurrence of a track, with
-a client-only key while the saved order stays a list of URIs: position, intact 40
-px artwork, title and artist, the lock state in words, the duration (hidden on
-phone), and one **Row actions** control. Row actions move the occurrence up,
-down or to a position, cycle its lock (saved immediately, separately from the
-draft) and remove exactly that occurrence; a move keeps focus on the control
-used (falling back to the row's first enabled action when that control is
-disabled) and announces the occurrence's new position, while dragging announces
-the same way and focuses the row's first enabled action. The draft status and
-**Review & save** sit under the header at desktop widths and become a sticky
-footer below them, with its measured height as scroll padding so focused rows
-are never covered.
+Find in playlist highlights one copy in the full draft. A search like #12 addresses a position. Return to matches brings focus back to search. After a move, keep the selected song between the navigation and footer. Focus stays on the action in the footer. Undo restores only the most recent move or shuffle.
+
+The ordered list scrolls with the page. A compact row shows the position, 40 px
+artwork (36 px on phones), title, artist, duration, held status, Spotify link, drag grip and **Actions**.
+The album gives way to an inline time next to the artist on narrow screens.
+Moving and removing act on individual copies. Lock changes take effect immediately in
+raccoon.fm. Selecting a song highlights its row. One sticky footer holds the
+move, remove and lock controls for that copy alongside **Review changes**.
+Escape returns to the selected song. Closing the controls reveals draft status and
+**Discard draft** for a changed draft. Keep neighboring rows at their original
+height during selection. At 100% zoom, test at least six full short songs at
+1320 × 720 and four at 360 × 800 with the controls both closed and open.
+
+Review changes starts with the exact changes and lists any dependent source work before confirmation. Full orders open one at a time. Compare draft with Spotify reads the current playlist. Reload requires confirmation and discards local work. Review save results keeps the original operation and its recovery actions separate.
 
 History keeps three named concepts apart: **Playlist snapshots** (saved
 playlist orders, with a read-only **View tracks**, reviewed restore and
