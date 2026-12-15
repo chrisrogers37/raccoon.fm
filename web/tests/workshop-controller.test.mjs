@@ -79,41 +79,76 @@ async function harness(handler = () => null) {
   };
 }
 test("a busy Workshop commit stays refused without adopting the blocking operation", async () => {
-  const h = await harness((path) => path.endsWith("/commit") ? json({
-    success: false, error_code: "playlist_busy", message: "This playlist is busy.",
-    category: "error", operation_id: 7777,
-  }, 409) : null);
+  const h = await harness((path) =>
+    path.endsWith("/commit")
+      ? json(
+          {
+            success: false,
+            error_code: "playlist_busy",
+            message: "This playlist is busy.",
+            category: "error",
+            operation_id: 7777,
+          },
+          409,
+        )
+      : null,
+  );
   h.c.removeOccurrence(h.c.getSnapshot().working[1].key);
   await h.c.submitReviewed((await h.c.prepareReview()).id);
   assert.equal(h.c.getSnapshot().receipt.status, "refused");
   assert.equal(h.c.getSnapshot().receipt.operationId, null);
   assert.equal(h.c.getSnapshot().receipt.busyId, 7777);
-  h.finish({...operation(7777, "succeeded", {
-    success: true, target_status: "saved", saved_track_uris: [uri(1), uri(1)],
-    message: "Another request saved its playlist.",
-  }), kind: "shuffle"});
+  h.finish({
+    ...operation(7777, "succeeded", {
+      success: true,
+      target_status: "saved",
+      saved_track_uris: [uri(1), uri(1)],
+      message: "Another request saved its playlist.",
+    }),
+    kind: "shuffle",
+  });
   const receipt = h.c.getSnapshot().receipt;
   assert.equal(receipt.status, "refused");
   assert.equal(receipt.operationId, null);
   assert.equal(receipt.operation, null);
   assert.equal(receipt.result, null);
-  assert.deepEqual(h.c.getSnapshot().baseline.map(row => row.uri), [uri(1), uri(2), uri(1)]);
+  assert.deepEqual(
+    h.c.getSnapshot().baseline.map((row) => row.uri),
+    [uri(1), uri(2), uri(1)],
+  );
   assert.equal(h.c.hasDraft(), true);
 });
 test("Workshop operation observations must match the reviewed kind and target", async () => {
-  for (const mismatch of [{kind: "shuffle"}, {targets: ["another-playlist"]}]) {
-    const h = await harness((path) => path.endsWith("/commit")
-      ? json({success: true, operation_id: 2001, operation: operation()}, 202) : null);
+  for (const mismatch of [
+    { kind: "shuffle" },
+    { targets: ["another-playlist"] },
+  ]) {
+    const h = await harness((path) =>
+      path.endsWith("/commit")
+        ? json(
+            { success: true, operation_id: 2001, operation: operation() },
+            202,
+          )
+        : null,
+    );
     h.c.removeOccurrence(h.c.getSnapshot().working[1].key);
     await h.c.submitReviewed((await h.c.prepareReview()).id);
-    h.finish({...operation(2001, "succeeded", {
-      success: true, target_status: "saved", saved_track_uris: [uri(1), uri(1)],
-      message: "A mismatched operation succeeded.",
-    }), ...mismatch});
+    h.finish({
+      ...operation(2001, "succeeded", {
+        success: true,
+        target_status: "saved",
+        saved_track_uris: [uri(1), uri(1)],
+        message: "A mismatched operation succeeded.",
+      }),
+      ...mismatch,
+    });
     assert.equal(h.c.getSnapshot().receipt.operation.kind, "workshop_commit");
     assert.equal(h.c.getSnapshot().receipt.operation.state, "queued");
     assert.equal(h.c.getSnapshot().receipt.result, null);
-    assert.deepEqual(h.c.getSnapshot().baseline.map(row => row.uri), [uri(1), uri(2), uri(1)]);
+    assert.deepEqual(
+      h.c.getSnapshot().baseline.map((row) => row.uri),
+      [uri(1), uri(2), uri(1)],
+    );
     assert.equal(h.c.hasDraft(), true);
   }
 });
@@ -302,6 +337,8 @@ test("named draft lost response is reconciled by an exact read and never automat
   let saved = null,
     posts = 0;
   const { c } = await harness((path, init) => {
+    if (path === "/api/workshop/target")
+      return json({ ...context(), snapshot_id: "certified-v1" });
     if (path.endsWith("/sessions") && init.method === "POST") {
       posts++;
       const body = JSON.parse(init.body);
@@ -323,6 +360,15 @@ test("named draft lost response is reconciled by an exact read and never automat
   assert.equal(c.getSnapshot().draftsUnknown, true);
   assert.equal(await c.saveDraft("Another"), false);
   assert.equal(posts, 1);
+  const thisWrite = saved.draft_write_id;
+  saved.draft_write_id = crypto.randomUUID();
+  await c.loadDrafts();
+  assert.equal(
+    c.getSnapshot().draftsUnknown,
+    true,
+    "an identical save in another tab is not proof",
+  );
+  saved.draft_write_id = thisWrite;
   await c.loadDrafts();
   assert.equal(c.getSnapshot().draftsUnknown, false);
   assert.equal(c.getSnapshot().drafts[0].id, 17);
@@ -411,8 +457,11 @@ test("a complete confirmed save advances this baseline only with exact desired o
     path === "/api/workshop/target"
       ? json({ ...context(), snapshot_id: "initial-revision" })
       : path.endsWith("/commit")
-      ? json({ success: true, operation_id: 2001, operation: operation() }, 202)
-      : null,
+        ? json(
+            { success: true, operation_id: 2001, operation: operation() },
+            202,
+          )
+        : null,
   );
   const { c } = h;
   assert.equal(c.getSnapshot().baselineSnapshotId, "initial-revision");
@@ -527,12 +576,19 @@ test("a saved URI order with contradictory observed tracks cannot advance the ba
   const { c } = h;
   c.removeOccurrence(c.getSnapshot().working[1].key);
   await c.submitReviewed((await c.prepareReview()).id);
-  h.finish(operation(2001, "succeeded", {
-    success: true, target_status: "saved", confirmed_batches: 1, total_batches: 1,
-    saved_track_uris: [uri(1), uri(1)], current_track_uris: [uri(1), uri(1)],
-    current_tracks: [track(1), track(2)], representable: true,
-    loaded_at: "2026-01-01T00:00:00Z",
-  }));
+  h.finish(
+    operation(2001, "succeeded", {
+      success: true,
+      target_status: "saved",
+      confirmed_batches: 1,
+      total_batches: 1,
+      saved_track_uris: [uri(1), uri(1)],
+      current_track_uris: [uri(1), uri(1)],
+      current_tracks: [track(1), track(2)],
+      representable: true,
+      loaded_at: "2026-01-01T00:00:00Z",
+    }),
+  );
   assert.equal(c.getSnapshot().baseline.length, 3);
   assert.equal(c.permission("save").allowed, false);
 });
@@ -679,7 +735,10 @@ test("a preview keeps each duplicate's own row instead of matching rows by URI",
   const { c } = await harness();
   const [a, b, d] = c.getSnapshot().working; // [A, B, A again]
   const input = c.getPreviewInput();
-  assert.equal(c.applyPreview(input, [uri(1), uri(1), uri(2)], [2, 0, 1]), true);
+  assert.equal(
+    c.applyPreview(input, [uri(1), uri(1), uri(2)], [2, 0, 1]),
+    true,
+  );
   assert.deepEqual(
     c.getSnapshot().working.map((r) => r.key),
     [d.key, a.key, b.key],
@@ -693,9 +752,18 @@ test("a preview that moves the held copy of a duplicate onto the other copy is r
   assert.deepEqual(input.locked_positions, { 0: uri(1) });
   const before = c.getSnapshot().working.map((r) => r.key);
   // The URIs satisfy the held slot, but the row there is the other copy.
-  assert.equal(c.applyPreview(input, [uri(1), uri(2), uri(1)], [2, 1, 0]), false);
-  assert.deepEqual(c.getSnapshot().working.map((r) => r.key), before);
-  assert.equal(c.applyPreview(input, [uri(1), uri(1), uri(2)], [0, 2, 1]), true);
+  assert.equal(
+    c.applyPreview(input, [uri(1), uri(2), uri(1)], [2, 1, 0]),
+    false,
+  );
+  assert.deepEqual(
+    c.getSnapshot().working.map((r) => r.key),
+    before,
+  );
+  assert.equal(
+    c.applyPreview(input, [uri(1), uri(1), uri(2)], [0, 2, 1]),
+    true,
+  );
   assert.equal(c.getSnapshot().working[0].key, a.key);
   assert.equal(c.getSnapshot().working[1].key, d.key);
 });
@@ -713,8 +781,17 @@ test("a URI-only preview reserves the later pinned copy before assigning the oth
   const [free, b, held, d] = c.getSnapshot().working;
   c.setLocks({ [held.key]: true });
   const order = [b, d, held, free];
-  assert.equal(c.applyPreview(c.getPreviewInput(), order.map(r => r.uri)), true);
-  assert.deepEqual(c.getSnapshot().working.map(r => r.key), order.map(r => r.key));
+  assert.equal(
+    c.applyPreview(
+      c.getPreviewInput(),
+      order.map((r) => r.uri),
+    ),
+    true,
+  );
+  assert.deepEqual(
+    c.getSnapshot().working.map((r) => r.key),
+    order.map((r) => r.key),
+  );
 });
 test("a settled blocking ID cannot adopt another action as this refused Workshop save", async () => {
   const t = await harness((path) =>
@@ -750,33 +827,55 @@ test("a settled blocking ID cannot adopt another action as this refused Workshop
   assert.equal(t.c.permission("review").allowed, true);
 });
 
-test("undo restores the exact pre-shuffle copies and keeps preceding changes",async()=>{
-  const {c,calls}=await harness();
-  const size=calls.length, original=c.getSnapshot().working;
-  c.moveOccurrence(original[2].key,2);
-  const prior=c.getSnapshot().working;
-  const input=c.getPreviewInput();
-  assert.equal(c.applyPreview(input,[uri(2),uri(1),uri(1)],[2,1,0]),true);
-  assert.equal(c.getSnapshot().orderUndo.kind,"shuffle");
-  c.moveOccurrence(prior[2].key,1);
-  assert.equal(c.undoOrder(),true);
-  assert.deepEqual(c.getSnapshot().working,prior);
-  assert.equal(c.undoOrder(),false);
-  assert.equal(c.hasDraft(),true);
-  assert.equal(calls.length,size);
+test("undo restores the exact pre-shuffle copies and keeps preceding changes", async () => {
+  const { c, calls } = await harness();
+  const size = calls.length,
+    original = c.getSnapshot().working;
+  c.moveOccurrence(original[2].key, 2);
+  const prior = c.getSnapshot().working;
+  const input = c.getPreviewInput();
+  assert.equal(
+    c.applyPreview(input, [uri(2), uri(1), uri(1)], [2, 1, 0]),
+    true,
+  );
+  assert.equal(c.getSnapshot().orderUndo.kind, "shuffle");
+  c.moveOccurrence(prior[2].key, 1);
+  assert.equal(c.undoOrder(), true);
+  assert.deepEqual(c.getSnapshot().working, prior);
+  assert.equal(c.undoOrder(), false);
+  assert.equal(c.hasDraft(), true);
+  assert.equal(calls.length, size);
 });
-test("undo ends at changes to locks, configuration, source, draft content, session or submission",async()=>{
-  for(const mutate of [
-    c=>c.setLocks({}), c=>c.configurationChanged(), c=>c.removeOccurrence(c.getSnapshot().working[0].key),
-    c=>c.discardLocal(), c=>c.clearOrderUndo(), (_,change)=>change("another"),
-    c=>c.registerSourceCoordinator({snapshot:()=>[{kind:"raid_promotion",source_playlist_id:null,pending_rows:[{id:91,track_uri:uri(1)}]}],subscribe:()=>()=>{},discard:()=>{}}),
-    async c=>{const r=await c.prepareReview(); await c.submitReviewed(r.id);}
-  ]){
-    const {c,changeActor}=await harness();
-    c.moveOccurrence(c.getSnapshot().working[2].key,1);
-    assert.equal(c.canUndoOrder(),true);
-    await mutate(c,changeActor);
-    assert.equal(c.undoOrder(),false);
-    assert.equal(c.getSnapshot().orderUndo,null);
+test("undo ends at changes to locks, configuration, source, draft content, session or submission", async () => {
+  for (const mutate of [
+    (c) => c.setLocks({}),
+    (c) => c.configurationChanged(),
+    (c) => c.removeOccurrence(c.getSnapshot().working[0].key),
+    (c) => c.discardLocal(),
+    (c) => c.clearOrderUndo(),
+    (_, change) => change("another"),
+    (c) =>
+      c.registerSourceCoordinator({
+        snapshot: () => [
+          {
+            kind: "raid_promotion",
+            source_playlist_id: null,
+            pending_rows: [{ id: 91, track_uri: uri(1) }],
+          },
+        ],
+        subscribe: () => () => {},
+        discard: () => {},
+      }),
+    async (c) => {
+      const r = await c.prepareReview();
+      await c.submitReviewed(r.id);
+    },
+  ]) {
+    const { c, changeActor } = await harness();
+    c.moveOccurrence(c.getSnapshot().working[2].key, 1);
+    assert.equal(c.canUndoOrder(), true);
+    await mutate(c, changeActor);
+    assert.equal(c.undoOrder(), false);
+    assert.equal(c.getSnapshot().orderUndo, null);
   }
 });

@@ -91,10 +91,13 @@ async function start(
       body: req.postData(),
       key: req.headers()["idempotency-key"] ?? null,
     });
-    if (customPicker && path.startsWith("/api/user-playlists")) return route.fallback();
+    if (customPicker && path.startsWith("/api/user-playlists"))
+      return route.fallback();
     if (size && path === "/api/workshop/target") {
       const context = workshopContext();
-      context.tracks = Array.from({ length: size }, (_, i) => workshopTrack(i + 1));
+      context.tracks = Array.from({ length: size }, (_, i) =>
+        workshopTrack(i + 1),
+      );
       context.playlist.total_tracks = size;
       return route.fulfill({ json: context });
     }
@@ -127,7 +130,7 @@ async function start(
     });
   });
   await page.goto(path);
-  if(path==="/workshop"){
+  if (path === "/workshop") {
     await expect(page.getByLabel("Find a playlist")).toBeFocused();
     return calls;
   }
@@ -204,7 +207,9 @@ test("named drafts save/load/delete without a Spotify write and retain panel scr
   page,
 }) => {
   const calls = await start(page);
-  await page.getByRole("button", { name: "Playlist tools", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Playlist tools", exact: true })
+    .click();
   await page.getByRole("button", { name: "Saved drafts", exact: true }).click();
   await page.getByLabel("Draft name", { exact: true }).fill("Evening draft");
   await page
@@ -451,7 +456,9 @@ test("named draft loading asks before replacing dirty work and preserves baselin
   page,
 }) => {
   const calls = await start(page);
-  await page.getByRole("button", { name: "Playlist tools", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Playlist tools", exact: true })
+    .click();
   await page.getByRole("button", { name: "Saved drafts", exact: true }).click();
   await page
     .getByLabel("Draft name", { exact: true })
@@ -464,7 +471,9 @@ test("named draft loading asks before replacing dirty work and preserves baselin
   ).toBeVisible();
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await edit(page);
-  await page.getByRole("button", { name: "Playlist tools", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Playlist tools", exact: true })
+    .click();
   await page.getByRole("button", { name: "Saved drafts", exact: true }).click();
   await page
     .getByRole("button", { name: "Load Original arrangement", exact: true })
@@ -493,7 +502,9 @@ test("long playlist clears sticky footer, has no overflow, and survives panel cl
   const row = await page.locator("[data-occurrence]").last().boundingBox(),
     footer = await page.locator(".sh-workshop-draft-footer").boundingBox();
   expect(row!.y + row!.height).toBeLessThanOrEqual(footer!.y + 1);
-  await page.getByRole("button", { name: "Playlist tools", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Playlist tools", exact: true })
+    .click();
   await page.getByRole("button", { name: "Saved drafts", exact: true }).click();
   await page.getByLabel("Draft name", { exact: true }).fill("Retained note");
   await page.setViewportSize({ width: 960, height: 900 });
@@ -746,7 +757,9 @@ test("initial viewport keeps the first track details and Actions above the foote
   expect(actions!.y + actions!.height).toBeLessThanOrEqual(footer!.y);
 });
 
-test("a playlist hold is reviewed on demand and released only after confirmation", async ({ page }) => {
+test("a playlist hold is reviewed on demand and released only after confirmation", async ({
+  page,
+}) => {
   const calls = await start(page);
   const url = "/api/playlist/target/operation-review";
   expect(calls.some((call) => call.path === url)).toBe(false);
@@ -755,48 +768,79 @@ test("a playlist hold is reviewed on demand and released only after confirmation
   await page.route(`**${url}`, async (route) => {
     const request = route.request();
     methods.push(request.method());
-    if (request.method() === "POST") expect(request.postDataJSON()).toEqual({ review });
-    await route.fulfill({ json: { success: true, review, message: "Released the reviewed hold on this playlist." } });
+    if (request.method() === "POST")
+      expect(request.postDataJSON()).toEqual({ review });
+    await route.fulfill({
+      json: {
+        success: true,
+        review,
+        message: "Released the reviewed hold on this playlist.",
+      },
+    });
   });
-  await page.getByRole("button", { name: "Playlist tools", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Playlist tools", exact: true })
+    .click();
   await page.getByRole("button", { name: "Review playlist hold" }).click();
-  await expect(page.getByRole("link", { name: "Open current playlist on Spotify" })).toHaveAttribute("href", "https://open.spotify.com/playlist/target");
+  await expect(
+    page.getByRole("link", { name: "Open current playlist on Spotify" }),
+  ).toHaveAttribute("href", "https://open.spotify.com/playlist/target");
   expect(methods).toEqual(["GET"]);
-  await page.getByRole("button", { name: "Keep current playlist and release hold" }).click();
-  await expect(page.getByText("Released the reviewed hold on this playlist.")).toBeVisible();
+  await page
+    .getByRole("button", { name: "Keep current playlist and release hold" })
+    .click();
+  await expect(
+    page.getByText("Released the reviewed hold on this playlist."),
+  ).toBeVisible();
   expect(methods).toEqual(["GET", "POST"]);
 });
 
-test("acknowledging a playlist hold unblocks a fresh save in the same Workshop", async ({ page }) => {
+test("acknowledging a playlist hold unblocks a fresh save in the same Workshop", async ({
+  page,
+}) => {
   const calls = await start(page, "workshop-partial");
   await edit(page);
-  const terminal = page.waitForResponse(async (response) =>
-    response.url().endsWith("/api/operations/2001") &&
-    (await response.json()).operation?.state === "needs_attention",
+  const terminal = page.waitForResponse(
+    async (response) =>
+      response.url().endsWith("/api/operations/2001") &&
+      (await response.json()).operation?.state === "needs_attention",
   );
   await reviewSave(page);
   const receipt = await (await terminal).json();
-  await expect(page.getByRole("region", { name: "Retained operation" })).toContainText("partial");
+  await expect(
+    page.getByRole("region", { name: "Retained operation" }),
+  ).toContainText("partial");
   await page.keyboard.press("Escape");
-  const save = page.getByRole("button", { name: "Review changes", exact: true });
+  const save = page.getByRole("button", {
+    name: "Review changes",
+    exact: true,
+  });
   await expect(save).toBeDisabled();
   let released = false;
   await page.route("**/api/playlist/target/operation-review", async (route) => {
     if (route.request().method() === "POST") released = true;
-    await route.fulfill({ json: {
-      success: true,
-      review: { signature: "a".repeat(64), version: 1, issued_at: 1 },
-      message: "Released the reviewed hold on this playlist.",
-    } });
+    await route.fulfill({
+      json: {
+        success: true,
+        review: { signature: "a".repeat(64), version: 1, issued_at: 1 },
+        message: "Released the reviewed hold on this playlist.",
+      },
+    });
   });
   await page.route("**/api/operations/2001", async (route) => {
     if (released) receipt.operation.recovery.acknowledged_targets = ["target"];
     await route.fulfill({ json: receipt });
   });
-  await page.getByRole("button", { name: "Playlist tools", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Playlist tools", exact: true })
+    .click();
   await page.getByRole("button", { name: "Review playlist hold" }).click();
-  await page.getByRole("button", { name: "Keep current playlist and release hold" }).click();
-  await expect(page.getByText("Released the reviewed hold on this playlist.")).toBeVisible();
+  await page
+    .getByRole("button", { name: "Keep current playlist and release hold" })
+    .click();
+  await expect(
+    page.getByText("Released the reviewed hold on this playlist."),
+  ).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(save).toBeEnabled();
   const nextKey: string[] = [];
@@ -804,140 +848,265 @@ test("acknowledging a playlist hold unblocks a fresh save in the same Workshop",
     const key = route.request().headers()["idempotency-key"];
     if (!key) throw new Error("Expected a fresh submission key");
     nextKey.push(key);
-    const operation = { ...receipt.operation, id: 2002, state: "queued", result: null };
-    await route.fulfill({ status: 202, json: { success: true, operation_id: 2002, operation } });
+    const operation = {
+      ...receipt.operation,
+      id: 2002,
+      state: "queued",
+      result: null,
+    };
+    await route.fulfill({
+      status: 202,
+      json: { success: true, operation_id: 2002, operation },
+    });
   });
   await page.route("**/api/operations/2002", async (route) => {
-    const operation = { ...receipt.operation, id: 2002, state: "succeeded",
-      result: { ...receipt.operation.result, success: true, target_status: "saved", error_code: null,
-        message: "Second save completed." } };
+    const operation = {
+      ...receipt.operation,
+      id: 2002,
+      state: "succeeded",
+      result: {
+        ...receipt.operation.result,
+        success: true,
+        target_status: "saved",
+        error_code: null,
+        message: "Second save completed.",
+      },
+    };
     await route.fulfill({ json: { success: true, operation } });
   });
   await reviewSave(page);
-  await expect(page.getByRole("region", { name: "Retained operation" })).toContainText("Second save completed.");
+  await expect(
+    page.getByRole("region", { name: "Retained operation" }),
+  ).toContainText("Second save completed.");
   expect(nextKey).toHaveLength(1);
-  expect(nextKey[0]).not.toBe(calls.find((call) => call.path.endsWith("/commit"))?.key);
+  expect(nextKey[0]).not.toBe(
+    calls.find((call) => call.path.endsWith("/commit"))?.key,
+  );
 });
 
-test("long drafts keep time, editing controls and neighboring songs visible", async ({page}) => {
+test("long drafts keep time, editing controls and neighboring songs visible", async ({
+  page,
+}) => {
   const mobile = page.viewportSize()!.width < 600;
-  if (!mobile) await page.setViewportSize({width:1320,height:720});
+  if (!mobile) await page.setViewportSize({ width: 1320, height: 720 });
   const calls = await start(page, "workshop-happy", "/workshop/target", 555);
   const rows = page.locator("[data-occurrence]");
   await expect(rows).toHaveCount(555);
   await page.evaluate(() => document.fonts.ready);
   const last = await rows.nth(mobile ? 3 : 5).boundingBox();
-  expect(last!.y+last!.height).toBeLessThanOrEqual((await page.locator(".sh-workshop-draft-footer").boundingBox())!.y);
-  await expect(rows.first().locator("[data-duration]:visible")).toHaveText(mobile ? "· 3:03" : "3:03");
-  await page.getByRole("button", {name:"Playlist tools", exact:true}).click();
+  expect(last!.y + last!.height).toBeLessThanOrEqual(
+    (await page.locator(".sh-workshop-draft-footer").boundingBox())!.y,
+  );
+  await expect(rows.first().locator("[data-duration]:visible")).toHaveText(
+    mobile ? "· 3:03" : "3:03",
+  );
+  await page
+    .getByRole("button", { name: "Playlist tools", exact: true })
+    .click();
   const chooser = page.locator("section.sh-task-panel:not([hidden])");
-  await expect(chooser.getByRole("button",{name:/^(Add tracks|Preview shuffle)$/})).toHaveCount(0);
-  await expect(chooser.getByRole("button",{name:"Compare draft with Spotify"})).toBeVisible();
-  expect(calls.filter(x=>x.method!=="GET")).toEqual([]);
+  await expect(
+    chooser.getByRole("button", { name: /^(Add tracks|Preview shuffle)$/ }),
+  ).toHaveCount(0);
+  await expect(
+    chooser.getByRole("button", { name: "Compare draft with Spotify" }),
+  ).toBeVisible();
+  expect(calls.filter((x) => x.method !== "GET")).toEqual([]);
 });
 
-test("the picker fits three desktop columns and distinguishes duplicate names across refresh",async({page})=>{
+test("the picker fits three desktop columns and distinguishes duplicate names across refresh", async ({
+  page,
+}) => {
   const phone = page.viewportSize()!.width < 600;
-  if (!phone) await page.setViewportSize({ width:1320,height:720 });
-  const playlists=Array.from({length:100},(_,i)=>({id:"p"+i,name:"Mix "+i,track_count:i}));
-  playlists[16]={id:"x1234",name:"Sunset",track_count:0};
-  playlists[17]={id:"y1234",name:"Sunset",track_count:1};
-  playlists[18]={id:"foo",name:"🎧".repeat(40),track_count:99};
-  await page.route("**/api/user-playlists*", route=>route.request().url().includes("refresh=1")?
-    route.fulfill({status:503,json:{success:false,error_code:"busy",message:"Please wait",category:"error"}}):
-    route.fulfill({json:{success:true,playlists}}));
-  await start(page,"workshop-happy","/workshop",0,true);
-  const choices=page.locator(".sh-picker-choice");
+  if (!phone) await page.setViewportSize({ width: 1320, height: 720 });
+  const playlists = Array.from({ length: 100 }, (_, i) => ({
+    id: "p" + i,
+    name: "Mix " + i,
+    track_count: i,
+  }));
+  playlists[16] = { id: "x1234", name: "Sunset", track_count: 0 };
+  playlists[17] = { id: "y1234", name: "Sunset", track_count: 1 };
+  playlists[18] = { id: "foo", name: "🎧".repeat(40), track_count: 99 };
+  await page.route("**/api/user-playlists*", (route) =>
+    route.request().url().includes("refresh=1")
+      ? route.fulfill({
+          status: 503,
+          json: {
+            success: false,
+            error_code: "busy",
+            message: "Please wait",
+            category: "error",
+          },
+        })
+      : route.fulfill({ json: { success: true, playlists } }),
+  );
+  await start(page, "workshop-happy", "/workshop", 0, true);
+  const choices = page.locator(".sh-picker-choice");
   await expect(choices).toHaveCount(100);
-  await page.evaluate(()=>document.fonts.ready);
-  const boxes=await choices.evaluateAll(els=>els.map(el=>el.getBoundingClientRect().toJSON()));
-  expect(boxes.filter(r=>r.top===boxes[0].top)).toHaveLength(phone?1:3);
-  if(!phone)expect(boxes[14].bottom).toBeLessThanOrEqual(720);
-  const search=page.getByLabel("Find a playlist");
+  await page.evaluate(() => document.fonts.ready);
+  const boxes = await choices.evaluateAll((els) =>
+    els.map((el) => el.getBoundingClientRect().toJSON()),
+  );
+  expect(boxes.filter((r) => r.top === boxes[0].top)).toHaveLength(
+    phone ? 1 : 3,
+  );
+  if (!phone) expect(boxes[14].bottom).toBeLessThanOrEqual(720);
+  const search = page.getByLabel("Find a playlist");
   await search.fill(" sunset ");
   await expect(choices).toHaveCount(2);
   await expect(choices.nth(1)).toContainText("ID ending y1234");
-  await expect(choices.nth(1).getByRole("link",{name:/Open Sunset/})).toHaveAttribute("href","https://open.spotify.com/playlist/y1234");
-  await page.getByRole("button",{name:"Refresh playlists"}).click();
+  await expect(
+    choices.nth(1).getByRole("link", { name: /Open Sunset/ }),
+  ).toHaveAttribute("href", "https://open.spotify.com/playlist/y1234");
+  await page.getByRole("button", { name: "Refresh playlists" }).click();
   await expect(page.getByText(/Showing previous results/)).toBeVisible();
   await expect(search).toHaveValue(" sunset ");
-  await page.getByRole("button",{name:"Clear search"}).click();
+  await page.getByRole("button", { name: "Clear search" }).click();
   await expect(search).toBeFocused();
   await expect(choices).toHaveCount(100);
 });
-test("Stay preserves the filter and the exact choice in Switch playlist",async({page})=>{
+test("Stay preserves the filter and the exact choice in Switch playlist", async ({
+  page,
+}) => {
   await start(page);
   await edit(page);
-  await page.getByRole("button",{name:"Switch playlist"}).click();
-  const search=page.getByLabel("Find a playlist");
+  await page.getByRole("button", { name: "Switch playlist" }).click();
+  const search = page.getByLabel("Find a playlist");
   await search.fill("morning");
-  const choice=page.locator(".sh-picker-choice > a").first();
+  const choice = page.locator(".sh-picker-choice > a").first();
   await choice.press("Enter");
-  await page.getByRole("button",{name:"Stay",exact:true}).click();
+  await page.getByRole("button", { name: "Stay", exact: true }).click();
   await expect(search).toHaveValue("morning");
   await expect(choice).toBeFocused();
 });
 
-test("find, jump, move and undo keep the exact song and its control visible", async({page})=>{
-  const calls=await start(page,"workshop-happy","/workshop/target",555);
-  const search=page.getByRole("searchbox",{name:/Find song/});
+test("find, jump, move and undo keep the exact song and its control visible", async ({
+  page,
+}) => {
+  const calls = await start(page, "workshop-happy", "/workshop/target", 555);
+  const search = page.getByRole("searchbox", { name: /Find song/ });
   await search.fill("#555");
   await search.press("Enter");
-  const rows=page.locator("[data-occurrence]");
+  const rows = page.locator("[data-occurrence]");
   await expect(rows).toHaveCount(555);
   await expect(rows.last().locator("[data-row-actions]")).toBeFocused();
-  const id=await rows.last().getAttribute("data-occurrence");
+  const id = await rows.last().getAttribute("data-occurrence");
   await page.keyboard.press("Enter");
-  await page.getByRole("button",{name:"Return to matches"}).click();
+  await page.getByRole("button", { name: "Return to matches" }).click();
   await expect(search).toBeFocused();
   await search.fill("#1");
   await search.press("Enter");
   await expect(rows.first().locator("[data-row-actions]")).toBeFocused();
   await page.keyboard.press("Enter");
-  const input=page.getByLabel("Move to position",{exact:true});
-  for (const position of [555,1]){
+  const input = page.getByLabel("Move to position", { exact: true });
+  for (const position of [555, 1]) {
     await input.fill(String(position));
     await input.press("Enter");
-    await expect(rows.nth(position-1).getByRole("button",{name:"Move",exact:true})).toBeFocused();
-    await expect.poll(()=>page.evaluate(()=>{
-      const target=document.activeElement!;
-      const box=target.getBoundingClientRect();
-      return box.top>=document.querySelector(".sh-app-nav")!.getBoundingClientRect().bottom &&
-        box.bottom<=document.querySelector(".sh-workshop-draft-footer")!.getBoundingClientRect().top &&
-        target.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));
-    })).toBe(true);
+    await expect(
+      rows.nth(position - 1).getByRole("button", { name: "Move", exact: true }),
+    ).toBeFocused();
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const target = document.activeElement!;
+          const box = target.getBoundingClientRect();
+          return (
+            box.top >=
+              document.querySelector(".sh-app-nav")!.getBoundingClientRect()
+                .bottom &&
+            box.bottom <=
+              document
+                .querySelector(".sh-workshop-draft-footer")!
+                .getBoundingClientRect().top &&
+            target.contains(
+              document.elementFromPoint(
+                box.x + box.width / 2,
+                box.y + box.height / 2,
+              ),
+            )
+          );
+        }),
+      )
+      .toBe(true);
   }
-  await page.getByRole("button",{name:"Undo move"}).click();
-  await expect(rows.last()).not.toHaveAttribute("data-occurrence",id!);
+  await page.getByRole("button", { name: "Undo move" }).click();
+  await expect(rows.last()).not.toHaveAttribute("data-occurrence", id!);
   await expect(rows.last()).toContainText("First Light");
-  expect(calls.some(x=>x.method!=="GET")).toBe(false);
+  expect(calls.some((x) => x.method !== "GET")).toBe(false);
 });
 
-test("a single long move has a concise review, on-demand orders and an independent read-only comparison",async({page})=>{
-  if(page.viewportSize()!.width>600)await page.setViewportSize({width:1320,height:720});
-  const calls=await start(page,"workshop-happy","/workshop/target",555);
+test("a single long move has a concise review, on-demand orders and an independent read-only comparison", async ({
+  page,
+}) => {
+  if (page.viewportSize()!.width > 600)
+    await page.setViewportSize({ width: 1320, height: 720 });
+  const calls = await start(page, "workshop-happy", "/workshop/target", 555);
   await page.locator("[data-row-actions]").first().click();
-  const move=page.getByLabel("Move to position",{exact:true});
+  const move = page.getByLabel("Move to position", { exact: true });
   await move.fill("555");
   await move.press("Enter");
-  await expect(page.locator("[data-occurrence]").last()).toContainText("First Light");
-  await page.getByRole("button",{name:"Review changes",exact:true}).click();
-  const task=page.locator("section.sh-task-panel:not([hidden])");
+  await expect(page.locator("[data-occurrence]").last()).toContainText(
+    "First Light",
+  );
+  await page
+    .getByRole("button", { name: "Review changes", exact: true })
+    .click();
+  const task = page.locator("section.sh-task-panel:not([hidden])");
   await expect(task).toContainText("#1 → #555");
   await expect(task.locator(".sh-workshop-order li")).toHaveCount(0);
-  const save=task.getByRole("button",{name:"Save to Spotify"});
-  await expect(save).toBeInViewport({ratio:1});
+  const save = task.getByRole("button", { name: "Save to Spotify" });
+  await expect(save).toBeInViewport({ ratio: 1 });
   await task.getByText("View full orders").click();
   await expect(task.locator(".sh-workshop-order li")).toHaveCount(555);
-  await expect(task.locator(".sh-workshop-order li").last()).toContainText("First Light");
+  await expect(task.locator(".sh-workshop-order li").last()).toContainText(
+    "First Light",
+  );
   await task.getByLabel("Order to show").selectOption("before");
-  await expect(task.locator(".sh-workshop-order li").first()).toContainText("First Light");
-  await task.getByRole("button",{name:"Close",exact:true}).click();
-  await page.getByRole("button",{name:"Playlist tools"}).click();
-  await task.getByRole("button",{name:"Compare draft with Spotify"}).click();
+  await expect(task.locator(".sh-workshop-order li").first()).toContainText(
+    "First Light",
+  );
+  await task.getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("button", { name: "Playlist tools" }).click();
+  await task
+    .getByRole("button", { name: "Compare draft with Spotify" })
+    .click();
   await expect(task).toContainText("First difference at #1");
   await expect(save).toHaveCount(0);
-  await expect(task.getByRole("button",{name:/Retry this exact/})).toHaveCount(0);
-  expect(calls.filter(x=>x.path.endsWith("/current-state"))).toHaveLength(1);
-  expect(calls.filter(x=>x.method!=="GET")).toHaveLength(0);
+  await expect(
+    task.getByRole("button", { name: /Retry this exact/ }),
+  ).toHaveCount(0);
+  expect(calls.filter((x) => x.path.endsWith("/current-state"))).toHaveLength(
+    1,
+  );
+  expect(calls.filter((x) => x.method !== "GET")).toHaveLength(0);
+});
+
+test("a saved draft survives reload with the second repeated song intact", async ({
+  page,
+}) => {
+  const calls = await start(page);
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await edit(page);
+  await click("Playlist tools");
+  await click("Saved drafts");
+  await page.getByLabel("Draft name", { exact: true }).fill("Keep February");
+  await click("Save named draft");
+  await expect(
+    page.getByRole("heading", { name: "Keep February" }),
+  ).toBeVisible();
+  await page.reload();
+  await click("Playlist tools");
+  await click("Saved drafts");
+  await click("Load Keep February");
+  await expect(page.locator("[data-occurrence]")).toHaveCount(2);
+  await click("Close");
+  await click("Review changes");
+  expect(calls.filter((c) => c.path.endsWith("/commit"))).toHaveLength(0);
+  await click("Save to Spotify");
+  await expect
+    .poll(() => calls.filter((c) => c.path.endsWith("/commit")).length)
+    .toBe(1);
+  expect(
+    JSON.parse(calls.find((c) => c.path.endsWith("/commit"))!.body!).sources,
+  ).toEqual([1, 2]);
 });

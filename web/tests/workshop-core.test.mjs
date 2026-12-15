@@ -88,31 +88,130 @@ test("a swap of two copies of one URI is a draft change, a summary change and a 
   assert.equal(m.sameObservedRows(spotify, swapped), false);
 });
 
-test("the finder returns exact copies and absolute slots without filtering the draft",async()=>{
-  const {findKeys}=await import("../src/pages/workshop/core/find.ts");
-  const {occurrences}=await import("../src/pages/workshop/core/occurrences.ts");
-  const rows=occurrences(Array.from({length:555},(_,i)=>({...track(i===554?1:i+1),name:i===0||i===554?"Café #1":"Title",artists:i?[null]:["DJ 42"],album_name:i?null:"One."})));
-  const keys=rows.map(r=>r.key);
-  assert.deepEqual(findKeys(rows," CAFÉ "),[keys[0],keys[554]]);
-  for(const q of ["#1","42","one."])assert.deepEqual(findKeys(rows,q),[keys[0]]);
-  assert.deepEqual(findKeys(rows,"#555"),[keys[554]]);
-  for(const q of ["#556","#0"," "])assert.deepEqual(findKeys(rows,q),[]);
-  assert.deepEqual(rows.map(r=>r.key),keys);
+test("the finder returns exact copies and absolute slots without filtering the draft", async () => {
+  const { findKeys } = await import("../src/pages/workshop/core/find.ts");
+  const { occurrences } =
+    await import("../src/pages/workshop/core/occurrences.ts");
+  const rows = occurrences(
+    Array.from({ length: 555 }, (_, i) => ({
+      ...track(i === 554 ? 1 : i + 1),
+      name: i === 0 || i === 554 ? "Café #1" : "Title",
+      artists: i ? [null] : ["DJ 42"],
+      album_name: i ? null : "One.",
+    })),
+  );
+  const keys = rows.map((r) => r.key);
+  assert.deepEqual(findKeys(rows, " CAFÉ "), [keys[0], keys[554]]);
+  for (const q of ["#1", "42", "one."])
+    assert.deepEqual(findKeys(rows, q), [keys[0]]);
+  assert.deepEqual(findKeys(rows, "#555"), [keys[554]]);
+  for (const q of ["#556", "#0", " "]) assert.deepEqual(findKeys(rows, q), []);
+  assert.deepEqual(
+    rows.map((r) => r.key),
+    keys,
+  );
 });
 
-test("review summarizes a rotation or swap by exact copy, independent of membership changes",async()=>{
-  const {describeEdits}=await import("../src/pages/workshop/core/review-diff.ts");
-  const {occurrences}=await import("../src/pages/workshop/core/occurrences.ts");
-  const [a,b,c,d,e]=occurrences([track(1),track(2),track(1),track(3),track(4)]);
-  const change=describeEdits([a,b,c,d],[e,b,c,a]);
-  assert.equal(change.kind,"move");
-  assert.deepEqual(change.reordered,[{row:a,from:1,to:4}]);
-  assert.deepEqual(change.added,[{row:e,from:null,to:1}]);
-  assert.deepEqual(change.removed,[{row:d,from:4,to:null}]);
-  assert.deepEqual(describeEdits([a,b,c],[c,a,b]).reordered,[{row:c,from:3,to:1}]);
-  assert.equal(describeEdits([a,c],[c,a]).kind,"swap");
-  assert.equal(describeEdits([a,b,c,d],[c,d,a,b]).reordered.length,4);
-  assert.equal(describeEdits([a,b,c],[]).removed.length,3);
-  const many=occurrences(Array.from({length:10000},(_,i)=>track(i)));
-  assert.equal(describeEdits(many,[...many.slice(1),many[0]]).reordered.length,1);
+test("review summarizes a rotation or swap by exact copy, independent of membership changes", async () => {
+  const { describeEdits } =
+    await import("../src/pages/workshop/core/review-diff.ts");
+  const { occurrences } =
+    await import("../src/pages/workshop/core/occurrences.ts");
+  const [a, b, c, d, e] = occurrences([
+    track(1),
+    track(2),
+    track(1),
+    track(3),
+    track(4),
+  ]);
+  const change = describeEdits([a, b, c, d], [e, b, c, a]);
+  assert.equal(change.kind, "move");
+  assert.deepEqual(change.reordered, [{ row: a, from: 1, to: 4 }]);
+  assert.deepEqual(change.added, [{ row: e, from: null, to: 1 }]);
+  assert.deepEqual(change.removed, [{ row: d, from: 4, to: null }]);
+  assert.deepEqual(describeEdits([a, b, c], [c, a, b]).reordered, [
+    { row: c, from: 3, to: 1 },
+  ]);
+  assert.equal(describeEdits([a, c], [c, a]).kind, "swap");
+  assert.equal(describeEdits([a, b, c, d], [c, d, a, b]).reordered.length, 4);
+  assert.equal(describeEdits([a, b, c], []).removed.length, 3);
+  const many = occurrences(Array.from({ length: 10000 }, (_, i) => track(i)));
+  assert.equal(
+    describeEdits(many, [...many.slice(1), many[0]]).reordered.length,
+    1,
+  );
+});
+
+import {
+  encodeDraft,
+  restoreDraft,
+} from "../src/pages/workshop/core/draft-identity.ts";
+import { occurrences } from "../src/pages/workshop/core/occurrences.ts";
+test("a fresh editor restores the actual surviving copy and keeps added copies new", async () => {
+  const tracks = [track(1), track(2), track(1, "2026-02-01T00:00:00Z")];
+  const rows = occurrences(tracks),
+    fresh = occurrences(tracks);
+  for (const sources of [[1, 2], [0, 1], [2, 1, 0], [null, 2], []]) {
+    const working = sources.map((i) =>
+      i === null ? occurrences([track(1)])[0] : rows[i],
+    );
+    const saved = {
+      playlist_id: "p",
+      track_uris: working.map((row) => row.uri),
+      occurrence_map: await encodeDraft("p", rows, working),
+    };
+    assert.deepEqual(saved.occurrence_map.sources, sources);
+    const restored = await restoreDraft(saved, fresh);
+    assert.deepEqual(
+      restored.map((row) =>
+        fresh.indexOf(row) < 0 ? null : fresh.indexOf(row),
+      ),
+      sources,
+    );
+    await assert.rejects(
+      restoreDraft({ ...saved, playlist_id: "other" }, fresh),
+    );
+    await assert.rejects(
+      restoreDraft(saved, occurrences([track(1), track(2), track(1)])),
+    );
+  }
+  const map = await encodeDraft("p", rows, rows);
+  for (const diff of [
+    { version: 2 },
+    { fingerprint: "a".repeat(64) },
+    { sources: [0, 1, 0] },
+    { sources: [2, 1, 0] },
+    { sources: [0, 1, 3] },
+  ]) {
+    await assert.rejects(
+      restoreDraft(
+        {
+          playlist_id: "p",
+          track_uris: tracks.map((t) => t.uri),
+          occurrence_map: { ...map, ...diff },
+        },
+        fresh,
+      ),
+    );
+  }
+  await assert.rejects(
+    restoreDraft({ track_uris: [uri(1)] }, fresh),
+    /which copy/,
+  );
+  assert.deepEqual(await restoreDraft({ track_uris: [uri(2)] }, fresh), [
+    fresh[1],
+  ]);
+});
+test("missing or tied added dates require one matching playlist version", async () => {
+  for (const date of [null, "bad", "2025-12-31T19:00:00-05:00"]) {
+    const rows = occurrences([track(1), track(1, date)]);
+    await assert.rejects(encodeDraft("p", rows, [rows[1]]));
+    const occurrence_map = await encodeDraft("p", rows, [rows[1]], "v1");
+    const saved = { playlist_id: "p", track_uris: [uri(1)], occurrence_map };
+    await assert.rejects(restoreDraft(saved, rows, "v2"));
+    await assert.rejects(restoreDraft(saved, rows));
+    assert.deepEqual(await restoreDraft(saved, rows, "v1"), [rows[1]]);
+  }
+  const singleton = occurrences([track(1, null)]);
+  await assert.rejects(encodeDraft("p", singleton, singleton));
 });

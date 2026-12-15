@@ -78,6 +78,8 @@ class WorkshopSessionService:
         track_uris: List[str],
         *,
         record_activity: bool = False,
+        occurrence_map: Optional[dict] = None,
+        draft_write_id: Optional[str] = None,
     ) -> WorkshopSession:
         """
         Save a workshop session for a workspace.
@@ -134,6 +136,9 @@ class WorkshopSessionService:
             session_name=session_name,
         )
         ws.track_uris = track_uris
+        # Sessions are full replacements. A legacy write also clears prior proof.
+        ws.occurrence_map = occurrence_map
+        ws.draft_write_id = draft_write_id
 
         db.session.add(ws)
         if record_activity:
@@ -208,6 +213,9 @@ class WorkshopSessionService:
         workspace_id: int,
         track_uris: List[str],
         session_name: Optional[str] = None,
+        *,
+        occurrence_map: Optional[dict] = None,
+        draft_write_id: Optional[str] = None,
     ) -> WorkshopSession:
         """
         Update an existing workshop session.
@@ -229,6 +237,9 @@ class WorkshopSessionService:
         _lock_session_write(workspace_id)
 
         ws.track_uris = track_uris
+        # Sessions are full replacements. A legacy write also clears prior proof.
+        ws.occurrence_map = occurrence_map
+        ws.draft_write_id = draft_write_id
         if session_name is not None:
             ws.session_name = session_name.strip()
         safe_commit(

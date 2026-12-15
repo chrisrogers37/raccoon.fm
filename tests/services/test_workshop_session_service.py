@@ -288,3 +288,15 @@ class TestWorkshopSessionServiceDelete:
             WorkshopSessionService.delete_session(
                 ws.id, "other_user"
             )
+
+
+def test_mapping_is_replaced_atomically_and_legacy_update_clears_it(app_ctx):
+    service = WorkshopSessionService
+    mapping = {"version": 1, "baseline_count": 2, "sources": [1], "snapshot_id": None, "fingerprint": "a" * 64}
+    saved = service.save_session(owner_id(), "p1", "Order", ["uri"], occurrence_map=mapping)
+    with pytest.raises(WorkshopSessionNotFoundError):
+        service.update_session(saved.id, MISSING_WORKSPACE_ID, [], occurrence_map=None)
+    assert service.get_session(saved.id, owner_id()).occurrence_map == mapping
+    other = {**mapping, "sources": [0]}
+    assert service.update_session(saved.id, owner_id(), ["uri"], occurrence_map=other).occurrence_map == other
+    assert service.update_session(saved.id, owner_id(), []).occurrence_map is None

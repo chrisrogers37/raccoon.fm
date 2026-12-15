@@ -6,6 +6,7 @@ and commit endpoint.
 """
 
 import json
+from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, create_autospec, patch
 
 import pytest
@@ -640,6 +641,58 @@ class TestSavedSessionTrackBounds:
         assert WorkshopSession.query.filter_by(id=session_id).one().track_uris == expected
 
 
+class TestDraftOccurrences:
+    @staticmethod
+    def payload(count=2):
+        return {
+            "session_name": "Saved",
+            "track_uris": [uri(1)] * count,
+            "draft_write_id": "00000000-2222-3333-4444-000000000000",
+            "occurrence_map": {
+                "version": 1,
+                "baseline_count": count,
+                "snapshot_id": "playlist-version",
+                "fingerprint": "a" * 64,
+                "sources": list(reversed(range(count))),
+            },
+        }
+
+    @pytest.mark.parametrize("count", [0, 2, 10_000])
+    def test_round_trip_and_legacy_replacement(self, auth_client, count):
+        body = self.payload(count)
+        create = api_path("/workshop/p1/sessions")
+        with patch("shuffify.routes.require_auth", return_value=MagicMock(spec=SpotifyAPI)):
+            saved = auth_client.post(create, json=body).get_json()["session"]
+            item = api_path(f"/workshop/sessions/{saved['id']}")
+            assert saved["occurrence_map"] == body["occurrence_map"]
+            assert saved["draft_write_id"] == body["draft_write_id"]
+            assert auth_client.get(create).get_json()["sessions"][0]["occurrence_map"] == body["occurrence_map"]
+            body["occurrence_map"]["sources"] = [None] * count
+            assert auth_client.put(item, json=body).status_code == 200
+            assert auth_client.get(item).get_json()["session"]["occurrence_map"] == body["occurrence_map"]
+            assert auth_client.put(item, json={"track_uris": []}).status_code == 200
+            assert "occurrence_map" not in auth_client.get(item).get_json()["session"]
+            assert "draft_write_id" not in auth_client.get(item).get_json()["session"]
+            assert auth_client.delete(item).status_code == 200
+
+    @pytest.mark.parametrize("invalid", [
+        {"version": True}, {"version": 2}, {"baseline_count": False}, {"baseline_count": 10001},
+        {"sources": [True, None]}, {"sources": [0, 0]}, {"sources": [0]}, {"sources": [-1, 0]},
+        {"sources": [2, 0]}, {"sources": [{}, 1]}, {"snapshot_id": ""}, {"snapshot_id": "x" * 513},
+        {"fingerprint": "X" * 64}, {"extra": 1}, None,
+    ])
+    def test_bad_map_is_rejected_before_auth(self, auth_client, invalid):
+        body = self.payload()
+        if invalid is None:
+            del body["occurrence_map"]["sources"]
+        else:
+            body["occurrence_map"].update(invalid)
+        with patch("shuffify.routes.require_auth") as auth:
+            assert auth_client.post(api_path("/workshop/p1/sessions"), json=body).status_code == 400
+            assert auth_client.put(api_path("/workshop/sessions/1"), json=body).status_code == 400
+            auth.assert_not_called()
+
+
 class TestSaveWorkshopSession:
     """POST /workshop/<playlist_id>/sessions"""
 
@@ -726,3 +779,15 @@ def test_workshop_save_survives_optional_audit_failure(auth_client, monkeypatch)
     assert response.status_code == 200
     assert WorkshopSession.query.count() == 1
     assert ActivityLog.query.count() == 0
+
+
+def test_ambiguous_baseline_uses_newly_observed_rows_with_their_version():
+    from shuffify.routes.contexts import _workshop_baseline
+
+    cached = [{"uri": uri(1), "added_at": None, "name": "Old"}] * 2
+    fresh = [dict(row, name="Fresh") for row in cached]
+    with patch("shuffify.routes.contexts.WorkshopCommitService") as service:
+        service.return_value.read_complete.return_value = SimpleNamespace(tracks=fresh, snapshot_id="new")
+        rows, version = _workshop_baseline(object(), "p1", "user", cached)
+        assert version == "new"
+        assert rows == [dict(row, artist_urls=[]) for row in fresh]

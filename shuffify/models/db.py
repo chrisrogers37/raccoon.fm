@@ -469,6 +469,8 @@ class WorkshopSession(db.Model):
     playlist_id = db.Column(db.String(255), nullable=False, index=True)
     session_name = db.Column(db.String(255), nullable=False)
     track_uris_json = db.Column(db.Text, nullable=False)
+    occurrence_map = db.Column(db.JSON(none_as_null=True), nullable=True)
+    draft_write_id = db.Column(db.String(36), nullable=True)
     created_at = db.Column(
         UTCDateTime,
         nullable=False,
@@ -511,6 +513,8 @@ class WorkshopSession(db.Model):
             "id": self.id,
             "playlist_id": self.playlist_id,
             "session_name": self.session_name,
+            **({"draft_write_id": self.draft_write_id} if self.draft_write_id else {}),
+            **({"occurrence_map": self.occurrence_map} if self.occurrence_map is not None else {}),
             "track_uris": self.track_uris,
             "track_count": len(self.track_uris),
             "created_at": (self.created_at.isoformat() if self.created_at else None),

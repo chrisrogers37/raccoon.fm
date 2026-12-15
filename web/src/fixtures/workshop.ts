@@ -158,14 +158,34 @@ export function createWorkshopFixtures(scenario: string) {
   ): Promise<Response | null> => {
     const parsed = new URL(path, "https://fixture.invalid"),
       url = parsed.pathname;
-    if(method === "GET" && /^\/api\/playlist\/[^/]+\/pair$/.test(url)) return json({success:true,paired:false});
-    if(method === "GET" && url.endsWith("/raid-status")) return json({success:true,raid_status:{sources:[],raid_link:null,source_count:0,max_sources:10,raid_count_range:[1,100],drip_count_range:[1,50]}});
-    if(method === "GET" && url.endsWith("/pending-raids")) return json({success:true,tracks:[]});
+    if (method === "GET" && /^\/api\/playlist\/[^/]+\/pair$/.test(url))
+      return json({ success: true, paired: false });
+    if (method === "GET" && url.endsWith("/raid-status"))
+      return json({
+        success: true,
+        raid_status: {
+          sources: [],
+          raid_link: null,
+          source_count: 0,
+          max_sources: 10,
+          raid_count_range: [1, 100],
+          drip_count_range: [1, 50],
+        },
+      });
+    if (method === "GET" && url.endsWith("/pending-raids"))
+      return json({ success: true, tracks: [] });
 
     if (url === "/api/session" && scenario === "workshop-auth-loss")
       return json(
         authLost
-          ? { success: true, signed_in: false, user: null, workspace: null, setup: null, notice: null }
+          ? {
+              success: true,
+              signed_in: false,
+              user: null,
+              workspace: null,
+              setup: null,
+              notice: null,
+            }
           : {
               success: true,
               signed_in: true,
@@ -184,12 +204,28 @@ export function createWorkshopFixtures(scenario: string) {
               notice: null,
             },
       );
-    if ((url === "/api/user-playlists" || url === "/api/user-playlists?refresh=1") && method === "GET")
+    if (
+      (url === "/api/user-playlists" ||
+        url === "/api/user-playlists?refresh=1") &&
+      method === "GET"
+    )
       return json({
         success: true,
         playlists: [
-          { id: "target", name: "Evening Collection", image_url: "https://i.scdn.co/image/target", track_count: 3, spotify_url: "https://open.spotify.com/playlist/target" },
-          { id: "morning", name: "Morning Collection", image_url: "https://i.scdn.co/image/morning", track_count: 3, spotify_url: "https://open.spotify.com/playlist/morning" },
+          {
+            id: "target",
+            name: "Evening Collection",
+            image_url: "https://i.scdn.co/image/target",
+            track_count: 3,
+            spotify_url: "https://open.spotify.com/playlist/target",
+          },
+          {
+            id: "morning",
+            name: "Morning Collection",
+            image_url: "https://i.scdn.co/image/morning",
+            track_count: 3,
+            spotify_url: "https://open.spotify.com/playlist/morning",
+          },
         ],
       });
     if (/^\/api\/workshop\/[^/]+\/locks$/u.test(url) && method === "GET")
@@ -317,6 +353,8 @@ export function createWorkshopFixtures(scenario: string) {
       if (method === "POST") {
         const body = JSON.parse(String(init?.body)) as {
           session_name: string;
+          draft_write_id: string;
+          occurrence_map: NonNullable<NamedDraft["occurrence_map"]>;
           track_uris: string[];
         };
         const d: NamedDraft = {
@@ -324,6 +362,8 @@ export function createWorkshopFixtures(scenario: string) {
           playlist_id: "target",
           session_name: body.session_name,
           track_uris: body.track_uris,
+          occurrence_map: body.occurrence_map,
+          draft_write_id: body.draft_write_id,
           track_count: body.track_uris.length,
           created_at: "2026-01-01T12:00:00Z",
           updated_at: "2026-01-01T12:00:00Z",
@@ -347,9 +387,16 @@ export function createWorkshopFixtures(scenario: string) {
       if (method === "PUT") {
         const body = JSON.parse(String(init?.body)) as {
           session_name: string;
+          draft_write_id: string;
+          occurrence_map: NonNullable<NamedDraft["occurrence_map"]>;
           track_uris: string[];
         };
-        const saved = { ...d, ...body, track_count: body.track_uris.length };
+        const saved = {
+          ...d,
+          ...body,
+          occurrence_map: body.occurrence_map ?? null,
+          track_count: body.track_uris.length,
+        };
         sessions = sessions.map((d) => (d.id === id ? saved : d));
         return json({ success: true, session: saved });
       }

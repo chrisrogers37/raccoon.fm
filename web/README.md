@@ -89,6 +89,10 @@ Spotify requests reserve shared actor and playlist claims before admission. Unce
 
 Review changes shows exact draft edits before saving. Compare draft with Spotify makes a fresh read and never submits a request. Review save results opens the original operation, even when another draft is in progress. A matching order alone cannot resolve an uncertain save.
 
+Saved drafts store a versioned occurrence map alongside the URI list. The map binds positions to an ordered baseline and the intended order. Ambiguous dates require a snapshot observed with the same tracks. Each save has a fresh write ID so a lost reply cannot be confirmed by another tab’s identical order. Older drafts remain viewable. Loading an older order requires confirmation and refuses ambiguous copies. Drafts exclude locks and pending source changes.
+
+For rollout, apply the additive migration `ae35f178db91` first, then roll out the map-aware API and drain older writers before deploying the web client. Roll back the web client first. Keep the columns and compatible API while mapped drafts exist. Downgrading the schema discards occurrence evidence and write IDs.
+
 Workshop Save freezes its target order and source continuations in one review. Verified target completion permits that initial continuation chain; uncertainty retains its original identities and requires an explicit follow-up review.
 
 Owned operations with known unresolved effects can open a fresh restoration comparison. Confirmation queues the exact server-issued review and retains the same request key until admission is known; original receipts and drafts remain available throughout.

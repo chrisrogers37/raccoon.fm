@@ -1,3 +1,4 @@
+import { isDraftMap } from "./draft-identity.ts";
 import { loadReview } from "../../library/api.ts";
 import type { ApiClient } from "../../../api/client.ts";
 import type {
@@ -15,6 +16,7 @@ import type {
   CommitBody,
   CurrentObservation,
   NamedDraft,
+  DraftOccurrenceMap,
   SnapshotRestoreReview,
   TargetResult,
   VisibilityReview,
@@ -159,11 +161,17 @@ export function targetResult(facts: JsonRecord | null): TargetResult | null {
     facts,
   };
 }
-function draft(v: unknown, target: string): NamedDraft {
+function draft(
+  v: unknown,
+  target: string,
+  id?: number,
+  list = false,
+): NamedDraft {
   if (
     !record(v) ||
     !Number.isSafeInteger(v.id) ||
     Number(v.id) < 1 ||
+    (id !== undefined && v.id !== id) ||
     v.playlist_id !== target ||
     typeof v.session_name !== "string" ||
     !strings(v.track_uris) ||
@@ -175,6 +183,22 @@ function draft(v: unknown, target: string): NamedDraft {
     throw new ProtocolError(
       "The saved draft is incomplete or belongs to a different playlist.",
     );
+  if (
+    v.occurrence_map != null &&
+    !isDraftMap(v.occurrence_map, v.track_uris.length)
+  ) {
+    if (!list)
+      throw new ProtocolError(
+        record(v.occurrence_map) && v.occurrence_map.version !== 1
+          ? "This saved draft uses an unsupported version."
+          : "This saved draft has invalid track references.",
+      );
+    return {
+      ...v,
+      occurrence_map: null,
+      mapUnavailable: true,
+    } as unknown as NamedDraft;
+  }
   return v as unknown as NamedDraft;
 }
 export function parseSnapshotReview(
@@ -313,7 +337,7 @@ export function createWorkshopClient(api: ApiClient, target: string) {
       );
       if (!Array.isArray(v.sessions))
         throw new ProtocolError("Saved drafts are unavailable.");
-      return v.sessions.map((d) => draft(d, target));
+      return v.sessions.map((d) => draft(d, target, undefined, true));
     },
     draft: async (id: number) =>
       draft(
@@ -323,42 +347,73 @@ export function createWorkshopClient(api: ApiClient, target: string) {
           )
         ).session,
         target,
+        id,
       ),
-    saveDraft: async (name: string, uris: readonly string[], id?: number) =>
+    saveDraft: async (
+      name: string,
+      uris: readonly string[],
+      id: number | undefined,
+      occurrenceMap: DraftOccurrenceMap,
+      writeId: string,
+    ) =>
       draft(
         (
           await completed<{ success: true; session: NamedDraft }>(
             id ? `/api/workshop/sessions/${id}` : `${base}/sessions`,
             {
               method: id ? "PUT" : "POST",
-              json: { session_name: name, track_uris: uris },
+              json: {
+                session_name: name,
+                track_uris: uris,
+                occurrence_map: occurrenceMap,
+                draft_write_id: writeId,
+              },
             },
           )
         ).session,
         target,
+        id,
       ),
     deleteDraft: (id: number) =>
       completed(`/api/workshop/sessions/${id}`, { method: "DELETE" }),
   };
 }
 export type WorkshopClient = ReturnType<typeof createWorkshopClient>;
-export type PickerPlaylist = Omit<PlaylistSummary, "track_count"> & { track_count: number | null };
-export async function loadPicker(api: ApiClient, refresh = false): Promise<PickerPlaylist[]> {
+export type PickerPlaylist = Omit<PlaylistSummary, "track_count"> & {
+  track_count: number | null;
+};
+export async function loadPicker(
+  api: ApiClient,
+  refresh = false,
+): Promise<PickerPlaylist[]> {
   const r = await api.request<UserPlaylistsContext>(
-    refresh ? "/api/user-playlists?refresh=1" : "/api/user-playlists", { cache: "no-store" }
+    refresh ? "/api/user-playlists?refresh=1" : "/api/user-playlists",
+    { cache: "no-store" },
   );
   const bad = () => new ProtocolError("The playlist list could not be loaded.");
   if (r.status !== "completed" || !Array.isArray(r.data.playlists)) throw bad();
   const seen = new Set<string>();
-  return r.data.playlists.map(p=>{
-    if(!record(p) || typeof p.id !== "string" || !/^[A-Za-z0-9_-]+$/.test(p.id) ||
-       seen.has(p.id) || typeof p.name !== "string") throw bad();
+  return r.data.playlists.map((p) => {
+    if (
+      !record(p) ||
+      typeof p.id !== "string" ||
+      !/^[A-Za-z0-9_-]+$/.test(p.id) ||
+      seen.has(p.id) ||
+      typeof p.name !== "string"
+    )
+      throw bad();
     seen.add(p.id);
     return {
-      id:p.id, name:p.name.trim() || "Untitled playlist",
-      image_url: typeof p.image_url === "string" && /^https:\/\/([\w-]+\.)+(scdn\.co|spotifycdn\.com)\//i.test(p.image_url) ? p.image_url : null,
+      id: p.id,
+      name: p.name.trim() || "Untitled playlist",
+      image_url:
+        typeof p.image_url === "string" &&
+        /^https:\/\/([\w-]+\.)+(scdn\.co|spotifycdn\.com)\//i.test(p.image_url)
+          ? p.image_url
+          : null,
       track_count: count(p.track_count) ? p.track_count : null,
-      spotify_url:"https://open.spotify.com/playlist/"+encodeURIComponent(p.id)
+      spotify_url:
+        "https://open.spotify.com/playlist/" + encodeURIComponent(p.id),
     };
   });
 }
@@ -367,7 +422,11 @@ export async function loadPicker(api: ApiClient, refresh = false): Promise<Picke
 export function verifiedRestore(
   operation: Operation,
   review: ReviewedAction,
-): { track_uris: string[]; tracks: WorkshopTrack[]; snapshot_id?: string } | null {
+): {
+  track_uris: string[];
+  tracks: WorkshopTrack[];
+  snapshot_id?: string;
+} | null {
   if (
     review.kind !== "snapshot_restore" ||
     operation.state !== "succeeded" ||

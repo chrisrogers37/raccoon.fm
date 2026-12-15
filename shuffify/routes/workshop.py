@@ -4,6 +4,7 @@ search, external playlist loading, and session persistence.
 """
 
 import logging
+import re
 
 from flask import jsonify, request, session
 from pydantic import ValidationError
@@ -24,7 +25,7 @@ from shuffify.schemas import (
     WorkshopSearchRequest,
     parse_shuffle_request,
 )
-from shuffify.schemas.requests import search_page_fits
+from shuffify.schemas.requests import TRACK_URI_RE, search_page_fits
 from shuffify.services import (
     PlaylistAccessError,
     PlaylistError,
@@ -435,11 +436,57 @@ def list_workshop_sessions(
     })
 
 
+def _draft_occurrence_map(data, track_uris):
+    """Validate the optional copy references. They never authorize a Spotify write."""
+    mapping = data.get("occurrence_map")
+    write_id = data.get("draft_write_id")
+    if write_id is not None and (
+        mapping is None or not isinstance(write_id, str)
+        or not re.fullmatch(r"[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}", write_id)
+    ):
+        return None, json_error("Invalid saved draft write ID.", 400)
+    if mapping is None:
+        return None, None
+    fields = {"version", "baseline_count", "fingerprint", "snapshot_id", "sources"}
+
+    def invalid():
+        return None, json_error("Invalid saved draft occurrence map.", 400)
+
+    if not isinstance(mapping, dict) or set(mapping) != fields:
+        return invalid()
+    count = mapping["baseline_count"]
+    snapshot = mapping["snapshot_id"]
+    sources = mapping["sources"]
+    if (
+        type(mapping["version"]) is not int or mapping["version"] != 1
+        or type(count) is not int or not 0 <= count <= MAX_PLAYLIST_TRACKS
+        or not isinstance(mapping["fingerprint"], str)
+        or not re.fullmatch(r"[0-9a-f]{64}", mapping["fingerprint"])
+        or (snapshot is not None and (
+            not isinstance(snapshot, str) or not snapshot.strip() or len(snapshot) > 512
+        ))
+        or "track_uris" not in data or track_uris is None
+        or not all(isinstance(uri, str) and TRACK_URI_RE.fullmatch(uri) for uri in track_uris)
+        or not isinstance(sources, list) or len(sources) != len(track_uris)
+    ):
+        return invalid()
+    seen = set()
+    for position in sources:
+        if position is None:
+            continue
+        if type(position) is not int or not 0 <= position < count or position in seen:
+            return invalid()
+        seen.add(position)
+    return mapping, None
+
+
 def _save_workshop_session_body():
     data = request.get_json()
-    if not data:
+    if not isinstance(data, dict) or not data:
         return None, json_error("Request body must be JSON.", 400)
 
+    if not isinstance(data.get("session_name", ""), str):
+        return None, json_error("Session name must be text.", 400)
     session_name = data.get("session_name", "").strip()
     track_uris = data.get("track_uris", [])
 
@@ -450,7 +497,10 @@ def _save_workshop_session_body():
         return None, json_error("track_uris must be a list.", 400)
     if len(track_uris) > MAX_PLAYLIST_TRACKS:
         return None, json_error(TOO_MANY_TRACKS, 400)
-    return (session_name, track_uris), None
+    occurrence_map, error = _draft_occurrence_map(data, track_uris)
+    if error is not None:
+        return None, error
+    return (session_name, track_uris, occurrence_map, data.get("draft_write_id")), None
 
 
 @api_bp.route(
@@ -459,13 +509,15 @@ def _save_workshop_session_body():
 @require_auth_and_db(parse_body=_save_workshop_session_body)
 def save_workshop_session(playlist_id, api=None, workspace=None, body=None):
     """Save the current workshop state as a named session."""
-    session_name, track_uris = body
+    session_name, track_uris, occurrence_map, draft_write_id = body
 
     try:
         ws = WorkshopSessionService.save_session(
             workspace_id=workspace.id,
             playlist_id=playlist_id,
             session_name=session_name,
+            occurrence_map=occurrence_map,
+            draft_write_id=draft_write_id,
             track_uris=track_uris,
             record_activity=True,
         )
@@ -509,11 +561,13 @@ def load_workshop_session(
 
 def _update_workshop_session_body():
     data = request.get_json()
-    if not data:
+    if not isinstance(data, dict) or not data:
         return None, json_error("Request body must be JSON.", 400)
 
     track_uris = data.get("track_uris")
     session_name = data.get("session_name")
+    if "session_name" in data and not isinstance(session_name, str):
+        return None, json_error("Session name must be text.", 400)
 
     if track_uris is not None and not isinstance(
         track_uris, list
@@ -523,7 +577,10 @@ def _update_workshop_session_body():
         )
     if track_uris is not None and len(track_uris) > MAX_PLAYLIST_TRACKS:
         return None, json_error(TOO_MANY_TRACKS, 400)
-    return (session_name, track_uris), None
+    occurrence_map, error = _draft_occurrence_map(data, track_uris)
+    if error is not None:
+        return None, error
+    return (session_name, track_uris, occurrence_map, data.get("draft_write_id")), None
 
 
 @api_bp.route(
@@ -533,7 +590,7 @@ def _update_workshop_session_body():
 @require_auth_and_db(parse_body=_update_workshop_session_body)
 def update_workshop_session(session_id, api=None, workspace=None, body=None):
     """Update an existing saved workshop session."""
-    session_name, track_uris = body
+    session_name, track_uris, occurrence_map, draft_write_id = body
 
     try:
         ws = WorkshopSessionService.update_session(
@@ -545,6 +602,8 @@ def update_workshop_session(session_id, api=None, workspace=None, body=None):
                 else []
             ),
             session_name=session_name,
+            occurrence_map=occurrence_map,
+            draft_write_id=draft_write_id,
         )
         return json_success(
             f"Session '{ws.session_name}' updated.",

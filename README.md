@@ -49,7 +49,7 @@ for setup, privacy and release limits.
 - **Scheduled reordering:** Run a shuffle on a recurring schedule to change the saved track order in Spotify.
 - **Songs from playlists you trust:** Save source playlists and schedule collection runs. raccoon.fm filters out tracks already in your target playlist, pending collection, linked collection playlist or linked archive.
 - **Automatic additions:** Use a linked collection playlist to add collected tracks in batches, with a track count and schedule you control.
-- **Playlist Workshop:** Edit a local draft, preview shuffles, hold tracks in place, manage snapshots and review collected or archived tracks before saving.
+- **Playlist Workshop:** Find and move songs, preview shuffles, save alternate orders and compare a draft with Spotify. Review changes shows which copies you’re moving or removing before you save.
 - **Seven shuffle algorithms:**
     - **Basic Shuffle:** A standard, random reordering.
     - **Balanced Shuffle:** Distribute tracks from all parts of the playlist evenly using round-robin selection.

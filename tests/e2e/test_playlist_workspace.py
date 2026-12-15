@@ -308,6 +308,29 @@ def test_a_setup_step_closed_from_its_end_returns_to_its_tool_with_the_opener_in
 
 
 @pytest.mark.parametrize("width,height", SIZES)
+def test_saved_order_with_duplicates_reloads_the_selected_copies(fake, open_session, width, height):
+    unchanged = fake.playlist(ON_REPEAT)
+    s = open_session(width, height)
+    page = s.page
+    page.goto(f"{APP}/workshop/{ON_REPEAT}", wait_until="networkidle")
+    _remove_row(page)
+    saved = _uris(page)
+    _open_tool(page, "Saved drafts")
+    page.get_by_label("Draft name", exact=True).fill(DRAFT_NAME)
+    page.get_by_role("button", name="Save named draft", exact=True).click()
+    expect(_panel(page).get_by_role("heading", name=DRAFT_NAME, exact=True)).to_be_visible()
+    page.reload(wait_until="networkidle")
+    _open_tool(page, "Saved drafts")
+    with page.expect_response(lambda r: "/workshop/sessions/" in r.url and r.request.method == "GET") as response:
+        page.get_by_role("button", name=f"Load {DRAFT_NAME}", exact=True).click()
+    assert response.value.json()["session"]["occurrence_map"]["sources"] == list(range(1, 10))
+    expect(_rows(page)).to_have_count(len(saved))
+    assert _uris(page) == saved
+    assert s.writes("POST", _commit(ON_REPEAT)) == [] and fake.playlist(ON_REPEAT) == unchanged
+    s.assert_clean()
+
+
+@pytest.mark.parametrize("width,height", SIZES)
 def test_saved_draft_saves_loads_over_a_draft_after_asking_and_deletes_without_writing_spotify(
     fake, open_session, width, height
 ):

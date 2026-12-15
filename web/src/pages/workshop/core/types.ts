@@ -184,11 +184,7 @@ export interface CurrentObservation {
 }
 export interface TargetResult {
   target_status:
-    | "saved"
-    | "already_applied"
-    | "not_written"
-    | "partial"
-    | "unknown";
+    "saved" | "already_applied" | "not_written" | "partial" | "unknown";
   message: string;
   error_code: string | null;
   requires_refresh: boolean;
@@ -209,11 +205,7 @@ export interface Receipt {
   readonly holdAcknowledged?: boolean;
   readonly review: ReviewedAction;
   readonly status:
-    | "submitting"
-    | "unknown"
-    | "accepted"
-    | "settled"
-    | "refused";
+    "submitting" | "unknown" | "accepted" | "settled" | "refused";
   readonly operationId: number | null;
   readonly busyId: number | null;
   readonly operation: Operation | null;
@@ -221,7 +213,17 @@ export interface Receipt {
   readonly message: string;
   readonly retryUntil: number;
 }
+export interface DraftOccurrenceMap {
+  version: 1;
+  baseline_count: number;
+  fingerprint: string;
+  snapshot_id: string | null;
+  sources: (number | null)[];
+}
 export interface NamedDraft {
+  occurrence_map?: DraftOccurrenceMap | null;
+  mapUnavailable?: true;
+  draft_write_id?: string;
   id: number;
   playlist_id: string;
   session_name: string;
