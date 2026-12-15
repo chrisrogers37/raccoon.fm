@@ -73,8 +73,9 @@ def test_every_synthetic_prefix_has_one_advisory_next_action(handoff, scenario):
             assert current["retained_holds"] == entry["observation"]["holds"]
             after_deadline = status("resume", now="2026-12-15T14:40:00Z")
             assert after_deadline["retained_holds"] == current["retained_holds"]
-    assert status()["state"] == "COMPLETE"
-    assert status()["retained_holds"] == []
+    final = status()
+    assert final["state"] == "COMPLETE"
+    assert final["retained_holds"] == []
 
 
 @pytest.mark.parametrize(
@@ -107,8 +108,9 @@ def test_invalid_or_unrelated_observations_do_not_advance(
     run("start", data=scenario["target"])
     snapshot = scenario["timeline"][0]["observation"]
     observe({**snapshot, **overrides}, 0, succeeds=False)
-    assert status()["revision"] == 0
-    assert status()["next_action"] == "collect_evidence"
+    report = status()
+    assert report["revision"] == 0
+    assert report["next_action"] == "collect_evidence"
 
 
 @pytest.mark.parametrize(
@@ -168,8 +170,9 @@ def test_unknown_web_identity_cannot_clear_promotion(handoff, scenario):
     run("start", data=scenario["target"])
     ready = scenario["timeline"][9]["observation"]
     observe({**ready, "serving": {**ready["serving"], "web": None}}, 0)
-    assert status()["state"] == "HELD"
-    assert status()["next_action"] == "verify_routing"
+    report = status()
+    assert report["state"] == "HELD"
+    assert report["next_action"] == "verify_routing"
 
 
 @pytest.mark.parametrize("old_consumer", [False, None])
@@ -237,5 +240,6 @@ def test_live_candidate_with_old_consumer_cannot_complete(handoff, scenario):
     run("start", data=scenario["target"])
     last = scenario["timeline"][-1]["observation"]
     observe({**last, "checks": {**last["checks"], "old_consumers_exited": False}}, 0)
-    assert status()["state"] == "HELD"
-    assert status()["next_action"] == "verify_routing"
+    report = status()
+    assert report["state"] == "HELD"
+    assert report["next_action"] == "verify_routing"

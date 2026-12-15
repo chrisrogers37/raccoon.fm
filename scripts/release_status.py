@@ -275,14 +275,6 @@ def _evaluate(target, observations, now):
     return report("WORKER_READY", "review_promotion", "Review the exact staged artifact for promotion.")
 
 
-def evaluate(target, observation, now):
-    """Return one advisory next action from a target and a supplied snapshot."""
-    _validate_target(target)
-    if observation is not None:
-        _validate_observation(observation)
-    return _evaluate(target, [] if observation is None else [observation], _time(now))
-
-
 def _unique_object(pairs):
     result = {}
     for key, value in pairs:
