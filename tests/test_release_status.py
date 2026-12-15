@@ -346,7 +346,7 @@ def test_hold_resolution_is_explicit_and_owner_specific(handoff, scenario, attem
         "id": extra_hold["id"],
         "owner": extra_hold["owner"],
         "verified_by": extra_hold["owner"],
-        "evidence_id": "fixture-second-owner-verification",
+        "evidence_id": final["hold_resolutions"][0]["evidence_id"],
     }
     failed_resolution = dict(other_resolution)
     if attempt == "wrong-owner":
@@ -365,6 +365,50 @@ def test_hold_resolution_is_explicit_and_owner_specific(handoff, scenario, attem
         "hold_resolutions": [*final["hold_resolutions"], other_resolution],
     }, 2, now=recorded_at)
     assert status("resume", now=recorded_at)["state"] == "COMPLETE"
+
+
+@pytest.mark.parametrize("first_claim", ["released", "still-held", "unrecorded"])
+def test_later_hold_requires_unused_owner_evidence(handoff, scenario, first_claim):
+    run, observe, status = handoff
+    run("start", data=scenario["target"])
+    prior, final = [entry["observation"] for entry in scenario["timeline"][-2:]]
+    receipt, = final["hold_resolutions"]
+    renewed = {
+        **prior["holds"][0], "reason": "renewed-promotion-hold", "review_at": "2026-12-15T15:00:00Z",
+    }
+
+    def submit(revision, *, holds=(), receipts=()):
+        observe({
+            **final,
+            "sequence": 13 + revision,
+            "observed_at": f"2026-12-15T14:25:{13 + revision:02d}Z",
+            "holds": list(holds),
+            "hold_resolutions": list(receipts),
+        }, revision)
+
+    submit(0, holds=[] if first_claim == "unrecorded" else prior["holds"])
+    simultaneous = prior["holds"] if first_claim == "still-held" else []
+    submit(1, holds=simultaneous, receipts=[receipt])
+    expected = "LIVE_HOLD_RETAINED" if simultaneous else "COMPLETE"
+    assert status()["state"] == expected
+    submit(2, holds=simultaneous, receipts=[receipt])
+    assert status("resume")["state"] == expected
+
+    submit(3, holds=[renewed])
+    assert status()["retained_holds"] == [renewed]
+    submit(4, receipts=[receipt])
+    after_replay = status("resume")
+    assert after_replay["state"] == "LIVE_HOLD_RETAINED"
+    assert after_replay["retained_holds"] == [renewed]
+
+    second_receipt = {**receipt, "evidence_id": "second-hold-receipt"}
+    submit(5, receipts=[second_receipt])
+    assert status()["state"] == "COMPLETE"
+    submit(6, holds=[renewed])
+    submit(7, receipts=[second_receipt, receipt])
+    assert status("resume")["retained_holds"] == [renewed]
+    submit(8, receipts=[{**receipt, "evidence_id": "third-hold-receipt"}])
+    assert status()["state"] == "COMPLETE"
 
 
 @pytest.mark.parametrize("resolved", [True, False])

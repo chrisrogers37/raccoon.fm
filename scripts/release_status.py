@@ -211,13 +211,21 @@ def _resolution_matches_route(target, obs, action, target_alias):
     return _previous_route(target, obs)
 
 
+def _record_receipt(seen, key, evidence_id):
+    receipts = seen.setdefault(key, set())
+    new_receipt = evidence_id not in receipts
+    receipts.add(evidence_id)
+    return new_receipt
+
+
 def _remember(target, observations):
     """Replay adverse facts and attestations using the original recording clock."""
     holds = {}
+    hold_receipts = {}
     actions = {}
     terminal = {}
     conflicts = {}
-    seen_receipts = {}
+    action_receipts = {}
     candidate_alias_seen = False
     for entry in observations:
         obs = entry["observation"]
@@ -227,12 +235,16 @@ def _remember(target, observations):
         target_alias = obs["serving"].get("web") == _deployment(target, "web")
         candidate_alias_seen |= target_alias
 
+        observed_holds = {(hold["id"], hold["owner"]): hold for hold in obs["holds"]}
         if can_resolve:
             for resolution in obs.get("hold_resolutions", []):
                 if resolution["verified_by"] == resolution["owner"]:
-                    holds.pop((resolution["id"], resolution["owner"]), None)
-        for hold in obs["holds"]:
-            holds[hold["id"], hold["owner"]] = hold
+                    key = resolution["id"], resolution["owner"]
+                    new_receipt = _record_receipt(hold_receipts, key, resolution["evidence_id"])
+                    # Retain reported holds even when the same snapshot claims resolution.
+                    if new_receipt and key not in observed_holds:
+                        holds.pop(key, None)
+        holds.update(observed_holds)
 
         action = obs.get("action")
         if action is None:
@@ -248,9 +260,7 @@ def _remember(target, observations):
             continue
 
         evidence_id = resolution["evidence_id"]
-        receipts = seen_receipts.setdefault(key, set())
-        new_receipt = evidence_id not in receipts
-        receipts.add(evidence_id)
+        new_receipt = _record_receipt(action_receipts, key, evidence_id)
         route_matches = _resolution_matches_route(target, obs, action, target_alias)
         if route_matches and key not in actions and key not in terminal:
             # A report of an unrecorded attempt still leaves an effect to reconcile.
