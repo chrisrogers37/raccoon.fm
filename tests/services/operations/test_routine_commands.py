@@ -27,6 +27,7 @@ from shuffify.models.db import (
     db,
 )
 from shuffify.schemas.playlist_setup_requests import DRIP_COUNT_RANGE
+from shuffify.services.operations import journal
 from shuffify.services.operations.commands.routine_capture import capture_direct, capture_schedule
 from shuffify.services.operations.commands.routine_facts import input_key, plan_key
 from shuffify.services.operations.executors import rotate
@@ -259,6 +260,47 @@ def timeout_verification(monkeypatch, *, retry_after=None):
     monkeypatch.setattr(rotate, "verify_resources", verify_after_writes)
 
 
+def advance_journal_clock(patch, seconds):
+    class Advanced(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz) + timedelta(seconds=seconds)
+
+    patch.setattr(journal, "datetime", Advanced)
+
+
+def fail_reads(routine, monkeypatch, failures, error, *, then_read=True):
+    """Fail the next Spotify reads with fresh errors, then read normally or fail the test."""
+    read = routine.world.read
+
+    def unavailable(resource):
+        nonlocal failures
+        if failures:
+            failures -= 1
+            raise error()
+        if not then_read:
+            pytest.fail("An expired verification must stop before another Spotify read")
+        return read(resource)
+
+    monkeypatch.setattr(routine.world, "read", unavailable)
+
+
+def crash_after_checkpoint(routine, row, monkeypatch, stop):
+    """Crash after the first committed checkpoint that `stop` selects, then expire the lease."""
+    checkpoint = routine.repository.checkpoint
+
+    def interrupt(lease, document, **options):
+        result = checkpoint(lease, document, **options)
+        if stop(document):
+            raise Crash()
+        return result
+
+    with monkeypatch.context() as patch, pytest.raises(Crash):
+        patch.setattr(routine.repository, "checkpoint", interrupt)
+        routine.run(row)
+    expire_lease(routine.repository, row.id)
+
+
 @pytest.mark.parametrize("external_edit", [False, True])
 def test_resumed_swap_defers_final_read_without_repeating_writes(routine, resumed_swap, monkeypatch, external_edit):
     row = resumed_swap
@@ -303,18 +345,7 @@ def test_exhausted_swap_verification_keeps_acknowledged_writes(routine, resumed_
     row = resumed_swap
     defer_until_verification_limit(routine, row, monkeypatch, elapsed=expiry == "elapsed")
     if expiry == "restart":
-        checkpoint = routine.repository.checkpoint
-
-        def interrupt(lease, document, **options):
-            result = checkpoint(lease, document, **options)
-            if document.get("abort"):
-                raise Crash()
-            return result
-
-        with monkeypatch.context() as patch, pytest.raises(Crash):
-            patch.setattr(routine.repository, "checkpoint", interrupt)
-            routine.run(row)
-        expire_lease(routine.repository, row.id)
+        crash_after_checkpoint(routine, row, monkeypatch, lambda document: document.get("abort"))
 
     completed = routine.run(row)
     assert completed.state == "needs_attention"
@@ -348,29 +379,17 @@ def test_stale_final_verification_is_bounded_despite_fresh_reconciliation(routin
 
 @pytest.mark.parametrize("expiry", ["deadline", "elapsed"])
 def test_parked_swap_verification_survives_reconciliation_outage(routine, resumed_swap, monkeypatch, expiry):
-    from shuffify.services.operations import journal
-
     row = resumed_swap
     with monkeypatch.context() as patch:
         timeout_verification(patch)
         routine.run(row, finished=False)
     first = datetime.now(timezone.utc) - timedelta(seconds=READ_DEFERRAL_WINDOW_SECONDS - 60)
     make_due(routine, row.id, first_deferred_at=first)
-    read = routine.world.read
-    failures = 1 if expiry == "elapsed" else READ_DEADLINE_LIMIT
-
-    def unavailable(resource):
-        nonlocal failures
-        if not failures:
-            if expiry == "elapsed":
-                pytest.fail("An expired verification must stop before another Spotify read")
-            return read(resource)
-        failures -= 1
-        if expiry == "elapsed":
-            raise SpotifyRateLimitError("Long wait", retry_after=120)
-        raise SpotifyDeadlineError("Recovery read deadline")
-
-    monkeypatch.setattr(routine.world, "read", unavailable)
+    if expiry == "elapsed":
+        fail_reads(routine, monkeypatch, 1, lambda: SpotifyRateLimitError("Long wait", retry_after=120),
+                   then_read=False)
+    else:
+        fail_reads(routine, monkeypatch, READ_DEADLINE_LIMIT, lambda: SpotifyDeadlineError("Recovery read deadline"))
     for _ in range(1 if expiry == "elapsed" else READ_DEADLINE_LIMIT - 1):
         retry = routine.run(row, finished=False).journal["read_retry"]
         assert retry["parked"]
@@ -378,13 +397,7 @@ def test_parked_swap_verification_survives_reconciliation_outage(routine, resume
     if expiry == "elapsed":
         cutoff = first + timedelta(seconds=READ_DEFERRAL_WINDOW_SECONDS)
         assert datetime.fromisoformat(retry["next_attempt_at"]) <= cutoff
-
-        class Elapsed(datetime):
-            @classmethod
-            def now(cls, tz=None):
-                return datetime.now(tz) + timedelta(seconds=120)
-
-        monkeypatch.setattr(journal, "datetime", Elapsed)
+        advance_journal_clock(monkeypatch, 120)
 
     completed = routine.run(row)
     assert completed.state == "needs_attention"
@@ -413,8 +426,6 @@ def test_swap_verification_hold_checkpoint_outage(routine, resumed_swap, monkeyp
 
 
 def swap_with_failed_checkpoint(routine, monkeypatch, outage):
-    from shuffify.services.operations import journal
-
     row, _ = routine.enqueue("rotate", origin="scheduler", params={"target_size": 3, "rotation_count": 1})
     first_retry = outage in ("initial", "rate_limit")
     if not first_retry:
@@ -436,11 +447,6 @@ def swap_with_failed_checkpoint(routine, monkeypatch, outage):
     checkpoint = routine.repository.checkpoint
     failed = False
 
-    class SlowSave(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return datetime.now(tz) + timedelta(seconds=10)
-
     def fail_once(lease, document, **options):
         nonlocal failed
         retry = document.get("read_retry", {})
@@ -451,7 +457,7 @@ def swap_with_failed_checkpoint(routine, monkeypatch, outage):
             failed = True
             if outage == "lost_release_reply":
                 checkpoint(lease, document, **options)
-            patch.setattr(journal, "datetime", SlowSave)
+            advance_journal_clock(patch, 10)
             raise OperationalError("Saving read retry", {}, Exception())
         return checkpoint(lease, document, **options)
 
@@ -483,33 +489,16 @@ def test_interrupted_swap_only_compensates_a_partial_swap_on_read_exhaustion(rou
         row = swap_with_failed_checkpoint(routine, monkeypatch, interruption)
     else:
         row, _ = routine.enqueue("rotate", origin="scheduler", params={"target_size": 3, "rotation_count": 1})
-        checkpoint = routine.repository.checkpoint
 
-        def stop_after_save(lease, document, **options):
-            result = checkpoint(lease, document, **options)
+        def stop(document):
             current = document.get("boundaries", {}).get("current") or {}
             count = document.get("progress", {}).get("batches_done", 0)
-            if {"prefix": count == 2, "last_ack": count == 4, "proof": current.get("verified")}[interruption]:
-                raise Crash()
-            return result
+            return {"prefix": count == 2, "last_ack": count == 4, "proof": current.get("verified")}[interruption]
 
-        with monkeypatch.context() as patch, pytest.raises(Crash):
-            patch.setattr(routine.repository, "checkpoint", stop_after_save)
-            routine.run(row)
-        expire_lease(routine.repository, row.id)
+        crash_after_checkpoint(routine, row, monkeypatch, stop)
 
     # Recovery cannot read, but Spotify would be healthy again for compensation.
-    read = routine.world.read
-    failures = READ_DEADLINE_LIMIT
-
-    def unavailable(resource):
-        nonlocal failures
-        if not failures:
-            return read(resource)
-        failures -= 1
-        raise SpotifyDeadlineError("Recovery read deadline")
-
-    monkeypatch.setattr(routine.world, "read", unavailable)
+    fail_reads(routine, monkeypatch, READ_DEADLINE_LIMIT, lambda: SpotifyDeadlineError("Recovery read deadline"))
     for _ in range(READ_DEADLINE_LIMIT - 1):
         routine.run(row, finished=False)
         make_due(routine, row.id)
