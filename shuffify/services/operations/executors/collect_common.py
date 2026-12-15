@@ -25,6 +25,7 @@ def apply(runtime, prepared, label):
     if current_observer() is not runtime.journal:
         raise JobExecutionError("The executor requires the operation's outer journal observer")
     runtime.check_pending_control()
+    runtime.journal.expect_verification(len(prepared['actions']))
     observe_resources(runtime, prepared['before'])
     for action in prepared['actions']:
         runtime.check_pending_control()

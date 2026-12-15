@@ -182,6 +182,7 @@ class OperationWorker:
 
     def _execute(self, lease, lost, *, needs_review=False, app_broken=False):
         runtime = None
+        loading_recovery = lease.recovering
         try:
             runtime = OperationRuntime(self.repository, lease, api_factory=self.api_factory, lease_lost=lost)
             if app_broken:
@@ -207,6 +208,7 @@ class OperationWorker:
             with runtime.journal.observe():
                 if lease.recovering:
                     document = runtime.get_journal()
+                    loading_recovery = False
                     terminal = document.get("runtime", {}).get("terminal_finalization")
                     if terminal is not None:
                         self._recover_terminal(lease, runtime, terminal)
@@ -302,6 +304,12 @@ class OperationWorker:
             logger.warning("Operation %s stopped after losing its lease", lease.operation_id)
             return False
         except Exception as error:
+            if loading_recovery and isinstance(error, SQLAlchemyError):
+                # No recovery decision is safe until the previous worker's
+                # journal can be read. Leave the original direction intact.
+                with suppress(LeaseLost):
+                    self.repository.defer(lease, delay_seconds=5)
+                return False
             report_failure(logger.warning, error, "Operation %s did not complete (%s)",
                            lease.operation_id, type(error).__name__)
             try:
