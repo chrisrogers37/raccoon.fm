@@ -150,6 +150,40 @@ test("staging exact pending IDs is local and discard returns rows without a prom
   assert.equal(h.t.visiblePending().length, 1);
   assert.equal(h.calls.filter((x) => x.init.method === "POST").length, 0);
 });
+test("one missing pending ID blocks the entire staging request", async () => {
+  const h = await harness();
+  await h.t.initialize();
+  const working = h.c.getSnapshot().working;
+  assert.equal(h.t.stagePending([7, 8]), false);
+  assert.equal(
+    h.t.getSnapshot().error,
+    "One of these rows is held by another action or no longer pending.",
+  );
+  assert.deepEqual(h.t.snapshot(), []);
+  assert.deepEqual(h.c.getSnapshot().working, working);
+  assert.deepEqual(h.t.visiblePending().map((row) => row.id), [7]);
+});
+
+test("staging present songs retains all pending identities without adding occurrences", async () => {
+  const first = { ...pending(7), track_uri: uri(1) };
+  const second = { ...pending(8), track_uri: uri(2) };
+  const h = await harness((path) =>
+    path.endsWith("/pending-raids")
+      ? json({ success: true, tracks: [first, second] })
+      : null,
+  );
+  await h.t.initialize();
+  const working = h.c.getSnapshot().working;
+  assert.equal(h.t.stagePending([8, 7, 8]), true);
+  assert.deepEqual(h.t.snapshot()[0].pending_rows, [
+    { id: 7, track_uri: uri(1) },
+    { id: 8, track_uri: uri(2) },
+  ]);
+  assert.deepEqual(h.c.getSnapshot().working, working);
+  assert.deepEqual(h.t.visiblePending(), []);
+  assert.equal(h.calls.filter((x) => x.init.method === "POST").length, 0);
+});
+
 test("inbox handoff refreshes a retained controller without replacing its draft or staged IDs", async () => {
   const first = [pending(7), { ...pending(8), track_uri: uri(4) }];
   let respond = () => json({ success: true, tracks: first });

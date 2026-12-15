@@ -215,6 +215,31 @@ export function sourceResult(
     facts: facts as JsonRecord,
   };
 }
+type PendingIdentity = Pick<PendingTrack, "id" | "track_uri">;
+
+export function matchPendingRows<T extends PendingIdentity>(
+  visible: readonly T[],
+  reviewed: readonly PendingIdentity[],
+): T[] | null {
+  const expected = new Map<number, string>();
+  for (const row of reviewed) {
+    if (expected.has(row.id) && expected.get(row.id) !== row.track_uri)
+      return null;
+    expected.set(row.id, row.track_uri);
+  }
+
+  const matchedIds = new Set<number>();
+  const matches: T[] = [];
+  for (const row of visible) {
+    if (!expected.has(row.id)) continue;
+    if (matchedIds.has(row.id) || expected.get(row.id) !== row.track_uri)
+      return null;
+    matchedIds.add(row.id);
+    matches.push(row);
+  }
+  return matches.length === expected.size ? matches : null;
+}
+
 export function pendingTrack(track: PendingTrack): WorkshopTrack {
   return {
     id: track.track_uri.split(":").pop()!,
