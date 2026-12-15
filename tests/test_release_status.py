@@ -10,6 +10,15 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "release_status.py"
 FIXTURE = ROOT / "tests" / "fixtures" / "releases" / "390.json"
+DRIFTS = [
+    {"candidate_sha": "3" * 40},
+    {"owner": "other-operator"},
+    {"database_id": "other-database"},
+]
+
+
+def _without(snapshot, *keys):
+    return {key: value for key, value in snapshot.items() if key not in keys}
 
 
 @pytest.fixture
@@ -116,14 +125,7 @@ def test_invalid_or_unrelated_observations_do_not_advance(
     assert report["next_action"] == "collect_evidence"
 
 
-@pytest.mark.parametrize(
-    "drift",
-    [
-        {"candidate_sha": "3" * 40},
-        {"owner": "other-operator"},
-        {"database_id": "other-database"},
-    ],
-)
+@pytest.mark.parametrize("drift", DRIFTS)
 def test_release_drift_invalidates_previous_readiness(handoff, scenario, drift):
     run, observe, status = handoff
     run("start", data=scenario["target"])
@@ -213,8 +215,7 @@ def test_unknown_effect_survives_an_observation_that_omits_action(handoff, scena
     for index, entry in enumerate(scenario["timeline"][:11]):
         observe(entry["observation"], index)
     snapshot = scenario["timeline"][11]["observation"]
-    without_reconciliation = {key: value for key, value in snapshot.items() if key != "action"}
-    observe(without_reconciliation, 11)
+    observe(_without(snapshot, "action"), 11)
     assert status("resume")["next_action"] == "reconcile_action"
     observe(
         {**snapshot, "sequence": snapshot["sequence"] + 1, "observed_at": "2026-12-15T14:25:30Z"},
@@ -267,14 +268,7 @@ def test_future_observation_does_not_wedge_ledger(handoff, scenario):
     assert before_recording["next_action"] == "collect_evidence"
 
 
-@pytest.mark.parametrize(
-    "drift",
-    [
-        {"candidate_sha": "3" * 40},
-        {"owner": "other-operator"},
-        {"database_id": "other-database"},
-    ],
-)
+@pytest.mark.parametrize("drift", DRIFTS)
 @pytest.mark.parametrize("adverse", ["hold", "action"])
 def test_adverse_drift_survives_return_to_matching_identity(handoff, scenario, drift, adverse):
     run, observe, status = handoff
@@ -334,7 +328,7 @@ def test_lost_promotion_needs_verified_no_effect(handoff, scenario, case):
         prior["database_id"] = "other-db"
     recorded_at = "2026-12-15T14:40:00Z" if case == "stale" else scenario["now"]
     observe(prior, 1, now=recorded_at)
-    fresh = {key: value for key, value in lost.items() if key != "action"}
+    fresh = _without(lost, "action")
     observe({**fresh, "sequence": 13, "observed_at": recorded_at}, 2, now=recorded_at)
     report = status("resume", now=recorded_at)
     expected = "review_promotion" if case == "verified" else "reconcile_action"
@@ -380,10 +374,7 @@ def test_obligations_survive_time_and_unrelated_append_consistently(handoff, sce
     for index, entry in enumerate(scenario["timeline"]):
         snapshot = entry["observation"]
         if not resolved and index in (11, 13):
-            snapshot = {
-                key: value for key, value in snapshot.items()
-                if key not in ("action", "hold_resolutions")
-            }
+            snapshot = _without(snapshot, "action", "hold_resolutions")
         observe(snapshot, index)
     before = status()
     assert before["next_action"] == ("none" if resolved else "reconcile_action")
@@ -392,9 +383,7 @@ def test_obligations_survive_time_and_unrelated_append_consistently(handoff, sce
     later = "2026-12-15T14:40:00Z"
     assert status("resume", now=later)["retained_holds"] == before["retained_holds"]
     final = scenario["timeline"][-1]["observation"]
-    unrelated = {
-        key: value for key, value in final.items() if key != "hold_resolutions"
-    }
+    unrelated = _without(final, "hold_resolutions")
     observe({**unrelated, "sequence": 15, "observed_at": "2026-12-15T14:25:15Z"}, 14, now=later)
     assert status(now=later)["evidence"] == "stale"
     assert status("resume", now=later)["retained_holds"] == before["retained_holds"]

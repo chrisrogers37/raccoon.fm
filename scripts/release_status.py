@@ -157,6 +157,11 @@ def _matches_identity(target, obs):
     return all(target[key] == obs[key] for key in IDENTITY)
 
 
+def _require_scope(target, obs):
+    if any(target[key] != obs[key] for key in ("release_id", "environment")):
+        raise ValueError("observation identity does not match the release or environment")
+
+
 def _deployment(target, role):
     return target["artifacts"][role]["deployment_id"]
 
@@ -356,8 +361,7 @@ def _read_ledger(path):
         previous_recorded_at = recorded_at
         if _time(obs["observed_at"]) > recorded_at:
             raise ValueError("future-dated observation in ledger")
-        if any(ledger["target"][key] != obs[key] for key in ("release_id", "environment")):
-            raise ValueError("observation identity does not match the release or environment")
+        _require_scope(ledger["target"], obs)
     return ledger
 
 
@@ -398,8 +402,7 @@ def _mutate(args):
                 raise ValueError("ledger revision conflict")
             obs = _read_json(args.observation)
             _validate_observation(obs)
-            if any(ledger["target"][key] != obs[key] for key in ("release_id", "environment")):
-                raise ValueError("observation identity does not match the release or environment")
+            _require_scope(ledger["target"], obs)
             recorded_at = _clock(args.now)
             observed_at = _time(obs["observed_at"])
             if observed_at > recorded_at:
