@@ -71,7 +71,7 @@ def _wait(operations, name, profile, current, deadline):
 
 
 def _login_notice():
-    print("Finish signing in through your browser within 10 minutes. Press Ctrl+C to cancel.",
+    print("Finish signing in through your browser within 10 minutes. Press Ctrl+C before approval to cancel.",
           file=sys.stderr, flush=True)
 
 

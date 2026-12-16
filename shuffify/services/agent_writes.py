@@ -36,16 +36,19 @@ TOOLS = (*PREVIEWS, GET, APPLY, CANCEL, VISIT)
 _PURPOSE = "raccoon.agent.preview.v1"
 _TTL = timedelta(minutes=10)
 _RECEIPT_TTL = timedelta(days=1)
+_KEEP_REVIEW = "Keep the exact preview_ref private in this conversation for the next turn."
+_RECOVER = (
+    "Use get_preview to recover the review or its receipt. If a submission may have succeeded and you "
+    "lost its reference, check list_activity and stop before resubmitting."
+)
 INSTRUCTIONS = (
     "This connection allows changes. A draft is never permission to save. For a requested change, use "
     "the matching preview tool. To run an existing routine once, "
     "use list_routines and get_routine to identify it, then preview_routine_run. Ask which one if ambiguous. "
-    "Keep the exact preview_ref private in this conversation for the next turn. Use get_preview to recover "
-    "the review or its receipt. Show the target the user supplied and the complete proposed change, including "
+    f"{_KEEP_REVIEW} {_RECOVER} Show the target the user supplied and the complete proposed change, including "
     "order or schedule and dependencies. Ask for a simple yes. Wait for the user's next message. Only then "
     "apply that exact preview. Never confirm for the user. If they decline, use cancel_preview. A different "
-    "request, lost reference or expired preview needs a new preview and confirmation. If a submission may "
-    "have succeeded and you lost its reference, check list_activity and stop before resubmitting. "
+    "request, lost reference or expired preview needs a new preview and confirmation. "
     "Accepted runs, restores and reorders are queued. Use get_run to verify each effect before reporting success. "
     "A preview's move_count counts contiguous range moves. Compare positions to explain which rows change. "
     "For an immediate collection action, use preview_collection_run. inbox_verified means tracks were staged "
@@ -99,8 +102,11 @@ RESULTS = {
 
 def definitions():
     operations = {**LOCAL, **DURABLE}
+    # A client promoted to write access may refresh tools without reinitializing.
+    # Keep conversation guidance out of the shared CLI help.
+    guidance = {GET: f" {_KEEP_REVIEW}", APPLY: f" {_RECOVER}"}
     return [{
-        "name": name, "description": _DESCRIPTION[name], "inputSchema": _INPUT[name],
+        "name": name, "description": _DESCRIPTION[name] + guidance.get(name, ""), "inputSchema": _INPUT[name],
         "outputSchema": output_schema({"anyOf": [_inline_schema(model) for model in RESULTS[name]]}),
         "annotations": {
             "readOnlyHint": name == GET, "destructiveHint": name == APPLY,

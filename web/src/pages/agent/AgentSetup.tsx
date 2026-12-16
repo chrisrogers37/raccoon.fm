@@ -66,7 +66,7 @@ function ClientSteps({ client, endpoint }: { client: OauthClient; endpoint: stri
           {client === "claude-desktop" && (
             <details>
               <summary>Can’t find Raccoon in Claude Desktop?</summary>
-              <p>Open Plugins and search your connectors. Check the account and organization before adding a second connection.
+              <p>Open Plugins or Customize in the sidebar and search your connectors. Check the account and organization before adding a second connection.
                 If Raccoon is missing, choose <strong>Add → Add custom connector</strong>, paste the URL above and select Continue.</p>
             </details>
           )}
@@ -80,6 +80,12 @@ function ClientSteps({ client, endpoint }: { client: OauthClient; endpoint: stri
         </>
       ) : client !== "claude-desktop" && <DirectSteps client={client} endpoint={endpoint} />}
       <CheckAgentRead connector={account ? "Raccoon" : oauthEntry} clientName={name} sharedClaude={account} />
+      {(client === "codex" || client === "codex-desktop") && (
+        <p className="sh-field-help">
+          {client === "codex" && "Use an interactive Codex session for previews. "}
+          Approving a preview tool call only opens the review. To apply a change, read the exact preview and reply “yes” in the same Codex conversation.
+        </p>
+      )}
     </>
   );
 }
@@ -111,12 +117,6 @@ function DirectSteps({ client, endpoint }: { client: Exclude<OauthClient, "claud
       <h3>Sign in</h3>
       <p className="sh-field-help">Run this if {chosen.name} doesn’t open your browser or asks you to sign in again.</p>
       <CopyValue label={`${chosen.name} sign-in command`} value={chosen.login} />
-      {client === "codex" && (
-        <p className="sh-field-help">
-          Use an interactive Codex session for previews. Approving a preview tool call only opens the review.
-          Raccoon still needs your confirmation to apply a change.
-        </p>
-      )}
       {client === "claude" && (
         <p className="sh-field-help">
           If Claude Code keeps asking you to sign in, revoke the unused connection below and choose “Use a token instead”.

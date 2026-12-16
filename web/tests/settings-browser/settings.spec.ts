@@ -1160,6 +1160,7 @@ test("agent setup offers four clients and shows Connected after the first read",
   await expect(setup.getByRole("button", { name: "Copy Public MCP endpoint" })).toBeVisible();
   await expect(setup.getByText(/same Claude account/)).toBeVisible();
   await setup.getByText("Can’t find Raccoon in Claude Desktop?").click();
+  await expect(setup.getByText(/Plugins or Customize/)).toBeVisible();
   await expect(setup.getByText("Add → Add custom connector")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await expect(setup.getByText("Connect", { exact: true })).toBeVisible();
@@ -1174,6 +1175,8 @@ test("agent setup offers four clients and shows Connected after the first read",
   await expect(setup.getByText(/check that its URL matches/)).toBeVisible();
   await expect(setup.getByText("Authenticate", { exact: true })).toBeVisible();
   await expect(setup.getByText(/Codex CLI shares these settings on the same host/)).toBeVisible();
+  await expect(setup.getByText(/Approving a preview tool call/)).toContainText("reply “yes” in the same Codex conversation");
+  await expect(setup.getByText(/interactive Codex session/)).toHaveCount(0);
   await expect(setup.getByRole("link")).toHaveCount(0);
   await expect(page.getByText("Use a token instead")).toBeVisible();
 
@@ -1224,7 +1227,7 @@ test("agent setup offers four clients and shows Connected after the first read",
   await client.selectOption("codex");
   await expect(page.getByLabel("Codex CLI add command", { exact: true })).toHaveText(`codex mcp add raccoon-web --url ${mcp}`);
   await expect(page.getByLabel("Codex CLI sign-in command", { exact: true })).toHaveText("codex mcp login raccoon-web");
-  await expect(setup.getByText(/interactive Codex session/)).toContainText("confirmation to apply a change");
+  await expect(setup.getByText(/interactive Codex session/)).toContainText("reply “yes” in the same Codex conversation");
   await expect(page.locator(".sh-agent-command [role=status]").first()).toBeEmpty();
 
   // No horizontal scrolling at 360px.

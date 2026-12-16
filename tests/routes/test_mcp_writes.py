@@ -48,12 +48,18 @@ def test_only_the_chosen_connection_gains_change_tools(db_app, oauth):
         grant, token = create(client)
     _, other = create(client)
     assert list(tools(db_app, token)) == ALL_TOOLS
+    initial = rpc(db_app, token, "initialize", {}).json["result"]["instructions"]
+    assert "preview_ref" not in initial
     set_write(client, grant["ref"], True)
+    # An already-open client can refresh tools without repeating initialize.
+    offered = tools(db_app, token)
+    assert "preview_ref" in offered["get_preview"]["description"]
+    assert "get_preview" in offered["apply_preview"]["description"]
+    assert "list_activity" in offered["apply_preview"]["description"]
     guidance = rpc(db_app, token, "initialize", {}).json["result"]["instructions"]
     read_only = rpc(db_app, other, "initialize", {}).json["result"]["instructions"]
     for term in ("preview_ref", "get_preview", "cancel_preview"):
         assert term in guidance and term not in read_only
-    offered = tools(db_app, token)
     assert list(offered) == [*ALL_TOOLS, *agent_writes.TOOLS]
     assert all("outputSchema" in entry for entry in offered.values())
     apply_success, error = offered["apply_preview"]["outputSchema"]["oneOf"]

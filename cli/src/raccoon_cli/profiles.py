@@ -52,7 +52,7 @@ def _account(profile):
     return f"{client.ORIGIN}/{refs['workspace_ref']}/{refs['grant_ref']}"
 
 
-def _save_tokens(profile, tokens):
+def _validated_tokens(profile, tokens):
     if _identity(tokens) != profile:
         raise Problem("workspace_changed", 3)
     ttl = tokens.get("expires_in")
@@ -61,8 +61,13 @@ def _save_tokens(profile, tokens):
             or not re.fullmatch(r"sfc1_[A-Za-z0-9_-]{43}", str(tokens.get("access_token")))
             or not re.fullmatch(r"sfr1_[A-Za-z0-9_-]{43}", str(tokens.get("refresh_token")))):
         raise Problem("invalid_token_response", 3)
-    saved = {k: tokens[k] for k in ("access_token", "refresh_token")}
-    _credentials("set_password", _account(profile), json.dumps({**saved, "expires": time.time() + ttl}))
+    return {"access_token": tokens["access_token"], "refresh_token": tokens["refresh_token"],
+            "expires": time.time() + ttl}
+
+
+def _save_tokens(profile, tokens):
+    saved = _validated_tokens(profile, tokens)
+    _credentials("set_password", _account(profile), json.dumps(saved))
     return saved["access_token"]
 
 
@@ -143,12 +148,35 @@ def _choose(config, alias):
     return name, profiles[name]
 
 
+def _finish_login(name, profile, tokens):
+    # Older installations lock only the index. One may have claimed the alias
+    # while the browser was open. Never replace a workspace behind its owner.
+    with _index() as config:
+        if name not in config["profiles"]:
+            _save_tokens(profile, tokens)
+            config["profiles"][name] = profile
+            return {"workspace": name, **profile, "status": "signed_in"}
+        if profile in config["profiles"].values():
+            raise Problem("alias_in_use", 4)
+
+    # This grant was never saved. Release the index before making the request.
+    access = _validated_tokens(profile, tokens)["access_token"]
+    try:
+        revoked = client.operation(access, "/auth/logout", {}).get("revoked") is True
+    except Problem:
+        revoked = False
+    if not revoked:
+        raise Problem("revocation_unknown", 8, grant_ref=profile["grant_ref"],
+                      next_action="revoke_session_in_settings", management_url=SESSIONS_URL,
+                      warning="The alias was already taken. Your existing workspace is unchanged.")
+    raise Problem("alias_in_use", 4, next_action="Sign in again with a different workspace alias.")
+
+
 def connect(alias, *, notify=None):
     name = alias or "home"
     if not ALIAS.fullmatch(name):
         raise Problem("invalid_workspace_alias", 2)
-    # Only another login can claim an alias. Leave the index available while
-    # waiting for the browser, then merge into the latest workspace selection.
+    # Serialize browser prompts without blocking other workspace commands.
     with _lock(".login.lock", wait=False):
         with _index() as config:
             if name in config["profiles"]:
@@ -164,10 +192,20 @@ def connect(alias, *, notify=None):
                 error.details["next_action"] = f"Close the old tab and run raccoon auth login --workspace {name}"
             raise
         profile = _identity(tokens)
-        with _index() as config:
-            _save_tokens(profile, tokens)
-            config["profiles"][name] = profile
-        return {"workspace": name, **profile, "status": "signed_in"}
+        # Consent has already created a session. Preserve the original failure
+        # and identify that session even if the local index cannot be updated.
+        cleanup = {"grant_ref": profile["grant_ref"], "management_url": SESSIONS_URL,
+                   "next_action": "Check this session in Settings and revoke it if unused."}
+        try:
+            return _finish_login(name, profile, tokens)
+        except KeyboardInterrupt:
+            raise Problem("interrupted", 130, **cleanup) from None
+        except OSError:
+            raise Problem("local_io_error", 8, **cleanup) from None
+        except Problem as error:
+            if error.details["code"] in ("secure_store_required", "invalid_profile_index"):
+                error.details.update(cleanup)
+            raise
 
 
 def select(alias, *, preview=False, expected=None):
