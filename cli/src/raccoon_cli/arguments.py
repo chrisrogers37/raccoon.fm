@@ -160,7 +160,7 @@ def parse(argv, operations):
                 if i < len(words) - 1:
                     subcommands[path] = sub.add_subparsers(required=True)
             prefix = path
-        sub.set_defaults(command=command)
+        sub.set_defaults(command=command, _command_parser=sub)
         if command in ("preview apply", "operation get"):
             sub.add_argument("--wait", action="store_true", help="Wait for this run's verified outcome")
             sub.add_argument("--timeout-s", type=_integer, action=Once, help="Wait deadline in seconds (default 60)")
@@ -199,18 +199,24 @@ def parse(argv, operations):
                 required=required, type=lambda text, rule=prop: _value(rule, text),
                 help=help_text.replace("%", "%%"),
             )
-    options = vars(parser.parse_args(_opaque_values(argv, operations)))
+    # argparse reports leftover flags on the root parser. Reject them on the
+    # selected command so the help hint shows the flags the user can supply.
+    namespace, extra = parser.parse_known_args(_opaque_values(argv, operations))
+    options = vars(namespace)
+    selected = options.pop("_command_parser")
+    if extra:
+        selected.error("unrecognized arguments")
     if options["command"] == "workspace use" and "workspace" not in options:
-        parser.error("workspace required")
+        selected.error("workspace required")
     if "timeout_s" in options and (not options.get("wait") or not 0 < options["timeout_s"] <= 2**31 - 1):
-        parser.error("invalid wait deadline")
+        selected.error("invalid wait deadline")
     spec = operations.get(options["command"], {})
     schema = spec.get("input", {})
     arguments = {k: options[k] for k in schema.get("properties", {}) if k in options}
     branches = schema.get("oneOf", [])
     if branches and all(set(branch) == {"required"} for branch in branches):
         if sum(set(branch["required"]) <= arguments.keys() for branch in branches) != 1:
-            parser.error("select exactly one")
+            selected.error("select exactly one")
     if spec:
         # Confirmation is added only after an interactive review. Reserve its bytes up front.
         payload = {**arguments, "confirmed": True} if options["command"] == "preview apply" else arguments
