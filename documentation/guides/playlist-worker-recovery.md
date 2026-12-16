@@ -11,7 +11,8 @@ of tickets.
 
 Read this table for the current composite step. Previously accepted steps
 stay accepted. A plan describes one action and can contain several HTTP
-batches. Count both.
+batches. Count actions and batches separately when checking acknowledgements.
+Test links open the source file. Each link title gives the pytest function name.
 
 | Evidence | Recovery decision | Implementation and test |
 | --- | --- | --- |
@@ -38,16 +39,18 @@ A [separate domain abort][abort] can still require compensation.
   [releases its own budget][separate] and any generic operation budget.
   An unkeyed legacy budget clears on the first successful read.
   Successful reconciliation cannot clear a [pending final verification][parked].
-- The [limits][journal] trigger on the [eighth failure for that key or third
-  deadline expiry][counts], [15 minutes from first deferral][window] or
-  the [24th failure in that direction][phase], whichever comes first. [Stale reads][stale] have delay
-  floors of 5, 10, 20, 40 and then 60 seconds. A retry hint cannot push the
-  next attempt past the active read's cutoff or
-  any earlier parked verification cutoff.
-  [Confirmed workspace waits][busy] pause the clocks across restarts.
+- **When retries stop.** The worker stops deferring at the first
+  [limit][journal] it reaches. These are [eight failures or three deadline
+  expiries per key][counts],
+  [15 minutes from first deferral][window] or [24 failures in one direction][phase].
   Compensation starts a [separate bounded budget][compensation].
+- **When the next attempt runs.** [Stale reads][stale] have delay floors
+  of 5, 10, 20, 40 and then 60 seconds. A retry hint cannot push the next
+  attempt past the active read's cutoff or any earlier parked verification
+  cutoff. [Confirmed workspace waits][busy] pause the clocks across restarts.
 - A [startup database outage][startup] defers recovery. During verification
-  the journal can defer a failed [acknowledgement][ack] or [retry checkpoint][retry].
+  the journal can defer a failed [acknowledgement checkpoint][ack]
+  or [retry checkpoint][retry].
   A pending retry does not excuse a [failed proof checkpoint][proof].
 
 ## Read the diagnostics
@@ -77,9 +80,11 @@ both receipt and boundary before concluding that publication failed.
 
 ## Worked example with four writes
 
-In this [rotation][rotate], the target starts with A, B, C and the archive
-with D. Suppose the saved choice moves B out and D in. For one batch per
-action the [interruption test][prefix] expects this order.
+In the [rotation][rotate] example, A, B, C and D stand for the fixture
+tracks. The [interruption test][prefix] reads the outgoing choice from
+the first write. Suppose it chose B. With one batch per action, the
+`prefix` case stops after two writes and `last_ack` after four.
+The `legacy_*` cases repeat those interruptions without an explicit boundary.
 
 | Write | Target | Archive |
 | --- | --- | --- |
@@ -93,8 +98,9 @@ can produce two compensating PUTs, archive then target, and `rolled_back`.
 After **all four acknowledgements**, PUTs restoring the old lists solely
 because verification timed out would be an unintended rollback. Expect
 four writes total, both playlists held, no compensation and no
-`accept.rotate` receipt. If a [retry succeeds][resume], expect the same
-four writes and one acceptance. Compare full order and revisions. Both
+`accept.rotate` receipt. If [verification resumes][resume] and the playlists
+still match, expect the same four writes and one acceptance. An external
+edit instead leaves the playlist held and the edit intact. Compare full order and revisions. Both
 playlists end with their original counts.
 
 In Workshop, open **Playlist tools → Review playlist hold**. Compare the
@@ -119,9 +125,17 @@ python -m pytest --fail-on-skip \
   tests/services/operations/test_worker_diagnostics.py::test_acceptance_error_does_not_claim_the_transaction_rolled_back
 ```
 
-For the browser and scheduler journey on Linux, use the
-[Activity harness commands](activity-email.md#qualify-email-separately)
-and select `test_verified_partial_hold_survives_review_and_tuesday_restart`.
+For the browser and scheduler journey, follow the [Linux harness setup](testing-harness.md)
+and [Activity prerequisites](activity-email.md#qualify-email-separately).
+Reserve a disposable database for the harness. These tests empty its
+application tables.
+
+```sh
+unset HARNESS_ACTIVITY_MAIL_PORT
+scripts/harness.sh setup --quick
+scripts/harness.sh e2e --fail-on-skip -k test_verified_partial_hold_survives_review_and_tuesday_restart
+scripts/harness.sh down
+```
 
 [journal]: ../../shuffify/services/operations/journal.py
 [recovery]: ../../shuffify/services/operations/recovery.py
@@ -130,36 +144,36 @@ and select `test_verified_partial_hold_survives_review_and_tuesday_restart`.
 [worker]: ../../shuffify/worker.py
 [logs]: ../../shuffify/services/operations/diagnostics.py
 [rotate]: ../../shuffify/services/operations/executors/rotate.py
-[hold]: ../../shuffify/routes/operations.py#L258
-[restore]: ../../shuffify/routes/operations.py#L111
-[schedule]: ../../shuffify/services/scheduled_admission.py#L314
-[empty]: ../../tests/services/operations/test_routine_commands.py#L602
-[prefix]: ../../tests/services/operations/test_routine_commands.py#L468
-[edit]: ../../tests/services/operations/test_crash_recovery.py#L248
-[uncertain]: ../../tests/services/operations/test_crash_recovery.py#L185
-[settled]: ../../tests/services/operations/test_move_recovery.py#L131
-[exhausted]: ../../tests/services/operations/test_routine_commands.py#L323
-[checkpoint]: ../../tests/services/operations/test_worker_diagnostics.py#L212
-[receipt]: ../../tests/services/operations/test_worker_diagnostics.py#L230
-[terminal]: ../../tests/services/operations/test_worker_finalization.py#L181
-[changed]: ../../tests/services/operations/test_worker_finalization.py#L221
-[abort]: ../../tests/services/operations/test_read_deferral_budget.py#L459
-[separate]: ../../tests/services/operations/test_read_deferral_budget.py#L220
-[parked]: ../../tests/services/operations/test_routine_commands.py#L360
-[phase]: ../../tests/services/operations/test_read_deferral_budget.py#L239
-[busy]: ../../tests/services/operations/test_read_deferral_budget.py#L100
-[compensation]: ../../tests/services/operations/test_read_deferral_budget.py#L365
-[startup]: ../../tests/services/operations/test_routine_commands.py#L509
-[retry]: ../../tests/services/operations/test_routine_commands.py#L457
-[proof]: ../../tests/services/operations/test_routine_commands.py#L523
-[deadline]: ../../tests/services/operations/test_worker_diagnostics.py#L146
-[journalread]: ../../tests/services/operations/test_worker_diagnostics.py#L164
-[history]: ../../tests/services/operations/test_worker_diagnostics.py#L260
-[resume]: ../../tests/services/operations/test_routine_commands.py#L284
-[review]: ../../tests/test_fake_spotify_client_contract.py#L535
-[restoretest]: ../../tests/routes/test_operation_restore_routes.py#L32
-[journey]: ../../tests/e2e/test_activity_incident_journey.py#L238
-[ack]: ../../tests/services/operations/test_routine_commands.py#L557
-[counts]: ../../tests/services/operations/test_read_deferral_budget.py#L266
-[window]: ../../tests/services/operations/test_read_deferral_budget.py#L287
-[stale]: ../../tests/services/operations/test_routine_commands.py#L338
+[hold]: ../../shuffify/routes/operations.py "playlist_operation_review"
+[restore]: ../../shuffify/routes/operations.py "operation_restore_context"
+[schedule]: ../../shuffify/services/scheduled_admission.py "ineligible_fire"
+[empty]: ../../tests/services/operations/test_routine_commands.py "test_exhausted_verification_without_writes_does_not_hold_playlists"
+[prefix]: ../../tests/services/operations/test_routine_commands.py "test_interrupted_swap_only_compensates_a_partial_swap_on_read_exhaustion"
+[edit]: ../../tests/services/operations/test_crash_recovery.py "test_compensation_never_restores_over_an_external_edit"
+[uncertain]: ../../tests/services/operations/test_crash_recovery.py "test_unsettled_ambiguous_dispatch_at_baseline_is_never_replayed"
+[settled]: ../../tests/services/operations/test_move_recovery.py "test_exact_settled_pre_dispatch_occurrences_and_revision_permit_replay"
+[exhausted]: ../../tests/services/operations/test_routine_commands.py "test_exhausted_swap_verification_keeps_acknowledged_writes"
+[checkpoint]: ../../tests/services/operations/test_worker_diagnostics.py "test_verified_checkpoint_failure_precedes_local_acceptance"
+[receipt]: ../../tests/services/operations/test_worker_diagnostics.py "test_acceptance_error_does_not_claim_the_transaction_rolled_back"
+[terminal]: ../../tests/services/operations/test_worker_finalization.py "test_terminal_crashes_resume_database_only_without_repeated_activity"
+[changed]: ../../tests/services/operations/test_worker_finalization.py "test_recovered_terminal_candidate_freshly_detects_external_edit_without_writes"
+[abort]: ../../tests/services/operations/test_read_deferral_budget.py "test_crash_after_abort_preserves_verified_read_exhaustion_but_keeps_domain_rollback"
+[separate]: ../../tests/services/operations/test_read_deferral_budget.py "test_unrelated_successful_reads_cannot_reset_a_failing_reads_budget"
+[parked]: ../../tests/services/operations/test_routine_commands.py "test_parked_swap_verification_survives_reconciliation_outage"
+[phase]: ../../tests/services/operations/test_read_deferral_budget.py "test_reads_that_fail_in_turn_stop_deferring_at_the_phase_cap"
+[busy]: ../../tests/services/operations/test_read_deferral_budget.py "test_workspace_wait_preserves_active_and_parked_read_windows_across_restarts"
+[compensation]: ../../tests/services/operations/test_read_deferral_budget.py "test_permanent_compensation_read_outage_releases_without_unproved_rollback"
+[startup]: ../../tests/services/operations/test_routine_commands.py "test_swap_recovery_startup_read_outage_keeps_acknowledged_writes"
+[retry]: ../../tests/services/operations/test_routine_commands.py "test_swap_retry_checkpoint_outage_preserves_writes_until_acceptance"
+[proof]: ../../tests/services/operations/test_routine_commands.py "test_interrupted_swap_batch_retry_cannot_mask_proof_publication_failure"
+[deadline]: ../../tests/services/operations/test_worker_diagnostics.py "test_verification_deadline_is_distinct_from_publication_even_after_proof"
+[journalread]: ../../tests/services/operations/test_worker_diagnostics.py "test_journal_read_before_publication_is_identified_even_with_proof"
+[history]: ../../tests/services/operations/test_worker_diagnostics.py "test_after_verification_callback_failure_is_separate_from_acceptance"
+[resume]: ../../tests/services/operations/test_routine_commands.py "test_resumed_swap_defers_final_read_without_repeating_writes"
+[review]: ../../tests/test_fake_spotify_client_contract.py "test_hold_review_compares_only_the_editors_playlist_without_writing"
+[restoretest]: ../../tests/routes/test_operation_restore_routes.py "test_owned_review_then_local_only_acceptance_replay_and_worker_completion"
+[journey]: ../../tests/e2e/test_activity_incident_journey.py "test_verified_partial_hold_survives_review_and_tuesday_restart"
+[ack]: ../../tests/services/operations/test_routine_commands.py "test_swap_post_write_checkpoint_outage_defers_without_compensation"
+[counts]: ../../tests/services/operations/test_read_deferral_budget.py "test_repeated_safe_failures_eventually_finish_and_release_the_busy_target"
+[window]: ../../tests/services/operations/test_read_deferral_budget.py "test_elapsed_first_deferral_window_is_not_reset_by_a_restart"
+[stale]: ../../tests/services/operations/test_routine_commands.py "test_stale_final_verification_is_bounded_despite_fresh_reconciliation"
