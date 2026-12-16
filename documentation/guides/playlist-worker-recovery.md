@@ -16,11 +16,11 @@ Test links open the source file. Each link title gives the pytest function name.
 
 | Evidence | Recovery decision | Implementation and test |
 | --- | --- | --- |
-| No effect, no uncertain dispatch | Exhausted reads can end the run as `failed` and free the target. An empty batch list cannot establish completion. | [`_verifying`][journal] · [empty rotation][empty] |
+| No effect, no uncertain dispatch | Exhausted reads can end the run as `failed` and free the target. An empty batch list cannot trigger the hold for exhausted reads after acknowledged writes. | [`_verifying`][journal] · [empty rotation][empty] |
 | Only a prefix completed | On abort, reconcile all resources first. Compensate only the reversible effects in the active step if safe. Preserve external edits and hold conflicts for review. | [`compensate`][journal] · [partial swap][prefix] · [external edit][edit] |
 | A batch is `dispatched` without an acknowledgement | Reconcile before sending anything. A baseline read may lag. Replay requires positive settlement and compatible pre-dispatch evidence. A move also needs the exact revision, occurrence order and an effectful move. Leave unresolved ambiguity for review. | [`reconcile_resource`][recovery] · [unsettled baseline][uncertain] · [settled move][settled] |
 | All planned writes acknowledged | In forward execution, the current step must reach `verification_end` with nonempty batches, all acknowledged. Retry fresh reads. On exhaustion save the abort and `needs_attention` together. Keep the changes. | [`_exhaust_read_retry`][journal] · [last acknowledgement and restart][exhausted] |
-| Fresh verification succeeded | The executor checks the expected order. The journal then reconciles the ledger and retains proof before saving `current.verified`. A proof checkpoint failure can leave verified effects without a durable receipt. Preserve them for review. | [`verify_resources`][resources] · [`verify_step`][journal] · [checkpoint failure][checkpoint] |
+| Fresh verification succeeded | The rotation executor retains proof in memory as soon as the expected orders match. The journal then reconciles the ledger before saving `current.verified`. A proof checkpoint failure can leave verified effects without a durable receipt. Preserve them for review. | [`verify_resources`][resources] · [`verify_step`][journal] · [second read][ledger] · [checkpoint failure][checkpoint] |
 | Local acceptance committed | The accepted boundary and `runtime.local_steps["accept.<step>"]` commit together. If the reply was lost, reload and reuse matching results. Never infer rollback from an exception alone. | [`composite_step`][runtime] · [both commit outcomes][receipt] |
 | Worker restarted | Resume frozen choices and reconcile before continuing. Skip accepted steps. For a saved rotation terminal candidate, revalidate and finish local work without another forward write or rollback. A fresh conflict still requires review. | [`_protect_recovery` and `_recover_terminal`][worker] · [terminal crash][terminal] · [changed playlist][changed] |
 
@@ -44,10 +44,11 @@ A [separate domain abort][abort] can still require compensation.
   expiries per key][counts],
   [15 minutes from first deferral][window] or [24 failures in one direction][phase].
   Compensation starts a [separate bounded budget][compensation].
-- **When the next attempt runs.** [Stale reads][stale] have delay floors
-  of 5, 10, 20, 40 and then 60 seconds. A retry hint cannot push the next
-  attempt past the active read's cutoff or any earlier parked verification
-  cutoff. [Confirmed workspace waits][busy] pause the clocks across restarts.
+- **When the next attempt runs.** For stale reads,
+  [`defer_read`][journal] sets delay floors of 5, 10, 20, 40 and then
+  60 seconds until [exhaustion][stale]. A retry hint cannot push the next
+  attempt past the active read's cutoff or any earlier
+  [parked verification cutoff][parked] (see [`_retry_cutoff`][journal]). [Confirmed workspace waits][busy] pause the clocks across restarts.
 - A [startup database outage][startup] defers recovery. During verification
   the journal can defer a failed [acknowledgement checkpoint][ack]
   or [retry checkpoint][retry].
@@ -93,15 +94,19 @@ The `legacy_*` cases repeat those interruptions without an explicit boundary.
 | DELETE B from target | A C D | D B |
 | DELETE D from archive | A C D | B |
 
-After two adds, exhausted recovery reads followed by safe reconciliation
-can produce two compensating PUTs, archive then target, and `rolled_back`.
-After **all four acknowledgements**, PUTs restoring the old lists solely
-because verification timed out would be an unintended rollback. Expect
-four writes total, both playlists held, no compensation and no
-`accept.rotate` receipt. If [verification resumes][resume] and the playlists
-still match, expect the same four writes and one acceptance. An external
-edit instead leaves the playlist held and the edit intact. Compare full order and revisions. Both
-playlists end with their original counts.
+The completed swap preserves both counts. Compare full order and revisions.
+
+- **After two adds**, exhausted recovery reads followed by safe reconciliation
+  can produce two compensating PUTs, archive then target, and `rolled_back`.
+- **After all four acknowledgements, while still running**, a timeout can
+  defer [verification][resume]. If the playlists still match on retry, expect
+  four writes total and one acceptance. A conflicting edit instead leaves
+  the playlist held and the edit intact.
+- **Once the final read budget is exhausted after four acknowledgements**,
+  expect terminal `needs_attention`, both playlists held, no compensation
+  and no `accept.rotate` receipt. The worker will not retry automatically.
+  Any PUTs restoring the old lists solely because verification ran out of
+  retries would be an unintended rollback.
 
 In Workshop, open **Playlist tools → Review playlist hold**. Compare the
 last verified or acknowledged change with the current Spotify playlist.
@@ -116,7 +121,8 @@ Future slots remain eligible subject to the usual checks.
 ## Reproduce locally
 
 From a development checkout with the test dependencies installed, run
-the in-process examples with fake Spotify and a disposable test database.
+the in-process examples with fake Spotify. The test fixture creates a
+fresh in-memory SQLite database for each case.
 
 ```sh
 python -m pytest --fail-on-skip \
@@ -177,3 +183,4 @@ scripts/harness.sh down
 [counts]: ../../tests/services/operations/test_read_deferral_budget.py "test_repeated_safe_failures_eventually_finish_and_release_the_busy_target"
 [window]: ../../tests/services/operations/test_read_deferral_budget.py "test_elapsed_first_deferral_window_is_not_reset_by_a_restart"
 [stale]: ../../tests/services/operations/test_routine_commands.py "test_stale_final_verification_is_bounded_despite_fresh_reconciliation"
+[ledger]: ../../tests/services/operations/test_worker_diagnostics.py "test_ledger_verification_after_the_executor_read_is_distinct"
