@@ -132,6 +132,9 @@ def test_remove_guard_must_match_every_batch(legacy):
     assert recover(legacy).doc["boundaries"] == legacy["boundaries"]
     second["snapshot_bound"] = True
     assert recover(legacy)._verifying()
+    actions[1]["snapshot_bound"] = 1
+    assert recover(legacy).doc["boundaries"] == legacy["boundaries"]
+    actions[1]["snapshot_bound"] = True
     actions[0]["snapshot_bound"] = True
     for batch in legacy["plans"][1]["batches"]:
         batch["snapshot_bound"] = True
@@ -140,6 +143,13 @@ def test_remove_guard_must_match_every_batch(legacy):
 
 @pytest.mark.parametrize("change", [
     pytest.param(lambda d: d.update(phase="compensating"), id="compensation"),
+    pytest.param(lambda d: d.update(phase=None), id="invalid-phase"),
+    pytest.param(lambda d: d.pop("plans"), id="missing-plans"),
+    pytest.param(lambda d: d["boundaries"].pop("revision"), id="missing-revision"),
+    pytest.param(lambda d: d["boundaries"]["current"].update(name="other"), id="unknown-step"),
+    pytest.param(lambda d: d["boundaries"]["current"].update(name=[]), id="invalid-step"),
+    pytest.param(lambda d: d["boundaries"]["current"].update(start=-2), id="negative-offset"),
+    pytest.param(lambda d: d["boundaries"]["current"].update(start=4), id="past-end"),
     pytest.param(lambda d: d["boundaries"]["current"].update(start=True), id="boolean-offset"),
     pytest.param(lambda d: d["boundaries"]["current"].update(verification_end=4), id="explicit-end"),
     pytest.param(lambda d: d["runtime"]["prepared"].clear(), id="missing-key"),
@@ -166,8 +176,8 @@ def test_remove_guard_must_match_every_batch(legacy):
 ])
 def test_only_an_exact_forward_match_can_fill_a_missing_end(legacy, change):
     change(legacy)
-    journal = recover(legacy)
-    assert journal.doc["boundaries"] == legacy["boundaries"]
+    before = DurableJournal._document(legacy)
+    assert recover(legacy).doc == before
 
 
 @pytest.mark.parametrize("invalid", [

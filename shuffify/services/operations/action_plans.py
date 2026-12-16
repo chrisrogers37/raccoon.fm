@@ -28,9 +28,9 @@ def routine_plan_v1(step):
 # Only these steps persisted an ordered action list. Shuffle has a routine
 # key too, but its frozen data cannot establish a verification boundary.
 _ACTION_KEYS_V1 = {
-    JobType.RAID: routine_plan_v1(JobType.RAID),
-    JobType.ROTATE: routine_plan_v1(JobType.ROTATE),
-    JobType.DRIP: routine_plan_v1(JobType.DRIP),
+    JobType.RAID.value: routine_plan_v1(JobType.RAID.value),
+    JobType.ROTATE.value: routine_plan_v1(JobType.ROTATE.value),
+    JobType.DRIP.value: routine_plan_v1(JobType.DRIP.value),
     FINALIZE_RAIDS: FINALIZER_PLAN_V1,
     ARCHIVE_APPEND: FINALIZER_PLAN_V1,
     FINALIZE_RESTORE: FINALIZER_PLAN_V1,
@@ -44,10 +44,11 @@ def _matches(action, plan):
     if not isinstance(action, dict) or not isinstance(plan, dict):
         return False
     kind, resource, tracks = action.get("kind"), action.get("resource"), action.get("track_uris")
-    if (kind not in ("add", "remove") or not isinstance(resource, str) or not resource
-            or plan.get("kind") != kind or plan.get("resource") != resource
-            or not isinstance(tracks, list) or not tracks
-            or not all(isinstance(uri, str) and uri for uri in tracks)):
+    if kind not in ("add", "remove") or not isinstance(resource, str) or not resource:
+        return False
+    if plan.get("kind") != kind or plan.get("resource") != resource:
+        return False
+    if not isinstance(tracks, list) or not tracks or not all(isinstance(uri, str) and uri for uri in tracks):
         return False
 
     intent = plan.get("intent")
@@ -77,6 +78,7 @@ def _matches(action, plan):
         body = batch.get("body")
         if (batch.get("method"), batch.get("path"), body) != request:
             return False
+        # As with the intent, equality permits a boolean in place of zero.
         if "position" in body and type(body["position"]) is not int:
             return False
     return True
