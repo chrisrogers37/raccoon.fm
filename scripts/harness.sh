@@ -335,9 +335,18 @@ stop_postgres() {
   fi
 }
 
+owns_redis() {
+  local pid
+  [[ -s "${STATE}/redis/redis.pid" ]] || return 1
+  read -r pid < "${STATE}/redis/redis.pid" || return 1
+  [[ "${pid}" =~ ^[1-9][0-9]*$ ]] || return 1
+  redis-cli -h 127.0.0.1 -p "${REDIS_PORT}" --raw info server | tr -d '\r' | grep -Fx "process_id:${pid}" >/dev/null
+}
+
 start_redis() {
   mkdir -p "${STATE}/redis"
   if redis-cli -h 127.0.0.1 -p "${REDIS_PORT}" ping >/dev/null 2>&1; then
+    owns_redis || die "Redis port ${REDIS_PORT} is in use outside this checkout"
     return
   fi
   command -v redis-server >/dev/null || die "redis-server not found"
@@ -346,14 +355,14 @@ start_redis() {
     --daemonize yes --dir "${STATE}/redis" \
     --pidfile "${STATE}/redis/redis.pid" --logfile "${STATE}/redis/redis.log"
   for _ in $(seq 50); do
-    redis-cli -h 127.0.0.1 -p "${REDIS_PORT}" ping >/dev/null 2>&1 && return
+    owns_redis 2>/dev/null && return
     sleep 0.1
   done
   die "Redis did not start; see ${STATE}/redis/redis.log"
 }
 
 stop_redis() {
-  if redis-cli -h 127.0.0.1 -p "${REDIS_PORT}" ping >/dev/null 2>&1; then
+  if owns_redis 2>/dev/null; then
     log "stopping Redis"
     redis-cli -h 127.0.0.1 -p "${REDIS_PORT}" shutdown nosave >/dev/null 2>&1 || true
   fi
