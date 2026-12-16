@@ -27,6 +27,7 @@ from shuffify.spotify.exceptions import (
 from shuffify.spotify.http_client import _quota_exceeded, _retry_after
 from shuffify.spotify.observation import observe_mutations
 
+from .control import error_chain
 from .planner import TRACK_ADDED_AT, advance, batch, content, is_move, plan, state_hash
 from .recovery import CHANGED, CURRENT, STALE, STALE_READ, observation_verdict, reconcile_resource, walk
 
@@ -76,13 +77,7 @@ class ReadRetryExhausted(OperationAborted):
 
 def _busy_dispatch(error):
     """The SpotifyDispatchBusy behind an error, if any: a request the workspace's lock kept from being sent."""
-    current, seen = error, set()
-    while current is not None and id(current) not in seen:
-        if isinstance(current, SpotifyDispatchBusy):
-            return current
-        seen.add(id(current))
-        current = current.__cause__ or current.__context__ or getattr(current, "cause", None)
-    return None
+    return next((item for item in error_chain(error) if isinstance(item, SpotifyDispatchBusy)), None)
 
 
 def _wait_for_workspace(busy):
@@ -122,7 +117,7 @@ class DurableJournal:
     """Persist through injected fenced checkpoints; never hold a transaction over I/O."""
 
     def __init__(self, get_journal, checkpoint, read_resource, dispatch, settle_resource=None, read_metadata=None,
-                 read_snapshot=None):
+                 read_snapshot=None, *, diagnose=None):
         self.get_journal = get_journal
         self.checkpoint = checkpoint
         self.read_resource = read_resource
@@ -130,6 +125,7 @@ class DurableJournal:
         self.settle_resource = settle_resource
         self.read_metadata = read_metadata
         self.read_snapshot = read_snapshot
+        self.diagnose = diagnose
         self.active_batch = None
         self._prior_dispatch = None
         self.cursor = 0
@@ -231,7 +227,7 @@ class DurableJournal:
         if any(item["state"] != "acknowledged" for step in self.doc["plans"][current["start"]:]
                for item in step["batches"]):
             raise JournalError("Unfinished mutation plans cannot be accepted")
-        if self._reconcile(on_verified=on_verified):
+        if self._reconcile(on_verified=on_verified, stage="spotify_verification"):
             raise NeedsAttention(self.doc["recovery"]["reason"])
         proof = self._step_proof(self.doc, current)
         current["verified"] = {"end": len(self.doc["plans"]), "proof": proof}
@@ -444,7 +440,7 @@ class DurableJournal:
         budgets = (retry, *self._parked_verifications(retry))
         return min((_read_retry_cutoff(b) for b in budgets if b.get("first_deferred_at")), default=None)
 
-    def defer_read(self, error, key=None):
+    def defer_read(self, error, key=None, *, stage=None):
         """Persist a safe read's retry deadline without changing the mutation direction.
 
         Each failing read keeps its own budget, keyed by phase and resource or
@@ -455,6 +451,8 @@ class DurableJournal:
 
         if isinstance(error, OperationDeferred):
             raise error
+        if stage and self.diagnose:
+            self.diagnose(stage, error)
         busy = _busy_dispatch(error)
         if busy is not None:
             paused = pause_read_retry_for_workspace(self.doc, busy.wait_started_at or datetime.now(timezone.utc))
@@ -485,13 +483,8 @@ class DurableJournal:
         deferrals = totals.get("count", 0) if totals.get("phase") == self._retry_phase() else 0
         if type(deferrals) is not int or deferrals < 0:
             raise JournalError("A retry counter must be a nonnegative integer")
-        current, seen = error, set()
-        while current is not None and id(current) not in seen:
-            seen.add(id(current))
-            if isinstance(current, SpotifyDeadlineError):
-                deadlines += 1
-                break
-            current = current.__cause__ or current.__context__ or getattr(current, "cause", None)
+        if any(isinstance(item, SpotifyDeadlineError) for item in error_chain(error)):
+            deadlines += 1
         retry = {"key": key, "phase": self.doc["phase"], "attempts": attempts + 1,
                  "first_deferred_at": budget.get("first_deferred_at") or now.isoformat(),
                  "deadline_expiries": deadlines,
@@ -550,13 +543,16 @@ class DurableJournal:
                   "retryable": False}
         if self.doc["phase"] == "forward":
             self.doc.setdefault("abort", {"reason": "read_retry_exhausted", "result": deepcopy(result)})
+        error = ReadRetryExhausted("read_retry_exhausted", result)
+        if self.diagnose:
+            self.diagnose("read_retry", error)
         # Final verification precedes the verified step checkpoint. Persist the hold
         # with the abort so a restart cannot mistake it for permission to roll back.
         if self._verifying():
             self._attention("read_retry_exhausted", retry=retry)
         else:
             self._save()
-        raise ReadRetryExhausted("read_retry_exhausted", result)
+        raise error
 
     def read_for_verification(self, resource, label, expected):
         """Only a fresh final observation clears this budget, never a successful reconciliation."""
@@ -569,24 +565,26 @@ class DurableJournal:
                 raise NeedsAttention(label + "_verification_failed")
             return observed
 
-        return self._read_call(read_current, resource, key=self._read_key("verify", label, resource))
+        return self._read_call(read_current, resource, key=self._read_key("verify", label, resource),
+                               stage="spotify_verification")
 
-    def _read_call(self, read, resource, *, key=None):
+    def _read_call(self, read, resource, *, key=None, stage="spotify_read"):
         self._defer_if_needed()
         key = key or self._read_key("resource", resource)
         try:
             check_deadline()
             result = read(resource)
         except Exception as error:
-            self.defer_read(error, key)
+            self.defer_read(error, key, stage=stage)
         self._release_read_budget(key)
         return result
 
-    def _settle_lag(self, resource, reason, *, kind="stale"):
+    def _settle_lag(self, resource, reason, *, kind="stale", stage="spotify_read"):
         """Defer, within the read budget, a read that lags an acknowledged write."""
         key = self._read_key(kind, resource)
         if reason == STALE_READ:
-            self.defer_read(SpotifyPlaylistReadUnsettled("The playlist read lags the last acknowledged write"), key)
+            error = SpotifyPlaylistReadUnsettled("The playlist read lags the last acknowledged write")
+            self.defer_read(error, key, stage=stage)
         self._release_read_budget(key)
 
     def settle_move_readback(self, resource, observed):
@@ -633,13 +631,13 @@ class DurableJournal:
         self._settle_lag(resource, STALE_READ if verdict == STALE else None)
         return verdict == CURRENT
 
-    def _read(self, resource, *, scope=None):
+    def _read(self, resource, *, scope=None, stage="spotify_read"):
         scope = scope or self.doc["resources"].get(resource, {}).get("scope", "tracks")
         if scope == "metadata":
             if self.read_metadata is None:
                 raise JournalError("No authorized metadata reader is configured")
-            return self._observed({**self._read_call(self.read_metadata, resource), "scope": "metadata"})
-        return self._observed(self._read_call(self.read_resource, resource))
+            return self._observed({**self._read_call(self.read_metadata, resource, stage=stage), "scope": "metadata"})
+        return self._observed(self._read_call(self.read_resource, resource, stage=stage))
 
     def _prior_state(self, step, item):
         """Return the state the next batch starts from, proved against the hashes frozen with it."""
@@ -892,7 +890,7 @@ class DurableJournal:
         expected, snapshot, _, _ = walk(self.doc["resources"][resource], forward)
         return {"baseline": expected, "snapshot_id": snapshot}, []
 
-    def _reconcile(self, *, on_verified=None, final_snapshot_resource=None):
+    def _reconcile(self, *, on_verified=None, final_snapshot_resource=None, stage="spotify_read"):
         observations, updates = {}, []
         for step in self._plans():
             if step["kind"] == "create" and step["batches"][0]["state"] == "dispatched":
@@ -902,9 +900,9 @@ class DurableJournal:
             base, batches = self._resource_ledger(resource)
             ambiguous = any(item["state"] == "dispatched" for item in batches)
             if ambiguous and self.settle_resource and stored.get("scope", "tracks") == "tracks":
-                observed = self._observed(self._read_call(self.settle_resource, resource))
+                observed = self._observed(self._read_call(self.settle_resource, resource, stage=stage))
             else:
-                observed = self._read(resource)
+                observed = self._read(resource, stage=stage)
             observations[resource] = observed
             acknowledgements, reason = reconcile_resource(base, batches, observed)
             if reason is None and resource == final_snapshot_resource:
@@ -913,8 +911,10 @@ class DurableJournal:
                     # The general journal accepts final content under a known earlier
                     # snapshot. Starter proof waits for the acknowledged revision.
                     reason = STALE_READ
-            self._settle_lag(resource, reason)
+            self._settle_lag(resource, reason, stage=stage)
             if reason and reason != "replay_settled":
+                if self.diagnose and stage == "spotify_verification":
+                    self.diagnose(stage, NeedsAttention(reason))
                 return self._attention(reason, observations)
             updates.append((resource, acknowledgements, reason))
         for resource, acknowledgements, reason in updates:
@@ -1050,7 +1050,9 @@ class DurableJournal:
         self._defer_if_needed()
         if self.doc['status'] == 'needs_attention':
             return self.outcome()
-        conflict = self._reconcile(on_verified=on_verified, final_snapshot_resource=final_snapshot_resource)
+        conflict = self._reconcile(
+            on_verified=on_verified, final_snapshot_resource=final_snapshot_resource, stage="spotify_verification",
+        )
         return conflict or self.outcome()
 
     def compensate(self):
