@@ -743,6 +743,11 @@ def owned_run_detail(workspace, run_ref, *, expanded=False):
     state = row.state if row.state in STATES else "unknown"
     journal = row.journal if visible and isinstance(row.journal, dict) else {}
     effect = _effect(state, journal.get("result"), journal, kind=row.kind, targets=row.targets)
+    if visible and effect == "unknown" and "verified_target_v1" in journal:
+        from shuffify.services.operations.retention import retained_target_verified
+
+        if retained_target_verified(row):
+            effect = "target_verified"
     if visible and row.kind == "operation_restore" and state == "succeeded":
         from shuffify.services.owner.recovery import confirmed_child
 

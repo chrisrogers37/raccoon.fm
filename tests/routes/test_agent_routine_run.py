@@ -146,7 +146,7 @@ def test_read_only_malformed_stale_foreign_and_paused_fail_before_spotify(agent)
     _, read_token = agent_grants.create_grant(db.session, agent.owner, agent.workspace_id)
     db.session.commit()
     disabled = rpc(app, read_token, "tools/call", {"name": "preview_routine_run", "arguments": args})
-    assert disabled.json["error"]["code"] == -32602
+    assert disabled.json["result"]["structuredContent"]["error"]["code"] == "scope_denied"
     for change, expected in [
         ({"force": True}, "invalid_input"), ({"algorithm": "BasicShuffle"}, "invalid_input"),
         ({"expected_revision": "0" * 64}, "review_changed"),

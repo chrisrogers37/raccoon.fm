@@ -277,6 +277,27 @@ test("scheduled proof revalidates on return, keeps filters and drops withdrawn n
     checking.resolve();
   }
 });
+test("weekday and operation filters select saved Friday shuffles", async ({ page }) => {
+  await setup(page, "/routines", "routines-happy", false, ({ routines }) => {
+    routines[0].timing = { ...routines[0].timing, kind: "weekly", weekday: "fri", time: "18:00", text: "Every Friday at 18:00" };
+    routines[1].timing = { ...routines[1].timing, kind: "weekly", weekday: "mon", time: "18:00", text: "Every Monday at 18:00" };
+    routines[2].timing = { ...routines[2].timing, kind: "daily", time: "18:00", text: "Every day at 18:00" };
+  });
+  const weekday = page.getByLabel("Weekday", { exact: true });
+  const operation = page.getByLabel("Operation", { exact: true });
+  await weekday.selectOption({ label: "Friday" });
+  await expect(weekday).toHaveValue("fri");
+  await operation.selectOption("shuffle");
+  await expect(page.getByText("1 of 3 routines shown", { exact: true })).toBeVisible();
+  await expect(card(page, 1).getByText(/Every Friday at 18:00/u)).toBeVisible();
+  await operation.selectOption("raid");
+  await expect(page.getByText("0 of 3 routines shown", { exact: true })).toBeVisible();
+  await operation.selectOption("");
+  await weekday.selectOption("mon");
+  await expect(card(page, 2)).toBeVisible();
+  await weekday.selectOption("");
+  await expect(page.locator(".sh-routine-card")).toHaveCount(3);
+});
 test("exact cards, local filters, deep links and desired state retain identity", async ({
   page,
 }) => {

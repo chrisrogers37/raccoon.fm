@@ -32,10 +32,10 @@ def test_saved_friday_run_keeps_registration(
         timer = _registration(sid)
         assert timer is not None
         before, previous = fake.uris(TARGET), _executions()
-        candidates = owner_cli("routine", "list", "--weekday", "fri")
-        assert candidates == call("list_routines", weekday="fri")
-        assert candidates == _browser(alice, "routines/list", weekday="fri")
-        assert all(row["timing"]["weekday"] == "fri" for row in candidates["items"])
+        candidates = owner_cli("routine", "list", "--weekday", "fri", "--job-type", "shuffle")
+        assert candidates == call("list_routines", weekday="fri", job_type="shuffle")
+        assert candidates == _browser(alice, "routines/list", weekday="fri", job_type="shuffle")
+        assert all(row["timing"]["weekday"] == "fri" and row["job_type"] == "shuffle" for row in candidates["items"])
         record_property("owner.R01", "verified_result")
         selected, = [item for item in candidates["items"] if item["schedule_id"] == sid]
         ref, revision = selected["routine_ref"], selected["revision"]

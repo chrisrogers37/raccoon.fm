@@ -28,7 +28,7 @@ Sign in through the browser and approve the intended workspace. The browser retu
 
 Choose a local alias at login (default `home`). Use a different alias for another workspace. An explicit `--workspace` wins, followed by your saved choice, then the sole local workspace. With multiple workspaces and no default, select one before continuing. A local index stores the aliases and opaque workspace and session references. Credentials stay in the OS keychain.
 
-A session expires after 30 days. Access tokens last up to 15 minutes. Refresh rotates the credential and can invalidate a pending preview. If a refresh reply gets lost, revoke the session in Settings, forget the alias and sign in again.
+A session expires after 30 days. Access tokens last up to 15 minutes. Refresh rotates the credential and invalidates pending previews. You can still retrieve a completed decision for 24 hours on the same active connection if write permission has stayed unchanged. If a refresh reply gets lost, revoke the session in Settings, forget the alias and sign in again.
 
 Use `raccoon auth logout --workspace home` to revoke that session and clear local credentials. If revocation cannot be confirmed, check Settings. `raccoon auth forget --workspace home` only clears local access. The session may remain authorized on the server.
 
@@ -37,7 +37,7 @@ Use `raccoon auth logout --workspace home` to revoke that session and clear loca
 List candidates and inspect the intended one. The shell variables below stand for references and a revision returned by the previous calls. If multiple routines match, check timing, the algorithm and the schedule ID before selecting one.
 
 ```sh
-raccoon routine list --weekday fri
+raccoon routine list --weekday fri --job-type shuffle
 raccoon routine get --routine-ref "$R"
 raccoon routine run --routine-ref "$R" --expected-revision "$V"
 raccoon preview get --preview-ref "$P"

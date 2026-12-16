@@ -258,7 +258,12 @@ def _status(command, last, source, target):
         journal = last.journal or {}
         result = journal.get("result") or {}
         if last.state == "succeeded":
-            if last.kind != command.kind or effect(last.kind, last.state, journal, last.targets) != "target_verified":
+            from shuffify.services.operations.retention import retained_target_verified
+
+            if last.kind != command.kind or (
+                effect(last.kind, last.state, journal, last.targets) != "target_verified"
+                and not retained_target_verified(last)
+            ):
                 return "unknown"
         elif last.state == "rolled_back":
             if (result.get("retryable") is not True or result.get("status") != "failed"

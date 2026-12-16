@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from shuffify.models.db import JobExecution, PlaylistSnapshot, Schedule
 from shuffify.models.journal_storage import retention_reader
+from shuffify.services.live_review_bindings import fingerprint
 from shuffify.services.operations.history import HistoryStore
 from shuffify.services.operations.repository import try_lock_history_owner
 from shuffify.services.operations.snapshot_evidence import independent_move
@@ -17,6 +18,26 @@ RETENTION_DAYS = 90
 MAX_PAGE = 100
 SETTLED = ("succeeded", "failed", "rolled_back")
 LEGACY_TERMINAL = ("success", "failed", "failed_rolled_back", "skipped")
+
+
+_SUMMARY_KEYS = {"result", "progress", "recovery", "verified_target_v1"}
+# These readers use detailed provider checkpoints that the retention sweep removes.
+_CHECKPOINT_KINDS = {
+    "workshop_finalize_raids", "workshop_finalize_restore", "workshop_archive_append",
+    "unarchive", "setup_playlist_create", "raid_link_create", "pair_create", "pending_dismiss",
+}
+
+
+def _target_digest(row):
+    return fingerprint([row.workspace_id, row.id, row.kind, row.targets, row.journal["result"]])
+
+
+def retained_target_verified(row):
+    """Match only a compacted result for this exact execution and its original targets."""
+    return (row.state == "succeeded" and row.kind in _CHECKPOINT_KINDS
+            and isinstance(row.journal, dict) and row.journal.keys() <= _SUMMARY_KEYS
+            and isinstance(row.journal.get("result"), dict) and "verified_target_v1" in row.journal
+            and row.journal["verified_target_v1"] == _target_digest(row))
 
 
 def _journal_holds(row):
@@ -40,7 +61,7 @@ def _journal_holds(row):
         yield "open_recovery"
     marker = runtime.get("terminal_finalization")
     # Without a final worker decision, a journal with private execution evidence stays intact.
-    if marker is None and document.keys() - {"result", "progress", "recovery"}:
+    if marker is None and document.keys() - _SUMMARY_KEYS:
         yield "incomplete_finalization"
     if marker is not None and (
         not isinstance(marker, dict) or marker.get("done") is not True or marker.get("state") != row.state
@@ -157,7 +178,19 @@ def _holds(storage, row, cutoff, *, report_links):
 
 
 def _summary(row):
-    return {key: row.journal[key] for key in ("result", "progress", "recovery") if key in row.journal}
+    return {key: row.journal[key] for key in _SUMMARY_KEYS if key in row.journal}
+
+
+def _compact_journal(row):
+    from shuffify.services.agent_read import _effect
+
+    summary = _summary(row)
+    if (row.kind in _CHECKPOINT_KINDS and row.state == "succeeded" and "runtime" in row.journal
+            and isinstance(summary.get("result"), dict)
+            and _effect(row.state, summary["result"], row.journal, kind=row.kind, targets=row.targets)
+            == "target_verified"):
+        summary["verified_target_v1"] = _target_digest(row)
+    return summary
 
 
 def _preserve_payload(row):
@@ -263,7 +296,7 @@ def cleanup_page(engine, *, after_id=0, limit=MAX_PAGE, now=None):
                 storage.delete(row)
                 deleted += 1
             elif action == "compact":
-                row.journal = _summary(row)
+                row.journal = _compact_journal(row)
                 # Keep exact-command and intent comparisons on keyed and scheduled admissions.
                 if not _preserve_payload(row):
                     row.payload = {}

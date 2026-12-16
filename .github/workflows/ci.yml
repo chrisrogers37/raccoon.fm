@@ -97,7 +97,7 @@ jobs:
 
       - name: Starter routine exposure and activation on mobile and desktop
         working-directory: web
-        run: npm run test:routines-browser -- --grep "the first offer enrolls|an expired offscreen offer"
+        run: npm run test:routines-browser -- --grep "the first offer enrolls|an expired offscreen offer|weekday and operation filters"
 
       - name: Restoration across workspaces and screen sizes
         working-directory: web

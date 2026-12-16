@@ -65,7 +65,7 @@ class _ReviewSource:
 
 
 def read_preview_baseline(api, playlist_id: str, user_spotify_id: str, *, require_owner=True) -> ObservedPlaylist:
-    """Validate edit rights on both reads. Require ownership outside shared Workshop."""
+    """Check fresh edit rights twice. Only saved routines and Workshop allow collaborators."""
     if not isinstance(user_spotify_id, str) or not user_spotify_id.strip():
         raise PlaylistAccessError("Choose a playlist you own.")
     try:

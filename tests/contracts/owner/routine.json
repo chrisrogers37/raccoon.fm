@@ -1065,6 +1065,17 @@
           "minLength": 1,
           "type": "string"
         },
+        "job_type": {
+          "enum": [
+            "raid",
+            "shuffle",
+            "raid_and_shuffle",
+            "raid_and_drip",
+            "rotate",
+            "drip"
+          ],
+          "type": "string"
+        },
         "limit": {
           "default": 20,
           "maximum": 50,

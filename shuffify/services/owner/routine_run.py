@@ -99,7 +99,9 @@ def _order_review(api, workspace, command, pins, review):
     extras, order = {}, {"exact_order_digest": None}
     definition = command.definition
     if definition.exact_newest_first:
-        observed = read_preview_baseline(api, command.playlist_id, workspace.spotify_connection.spotify_id)
+        observed = read_preview_baseline(
+            api, command.playlist_id, workspace.spotify_connection.spotify_id, require_owner=False,
+        )
         planned = preview_routine_order(observed, pins)
         # A separate sample for pin resolution must describe the same playlist revision.
         checked = command.model_copy(update={"reviewed": {"reviewed_scope": review["review_binding"]["scope"]}})

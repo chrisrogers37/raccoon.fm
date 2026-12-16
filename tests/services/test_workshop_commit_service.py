@@ -312,6 +312,16 @@ def test_permission_is_fresh_and_precedes_raw_reads(context):
     assert_no_effects(context)
 
 
+def test_collaborator_must_retain_access_through_the_final_metadata_read(context):
+    context.api.owner = "bob"
+    context.api.collaborative = True
+    flags = iter([True, False])
+    context.api.metadata_transform = lambda raw: {**raw, "collaborative": next(flags)}
+    with pytest.raises(PlaylistAccessError):
+        commit(context)
+    assert_no_effects(context)
+
+
 def test_collaborator_may_commit(context):
     context.api.owner = "bob"
     context.api.collaborative = True

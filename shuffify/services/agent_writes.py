@@ -172,11 +172,16 @@ def _prepare(context, tool, args):
 
 def _preview(storage, context, digest, *, lock=False):
     query = select(AgentPreview).filter_by(digest=digest, grant_id=context.grant_id,
-                                           generation=context.generation, write_version=context.write_version)
+                                           write_version=context.write_version)
     if lock:
         query = query.with_for_update().execution_options(populate_existing=True)
     row = storage.scalar(query)
-    if row is None:
+    # OAuth renewal replaces the access token, not the connection. A terminal
+    # receipt has no executable plan. Never revive a pending or rotated preview.
+    if row is None or (row.generation != context.generation and not (
+        context.token_class == agent_grants.OAUTH_CLASS and row.generation < context.generation
+        and row.plan is None and row.receipt is not None
+    )):
         raise ToolError("not_found")
     if row.expires_at <= agent_grants.utcnow():
         raise ToolError("review_expired")

@@ -139,6 +139,7 @@ def list_routines(context, arguments):
     control = read_control(db.session, context.workspace_id)
     rows = [item for payload, item in _rows(context, control)
             if (target is None or payload["definition"]["target_playlist_id"] == target)
+            and (query.job_type is None or item.job_type == query.job_type)
             and (query.state is None or item.state == query.state)]
     key = _page_key(context, query, control)
     after, maximum = _page_bounds(query, key, rows[-1].schedule_id if rows else 0)

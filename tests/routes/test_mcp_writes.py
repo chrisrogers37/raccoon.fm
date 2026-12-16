@@ -62,7 +62,8 @@ def test_only_the_chosen_connection_gains_change_tools(db_app, oauth):
     assert list(tools(db_app, other)) == ALL_TOOLS
     set_write(client, grant["ref"], False)
     assert list(tools(db_app, token)) == ALL_TOOLS
-    assert rpc(db_app, token, "tools/call", {"name": "apply_preview"}).json["error"]["code"] == -32602
+    denied = rpc(db_app, token, "tools/call", {"name": "apply_preview"}).json["result"]
+    assert denied["isError"] and denied["structuredContent"]["error"]["code"] == "scope_denied"
 
 
 def _token(agent):

@@ -18,7 +18,7 @@ from shuffify.models.db import db
 from shuffify.routes import json_error, site_bp
 from shuffify.routes.agent_auth import _unauthorized, agent_grant_required
 from shuffify.routes.owner_input import read_body
-from shuffify.services import agent_grants, agent_read
+from shuffify.services import agent_grants, agent_read, agent_writes
 from shuffify.services.agent_grants import AgentAuthError
 from shuffify.services.owner.dispatch import execute
 
@@ -54,11 +54,15 @@ def _call(grant, params):
     name = params.get("name") if isinstance(params, dict) else None
     arguments = params.get("arguments", {}) if isinstance(params, dict) else None
     if (
-        not isinstance(name, str) or name not in agent_read.available_tools(grant)
+        not isinstance(name, str) or name not in agent_read.ALL_TOOLS + agent_writes.TOOLS
         or set(params) - {"name", "arguments", "_meta"} or not isinstance(arguments, dict)
     ):
         return None
-    envelope = execute(grant, name, arguments)
+    if name not in agent_read.available_tools(grant):
+        # Listing stays read-only. A stale client can still identify a withdrawn permission.
+        envelope = agent_read.error_envelope(agent_read.ToolError("scope_denied"))
+    else:
+        envelope = execute(grant, name, arguments)
     text = json.dumps(envelope, ensure_ascii=True, separators=(",", ":"))
     return {"content": [{"type": "text", "text": text}], "structuredContent": envelope,
             "isError": not envelope["ok"]}

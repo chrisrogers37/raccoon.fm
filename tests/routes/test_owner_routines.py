@@ -20,8 +20,8 @@ from tests.routes.live_review_helpers import serving
 from tests.routes.test_agent_oauth import ORIGIN
 from tests.routes.test_agent_routine_run import _args, _dispatch, _friday
 from tests.routes.test_agent_routine_run import worker as worker
-from tests.routes.test_cli_oauth import issue
-from tests.routes.test_mcp_read_tools import call
+from tests.routes.test_cli_oauth import issue, renew
+from tests.routes.test_mcp_read_tools import call, rpc
 from tests.routes.test_mcp_writes import _token
 from tests.services.test_agent_reorder import STAMPS, X
 from tests.services.test_agent_reorder import agent as agent
@@ -124,6 +124,12 @@ def test_friday_selection_is_identical_and_never_picks_a_first_match(agent, brow
     assert page == call(agent.queued.app, token, "list_routines", args)["data"]
     jsonschema.validate(page, agent_read._DATA["list_routines"])
     assert [entry["schedule_id"] for entry in page["items"]] == [first.id, second.id]
+    assert cli("routine", "list", "--weekday", "fri", "--job-type", "shuffle") == page
+    other = {"weekday": "fri", "job_type": "raid"}
+    empty = cli("routine", "list", "--weekday", "fri", "--job-type", "raid")
+    assert empty == browser.post("/api/owner/web/v1/routines/list", json=other).json["data"]
+    assert empty == call(agent.queued.app, token, "list_routines", other)["data"]
+    assert empty["items"] == [] and empty["advanced_count"] == 0
     assert page["advanced_count"] == 1 and "DO NOT DISCLOSE" not in json.dumps(page)
     assert not agent.queued.world.requests and not db.session.scalar(select(JobExecution.id))
     ref = _args(second)["routine_ref"]
@@ -150,6 +156,66 @@ def test_invalid_selectors_share_refusal(agent, browser, tool, path, args):
     response = browser.post("/api/owner/web/v1/routines/" + path, json=args)
     assert response.status_code == 400 and response.json["error"] == error
     assert error == {"code": "invalid_input", "retryable": False}
+
+
+def test_cli_refresh_recovers_only_settled_receipts_with_unchanged_permission(agent, browser):
+    app = agent.queued.app
+    session = issue(app, browser)
+    toggle = "/api/cli-sessions/grants/" + session["grant_ref"] + "/write-access"
+    args = _args(_friday(agent))
+
+    def post(path, data):
+        return app.test_client().post("/api/owner/v1/" + path, json=data,
+                                      headers={"Authorization": "Bearer " + session["access_token"]})
+
+    denied = post("routines/run/preview", args)
+    _, read_token = agent_grants.create_grant(db.session, agent.owner, agent.workspace_id)
+    db.session.commit()
+    mcp = rpc(app, read_token, "tools/call", {"name": "preview_routine_run", "arguments": args})
+    assert denied.status_code == 403 and denied.json["error"]["code"] == "scope_denied"
+    assert mcp.json["result"]["structuredContent"]["error"] == denied.json["error"]
+    assert not agent.queued.world.requests and not JobExecution.query.count()
+
+    assert browser.post(toggle, json={"write_enabled": True}).status_code == 200
+    refs = [{"preview_ref": post("routines/run/preview", args).json["data"]["preview_ref"]} for _ in range(2)]
+    confirm = {**refs[0], "confirmed": True}
+    receipt = post("previews/apply", confirm)
+    assert receipt.status_code == 202
+    renewed = renew(app, session)
+    assert renewed.status_code == 200 and renewed.json["grant_ref"] == session["grant_ref"]
+    session = renewed.json
+    assert post("previews/get", refs[0]).json == receipt.json
+    assert post("previews/apply", confirm).json == receipt.json
+    assert post("previews/get", refs[1]).status_code == 404
+    assert post("previews/apply", {**refs[1], "confirmed": True}).status_code == 404
+    for enabled in (False, True):
+        assert browser.post(toggle, json={"write_enabled": enabled}).status_code == 200
+    assert post("previews/get", refs[0]).status_code == 404
+    assert JobExecution.query.count() == 1 and not agent.queued.world.requests
+
+
+def test_saved_friday_run_accepts_collaborators_and_rechecks_edit_access(agent, browser, cli):
+    app = agent.queued.app
+    world = agent.queued.world
+    world.owner, world.collaborative = "another-user", True
+    token = _token(agent)
+    row = _friday(agent)
+    args = _args(row)
+    with serving(agent.queued.api):
+        web = browser.get(f"/api/schedules/{row.id}/run-context")
+    assert web.status_code == 200
+    preview = call(app, token, "preview_routine_run", args)["data"]
+    local = cli("routine", "run", "--routine-ref", args["routine_ref"],
+                "--expected-revision", args["expected_revision"])
+    assert local["position_mapping"] == preview["position_mapping"]
+    assert local["position_mapping"] == web.json["context"]["run_once"]["position_mapping"]
+    world.collaborative = False
+    decision = {"preview_ref": preview["preview_ref"], "confirmed": True}
+    assert not call(app, token, "preview_routine_run", args)["ok"]
+    # Confirming an existing review admits locally. The worker checks fresh access before writing.
+    assert call(app, token, "apply_preview", decision)["ok"]
+    assert _dispatch(agent, JobExecution.query.one().id).state != "succeeded"
+    assert not world.requests
 
 
 def test_only_current_workspace_references_are_usable(agent, browser):

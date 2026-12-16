@@ -20,6 +20,7 @@ import type {
   RoutinesContext,
 } from "../../api/contracts";
 import { ApiRequestError } from "../../api/errors";
+import { weekdays } from "./starter-state";
 import { formatNextRun, legacyTimingNote, timingLine } from "./timingDisplay";
 import { useServices, useSession } from "../../auth/SessionProvider";
 import type { useProofReadAuthority } from "../../auth/useProofReadAuthority";
@@ -377,6 +378,7 @@ export function RoutinesPage({ authority, owner }: {
     [problem, setProblem] = useState<{ scope: AbortSignal; message: string }>(),
     [playlist, setPlaylist] = useState(""),
     [kind, setKind] = useState(""),
+    [weekday, setWeekday] = useState(""),
     [state, setState] = useState(""),
     [createTarget, setCreateTarget] = useState(""),
     [pending, setPending] = useState(new Set<number>()),
@@ -504,15 +506,16 @@ export function RoutinesPage({ authority, owner }: {
       (row) =>
         (!playlist || row.schedule.target_playlist_id === playlist) &&
         (!kind || row.schedule.job_type === kind) &&
+        (!weekday || (row.timing.kind === "weekly" && row.timing.weekday === weekday)) &&
         (!state || row.state === state),
     ) ?? [];
   useEffect(() => {
     if (context)
       announce(
         `${rows.length} of ${context.routines.length} routines shown.`,
-        `routine-filter-${playlist}-${kind}-${state}-${context.routines.length}`,
+        `routine-filter-${playlist}-${kind}-${weekday}-${state}-${context.routines.length}`,
       );
-  }, [playlist, kind, state, context, rows.length, announce]);
+  }, [playlist, kind, weekday, state, context, rows.length, announce]);
   async function stateAction(row: RoutineRow) {
     if (!signal || signal.aborted || inflight.current.has(row.schedule_id)) return;
     inflight.current.add(row.schedule_id);
@@ -710,6 +713,21 @@ export function RoutinesPage({ authority, owner }: {
                     >
                       <option value="">All operations</option>
                       {Object.entries(labels).map(([value, label]) => (
+                        <option value={value} key={value}>
+                          {label}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                  <div>
+                    <label htmlFor="routine-weekday-filter">Weekday</label>
+                    <Select
+                      id="routine-weekday-filter"
+                      value={weekday}
+                      onChange={(event) => setWeekday(event.currentTarget.value)}
+                    >
+                      <option value="">All days</option>
+                      {weekdays.map(([value, label]) => (
                         <option value={value} key={value}>
                           {label}
                         </option>

@@ -22,6 +22,7 @@ class PublicModel(BaseModel):
 class RoutineList(PublicModel):
     # None is the internal omitted value. Explicit JSON null is invalid.
     weekday: Weekday = None
+    job_type: Literal[*JobType] = None
     state: State = None
     playlist_ref: Cursor = None
     limit: Limit = 20

@@ -71,17 +71,46 @@ def test_newer_edit_invalidates_confirmation_and_no_op_never_queues(agent, worke
     assert not agent.queued.world.requests and not JobExecution.query.count()
 
 
-def test_reviewed_unique_removal_preserves_the_remaining_dates(agent, worker):
+@pytest.mark.parametrize("pinned", [False, True])
+def test_reviewed_unique_removal_preserves_the_remaining_dates(agent, worker, pinned):
+    if pinned:
+        agent.pin(1)
     worker["workshop_review_version"] = 1
     world = agent.queued.world
     before = world.rows()
     app, token, _, args = _stage(agent, [{"op": "remove", "position": 4}])
     review, approval = _confirm(app, token, args)
     assert review["order_method"] == "remove" and not review["resets_add_dates"]
+    assert review["pinned_positions"] == ([2] if pinned else [])
     assert call(app, token, "apply_preview", approval)["ok"]
     assert _dispatch(agent, JobExecution.query.one().id).state == "succeeded"
     assert [method for method, _ in world.requests] == ["DELETE"]
     assert world.rows() == before[:3] + before[4:]
+
+
+@pytest.mark.parametrize("late_pin", [True, False])
+def test_browser_incremental_save_fences_the_same_pinned_copies(agent, browser, worker, late_pin):
+    worker["workshop_review_version"] = 1
+    agent.pin(1)
+    world = agent.queued.world
+    before = world.rows()
+    sources = [0, 1, 2, 4]
+    body = {
+        "baseline_track_uris": list(world.uris), "track_uris": [world.uris[i] for i in sources],
+        "sources": sources, "baseline_added_at": list(world.stamps), "reviewed_mode": "remove",
+    }
+    path = "/api/workshop/playlist/commit"
+    headers = {"Idempotency-Key": "pinned-removal"}
+    assert browser.post(path, json=body, headers=headers).status_code == 202
+    if late_pin:
+        agent.pin(3)
+    assert browser.post(path, json=body, headers=headers).status_code == 202
+    done = _dispatch(agent, JobExecution.query.one().id)
+    if late_pin:
+        assert done.state == "failed" and not world.requests and world.rows() == before
+    else:
+        assert done.state == "succeeded" and [method for method, _ in world.requests] == ["DELETE"]
+        assert world.rows() == [before[i] for i in sources]
 
 
 def test_membership_changes_require_compatible_worker_and_recheck_late_pins(agent, worker):

@@ -8,12 +8,13 @@ import re
 
 from flask import jsonify, request, session
 from pydantic import ValidationError
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from shuffify import is_db_available
 from shuffify.error_handlers import format_validation_error, json_error_response
-from shuffify.models.db import db
+from shuffify.models.db import TrackLock, db
 from shuffify.routes import (
     api_bp,
     get_db_workspace,
@@ -179,14 +180,38 @@ def workshop_commit(playlist_id, workspace=None):
     )
 
     def build(storage):
-        if dated_order or large_replacement:
+        incremental = command.reviewed_mode in ("add", "remove")
+        if dated_order or large_replacement or incremental:
             from shuffify.services.worker_control import WorkerControlClient, review_worker_ready
 
             worker = WorkerControlClient().registrations([])
             if not review_worker_ready(worker, "workshop_review_version"):
                 raise AdmissionRejected(_commit_preflight_error("Reviewed saves are temporarily unavailable.", 503))
+        captured = command
+        if incremental:
+            from shuffify.services.agent_reorder_review import pin_evidence
+            from shuffify.services.track_lock_service import ObservedPinRows, TrackLockConflict, TrackLockService
+
+            pins = storage.scalars(select(TrackLock).where(
+                TrackLock.workspace_id == workspace.id, TrackLock.spotify_playlist_id == playlist_id,
+                TrackLockService._active_filter(),
+            )).all()
+            if pins:
+                rows = ObservedPinRows(
+                    [{"uri": uri, "added_at": stamp} for uri, stamp in zip(baseline, dates, strict=True)],
+                    command.baseline_snapshot_id,
+                )
+                try:
+                    locked = rows.resolve_locks(pins)
+                except TrackLockConflict:
+                    locked = {}
+                if len(locked) != len(pins) or any(i >= len(sources) or sources[i] != i for i in locked):
+                    raise AdmissionRejected(_commit_preflight_error(
+                        "Keep each pinned copy in its original position or unpin it before saving.", 409,
+                    ))
+            captured = command.model_copy(update={"membership_pin_revision": fingerprint(pin_evidence(pins))})
         binding, _mapping = capture_direct_history(workspace, playlist_id, "workshop_commit", storage=storage)
-        return command, binding
+        return captured, binding
 
     intent = command.model_dump(mode="json", exclude_none=True)
     if source_plan is not None:

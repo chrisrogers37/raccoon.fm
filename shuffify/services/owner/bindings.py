@@ -102,7 +102,7 @@ READS = (
     Operation("routine history", "/routines/history", "list_routine_history", "routines", routines.RoutineHistory,
               "Read saved routine runs newest first. Use get_run for proof of each effect.", routines.HistoryPage),
     Operation("routine list", "/routines/list", "list_routines", "routines", routines.RoutineList,
-              "Find saved routines by playlist, state or saved weekday. Ask which one if ambiguous. "
+              "Find saved routines by playlist, job type, state or saved weekday. Ask which one if ambiguous. "
               "Advanced clocks are counted separately when filtering by weekday.", routines.RoutinePage),
     Operation("routine get", "/routines/get", "get_routine", "routines", routines.RoutineGet,
               "Inspect a saved routine, revision, timer and manual eligibility before review.", routines.Routine),

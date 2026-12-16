@@ -236,7 +236,7 @@ def test_create_rechecks_retention_and_permission(db_app):
         grant = owner.get("/api/agent-connections").json["grants"][0]
         set_write(owner, grant["ref"], False)
         response = rpc(db_app, token, "tools/call", {"name": "apply_preview", "arguments": approval})
-        assert response.json["error"]["code"] == -32602  # No longer advertised or callable.
+        assert response.json["result"]["structuredContent"]["error"]["code"] == "scope_denied"
         assert PlaylistSnapshot.query.one().track_uris == DESIRED and not world.writes
 
 

@@ -152,7 +152,8 @@ class WorkshopCommitCommand(Command):
         if self.membership_pin_revision is not None and (
             self.agent_reorder_pin_revision is not None or self.preserve_dated_order
             or self.sources is None or self.baseline_added_at is None
-            or (self.triggered_by != "agent" and not large_workshop_order(self.baseline_track_uris, self.sources))
+            or (self.triggered_by != "agent" and self.reviewed_mode not in ("add", "remove")
+                and not large_workshop_order(self.baseline_track_uris, self.sources))
         ):
             raise ValueError("A reviewed replacement requires one captured source map")
         if (self.preserve_dated_order or self.agent_reorder_pin_revision is not None) and (

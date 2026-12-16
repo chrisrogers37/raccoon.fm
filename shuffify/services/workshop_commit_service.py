@@ -529,7 +529,8 @@ class WorkshopCommitService:
                 raise IncompletePlaylistRead()
             offset = end
 
-        after = self.api.get_playlist(playlist_id, skip_cache=True)
+        # A collaborator can lose edit access without the playlist snapshot changing.
+        after = self.playlists.validate_user_can_edit(playlist_id, user_spotify_id, skip_cache=True)
         if not isinstance(after, dict):
             raise IncompletePlaylistRead()
         if require_owner and _owner_id(after) != user_spotify_id:

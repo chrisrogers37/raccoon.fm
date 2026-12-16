@@ -14,7 +14,7 @@ Use the references returned by your current connection. In the examples below, R
 
 | Web | Terminal | Hosted tool and arguments |
 |---|---|---|
-| Routines, filter to Friday | `raccoon routine list --weekday fri` | `list_routines({"weekday":"fri"})` |
+| Routines, choose Friday under Weekday and Shuffle under Operation | `raccoon routine list --weekday fri --job-type shuffle` | `list_routines({"weekday":"fri","job_type":"shuffle"})` |
 | Open the saved routine | `raccoon routine get --routine-ref "$R"` | `get_routine({"routine_ref":"R"})` |
 | Run now, review the one-time run | `raccoon routine run --routine-ref "$R" --expected-revision "$V"` | `preview_routine_run({"routine_ref":"R","expected_revision":"V"})` |
 | Review again while valid | `raccoon preview get --preview-ref "$P"` | `get_preview({"preview_ref":"P"})` |

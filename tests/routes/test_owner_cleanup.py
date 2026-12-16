@@ -1,6 +1,9 @@
 """Private staged sources, a verified target and separately confirmed cleanup."""
 
+from datetime import timedelta
+
 from shuffify.models.db import JobExecution, db
+from shuffify.services.operations.retention import cleanup_page
 from tests.routes.test_agent_routine_run import _dispatch
 from tests.routes.test_mcp_read_tools import call
 from tests.routes.test_mcp_writes import worker as worker
@@ -49,6 +52,7 @@ def test_changed_pending_identity_cannot_be_promoted_by_earlier_review(agent, wo
 
 
 def test_source_retry_requires_verified_target_never_repeats_target_and_survives_lost_reply(agent, worker):
+    agent.pin(1)
     app, token, pending, approval = _source(agent, worker)
     receipt = _data(app, token, "apply_preview", approval)
     target = {"run_ref": receipt["run_ref"]}
@@ -80,6 +84,21 @@ def test_source_retry_requires_verified_target_never_repeats_target_and_survives
     assert final["status"] == "complete" and not final["retry_allowed"]
     assert not call(app, token, "preview_cleanup_retry", args)["ok"]
     assert world.requests == requests and JobExecution.query.count() == 2
+
+    now = child.completed_at + timedelta(days=91)
+    db.session.commit()
+    assert cleanup_page(db.engine, now=now)["compacted"] >= 1
+    db.session.expire_all()
+    assert "runtime" not in child.journal and "boundaries" not in child.journal
+    assert _data(app, token, "get_run", {"run_ref": accepted["run_ref"]})["effect"] == "target_verified"
+    assert _data(app, token, "list_cleanup", target)["items"][0]["task_ref"] == lookup["task_ref"]
+    assert _data(app, token, "inspect_cleanup", lookup)["status"] == "complete"
+    assert world.requests == requests and JobExecution.query.count() == 2
+    # A copied marker cannot prove a different retained result.
+    child.journal = {**child.journal, "result": {**child.journal["result"], "success": False}}
+    db.session.commit()
+    assert _data(app, token, "get_run", {"run_ref": accepted["run_ref"]})["effect"] == "unknown"
+    assert _data(app, token, "inspect_cleanup", lookup)["status"] == "unknown"
 
 
 def test_live_source_alone_does_not_resolve_uncertain_publication():

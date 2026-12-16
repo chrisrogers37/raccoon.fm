@@ -50,15 +50,16 @@ def _review(context, request):
     moves = 0
     mode = "unchanged" if not changes else "replace" if replace_order else "move"
     if membership:
-        # A replacement cannot prove the identity of a pinned copy or re-add the very same row.
-        if pins:
-            raise ToolError("pin_unresolved")
         save = plan_workshop_save(
             observed.track_uris, [r["uri"] for r in rows], sources,
             observed.track_added_at, observed.snapshot_id, observed_pages=observed.read_pages,
         )
         if save.error:
             raise ToolError("ambiguous_copy")
+        # drafts._check proved each pinned source stayed at its original slot. Only
+        # incremental edits can retain the provider identity of those exact copies.
+        if pins and save.mode not in ("add", "remove"):
+            raise ToolError("pin_unresolved")
         mode = save.mode
     elif changes:
         _, locked = validated_occurrences(observed, pins)

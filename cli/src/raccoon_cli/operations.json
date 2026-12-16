@@ -5380,13 +5380,24 @@
       "cursor",
       "playlist_ref"
     ],
-    "description": "Find saved routines by playlist, state or saved weekday. Ask which one if ambiguous. Advanced clocks are counted separately when filtering by weekday.",
+    "description": "Find saved routines by playlist, job type, state or saved weekday. Ask which one if ambiguous. Advanced clocks are counted separately when filtering by weekday.",
     "input": {
       "additionalProperties": false,
       "properties": {
         "cursor": {
           "maxLength": 512,
           "minLength": 1,
+          "type": "string"
+        },
+        "job_type": {
+          "enum": [
+            "raid",
+            "shuffle",
+            "raid_and_shuffle",
+            "raid_and_drip",
+            "rotate",
+            "drip"
+          ],
           "type": "string"
         },
         "limit": {
