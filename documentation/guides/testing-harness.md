@@ -500,6 +500,9 @@ provided separately.
 
 ## Behaviour tests
 
+See [playlist worker recovery](playlist-worker-recovery.md) for a four-write
+rotation example and the tests for partial progress, retries and restart.
+
 `scripts/harness.sh e2e` runs `tests/e2e/` against the app and fake that
 `setup` left running. The tests run as a harness process: an empty
 environment, the network guard on, and only the harness's own ports

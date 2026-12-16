@@ -2,6 +2,8 @@
 
 Activity belongs to the signed-in workspace. Its stable links open through sign-in and recheck the current owner and Spotify access. An incident's opening, review, correction and recovery share a timeline. Marking a partial reviewed records the owner's decision. A playlist hold has its own guarded review in the workshop. Once a held slot records its skip, releasing the hold leaves that slot final and restores eligibility for the next scheduled run.
 
+For a held playlist, use the [worker recovery decision table](playlist-worker-recovery.md) to distinguish an unverified write, a local recording failure and a skipped slot.
+
 ## Reconcile the Activity feed
 
 1. Apply the database migrations before running the new web/API and worker versions.
