@@ -18,6 +18,7 @@ from shuffify.enums import ConnectionStatus
 from shuffify.error_reporting import report_failure
 from shuffify.services.blocking_incidents import BlockingIncident, report_blocking_incident
 from shuffify.services.operations.control import has_open_read_retry, propagate_control, read_retry_delay
+from shuffify.services.operations.diagnostics import log_failure
 from shuffify.services.operations.journal import NeedsAttention, OperationAborted, OperationDeferred, ReadRetryExhausted
 from shuffify.services.operations.repository import LeaseLost, OperationRepository, ParkedWorkspace
 from shuffify.services.operations.runtime import OperationResult, OperationRuntime
@@ -304,6 +305,8 @@ class OperationWorker:
             logger.warning("Operation %s stopped after losing its lease", lease.operation_id)
             return False
         except Exception as error:
+            if runtime is None and isinstance(error, SQLAlchemyError):
+                log_failure(lease, "runtime_load", error)
             if loading_recovery and isinstance(error, SQLAlchemyError):
                 # No recovery decision is safe until the previous worker's
                 # journal can be read. Leave the original direction intact.

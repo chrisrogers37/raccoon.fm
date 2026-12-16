@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from sqlalchemy.exc import SQLAlchemyError
 
 from shuffify.models.db import Workspace, db
+from shuffify.services.operations.diagnostics import log_failure
 from shuffify.services.operations.repository import TERMINAL_STATES, LeaseLost
 from shuffify.spotify.dispatch_guard import SpotifyDispatchBlocked, before_spotify_send, check_spotify_dispatch
 
@@ -178,26 +179,33 @@ class OperationRuntime:
                 self._api = self._api_factory(self.workspace)
         return self._api
 
+    def _diagnose(self, stage, error):
+        # A standalone executor can use the journal without a claimed operation.
+        if getattr(self.lease, "operation_id", None) is None:
+            return
+        log_failure(self.lease, stage, error, proof_retained=self._verified_step is not None)
+
     @contextmanager
-    def _journal_io(self):
+    def _journal_io(self, stage):
         """A DB outage before verification must not undo a complete set of writes."""
         self.ensure_lease()
         try:
             yield
         except SQLAlchemyError as error:
+            self._diagnose(stage, error)
             # Once verified, keep the existing local publication failure policy.
             if self._journal is not None and self._verified_step is None:
                 self._journal.defer_verification_io(error)
             raise
 
     def get_journal(self):
-        with self._journal_io():
+        with self._journal_io("journal_read"):
             # The repository already returns a detached, private row.
             return self.repository.get(self.lease.operation_id).journal or {}
 
     def checkpoint(self, document):
         state = "compensating" if document.get("phase") == "compensating" else None
-        with self._journal_io():
+        with self._journal_io("journal_checkpoint"):
             return self.repository.checkpoint(self.lease, document, state=state).journal
 
     def prepare(self, name, calculate):
@@ -222,7 +230,11 @@ class OperationRuntime:
         self.check_pending_control()
         if journal_update is None:
             return self.repository.local_step(self.lease, name, callback)
-        result = self.repository.local_step(self.lease, name, callback, journal_update=journal_update)
+        try:
+            result = self.repository.local_step(self.lease, name, callback, journal_update=journal_update)
+        except Exception as error:
+            self._diagnose("local_publication", error)
+            raise
         if self._journal is not None:
             self._journal.reload_latest()
         return result
@@ -271,11 +283,17 @@ class OperationRuntime:
         try:
             proof = self.journal.verify_step(name, on_verified=retain_verified)
             if after_verify is not None:
-                after_verify(deepcopy(applied))
+                try:
+                    after_verify(deepcopy(applied))
+                except Exception as error:
+                    self._diagnose("verified_history", error)
+                    raise
             result = self.local_step("accept." + name, lambda storage: commit(storage, deepcopy(applied)),
                                      journal_update=accept)
             if self.journal.accepted_step(name) is None:
-                raise ValueError("The child step's local receipt has no accepted boundary.")
+                error = ValueError("The child step's local receipt has no accepted boundary.")
+                self._diagnose("local_publication", error)
+                raise error
         except Exception as error:
             from shuffify.services.operations.control import propagate_control
             from shuffify.spotify.observation import observe_mutations
@@ -454,7 +472,7 @@ class OperationRuntime:
 
             self._journal = DurableJournal(
                 self.get_journal, self.checkpoint, self.read_resource, self.dispatch,
-                read_metadata=self.read_metadata_resource, read_snapshot=self.read_snapshot,
+                read_metadata=self.read_metadata_resource, read_snapshot=self.read_snapshot, diagnose=self._diagnose,
             )
             if self._journal.doc.get("boundaries", {}).get("current"):
                 from shuffify.services.operations.executors.resources import recover_verification_boundary
