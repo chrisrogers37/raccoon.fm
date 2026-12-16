@@ -44,10 +44,12 @@ from tests.playlist_setup_fixtures import collect_sources
 from tests.services.operations.recovery_faults import (
     after_batches,
     crash_after_checkpoint,
+    crash_after_commit,
     exhaust_recovery_reads,
     fail_journal_read,
     fail_reads,
-    lose_commit_reply,
+    proof_saved,
+    recovery_deadline,
 )
 from tests.services.operations.test_crash_recovery import Crash, World, expire_lease, uri
 from tests.services.operations.test_read_deferral_budget import make_due
@@ -365,7 +367,7 @@ def test_parked_swap_verification_survives_reconciliation_outage(routine, resume
         fail_reads(routine, monkeypatch, 1, lambda: SpotifyRateLimitError("Long wait", retry_after=120),
                    then_read=False)
     else:
-        fail_reads(routine, monkeypatch, READ_DEADLINE_LIMIT, lambda: SpotifyDeadlineError("Recovery read deadline"))
+        fail_reads(routine, monkeypatch, READ_DEADLINE_LIMIT, recovery_deadline)
     for _ in range(1 if expiry == "elapsed" else READ_DEADLINE_LIMIT - 1):
         retry = routine.run(row, finished=False).journal["read_retry"]
         assert retry["parked"]
@@ -412,7 +414,7 @@ def swap_with_failed_checkpoint(routine, monkeypatch, outage):
 
     if outage == "reconciliation_release":
         def timeout(resource):
-            raise SpotifyDeadlineError("Recovery read deadline")
+            raise recovery_deadline()
 
         with monkeypatch.context() as patch:
             patch.setattr(routine.world, "read", timeout)
@@ -470,12 +472,9 @@ def test_interrupted_swap_only_compensates_a_partial_swap_on_read_exhaustion(rou
 
         boundary = interruption.removeprefix("legacy_")
 
-        def stop(document):
-            current = document.get("boundaries", {}).get("current") or {}
-            count = document.get("progress", {}).get("batches_done", 0)
-            return {"prefix": count == 2, "last_ack": count == 4, "proof": current.get("verified")}[boundary]
-
-        crash_after_checkpoint(routine, row, monkeypatch, stop)
+        stop = {"prefix": after_batches(2), "last_ack": after_batches(4), "proof": proof_saved}[boundary]
+        saved = crash_after_checkpoint(routine, row, monkeypatch, stop)
+        assert proof_saved(saved) is (boundary == "proof")
         if interruption.startswith("legacy_"):
             document = deepcopy(routine.repository.get(row.id).journal)
             document["boundaries"]["current"].pop("verification_end")
@@ -965,10 +964,7 @@ def test_review_or_config_refusal_never_fabricates_a_schedule_run_or_authenticat
 
 def test_lost_accepted_collect_reply_does_not_repeat_append_snapshot_or_staging(routine, monkeypatch):
     row, _ = routine.enqueue("raid_and_drip", direct=True)
-    with monkeypatch.context() as patch, pytest.raises(Crash):
-        lose_commit_reply(routine, patch, "accept.raid", Crash())
-        routine.run(row)
-    expire_lease(routine.repository, row.id)
+    crash_after_commit(routine, row, monkeypatch, "accept.raid", routine.run)
     completed = routine.run(row)
     assert completed.state == "succeeded"
     assert routine.source_reads == ["source"]

@@ -15,10 +15,11 @@ from shuffify.worker import OperationWorker
 from tests.services.operations.recovery_faults import (
     after_batches,
     crash_after_checkpoint,
+    crash_after_commit,
     exhaust_recovery_reads,
-    lose_commit_reply,
+    proof_saved,
 )
-from tests.services.operations.test_crash_recovery import Crash, expire_lease, uri
+from tests.services.operations.test_crash_recovery import uri
 from tests.services.operations.test_routine_commands import routine  # noqa: F401
 from tests.workspaces import session_values
 
@@ -49,7 +50,7 @@ def move(routine):  # noqa: F811
             api_factory=factory or routine.factory,
             heartbeat_interval=0,
         )
-        assert worker.run_once(row.id) is finished
+        assert worker.run_once(row.id) is finished, (routine.repository.get(row.id).state, len(routine.world.writes))
         return routine.repository.get(row.id)
 
     routine.enqueue_move, routine.run_move = enqueue, run
@@ -190,10 +191,7 @@ def test_move_resumes_one_frozen_target_append_and_one_local_receipt(move, monke
     if boundary == "target_ack":
         crash_after_checkpoint(move, row, monkeypatch, after_batches(1), run=move.run_move)
     else:
-        with monkeypatch.context() as patch, pytest.raises(Crash):
-            lose_commit_reply(move, patch, "accept.unarchive", Crash())
-            move.run_move(row)
-        expire_lease(move.repository, row.id)
+        crash_after_commit(move, row, monkeypatch, "accept.unarchive", move.run_move)
     completed = move.run_move(row)
     assert completed.state == "succeeded"
     assert completed.journal["result"]["unarchived_count"] == 3
@@ -211,13 +209,9 @@ def test_move_resumes_one_frozen_target_append_and_one_local_receipt(move, monke
 @pytest.mark.parametrize("boundary", ["prefix", "last_ack", "proof"])
 def test_move_read_exhaustion_rolls_back_only_a_partial_move(move, monkeypatch, boundary):
     row = move.enqueue_move()
-    if boundary == "proof":
-        def stop(document):
-            return (document.get("boundaries", {}).get("current") or {}).get("verified")
-    else:
-        stop = after_batches(1 if boundary == "prefix" else 2)
-
-    crash_after_checkpoint(move, row, monkeypatch, stop, run=move.run_move)
+    stop = {"prefix": after_batches(1), "last_ack": after_batches(2), "proof": proof_saved}[boundary]
+    saved = crash_after_checkpoint(move, row, monkeypatch, stop, run=move.run_move)
+    assert proof_saved(saved) is (boundary == "proof")
     completed = exhaust_recovery_reads(move, row, monkeypatch, move.run_move)
     assert "accept.unarchive" not in completed.journal["runtime"].get("local_steps", {})
     assert not completed.journal["boundaries"]["accepted"]

@@ -13,6 +13,14 @@ def after_batches(count):
     return lambda document: document.get("progress", {}).get("batches_done") == count
 
 
+def proof_saved(document):
+    return bool((document.get("boundaries", {}).get("current") or {}).get("verified"))
+
+
+def recovery_deadline():
+    return SpotifyDeadlineError("Recovery read deadline")
+
+
 def fail_reads(case, monkeypatch, failures, error, *, then_read=True):
     """Fail the next Spotify reads with fresh errors, then read normally or fail the test."""
     read = case.world.read
@@ -43,6 +51,7 @@ def crash_after_checkpoint(case, row, monkeypatch, stop, *, run=None):
         patch.setattr(case.repository, "checkpoint", interrupt)
         (run or case.run)(row)
     expire_lease(case.repository, row.id)
+    return case.repository.get(row.id).journal
 
 
 def fail_journal_read(case, patch, fail_at):
@@ -75,9 +84,17 @@ def lose_commit_reply(case, patch, step, error):
     return lost
 
 
+def crash_after_commit(case, row, monkeypatch, step, run):
+    with monkeypatch.context() as patch, pytest.raises(Crash):
+        lost = lose_commit_reply(case, patch, step, Crash())
+        run(row)
+    assert lost == [step]
+    expire_lease(case.repository, row.id)
+
+
 def exhaust_recovery_reads(case, row, patch, run):
     """Spend exactly one budget across attempts, leaving the provider healthy for rollback."""
-    fail_reads(case, patch, READ_DEADLINE_LIMIT, lambda: SpotifyDeadlineError("Recovery read deadline"))
+    fail_reads(case, patch, READ_DEADLINE_LIMIT, recovery_deadline)
     for attempt in range(1, READ_DEADLINE_LIMIT):
         waiting = run(row, finished=False)
         assert waiting.id == row.id

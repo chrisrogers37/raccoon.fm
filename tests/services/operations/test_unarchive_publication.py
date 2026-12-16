@@ -97,8 +97,8 @@ def test_fresh_verification_checkpoint_outage_retains_both_move_effects(move, mo
 def test_lost_atomic_receipt_reply_reuses_verified_move_and_one_activity(move, monkeypatch):  # noqa: F811
     from shuffify.models.db import ActivityLog
 
-    lost = lose_commit_reply(move, monkeypatch, "accept.unarchive",
-                             OperationalError("COMMIT acknowledgement", {}, Exception("private lost reply")))
+    error = OperationalError("COMMIT acknowledgement", {}, Exception("private lost reply"))
+    lost = lose_commit_reply(move, monkeypatch, "accept.unarchive", error)
     completed = move.run_move(move.enqueue_move())
     assert completed.state == "succeeded"
     assert completed.journal["result"]["unarchived_count"] == 3
