@@ -529,7 +529,7 @@ def test_acknowledging_a_playlist_hold_checks_the_editor_at_confirmation(store, 
 
 
 @pytest.mark.parametrize("case", [
-    "matching", "changed", "same_order", "incomplete", "during_read", "shared",
+    "matching", "changed", "same_order", "incomplete", "during_read", "metadata_during_read", "shared",
     "missing_items", "unsupported", "access_lost",
 ])
 def test_hold_review_compares_only_the_editors_playlist_without_writing(
@@ -571,12 +571,15 @@ def test_hold_review_compares_only_the_editors_playlist_without_writing(
     if case == "changed":
         playlist.entries.reverse()
         assert playlist.uris != desired["track_uris"]
-    if case == "during_read":
+    if case in {"during_read", "metadata_during_read"}:
         items = client.get_playlist_items_raw
 
         def change(*args, **kwargs):
             result = items(*args, **kwargs)
-            playlist.version += 1
+            if case == "metadata_during_read":
+                playlist.description = "Changed while reading items"
+            else:
+                playlist.version += 1
             return result
 
         monkeypatch.setattr(client, "get_playlist_items_raw", change)
@@ -604,8 +607,8 @@ def test_hold_review_compares_only_the_editors_playlist_without_writing(
     assert not any("attempt_id" in call for call in store.calls)
     assert not repo.get(row.id).journal.get("runtime", {}).get("acknowledgements")
     assert playlist.uris[0] not in response.get_data(as_text=True)
-    if case in {"during_read", "access_lost"}:
-        assert response.status_code == (409 if case == "during_read" else 403)
+    if case in {"during_read", "metadata_during_read", "access_lost"}:
+        assert response.status_code == (403 if case == "access_lost" else 409)
         assert "review" not in response.json
         return
     assert response.status_code == 200 and response.json["review"]

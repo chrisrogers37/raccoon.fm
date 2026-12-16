@@ -271,9 +271,8 @@ def playlist_operation_review(playlist_id, api=None, workspace=None):
         if not isinstance(body, dict) or set(body) != {"review"} or not isinstance(body["review"], dict):
             return json_error("Load a playlist review before acknowledging it.", 400)
 
-    playlist, error = read_editor_playlist(
-        api, playlist_id, workspace.spotify_connection.spotify_id, with_snapshot=True
-    )
+    spotify_id = workspace.spotify_connection.spotify_id
+    playlist, error = read_editor_playlist(api, playlist_id, spotify_id, with_snapshot=True)
     if error:
         return error
     from shuffify.services.owner.holds import playlist_revision
@@ -289,9 +288,15 @@ def playlist_operation_review(playlist_id, api=None, workspace=None):
     review, recorded = repo.attention_hold(workspace.id, playlist_id, snapshot, playlist_revision=revision)
     evidence = None
     if recorded is not None:
-        evidence, error = _compare_hold(api, workspace.spotify_connection.spotify_id, playlist_id, snapshot, recorded)
+        evidence, error = _compare_hold(api, spotify_id, playlist_id, snapshot, recorded)
         if error:
             return error
+        # Metadata and edit access can change during paging without a new track snapshot.
+        latest, error = read_editor_playlist(api, playlist_id, spotify_id, with_snapshot=True)
+        if error:
+            return error
+        if playlist_revision(latest) != revision:
+            return json_error("The playlist changed while loading. Review it again.", 409)
     metadata = {key: playlist.get(key) for key in ("name", "description", "public")} if review else None
     return json_success("Playlist review loaded.", review=review, current_metadata=metadata, evidence=evidence)
 
