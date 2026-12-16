@@ -1,0 +1,142 @@
+"""Reconstruct old action boundaries offline, without granting acknowledgement."""
+
+from copy import deepcopy
+
+import pytest
+
+from shuffify.services.operations.executors.resources import recover_verification_boundary
+from shuffify.services.operations.journal import DurableJournal
+from shuffify.services.operations.planner import plan
+from tests.services.operations.recovery_faults import after_batches, crash_after_checkpoint
+from tests.services.operations.test_dismiss_commands import inbox  # noqa: F401
+from tests.services.operations.test_finalizer_commands import cleanup  # noqa: F401
+from tests.services.operations.test_routine_commands import routine  # noqa: F401
+from tests.services.operations.test_unarchive_command import move  # noqa: F401
+
+
+def recover(document):
+    def forbidden(*args, **kwargs):
+        pytest.fail("Boundary recovery must not checkpoint or contact Spotify")
+
+    journal = DurableJournal(lambda: document, forbidden, forbidden, forbidden)
+    recover_verification_boundary(journal)
+    return journal
+
+
+def check_caller(saved, name, key):
+    # Pin the old wire names independently of the current command constants.
+    current = saved["boundaries"]["current"]
+    assert current["name"] == name
+    assert saved["runtime"]["prepared"][key]["actions"]
+    expected = deepcopy(saved)
+    del current["verification_end"]
+    saved["boundaries"]["revision"] -= 1
+    journal = recover(saved)
+    assert journal.doc == expected
+    assert journal._verifying()
+    assert "verification_end" not in current
+
+
+@pytest.mark.parametrize("name,count,key", [
+    ("raid", 1, "routine.raid.plan.v1"),
+    ("rotate", 4, "routine.rotate.plan.v1"),
+    ("drip", 2, "routine.drip.plan.v1"),
+])
+def test_routine_journals(routine, monkeypatch, name, count, key):  # noqa: F811
+    params = {"target_size": 3, "rotation_count": 1} if name == "rotate" else {}
+    row, _ = routine.enqueue(name, params=params)
+    saved = crash_after_checkpoint(routine, row, monkeypatch, after_batches(count))
+    check_caller(saved, name, key)
+
+
+@pytest.mark.parametrize("kind,name", [
+    ("raids", "finalize_raids"), ("append", "archive_append"), ("restore", "finalize_restore"),
+])
+def test_finalizer_journals(cleanup, monkeypatch, kind, name):  # noqa: F811
+    saved = crash_after_checkpoint(
+        cleanup, cleanup.enqueue_cleanup(kind), monkeypatch, after_batches(1), run=cleanup.run_cleanup,
+    )
+    check_caller(saved, name, "finalizer.plan.v1")
+
+
+def test_unarchive_journal(move, monkeypatch):  # noqa: F811
+    saved = crash_after_checkpoint(move, move.enqueue_move(), monkeypatch, after_batches(2), run=move.run_move)
+    check_caller(saved, "unarchive", "unarchive.plan.v1")
+
+
+def test_dismissal_journal(inbox, monkeypatch):  # noqa: F811
+    saved = crash_after_checkpoint(
+        inbox, inbox.enqueue_dismiss(), monkeypatch, after_batches(1), run=inbox.run_dismiss,
+    )
+    check_caller(saved, "dismiss_cleanup", "dismiss.cleanup.v1")
+
+
+@pytest.fixture
+def legacy():
+    values = [f"track-{i}" for i in range(101)]
+    actions = [
+        {"kind": "add", "resource": "target", "track_uris": values, "position": 0},
+        {"kind": "remove", "resource": "collection", "track_uris": values},
+    ]
+    plans = [{"kind": "add", "resource": "previous"}]  # Outside the active step.
+    for action in actions:
+        kind, resource = action["kind"], action["resource"]
+        before = {"track_uris": values if kind == "remove" else [], "metadata": {}}
+        _, batches = plan(kind, resource, before, uris=values, position=action.get("position"))
+        assert len(batches) == 2
+        for batch in batches:
+            batch["state"] = "acknowledged"
+        plans.append({"kind": kind, "resource": resource, "intent": deepcopy(action), "batches": batches})
+    return {
+        "boundaries": {"current": {"name": "drip", "start": 1}, "revision": 7},
+        "runtime": {"prepared": {"routine.drip.plan.v1": {"actions": actions}}},
+        "plans": plans, "phase": "forward",
+    }
+
+
+def test_multiple_batches_count_as_one_action_and_acknowledgements_still_gate_verification(legacy):
+    legacy["plans"][-1]["batches"][-1]["state"] = "dispatched"
+    journal = recover(legacy)
+    assert journal.doc["boundaries"]["current"]["verification_end"] == 3
+    assert not journal._verifying()
+    journal.doc["plans"][-1]["batches"][-1]["state"] = "acknowledged"
+    assert journal._verifying()
+    assert recover(journal.doc).doc == journal.doc
+
+
+@pytest.mark.parametrize("change", [
+    pytest.param(lambda d: d.update(phase="compensating"), id="compensation"),
+    pytest.param(lambda d: d["boundaries"]["current"].update(name="shuffle"), id="unsupported-step"),
+    pytest.param(lambda d: d["boundaries"]["current"].update(start=True), id="boolean-offset"),
+    pytest.param(lambda d: d["boundaries"]["current"].update(verification_end=4), id="explicit-end"),
+    pytest.param(lambda d: d["runtime"]["prepared"].clear(), id="missing-key"),
+    pytest.param(lambda d: d["runtime"].update(prepared=None), id="malformed-preparation"),
+    pytest.param(lambda d: d["runtime"]["prepared"]["routine.drip.plan.v1"].update(actions=[]), id="no-actions"),
+    pytest.param(lambda d: d["runtime"]["prepared"]["routine.drip.plan.v1"].update(version=2), id="newer-format"),
+    pytest.param(lambda d: d["plans"].pop(), id="prefix"),
+    pytest.param(lambda d: d["plans"].append(d["plans"][-1]), id="extra-plan"),
+    pytest.param(lambda d: d["plans"].insert(1, d["plans"].pop()), id="reordered-actions"),
+    pytest.param(lambda d: d["plans"][1].update(resource="other"), id="plan-resource"),
+    pytest.param(lambda d: d["plans"][1].update(intent=None), id="missing-intent"),
+    pytest.param(lambda d: d["plans"][1]["intent"].update(position=False), id="false-is-not-zero"),
+    pytest.param(lambda d: d["plans"][1]["intent"].update(position=None), id="append-instead-of-prepend"),
+    pytest.param(lambda d: d["plans"][1]["intent"].update(resource="other"), id="intent-resource"),
+    pytest.param(lambda d: d["plans"][1]["intent"]["track_uris"].reverse(), id="reordered-tracks"),
+    pytest.param(lambda d: d["plans"][1]["intent"].pop("track_uris"), id="missing-tracks"),
+    pytest.param(lambda d: d["plans"][2]["batches"][0].update(snapshot_bound=True), id="different-guard"),
+])
+def test_only_an_exact_forward_match_can_fill_a_missing_end(legacy, change):
+    change(legacy)
+    journal = recover(legacy)
+    assert journal.doc["boundaries"] == legacy["boundaries"]
+
+
+@pytest.mark.parametrize("invalid", [
+    {"kind": "unknown"}, {"resource": ""}, {"track_uris": []}, {"track_uris": [None]},
+    {"position": False}, {"position": -1}, {"position": 0.0},
+])
+def test_identically_malformed_actions_and_intents_are_not_evidence(legacy, invalid):
+    legacy["runtime"]["prepared"]["routine.drip.plan.v1"]["actions"][0].update(invalid)
+    legacy["plans"][1]["intent"].update(invalid)
+    legacy["plans"][1].update({k: v for k, v in invalid.items() if k in ("resource", "kind")})
+    assert recover(legacy).doc["boundaries"] == legacy["boundaries"]

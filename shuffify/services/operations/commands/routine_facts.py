@@ -5,6 +5,7 @@ from copy import deepcopy
 
 from shuffify.services.execution_result_service import build_live_execution_detail, serialize_execution_detail
 from shuffify.services.live_operation_service import LiveOperation, operation_result
+from shuffify.services.operations.action_plans import routine_plan_v1 as plan_key
 from shuffify.services.operations.commands.routine_schemas import preserves_reviewed_dates
 from shuffify.services.operations.planner import TRACK_ADDED_AT, apply_action_rows, replay
 from shuffify.services.workshop_commit_service import ObservedPlaylist
@@ -66,10 +67,6 @@ def proves_playlist_write(operation_id, result, journal):
                     return False
                 changed = True
     return changed and cursor == len(plans)
-
-
-def plan_key(step):
-    return f"routine.{step}.plan.v1"
 
 
 def input_key(step):
