@@ -14,6 +14,9 @@ app through its flows against it (see [Behaviour tests](#behaviour-tests)).
 A headless-browser pass over every page is one of them (see
 [The browser pass](#the-browser-pass)).
 
+See [playlist worker recovery](playlist-worker-recovery.md) for a four-write
+rotation example and the tests for partial progress, retries and restart.
+
 ## Commands
 
 ```bash
