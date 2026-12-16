@@ -12,7 +12,6 @@ from shuffify.schemas.requests import (
 )
 from shuffify.schemas.workshop_finalize_requests import PlaylistID
 from shuffify.services.live_review_bindings import ReviewBindingError, json_binding
-from shuffify.services.workshop_save_plan import large_workshop_order
 from shuffify.spotify.api import MAX_PLAYLIST_TRACKS
 
 TrackURI = Annotated[str, Field(pattern=r'^spotify:track:[A-Za-z0-9]{22}$')]
@@ -152,8 +151,7 @@ class WorkshopCommitCommand(Command):
         if self.membership_pin_revision is not None and (
             self.agent_reorder_pin_revision is not None or self.preserve_dated_order
             or self.sources is None or self.baseline_added_at is None
-            or (self.triggered_by != "agent" and self.reviewed_mode not in ("add", "remove")
-                and not large_workshop_order(self.baseline_track_uris, self.sources))
+            or (self.triggered_by != "agent" and self.reviewed_mode not in ("add", "remove", "replace"))
         ):
             raise ValueError("A reviewed replacement requires one captured source map")
         if (self.preserve_dated_order or self.agent_reorder_pin_revision is not None) and (

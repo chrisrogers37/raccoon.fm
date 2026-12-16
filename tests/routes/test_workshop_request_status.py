@@ -8,6 +8,7 @@ import pytest
 
 from shuffify.models.db import JobExecution, db
 from shuffify.services.operations.repository import OperationRepository
+from tests.routes.test_mcp_writes import worker as worker
 from tests.routes.test_workshop_recovery import _plan
 from tests.workspaces import saved_workspace, session_values, workspace_of
 
@@ -44,7 +45,9 @@ def _assert_unresolved(response):
 
 
 @pytest.fixture(autouse=True)
-def forbid_provider(monkeypatch):
+def forbid_provider(monkeypatch, worker):
+    worker["workshop_review_version"] = 1
+
     def forbidden(*_args, **_kwargs):
         pytest.fail("Request status and admission must not contact a provider")
 

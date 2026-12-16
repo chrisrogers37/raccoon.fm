@@ -258,6 +258,36 @@ def test_large_unique_draft_warns_then_replaces_one_order_in_two_batches(
     assert world.requests == [("PUT", {"uris": desired[:100]}), ("POST", {"uris": desired[100:]})]
 
 
+@pytest.mark.parametrize("late", [False, True])
+def test_mixed_replacement_protects_an_exact_duplicate_even_when_its_slot_is_unchanged(agent, worker, browser, late):
+    worker["workshop_review_version"] = 1
+    world = agent.queued.world
+    original = world.rows()
+    if not late:
+        agent.pin(1)
+    # Retain the pinned second row while swapping neighbors and removing the fourth.
+    app, token, _, args = _stage(agent, [
+        {"op": "move", "position": 3, "to": 1}, {"op": "move", "position": 2, "to": 3},
+        {"op": "remove", "position": 4},
+    ])
+    hosted = call(app, token, COMMIT, args)
+    sources = [2, 1, 0, 4]
+    body = {
+        "baseline_track_uris": list(world.uris), "track_uris": [world.uris[i] for i in sources],
+        "sources": sources, "baseline_added_at": list(world.stamps), "reviewed_mode": "replace",
+    }
+    response = browser.post("/api/workshop/playlist/commit", json=body,
+                            headers={"Idempotency-Key": "mixed-replace"})
+    if not late:
+        assert hosted["error"]["code"] == "pin_unresolved"
+        assert response.status_code == 409 and not JobExecution.query.count()
+    else:
+        assert hosted["data"]["resets_add_dates"] and response.status_code == 202
+        agent.pin(1)
+        assert _dispatch(agent, JobExecution.query.one().id).state == "failed"
+    assert not world.requests and world.rows() == original
+
+
 def test_large_order_refuses_late_pin_and_small_orders_cannot_opt_into_replacement(agent, worker, browser):
     world = agent.queued.world
     world.uris[:] = [f"spotify:track:{index:022d}" for index in range(101)]

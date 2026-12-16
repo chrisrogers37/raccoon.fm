@@ -13,6 +13,8 @@ const reasons = {
     "Spotify did not provide the playlist version needed to identify these copies. Your edits are still here.",
   positional_save_too_large:
     "This reorder needs too many Spotify requests to save safely. Undo the shuffle or save smaller changes.",
+  pin_unresolved:
+    "Replacing this playlist would reset pinned copies. Save additions, removals and reorders separately or unpin the affected tracks.",
   same_uri_replacement:
     "To replace a track with the same song, save the removal before adding it again.",
 };
@@ -131,5 +133,5 @@ export function commitPreflight(body: CommitBody, pinned = false): CommitPreflig
     if (!baseline.some((uri, i) => !retainedSources.has(i) && remaining.has(uri)))
       return { mode: "remove" };
   }
-  return { mode: "replace" };
+  return pinned ? blocked("pin_unresolved") : { mode: "replace" };
 }

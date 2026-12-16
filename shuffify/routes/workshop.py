@@ -163,7 +163,7 @@ def workshop_commit(playlist_id, workspace=None):
     baseline = commit_request.baseline_track_uris
     sources = commit_request.sources
     dates = commit_request.baseline_added_at
-    large_replacement = commit_request.reviewed_mode == "replace" and large_workshop_order(baseline, sources)
+    replacement = commit_request.reviewed_mode == "replace"
     # Existing reviewed moves already carry the snapshot and the exact date mapping.
     # Recover the same guarantee for legacy small, unique, dated permutations.
     dated_order = bool(
@@ -175,20 +175,22 @@ def workshop_commit(playlist_id, workspace=None):
 
     command = WorkshopCommitCommand(
         playlist_id=playlist_id, preserve_dated_order=dated_order,
-        membership_pin_revision=fingerprint([]) if large_replacement else None,
+        # Preserve the existing idempotency intent. Only large pure reorders
+        # already included a pin revision before server-side capture.
+        membership_pin_revision=fingerprint([]) if replacement and large_workshop_order(baseline, sources) else None,
         **commit_request.model_dump(),
     )
 
     def build(storage):
         incremental = command.reviewed_mode in ("add", "remove")
-        if dated_order or large_replacement or incremental:
+        if dated_order or replacement or incremental:
             from shuffify.services.worker_control import WorkerControlClient, review_worker_ready
 
             worker = WorkerControlClient().registrations([])
             if not review_worker_ready(worker, "workshop_review_version"):
                 raise AdmissionRejected(_commit_preflight_error("Reviewed saves are temporarily unavailable.", 503))
         captured = command
-        if incremental:
+        if incremental or replacement:
             from shuffify.services.agent_reorder_review import pin_evidence
             from shuffify.services.track_lock_service import ObservedPinRows, TrackLockConflict, TrackLockService
 
@@ -196,6 +198,10 @@ def workshop_commit(playlist_id, workspace=None):
                 TrackLock.workspace_id == workspace.id, TrackLock.spotify_playlist_id == playlist_id,
                 TrackLockService._active_filter(),
             )).all()
+            if pins and replacement:
+                raise AdmissionRejected(_commit_preflight_error(
+                    "Replacing the playlist would reset pinned copies. Review the pinned tracks first.", 409,
+                ))
             if pins:
                 rows = ObservedPinRows(
                     [{"uri": uri, "added_at": stamp} for uri, stamp in zip(baseline, dates, strict=True)],

@@ -11,12 +11,14 @@ from shuffify.services import agent_read
 from shuffify.services.workspace_control import set_workspace_paused
 from shuffify.spotify.exceptions import SpotifyRateLimitError
 from tests.playlist_setup_fixtures import add_link, add_routine, add_source
+from tests.routes.live_review_helpers import serving
 from tests.routes.test_agent_connections import BASE, create
 from tests.routes.test_agent_oauth import ORIGIN
 from tests.routes.test_cli_oauth import issue
 from tests.routes.test_mcp_playlist_targets import api as api
 from tests.routes.test_mcp_playlist_targets import connected, provider, revoke
 from tests.routes.test_mcp_read_tools import call, rpc
+from tests.services.test_routine_graph_activation import saved
 from tests.workspaces import workspace_of
 
 
@@ -91,6 +93,35 @@ def test_collaborations_require_ownership_for_setup_and_current_membership_for_i
         assert call(app, token, "get_playlist", {**args, "pin_position": 1})["error"]["code"] == "scope_denied"
         del api.playlists["collab"]
         assert call(app, token, "get_playlist", args)["error"]["code"] == "not_found"
+
+
+def test_routine_filters_accept_each_clients_own_collaborative_library_reference(app, api):
+    owner, _, token, _ = connected(app)
+    issued = issue(app, owner)
+    headers = {"Authorization": f"Bearer {issued['access_token']}"}
+    cli = app.test_client()
+    with app.app_context():
+        workspace = workspace_of("owner-a")
+        saved(workspace, "target")
+        selected = saved(workspace, "collab").id
+    with provider(api), serving(api):
+        web = owner.get("/api/routines").json
+        assert "collab" in {row["id"] for row in web["playlists"]}
+        assert [r["schedule_id"] for r in web["routines"]
+                if r["schedule"]["target_playlist_id"] == "collab"] == [selected]
+        criteria = {"owned": False}
+        remote = call(app, token, "list_library", criteria)["data"]["items"][0]["playlist_ref"]
+        local = cli.post("/api/owner/v1/library/list", json=criteria, headers=headers).json["data"]
+        own = local["items"][0]["playlist_ref"]
+        for path, tool in (("list", "list_routines"), ("latest", "list_routine_latest")):
+            url = "/api/owner/v1/routines/" + path
+            result = call(app, token, tool, {"playlist_ref": remote})["data"]
+            assert cli.post(url, json={"playlist_ref": own}, headers=headers).json["data"] == result
+            if path == "list":
+                assert [row["schedule_id"] for row in result["items"]] == [selected]
+            assert cli.post(url, json={"playlist_ref": remote}, headers=headers).status_code == 404
+            assert call(app, token, tool, {"playlist_ref": own})["error"]["code"] == "not_found"
+    assert not api.writes
 
 
 def test_cursor_is_bound_to_order_filters_workspace_and_grant(app, api):

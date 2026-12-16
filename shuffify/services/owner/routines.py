@@ -130,12 +130,20 @@ def _rows(context, control):
         yield payload, _project(context, control, payload, connected)
 
 
+def _playlist_filter(context, query):
+    from shuffify.services.owner.library import _local_target
+
+    if query.playlist_ref is None:
+        return None
+    _, _, binding = targets.current_binding(context)
+    # A playlist selector only narrows existing workspace rows. It confers no edit rights.
+    target, _owned = _local_target(context, binding, query.playlist_ref)
+    return target
+
+
 def list_routines(context, arguments):
     query = parse(RoutineList, arguments)
-    target = None
-    if query.playlist_ref is not None:
-        _, _, binding = targets.current_binding(context)
-        target = targets.open_reference(context, binding, query.playlist_ref)
+    target = _playlist_filter(context, query)
     control = read_control(db.session, context.workspace_id)
     rows = [item for payload, item in _rows(context, control)
             if (target is None or payload["definition"]["target_playlist_id"] == target)
@@ -183,10 +191,7 @@ def list_routine_latest(context, arguments):
     workspace = agent_read._workspace(context.workspace_id)
     if not agent_read._spotify_visible(workspace):
         raise agent_read.ToolError("unavailable")
-    target = None
-    if query.playlist_ref:
-        _, _, binding = targets.current_binding(context)
-        target = targets.open_reference(context, binding, query.playlist_ref)
+    target = _playlist_filter(context, query)
 
     def project(row):
         command = (row.payload or {}).get("command") or {}
