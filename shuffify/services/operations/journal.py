@@ -122,7 +122,7 @@ class DurableJournal:
     """Persist through injected fenced checkpoints; never hold a transaction over I/O."""
 
     def __init__(self, get_journal, checkpoint, read_resource, dispatch, settle_resource=None, read_metadata=None,
-                 read_snapshot=None):
+                 read_snapshot=None, *, diagnose=None):
         self.get_journal = get_journal
         self.checkpoint = checkpoint
         self.read_resource = read_resource
@@ -130,6 +130,7 @@ class DurableJournal:
         self.settle_resource = settle_resource
         self.read_metadata = read_metadata
         self.read_snapshot = read_snapshot
+        self.diagnose = diagnose
         self.active_batch = None
         self._prior_dispatch = None
         self.cursor = 0
@@ -444,7 +445,7 @@ class DurableJournal:
         budgets = (retry, *self._parked_verifications(retry))
         return min((_read_retry_cutoff(b) for b in budgets if b.get("first_deferred_at")), default=None)
 
-    def defer_read(self, error, key=None):
+    def defer_read(self, error, key=None, *, stage=None):
         """Persist a safe read's retry deadline without changing the mutation direction.
 
         Each failing read keeps its own budget, keyed by phase and resource or
@@ -455,6 +456,8 @@ class DurableJournal:
 
         if isinstance(error, OperationDeferred):
             raise error
+        if stage and self.diagnose:
+            self.diagnose(stage, error)
         busy = _busy_dispatch(error)
         if busy is not None:
             paused = pause_read_retry_for_workspace(self.doc, busy.wait_started_at or datetime.now(timezone.utc))
@@ -556,7 +559,10 @@ class DurableJournal:
             self._attention("read_retry_exhausted", retry=retry)
         else:
             self._save()
-        raise ReadRetryExhausted("read_retry_exhausted", result)
+        error = ReadRetryExhausted("read_retry_exhausted", result)
+        if self.diagnose:
+            self.diagnose("read_retry", error)
+        raise error
 
     def read_for_verification(self, resource, label, expected):
         """Only a fresh final observation clears this budget, never a successful reconciliation."""
@@ -569,16 +575,17 @@ class DurableJournal:
                 raise NeedsAttention(label + "_verification_failed")
             return observed
 
-        return self._read_call(read_current, resource, key=self._read_key("verify", label, resource))
+        return self._read_call(read_current, resource, key=self._read_key("verify", label, resource),
+                               stage="spotify_verification")
 
-    def _read_call(self, read, resource, *, key=None):
+    def _read_call(self, read, resource, *, key=None, stage="spotify_read"):
         self._defer_if_needed()
         key = key or self._read_key("resource", resource)
         try:
             check_deadline()
             result = read(resource)
         except Exception as error:
-            self.defer_read(error, key)
+            self.defer_read(error, key, stage=stage)
         self._release_read_budget(key)
         return result
 
@@ -586,7 +593,8 @@ class DurableJournal:
         """Defer, within the read budget, a read that lags an acknowledged write."""
         key = self._read_key(kind, resource)
         if reason == STALE_READ:
-            self.defer_read(SpotifyPlaylistReadUnsettled("The playlist read lags the last acknowledged write"), key)
+            error = SpotifyPlaylistReadUnsettled("The playlist read lags the last acknowledged write")
+            self.defer_read(error, key, stage="spotify_read")
         self._release_read_budget(key)
 
     def settle_move_readback(self, resource, observed):
