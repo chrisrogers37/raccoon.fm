@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy.orm import Session
 
 from shuffify.enums import ActivityType
-from shuffify.services.operations.action_plans import DISMISS_CLEANUP_V1 as PLAN_KEY
+from shuffify.services.operations.action_plans import DISMISS_CLEANUP_V1
 from shuffify.services.operations.bookkeeping import OperationBookkeeping
 from shuffify.services.operations.control import propagate_control, propagate_dispatch_refusal
 from shuffify.services.operations.executors.collect_common import apply as apply_cleanup
@@ -19,6 +19,7 @@ from .dismiss_capture import DismissRejected, dismiss_captured, recapture
 from .dismiss_schemas import PendingDismissCommand
 from .envelope import validate_command
 
+PLAN_KEY = DISMISS_CLEANUP_V1
 BINDING_KEY = "dismiss.binding.v1"
 CONFIG_LOCK_WAIT_S = 2.0
 

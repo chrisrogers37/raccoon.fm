@@ -17,8 +17,12 @@ def routine_plan_v1(step):
 # Only these steps persisted an ordered action list. Shuffle has a routine
 # key too, but its frozen data cannot establish a verification boundary.
 _ACTION_KEYS_V1 = {
-    **{step: routine_plan_v1(step) for step in ("raid", "rotate", "drip")},
-    **{step: FINALIZER_PLAN_V1 for step in ("finalize_raids", "archive_append", "finalize_restore")},
+    "raid": routine_plan_v1("raid"),
+    "rotate": routine_plan_v1("rotate"),
+    "drip": routine_plan_v1("drip"),
+    "finalize_raids": FINALIZER_PLAN_V1,
+    "archive_append": FINALIZER_PLAN_V1,
+    "finalize_restore": FINALIZER_PLAN_V1,
     "unarchive": UNARCHIVE_PLAN_V1,
     "dismiss_cleanup": DISMISS_CLEANUP_V1,
 }
@@ -43,6 +47,7 @@ def _matches(action, plan):
         if position is not None and (type(position) is not int or position < 0):
             return False
         expected["position"] = position
+        # Dict equality alone would treat False or 0.0 as the integer position 0.
         if not isinstance(intent, dict) or type(intent.get("position")) is not type(position):
             return False
     elif "position" in action:
@@ -69,4 +74,4 @@ def matches_frozen_actions(step, prepared, plans):
         return False
     actions = frozen.get("actions")
     return (isinstance(actions, list) and bool(actions) and len(actions) == len(plans)
-            and all(_matches(action, plan) for action, plan in zip(actions, plans, strict=True)))
+            and all(_matches(action, plan) for action, plan in zip(actions, plans)))

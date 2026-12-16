@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from shuffify.enums import ActivityType
 from shuffify.models.db import PendingRaidTrack
-from shuffify.services.operations.action_plans import FINALIZER_PLAN_V1 as PLAN_KEY
+from shuffify.services.operations.action_plans import FINALIZER_PLAN_V1
 from shuffify.services.operations.bookkeeping import OperationBookkeeping
 from shuffify.services.operations.control import propagate_control
 from shuffify.services.operations.executors.collect_storage import promote_pending
@@ -40,6 +40,7 @@ from .envelope import validate_command
 from .finalizer_capture import FinalizerCaptureRejected, recapture
 from .finalizer_schemas import ArchiveAppendCommand, FinalizeRaidsCommand, FinalizeRestoreCommand
 
+PLAN_KEY = FINALIZER_PLAN_V1
 BINDING_KEY = "finalizer.binding.v1"
 
 

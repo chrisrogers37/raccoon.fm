@@ -5,12 +5,14 @@ from copy import deepcopy
 
 from shuffify.services.execution_result_service import build_live_execution_detail, serialize_execution_detail
 from shuffify.services.live_operation_service import LiveOperation, operation_result
-from shuffify.services.operations.action_plans import routine_plan_v1 as plan_key
+from shuffify.services.operations.action_plans import routine_plan_v1
 from shuffify.services.operations.commands.routine_schemas import preserves_reviewed_dates
 from shuffify.services.operations.planner import TRACK_ADDED_AT, apply_action_rows, replay
 from shuffify.services.workshop_commit_service import ObservedPlaylist
 from shuffify.spotify.exceptions import SPOTIFY_FAILURES
 
+# Keep one plan_key entry point for execution, starter proof and lock reconciliation.
+plan_key = routine_plan_v1
 BINDING_KEY = "routine.binding.v1"
 # A refused write's codes: the generic one, or the failure the app acts on that refused it.
 REFUSED_CODES = {"write_rejected", *(failure.code for failure in SPOTIFY_FAILURES)}

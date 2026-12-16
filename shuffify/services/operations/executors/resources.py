@@ -14,7 +14,7 @@ def recover_verification_boundary(journal):
     if not isinstance(current, dict) or "verification_end" in current or document["phase"] != "forward":
         return
     start, plans = current.get("start"), document["plans"]
-    if type(start) is not int or not isinstance(plans, list) or not 0 <= start < len(plans):
+    if type(start) is not int or start < 0 or not isinstance(plans, list):
         return
     runtime = document.get("runtime")
     prepared = runtime.get("prepared") if isinstance(runtime, dict) else None

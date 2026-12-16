@@ -18,7 +18,10 @@ def recover(document):
     def forbidden(*args, **kwargs):
         pytest.fail("Boundary recovery must not checkpoint or contact Spotify")
 
-    journal = DurableJournal(lambda: document, forbidden, forbidden, forbidden)
+    journal = DurableJournal(
+        lambda: document, forbidden, forbidden, forbidden,
+        settle_resource=forbidden, read_metadata=forbidden, read_snapshot=forbidden,
+    )
     recover_verification_boundary(journal)
     return journal
 
@@ -35,6 +38,9 @@ def check_caller(saved, name, key):
     assert journal.doc == expected
     assert journal._verifying()
     assert "verification_end" not in current
+
+    saved["runtime"]["prepared"][key]["version"] = 2
+    assert recover(saved).doc["boundaries"] == saved["boundaries"]
 
 
 @pytest.mark.parametrize("name,count,key", [
@@ -98,26 +104,47 @@ def test_multiple_batches_count_as_one_action_and_acknowledgements_still_gate_ve
     legacy["plans"][-1]["batches"][-1]["state"] = "dispatched"
     journal = recover(legacy)
     assert journal.doc["boundaries"]["current"]["verification_end"] == 3
+    assert journal.doc["plans"] == legacy["plans"]
     assert not journal._verifying()
     journal.doc["plans"][-1]["batches"][-1]["state"] = "acknowledged"
     assert journal._verifying()
     assert recover(journal.doc).doc == journal.doc
 
 
+def test_shuffle_cannot_supply_a_boundary_even_with_a_matching_action_list(legacy):
+    legacy["boundaries"]["current"]["name"] = "shuffle"
+    prepared = legacy["runtime"]["prepared"]
+    prepared["routine.shuffle.plan.v1"] = prepared["routine.drip.plan.v1"]
+    assert recover(legacy).doc["boundaries"] == legacy["boundaries"]
+
+
+def test_remove_guard_must_match_every_batch(legacy):
+    actions = legacy["runtime"]["prepared"]["routine.drip.plan.v1"]["actions"]
+    actions[1]["snapshot_bound"] = True
+    first, second = legacy["plans"][2]["batches"]
+    first["snapshot_bound"] = True
+    assert recover(legacy).doc["boundaries"] == legacy["boundaries"]
+    second["snapshot_bound"] = True
+    assert recover(legacy)._verifying()
+    actions[0]["snapshot_bound"] = True
+    for batch in legacy["plans"][1]["batches"]:
+        batch["snapshot_bound"] = True
+    assert recover(legacy).doc["boundaries"] == legacy["boundaries"]
+
+
 @pytest.mark.parametrize("change", [
     pytest.param(lambda d: d.update(phase="compensating"), id="compensation"),
-    pytest.param(lambda d: d["boundaries"]["current"].update(name="shuffle"), id="unsupported-step"),
     pytest.param(lambda d: d["boundaries"]["current"].update(start=True), id="boolean-offset"),
     pytest.param(lambda d: d["boundaries"]["current"].update(verification_end=4), id="explicit-end"),
     pytest.param(lambda d: d["runtime"]["prepared"].clear(), id="missing-key"),
     pytest.param(lambda d: d["runtime"].update(prepared=None), id="malformed-preparation"),
     pytest.param(lambda d: d["runtime"]["prepared"]["routine.drip.plan.v1"].update(actions=[]), id="no-actions"),
-    pytest.param(lambda d: d["runtime"]["prepared"]["routine.drip.plan.v1"].update(version=2), id="newer-format"),
     pytest.param(lambda d: d["plans"].pop(), id="prefix"),
     pytest.param(lambda d: d["plans"].append(d["plans"][-1]), id="extra-plan"),
     pytest.param(lambda d: d["plans"].insert(1, d["plans"].pop()), id="reordered-actions"),
     pytest.param(lambda d: d["plans"][1].update(resource="other"), id="plan-resource"),
     pytest.param(lambda d: d["plans"][1].update(intent=None), id="missing-intent"),
+    pytest.param(lambda d: d["plans"][1]["intent"].update(unrecognized=True), id="extra-intent-field"),
     pytest.param(lambda d: d["plans"][1]["intent"].update(position=False), id="false-is-not-zero"),
     pytest.param(lambda d: d["plans"][1]["intent"].update(position=None), id="append-instead-of-prepend"),
     pytest.param(lambda d: d["plans"][1]["intent"].update(resource="other"), id="intent-resource"),
