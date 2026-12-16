@@ -91,20 +91,31 @@ def _folder():
 
 
 @contextmanager
-def _index():
+def _lock(filename, *, wait=True):
     folder = _folder()
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    path = folder / "workspaces.json"
-    with (folder / ".lock").open("a+b") as lock:
-        if sys.platform == "win32":
-            import msvcrt
+    with (folder / filename).open("a+b") as lock:
+        try:
+            if sys.platform == "win32":
+                import msvcrt
 
-            lock.seek(0)
-            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
-        else:
-            import fcntl
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK if wait else msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
 
-            fcntl.flock(lock, fcntl.LOCK_EX)
+                fcntl.flock(lock, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        except (BlockingIOError, PermissionError):
+            if wait:
+                raise
+            raise Problem("sign_in_in_progress", 4, next_action="Finish or cancel the other sign-in first.") from None
+        yield folder
+
+
+@contextmanager
+def _index():
+    with _lock(".lock") as folder:
+        path = folder / "workspaces.json"
         before = path.read_text(encoding="utf-8") if path.exists() else '{"profiles": {}}'
         try:
             config = json.loads(before)
@@ -132,19 +143,30 @@ def _choose(config, alias):
     return name, profiles[name]
 
 
-def connect(alias):
+def connect(alias, *, notify=None):
     name = alias or "home"
     if not ALIAS.fullmatch(name):
         raise Problem("invalid_workspace_alias", 2)
-    with _index() as config:
-        if name in config["profiles"]:
-            raise Problem("alias_in_use", 4)
+    # Only another login can claim an alias. Leave the index available while
+    # waiting for the browser, then merge into the latest workspace selection.
+    with _lock(".login.lock", wait=False):
+        with _index() as config:
+            if name in config["profiles"]:
+                raise Problem("alias_in_use", 4)
         # Detect a missing or locked credential service before creating a grant.
         _credentials("get_password", "availability")
-        tokens = oauth.login()
+        if notify:
+            notify()
+        try:
+            tokens = oauth.login()
+        except Problem as error:
+            if error.details["code"] == "sign_in_expired":
+                error.details["next_action"] = f"Close the old tab and run raccoon auth login --workspace {name}"
+            raise
         profile = _identity(tokens)
-        _save_tokens(profile, tokens)
-        config["profiles"][name] = profile
+        with _index() as config:
+            _save_tokens(profile, tokens)
+            config["profiles"][name] = profile
         return {"workspace": name, **profile, "status": "signed_in"}
 
 
@@ -157,9 +179,9 @@ def select(alias, *, preview=False, expected=None):
         return name, profile, _access(profile, 660 if preview else 0)
 
 
-def manage(command, alias):
+def manage(command, alias, *, notify=None):
     if command == "auth login":
-        return connect(alias)
+        return connect(alias, notify=notify)
     with _index() as config:
         profiles = config["profiles"]
         if command == "workspace list":

@@ -88,6 +88,55 @@ def test_no_keychain_stops_before_authorization(monkeypatch, capsys):
     login.assert_not_called()
 
 
+def test_pending_browser_login_does_not_block_existing_workspaces(store, monkeypatch):
+    profiles.connect("home")
+    waiting, finish = threading.Event(), threading.Event()
+
+    def pending():
+        waiting.set()
+        assert finish.wait(10)
+        return {**NEXT, "grant_ref": "Z" * 22}
+
+    monkeypatch.setattr(oauth, "login", pending)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        login = pool.submit(profiles.connect, "work")
+        try:
+            assert waiting.wait(3)
+            existing = pool.submit(profiles.manage, "workspace use", "home")
+            assert existing.result(timeout=2) == {"workspace": "home", "default": True}
+            duplicate = pool.submit(profiles.connect, "work")
+            with pytest.raises(Problem, match="sign_in_in_progress") as busy:
+                duplicate.result(timeout=2)
+            assert busy.value.exit_code == 4
+        finally:
+            finish.set()
+        assert login.result()["workspace"] == "work"
+    assert profiles.select(None)[0] == "home"
+    assert profiles.select("work")[0] == "work"
+
+
+def test_expired_browser_login_explains_how_to_resume(store, capsys):
+    oauth.login.side_effect = Problem("sign_in_expired", 3)
+    assert main.main(["auth", "login", "--workspace", "work", "--json"]) == 3
+    out, err = capsys.readouterr()
+    failure = json.loads(out)["error"]
+    assert failure["code"] == "sign_in_expired"
+    assert "raccoon auth login --workspace work" in failure["next_action"]
+    assert "http" not in out and not err
+    assert not store and not profiles.manage("workspace list", None)["items"]
+
+
+def test_human_login_provides_browser_instructions_before_waiting(store, capsys):
+    def browser():
+        out, err = capsys.readouterr()
+        assert not out and "browser" in err and "10 minutes" in err
+        assert "http" not in err and "Ctrl+C" in err
+        return TOKEN
+
+    oauth.login.side_effect = browser
+    assert main.main(["auth", "login"]) == 0
+
+
 def test_identity_selection_and_logout(store, monkeypatch, tmp_path, capsys):
     assert main.main(["auth", "login", "--json"]) == 0
     assert profiles.select(None) == ("home", IDENTITY, TOKEN["access_token"])
