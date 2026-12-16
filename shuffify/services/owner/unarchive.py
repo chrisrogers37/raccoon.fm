@@ -9,6 +9,7 @@ from shuffify.services.agent_read import ToolError
 from shuffify.services.agent_reorder import _connection_scope, _pins, history_scope
 from shuffify.services.agent_reorder_reader import read_preview_baseline
 from shuffify.services.live_review_bindings import fingerprint
+from shuffify.services.operations.action_plans import UNARCHIVE_PLAN_V1
 from shuffify.services.operations.commands.archive_move import ArchiveMoveRejected, capture_unarchive, order_digest
 from shuffify.services.operations.history import HistoryError, HistoryStore
 from shuffify.services.owner import direct_order, selections
@@ -152,7 +153,7 @@ def _verified(journal, resources):
     runtime = journal["runtime"]
     terminal = runtime["terminal_finalization"]
     command = runtime["prepared"]["unarchive.binding.v1"]["command"]
-    plan = runtime["prepared"]["unarchive.plan.v1"]
+    plan = runtime["prepared"][UNARCHIVE_PLAN_V1]
     target, archive = command["playlist_id"], command["archive_playlist_id"]
     added = command["track_uris"]
     boundary, = journal["boundaries"]["accepted"]

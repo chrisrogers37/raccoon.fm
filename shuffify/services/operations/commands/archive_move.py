@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from shuffify.models.db import PlaylistPair, TrackLock, Workspace
 from shuffify.schemas.workshop_finalize_requests import PlaylistID, TrackURI
 from shuffify.services.live_review_bindings import fingerprint
+from shuffify.services.operations.action_plans import UNARCHIVE, UNARCHIVE_PLAN_V1
 from shuffify.services.operations.bookkeeping import OperationBookkeeping, verified_lock_rows
 from shuffify.services.operations.control import propagate_control
 from shuffify.services.operations.executors.unarchive import UnarchiveConfig, execute_unarchive, prepare_unarchive
@@ -160,7 +161,7 @@ class UnarchiveHandler:
 
             def apply():
                 nonlocal applied
-                plan = prepare_unarchive(runtime, config, prepare_key="unarchive.plan.v1")
+                plan = prepare_unarchive(runtime, config, prepare_key=UNARCHIVE_PLAN_V1)
                 if command.reviewed_orders:
                     if order_digest(plan["before"]) != command.reviewed_orders:
                         raise ArchiveMoveRejected("review_changed", "The reviewed playlist contents changed.")
@@ -171,7 +172,7 @@ class UnarchiveHandler:
                             raise ArchiveMoveRejected("review_changed", "Playlist access or revision changed.")
                 with Session(runtime.repository.engine) as storage:
                     recapture(storage, runtime.workspace.id, command)
-                applied = execute_unarchive(runtime, config, prepare_key="unarchive.plan.v1")
+                applied = execute_unarchive(runtime, config, prepare_key=UNARCHIVE_PLAN_V1)
                 return applied
 
             def prepare_history(verified):
@@ -222,7 +223,7 @@ class UnarchiveHandler:
                     _local_control(error)
                     raise VerifiedLocalError("required_bookkeeping_failed") from error
 
-            accepted = runtime.composite_step("unarchive", apply, commit, after_verify=prepare_history)
+            accepted = runtime.composite_step(UNARCHIVE, apply, commit, after_verify=prepare_history)
             return OperationResult("succeeded", {**accepted["result"], "bookkeeping": accepted["receipt"]})
         except (VerifiedLocalError, VerifiedStepError) as error:
             verified = error.applied if isinstance(error, VerifiedStepError) else applied
@@ -275,7 +276,7 @@ class UnarchiveHandler:
         document = runtime.get_journal()
         if (result.get("error_code") == "verified_step_publication_failed"
                 and document.get("status") != "needs_attention"):
-            frozen = document.get("runtime", {}).get("prepared", {}).get("unarchive.plan.v1", {})
+            frozen = document.get("runtime", {}).get("prepared", {}).get(UNARCHIVE_PLAN_V1, {})
             result = {**deepcopy(frozen.get("result", {})), **result}
             result.update(status="unknown", http_status=502)
         result.setdefault("playlist_id", command.playlist_id)

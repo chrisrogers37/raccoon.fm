@@ -121,6 +121,22 @@ def replay(state, batches):
     return states
 
 
+def action_batches_v1(kind, resource, values, position):
+    """The ordered add/remove requests stored in v1 journals, before dispatch metadata."""
+    path = f"/playlists/{resource}/items"
+    for start in range(0, len(values), BATCH_SIZE):
+        chunk = values[start:start + BATCH_SIZE]
+        if kind == "add":
+            body = {"uris": chunk}
+            if position is not None:
+                body["position"] = position + start
+            yield "POST", path, body
+        elif kind == "remove":
+            yield "DELETE", path, {"items": [{"uri": uri} for uri in chunk]}
+        else:
+            raise ValueError("Unsupported action kind")
+
+
 def plan(kind, resource, before, *, uris=(), position=None, details=None, sources=None):
     values = list(uris)
     # An add is measured by the playlist it leaves; every other plan by the list it sends.
@@ -144,17 +160,13 @@ def plan(kind, resource, before, *, uris=(), position=None, details=None, source
             return current, batches
         for start in range(0, max(1, len(values)), BATCH_SIZE):
             append("PUT" if start == 0 else "POST", path, {"uris": values[start:start + BATCH_SIZE]})
-    elif kind == "add":
-        if position is not None and (type(position) is not int or not 0 <= position <= len(current["track_uris"])):
+    elif kind in ("add", "remove"):
+        if kind == "add" and position is not None and (
+            type(position) is not int or not 0 <= position <= len(current["track_uris"])
+        ):
             raise ValueError("Insertion position is outside the baseline playlist")
-        for start in range(0, len(values), BATCH_SIZE):
-            body = {"uris": values[start:start + BATCH_SIZE]}
-            if position is not None:
-                body["position"] = position + start
-            append("POST", path, body)
-    elif kind == "remove":
-        for start in range(0, len(values), BATCH_SIZE):
-            append("DELETE", path, {"items": [{"uri": uri} for uri in values[start:start + BATCH_SIZE]]})
+        for request in action_batches_v1(kind, resource, values, position):
+            append(*request)
     elif kind == "move":
         rows = current["track_uris"]
         if (sources is None or len(sources) != len(rows) or len(values) != len(rows)
