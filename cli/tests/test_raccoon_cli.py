@@ -87,6 +87,22 @@ def test_bad_input_is_never_submitted_or_echoed(send, capsys, args):
     send.assert_not_called()
 
 
+@pytest.mark.parametrize("command,flags", [
+    ("routine list", ["--unknown", "secret"]),
+    ("routine get", ["--schedule-id", "2", "--routine-ref", REF]),
+    ("operation get", ["--run-ref", RUN, "--timeout-s", "10"]),
+    ("preview apply", ["--preview-ref", PREVIEW, "--yes"]),
+    ("workspace use", []),
+])
+def test_bad_flags_point_to_the_selected_command_help(send, capsys, command, flags):
+    reply, stderr = invoke(capsys, [*command.split(), *flags], 2)
+    assert reply["error"] == {
+        "code": "invalid_invocation", "retryable": False, "next_action": f"raccoon {command} --help",
+    }
+    assert not stderr
+    send.assert_not_called()
+
+
 def test_run_is_a_preview_and_prints_the_whole_review(send, capsys):
     send.return_value = REVIEW
     assert main.main(["routine", "run", "--routine-ref", REF, "--expected-revision", REVISION]) == 0

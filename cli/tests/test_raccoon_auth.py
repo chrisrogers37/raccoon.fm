@@ -88,6 +88,118 @@ def test_no_keychain_stops_before_authorization(monkeypatch, capsys):
     login.assert_not_called()
 
 
+def test_pending_browser_login_does_not_block_existing_workspaces(store, monkeypatch):
+    profiles.connect("home")
+    waiting, finish = threading.Event(), threading.Event()
+
+    def pending():
+        waiting.set()
+        assert finish.wait(10)
+        return {**NEXT, "grant_ref": "Z" * 22}
+
+    monkeypatch.setattr(oauth, "login", pending)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        login = pool.submit(profiles.connect, "work")
+        try:
+            assert waiting.wait(3)
+            existing = pool.submit(profiles.manage, "workspace use", "home")
+            assert existing.result(timeout=2) == {"workspace": "home", "default": True}
+            duplicate = pool.submit(profiles.connect, "work")
+            with pytest.raises(Problem, match="sign_in_in_progress") as busy:
+                duplicate.result(timeout=2)
+            assert busy.value.exit_code == 4
+        finally:
+            finish.set()
+        assert login.result()["workspace"] == "work"
+    assert profiles.select(None)[0] == "home"
+    assert profiles.select("work")[0] == "work"
+
+
+@pytest.mark.parametrize("revoked", [True, False])
+def test_older_cli_claims_alias_during_consent(store, monkeypatch, capsys, revoked):
+    other = {**NEXT, "workspace_ref": "X" * 32, "grant_ref": "Y" * 22}
+
+    def pending():
+        # Earlier clients serialized login on the index lock alone.
+        with profiles._index() as config:
+            profiles._save_tokens(IDENTITY, TOKEN)
+            config["profiles"]["work"] = IDENTITY
+            config["default"] = "work"
+        return other
+
+    def logout(token, path, body):
+        assert (token, path, body) == (other["access_token"], "/auth/logout", {})
+        with profiles._lock(".lock", wait=False):
+            pass  # Slow cleanup must leave the workspace index available.
+        if not revoked:
+            raise Problem("transport_unknown", 8)
+        return {"revoked": True}
+
+    monkeypatch.setattr(oauth, "login", pending)
+    operation = Mock(side_effect=logout)
+    monkeypatch.setattr(client, "operation", operation)
+    result = main.main(["auth", "login", "--workspace", "work", "--json"])
+    out, err = capsys.readouterr()
+    error = json.loads(out)["error"]
+    assert not err and len(store) == 1 and operation.call_count == 1
+    assert other["access_token"] not in out and other["refresh_token"] not in out
+    assert profiles.select(None) == ("work", IDENTITY, TOKEN["access_token"])
+    if revoked:
+        assert result == 4 and error["code"] == "alias_in_use"
+    else:
+        assert result == 8 and error["code"] == "revocation_unknown"
+        assert error["grant_ref"] == other["grant_ref"] and error["management_url"] == profiles.SESSIONS_URL
+        assert error["next_action"] == "revoke_session_in_settings"
+
+
+def test_login_never_revokes_an_already_saved_grant(store, monkeypatch):
+    profiles.connect("work")
+    operation = Mock()
+    monkeypatch.setattr(client, "operation", operation)
+    with pytest.raises(Problem, match="alias_in_use"):
+        profiles._finish_login("work", IDENTITY, TOKEN)
+    operation.assert_not_called()
+    assert profiles.select(None)[1] == IDENTITY
+
+
+@pytest.mark.parametrize("failure,code,exit_code", [
+    (KeyboardInterrupt, "interrupted", 130),
+    (OSError, "local_io_error", 8),
+    (Problem("secure_store_required", 3), "secure_store_required", 3),
+])
+def test_failed_login_save_identifies_session_for_cleanup(store, monkeypatch, capsys, failure, code, exit_code):
+    monkeypatch.setattr(profiles, "_save_tokens", Mock(side_effect=failure))
+    assert main.main(["auth", "login", "--json"]) == exit_code
+    out, err = capsys.readouterr()
+    error = json.loads(out)["error"]
+    assert error["code"] == code and error["grant_ref"] == IDENTITY["grant_ref"]
+    assert error["management_url"] == profiles.SESSIONS_URL and "revoke" in error["next_action"]
+    assert not err and TOKEN["access_token"] not in out and TOKEN["refresh_token"] not in out
+    assert not store and not profiles.manage("workspace list", None)["items"]
+
+
+def test_expired_browser_login_explains_how_to_resume(store, capsys):
+    oauth.login.side_effect = Problem("sign_in_expired", 3)
+    assert main.main(["auth", "login", "--workspace", "work", "--json"]) == 3
+    out, err = capsys.readouterr()
+    failure = json.loads(out)["error"]
+    assert failure["code"] == "sign_in_expired"
+    assert "raccoon auth login --workspace work" in failure["next_action"]
+    assert "http" not in out and not err
+    assert not store and not profiles.manage("workspace list", None)["items"]
+
+
+def test_human_login_provides_browser_instructions_before_waiting(store, capsys):
+    def browser():
+        out, err = capsys.readouterr()
+        assert not out and "browser" in err and "10 minutes" in err
+        assert "http" not in err and "Ctrl+C" in err
+        return TOKEN
+
+    oauth.login.side_effect = browser
+    assert main.main(["auth", "login"]) == 0
+
+
 def test_identity_selection_and_logout(store, monkeypatch, tmp_path, capsys):
     assert main.main(["auth", "login", "--json"]) == 0
     assert profiles.select(None) == ("home", IDENTITY, TOKEN["access_token"])

@@ -70,6 +70,11 @@ def _wait(operations, name, profile, current, deadline):
     return current, _outcome(current)
 
 
+def _login_notice():
+    print("Finish signing in through your browser within 10 minutes. Press Ctrl+C before approval to cancel.",
+          file=sys.stderr, flush=True)
+
+
 def execute(argv):
     operations = arguments.manifest()
     options, body = arguments.parse(argv, operations)
@@ -78,7 +83,7 @@ def execute(argv):
     if alias is not None and not profiles.ALIAS.fullmatch(alias):
         raise Problem("invalid_workspace_alias", 2)
     if command in arguments.LOCAL:
-        return profiles.manage(command, alias), 0
+        return profiles.manage(command, alias, notify=None if options.get("json") else _login_notice), 0
     operation = operations[command]
     path = operation["path"]
     fresh = operation["refresh_before_discovery"] and body.keys().isdisjoint(operation["continuation_fields"])

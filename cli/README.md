@@ -24,7 +24,13 @@ raccoon workspace use --workspace home
 raccoon auth status
 ```
 
-Sign in through the browser and approve the intended workspace. The browser returns to a local callback. Each sign-in starts a separate read-only session. To allow confirmed changes, match the `grant_ref` from `raccoon auth status --json` to the session in [Settings](https://raccoon.fm/settings#cli-sessions) and enable that permission. Every change still needs its own review and confirmation. Never paste a token into a command.
+Sign in through the browser and approve the intended workspace within 10 minutes. The browser returns to a local callback. Before you approve, press Ctrl+C in the terminal to cancel. If the request expires, close that tab and repeat the login command.
+
+If sign-in stops after approval, check [CLI sessions](https://raccoon.fm/settings#cli-sessions). Match the new session by its `grant_ref` if the CLI returned one. If the reply was lost, check **Signed in** and **Last used** for recent sessions. Select **Sign out** only for a session you recognize as unused.
+
+Other workspaces stay usable while you sign in. A second login returns `sign_in_in_progress` until the first finishes. If an older CLI claims the same alias during sign-in, the first saved workspace keeps it. Raccoon tries to revoke the unused session. If you see `revocation_unknown`, use the returned grant reference to revoke that session in Settings.
+
+Each sign-in starts a separate read-only session. To allow confirmed changes, match the `grant_ref` from `raccoon auth status --json` to the session in [Settings](https://raccoon.fm/settings#cli-sessions) and enable that permission. Every change still needs its own review and confirmation. Never paste a token into a command.
 
 Choose a local alias at login (default `home`). Use a different alias for another workspace. An explicit `--workspace` wins, followed by your saved choice, then the sole local workspace. With multiple workspaces and no default, select one before continuing. A local index stores the aliases and opaque workspace and session references. Credentials stay in the OS keychain.
 
