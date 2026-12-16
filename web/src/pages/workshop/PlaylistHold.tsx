@@ -45,7 +45,7 @@ function ReviewEvidence({ evidence }: Pick<Hold, "evidence">) {
         {comparison(
           evidence.order_matches,
           "The tracks are in the recorded order.",
-          "The tracks or their order differ from the record.",
+          "The playlist entries or their order differ from the record.",
           "We couldn’t check the full track order.",
         )}
       </p>

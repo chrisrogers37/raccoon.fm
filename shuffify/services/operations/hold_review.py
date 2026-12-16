@@ -21,7 +21,12 @@ class RecordedOrder:
         if current is not None:
             matches = self.track_uris == current.track_uris
             if matches and self.added_at is not None:
-                matches = self.added_at == tuple(current.track_added_at)
+                dates = tuple(current.track_added_at)
+                if (len(dates) != len(self.added_at) or not all(self.added_at)
+                        or not all(isinstance(stamp, str) and stamp for stamp in dates)):
+                    matches = None
+                else:
+                    matches = self.added_at == dates
         return {
             "history": "verified" if self.verified else "acknowledged",
             "version_matches": None if not self.snapshot_id else self.snapshot_id == snapshot_id,

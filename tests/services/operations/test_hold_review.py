@@ -94,6 +94,9 @@ def test_move_compares_duplicate_occurrences_and_requires_their_dates():
     order = recorded_order(document, "target")
     changed = ObservedPlaylist("test", ("repeat", "repeat"), ({"added_at": "second"}, {"added_at": "first"}), "")
     assert order.compare("new", changed)["order_matches"] is False
+    missing = ObservedPlaylist("test", ("repeat", "repeat"), ({}, {}), "")
+    assert order.compare("new", missing)["order_matches"] is None
+    assert order.compare("old", missing)["order_matches"] is None
     del desired["track_added_at"]
     batch["after_hash"] = state_hash(desired)
     assert recorded_order(document, "target") is None
