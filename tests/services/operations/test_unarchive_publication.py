@@ -5,6 +5,7 @@ from sqlalchemy.exc import OperationalError
 
 from shuffify.services.operations.runtime import OperationRuntime
 from shuffify.services.state_service import StateService
+from tests.services.operations.recovery_faults import lose_commit_reply
 from tests.services.operations.test_routine_commands import routine as routine  # noqa: F401
 from tests.services.operations.test_unarchive_command import move as move  # noqa: F401
 
@@ -96,22 +97,14 @@ def test_fresh_verification_checkpoint_outage_retains_both_move_effects(move, mo
 def test_lost_atomic_receipt_reply_reuses_verified_move_and_one_activity(move, monkeypatch):  # noqa: F811
     from shuffify.models.db import ActivityLog
 
-    local, lost = move.repository.local_step, []
-
-    def reply_lost(lease, name, callback, **kwargs):
-        value = local(lease, name, callback, **kwargs)
-        if name == "accept.unarchive" and not lost:
-            lost.append(True)
-            raise OperationalError("COMMIT acknowledgement", {}, Exception("private lost reply"))
-        return value
-
-    monkeypatch.setattr(move.repository, "local_step", reply_lost)
+    lost = lose_commit_reply(move, monkeypatch, "accept.unarchive",
+                             OperationalError("COMMIT acknowledgement", {}, Exception("private lost reply")))
     completed = move.run_move(move.enqueue_move())
     assert completed.state == "succeeded"
     assert completed.journal["result"]["unarchived_count"] == 3
     assert len(move.world.writes) == 2
     assert ActivityLog.query.count() == 1
-    assert lost == [True]
+    assert lost == ["accept.unarchive"]
 
 
 @pytest.mark.parametrize("control", ["lease", "deferred"])

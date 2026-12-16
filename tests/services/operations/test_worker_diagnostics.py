@@ -19,11 +19,10 @@ from shuffify.services.operations.repository import Lease, LeaseLost
 from shuffify.spotify.deadline import SpotifyDeadlineError
 from shuffify.spotify.dispatch_guard import SpotifyDispatchBlocked, SpotifyDispatchBusy
 from shuffify.spotify.exceptions import SpotifyQuotaExceededError, SpotifyRateLimitError, SpotifyReadTransientError
+from tests.services.operations.recovery_faults import after_batches, crash_after_checkpoint, fail_journal_read
 from tests.services.operations.test_read_deferral_budget import make_due
 from tests.services.operations.test_routine_commands import (
-    crash_after_checkpoint,
     defer_until_verification_limit,
-    fail_journal_read,
     timeout_verification,
 )
 from tests.services.operations.test_routine_commands import (
@@ -165,7 +164,7 @@ def test_verification_deadline_is_distinct_from_publication_even_after_proof(swa
 def test_journal_read_before_publication_is_identified_even_with_proof(swap, monkeypatch, caplog, recovering):
     routine, row = swap
     if recovering:
-        crash_after_checkpoint(routine, row, monkeypatch, lambda doc: doc.get("progress", {}).get("batches_done") == 4)
+        crash_after_checkpoint(routine, row, monkeypatch, after_batches(4))
     verify = rotate.verify_resources
 
     def verify_during_outage(runtime, desired, label):
@@ -185,7 +184,7 @@ def test_journal_read_before_publication_is_identified_even_with_proof(swap, mon
 @pytest.mark.parametrize("fail_at,stage", [(2, "runtime_load"), (3, "journal_read")])
 def test_startup_failure_retains_recovery_direction(swap, monkeypatch, caplog, fail_at, stage):
     routine, row = swap
-    crash_after_checkpoint(routine, row, monkeypatch, lambda doc: doc.get("progress", {}).get("batches_done") == 4)
+    crash_after_checkpoint(routine, row, monkeypatch, after_batches(4))
     fail_journal_read(routine, monkeypatch, fail_at)
     outcome = routine.run(row, finished=False)
     assert outcome.state == "running" and outcome.lease_owner is None
