@@ -49,6 +49,10 @@ def test_only_the_chosen_connection_gains_change_tools(db_app, oauth):
     _, other = create(client)
     assert list(tools(db_app, token)) == ALL_TOOLS
     set_write(client, grant["ref"], True)
+    guidance = rpc(db_app, token, "initialize", {}).json["result"]["instructions"]
+    read_only = rpc(db_app, other, "initialize", {}).json["result"]["instructions"]
+    for term in ("preview_ref", "get_preview", "cancel_preview"):
+        assert term in guidance and term not in read_only
     offered = tools(db_app, token)
     assert list(offered) == [*ALL_TOOLS, *agent_writes.TOOLS]
     assert all("outputSchema" in entry for entry in offered.values())
