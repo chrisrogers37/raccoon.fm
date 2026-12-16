@@ -528,7 +528,9 @@ def test_acknowledging_a_playlist_hold_checks_the_editor_at_confirmation(store, 
     assert repo.enqueue(kind="example", workspace_id=editor.id, targets=[playlist.id], payload={}).state == "queued"
 
 
-@pytest.mark.parametrize("case", ["matching", "changed", "same_order", "incomplete", "during_read", "shared"])
+@pytest.mark.parametrize("case", [
+    "matching", "changed", "same_order", "incomplete", "during_read", "shared", "missing_items", "access_lost",
+])
 def test_hold_review_compares_only_the_editors_playlist_without_writing(
     store, auth, playlist_client, monkeypatch, case,
 ):
@@ -578,19 +580,32 @@ def test_hold_review_compares_only_the_editors_playlist_without_writing(
 
         monkeypatch.setattr(client, "get_playlist_items_raw", change)
 
+    if case in {"missing_items", "access_lost"}:
+        from shuffify.services.workshop_commit_service import IncompletePlaylistRead, WorkshopCommitService
+        from shuffify.spotify.exceptions import SpotifyNotFoundError
+
+        def unavailable(*args, **kwargs):
+            if case == "access_lost":
+                raise SpotifyNotFoundError("private")
+            raise IncompletePlaylistRead()
+
+        monkeypatch.setattr(WorkshopCommitService, "read_complete", unavailable)
+
     response = playlist_client.get(path)
     assert not any("attempt_id" in call for call in store.calls)
     assert not repo.get(row.id).journal.get("runtime", {}).get("acknowledgements")
     assert playlist.uris[0] not in response.get_data(as_text=True)
-    if case == "during_read":
-        assert response.status_code == 409 and "review" not in response.json
+    if case in {"during_read", "access_lost"}:
+        assert response.status_code == (409 if case == "during_read" else 403)
+        assert "review" not in response.json
         return
     assert response.status_code == 200 and response.json["review"]
     if case in {"incomplete", "shared"}:
         assert response.json["evidence"] is None
     else:
         assert response.json["evidence"] == {
-            "history": "verified", "version_matches": case == "matching", "order_matches": case != "changed",
+            "history": "verified", "version_matches": case in {"matching", "missing_items"},
+            "order_matches": None if case == "missing_items" else case != "changed",
         }
     assert playlist_client.post(path, json={"review": response.json["review"]}).status_code == 200
     assert not any("attempt_id" in call for call in store.calls)

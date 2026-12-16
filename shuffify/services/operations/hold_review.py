@@ -33,23 +33,27 @@ def recorded_order(document, playlist_id):
         plan = plans[index]
         if plan.get("resource") != playlist_id:
             continue
-        batches, desired = plan.get("batches"), plan.get("desired")
-        if plan.get("kind") not in {"add", "remove", "replace", "move"} or not isinstance(desired, dict):
-            return None
-        if not isinstance(batches, list) or not batches or any(
-            not isinstance(item, dict) or item.get("state") != "acknowledged" for item in batches
-        ):
-            return None
-        tracks = desired.get("track_uris")
-        if not isinstance(tracks, list) or not all(isinstance(uri, str) and uri for uri in tracks):
-            return None
-        last = batches[-1]
-        if last.get("after_hash") != state_hash(desired):
-            return None
-        snapshot = last.get("snapshot_id")
-        return RecordedOrder(tuple(tracks), snapshot if isinstance(snapshot, str) else None,
-                             _verified(document, index))
+        return _order_for_plan(document, index)
     return None
+
+
+def _order_for_plan(document, index):
+    plan = document["plans"][index]
+    batches, desired = plan.get("batches"), plan.get("desired")
+    if plan.get("kind") not in {"add", "remove", "replace", "move"} or not isinstance(desired, dict):
+        return None
+    if not isinstance(batches, list) or not batches or any(
+        not isinstance(item, dict) or item.get("state") != "acknowledged" for item in batches
+    ):
+        return None
+    tracks = desired.get("track_uris")
+    if not isinstance(tracks, list) or not all(isinstance(uri, str) and uri for uri in tracks):
+        return None
+    last = batches[-1]
+    if last.get("after_hash") != state_hash(desired):
+        return None
+    snapshot = last.get("snapshot_id")
+    return RecordedOrder(tuple(tracks), snapshot if isinstance(snapshot, str) else None, _verified(document, index))
 
 
 def _verified(document, index):
@@ -71,6 +75,6 @@ def _verified(document, index):
     if not isinstance(proof, dict) or proof.get("end") != len(document["plans"]):
         return False
     try:
-        return proof.get("proof") == DurableJournal._step_proof(document, current)
+        return proof.get("proof") == DurableJournal.step_proof(document, current)
     except KeyError:
         return False

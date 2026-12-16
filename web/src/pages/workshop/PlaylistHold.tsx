@@ -11,6 +11,12 @@ type Evidence = {
 };
 type Hold = { review: Review; evidence: Evidence | null };
 
+function comparison(matches: boolean | null, same: string, different: string, unknown: string) {
+  if (matches === true) return same;
+  if (matches === false) return different;
+  return unknown;
+}
+
 function ReviewEvidence({ evidence }: Pick<Hold, "evidence">) {
   if (!evidence) {
     return (
@@ -29,17 +35,19 @@ function ReviewEvidence({ evidence }: Pick<Hold, "evidence">) {
       </p>
       <p>
         <strong>
-          {evidence.version_matches === true
-            ? "The Spotify version matches our record."
-            : evidence.version_matches === false
-              ? "The Spotify version has changed."
-              : "The earlier Spotify version is unknown."}
+          {comparison(
+            evidence.version_matches,
+            "The Spotify version matches our record.",
+            "The Spotify version has changed.",
+            "The earlier Spotify version is unknown.",
+          )}
         </strong>{" "}
-        {evidence.order_matches === true
-          ? "The tracks are in the recorded order."
-          : evidence.order_matches === false
-            ? "The tracks or their order differ from the record."
-            : "We couldn’t check the full track order."}
+        {comparison(
+          evidence.order_matches,
+          "The tracks are in the recorded order.",
+          "The tracks or their order differ from the record.",
+          "We couldn’t check the full track order.",
+        )}
       </p>
     </>
   );
@@ -57,7 +65,6 @@ export function PlaylistHold(props: Props) {
 function HoldDecision({ playlistId, refreshHolds }: Props) {
   const { api } = useServices();
   const [hold, setHold] = useState<Hold | null>(null);
-  const review = hold?.review;
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
@@ -66,6 +73,7 @@ function HoldDecision({ playlistId, refreshHolds }: Props) {
   }, [hold]);
 
   async function submit() {
+    const review = hold?.review;
     setBusy(true);
     setMessage("");
     try {
@@ -78,9 +86,9 @@ function HoldDecision({ playlistId, refreshHolds }: Props) {
         setHold(null);
         setMessage(result.data.message);
       } else {
-        const { review, evidence = null } = result.data;
-        setHold(review ? { review, evidence } : null);
-        setMessage(result.data.review ? "" : "This playlist has no hold to review.");
+        const { review: next, evidence = null } = result.data;
+        setHold(next ? { review: next, evidence } : null);
+        setMessage(next ? "" : "This playlist has no hold to review.");
       }
       if (review || !result.data.review) {
         try {
@@ -121,7 +129,7 @@ function HoldDecision({ playlistId, refreshHolds }: Props) {
         </>
       )}
       <Button variant="secondary" disabled={busy} onClick={() => void submit()}>
-        {review ? "Keep current playlist and release hold" : "Review playlist hold"}
+        {hold ? "Keep current playlist and release hold" : "Review playlist hold"}
       </Button>
       {message && <p role="status">{message}</p>}
     </section>
