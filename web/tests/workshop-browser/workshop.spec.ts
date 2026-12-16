@@ -927,6 +927,7 @@ test("a playlist hold is reviewed on demand and released only after confirmation
       json: {
         success: true,
         review,
+        evidence: { history: "verified", version_matches: true, order_matches: true },
         message: "Released the reviewed hold on this playlist.",
       },
     });
@@ -938,6 +939,11 @@ test("a playlist hold is reviewed on demand and released only after confirmation
   await expect(
     page.getByRole("link", { name: "Open current playlist on Spotify" }),
   ).toHaveAttribute("href", "https://open.spotify.com/playlist/target");
+  const panel = page.getByRole("region", { name: "Playlist hold" });
+  await expect(panel).toContainText("We verified the track order");
+  await expect(panel).toContainText("The Spotify version matches our record.");
+  await expect(panel).toContainText("The tracks are in the recorded order.");
+  await expect(panel).toContainText("rerun a skipped time slot");
   expect(methods).toEqual(["GET"]);
   await page
     .getByRole("button", { name: "Keep current playlist and release hold" })
@@ -945,6 +951,43 @@ test("a playlist hold is reviewed on demand and released only after confirmation
   await expect(
     page.getByText("Released the reviewed hold on this playlist."),
   ).toBeVisible();
+  expect(methods).toEqual(["GET", "POST"]);
+});
+
+test("a changed playlist requires a new decision when confirmation expires", async ({ page }) => {
+  await start(page);
+  const methods: string[] = [];
+  await page.route("**/api/playlist/target/operation-review", async (route) => {
+    const method = route.request().method();
+    methods.push(method);
+    if (method === "POST") {
+      return route.fulfill({
+        status: 409,
+        json: { success: false, message: "Review the playlist again.", category: "error" },
+      });
+    }
+    return route.fulfill({
+      json: {
+        success: true,
+        message: "Playlist review loaded.",
+        review: { version: 1, issued_at: 1, signature: "b".repeat(64) },
+        evidence: { history: "acknowledged", version_matches: false, order_matches: false },
+      },
+    });
+  });
+  await page.getByRole("button", { name: "Playlist tools", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Playlist hold" });
+  const load = panel.getByRole("button", { name: "Review playlist hold" });
+  await load.click();
+  await expect(panel.getByRole("heading", { name: "Keep this version?" })).toBeFocused();
+  await expect(panel).toContainText("couldn’t verify the resulting order");
+  await expect(panel).toContainText("The Spotify version has changed.");
+  await expect(panel).toContainText("differ from the record");
+  const keep = panel.getByRole("button", { name: "Keep current playlist and release hold" });
+  await keep.click();
+  await expect(keep).toHaveCount(0);
+  await expect(load).toBeEnabled();
+  await expect(panel).not.toContainText("differ from the record");
   expect(methods).toEqual(["GET", "POST"]);
 });
 
@@ -994,6 +1037,7 @@ test("acknowledging a playlist hold unblocks a fresh save in the same Workshop",
   await result.getByRole("button", { name: "Review playlist hold" }).click();
   const release = result.getByRole("button", { name: "Keep current playlist and release hold" });
   await expect(release).toBeVisible();
+  await expect(result).toContainText("don’t have a reliable order");
   expect(holdRequests).toEqual(["GET"]);
   await release.click();
   await expect(result).toContainText("The playlist hold was released.");

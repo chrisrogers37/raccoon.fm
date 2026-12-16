@@ -510,6 +510,7 @@ def test_acknowledging_a_playlist_hold_checks_the_editor_at_confirmation(store, 
         assert repo.get(parent.id).journal == {"plans": plans}
         return
     assert review.status_code == 200
+    assert review.json["evidence"] is None  # Never expose another workspace’s history.
     token = review.json["review"]
     assert set(token) == {"signature", "version", "issued_at"}
     if actor == "alice":
@@ -525,6 +526,75 @@ def test_acknowledging_a_playlist_hold_checks_the_editor_at_confirmation(store, 
     assert auth_client.get(f"/api/operations/{parent.id}").status_code == 404
     assert playlist.version == initial_version + 1
     assert repo.enqueue(kind="example", workspace_id=editor.id, targets=[playlist.id], payload={}).state == "queued"
+
+
+@pytest.mark.parametrize("case", ["matching", "changed", "same_order", "incomplete", "during_read", "shared"])
+def test_hold_review_compares_only_the_editors_playlist_without_writing(
+    store, auth, playlist_client, monkeypatch, case,
+):
+    from shuffify.models.db import db
+    from shuffify.services.operations.planner import plan
+    from shuffify.services.operations.repository import OperationRepository
+    from tests.workspaces import new_workspace, session_values
+
+    playlist = store.playlists[pid("bob-road-trip")]
+    author = new_workspace("original-writer" if case == "shared" else "bob")
+    editor = new_workspace("bob") if case == "shared" else author
+    db.session.add_all([editor, author])
+    db.session.commit()
+    with playlist_client.session_transaction() as session:
+        session.update(session_values(editor))
+    client = SpotifyAPI(log_in(auth, "bob"), auth)
+    monkeypatch.setattr("shuffify.routes.require_auth", lambda: client)
+    path = f"/api/playlist/{playlist.id}/operation-review"
+    repo = OperationRepository()
+    row = repo.enqueue(kind="example", workspace_id=author.id, targets=[playlist.id, "other"], payload={})
+    lease = repo.claim(operation_id=row.id)
+    desired, batches = plan("replace", playlist.id, {"track_uris": [], "metadata": {}}, uris=playlist.uris)
+    for batch in batches:
+        batch.update(state="acknowledged", last_http_status=201, snapshot_id=playlist.snapshot_id)
+    if case == "incomplete":
+        batches[-1]["state"] = "dispatched"
+    document = {
+        "phase": "forward",
+        "plans": [{"resource": playlist.id, "kind": "replace", "desired": desired, "batches": batches},
+                  {"resource": "other", "kind": "add", "batches": [{"state": "dispatched"}]}],
+        "boundaries": {"accepted": [{"start": 0, "end": 1, "state": "accepted"}]},
+    }
+    repo.checkpoint(lease, document)
+    repo.finish(lease, "needs_attention")
+    if case in {"changed", "same_order"}:
+        playlist.version += 1
+    if case == "changed":
+        playlist.entries.reverse()
+        assert playlist.uris != desired["track_uris"]
+    if case == "during_read":
+        items = client.get_playlist_items_raw
+
+        def change(*args, **kwargs):
+            result = items(*args, **kwargs)
+            playlist.version += 1
+            return result
+
+        monkeypatch.setattr(client, "get_playlist_items_raw", change)
+
+    response = playlist_client.get(path)
+    assert not any("attempt_id" in call for call in store.calls)
+    assert not repo.get(row.id).journal.get("runtime", {}).get("acknowledgements")
+    assert playlist.uris[0] not in response.get_data(as_text=True)
+    if case == "during_read":
+        assert response.status_code == 409 and "review" not in response.json
+        return
+    assert response.status_code == 200 and response.json["review"]
+    if case in {"incomplete", "shared"}:
+        assert response.json["evidence"] is None
+    else:
+        assert response.json["evidence"] == {
+            "history": "verified", "version_matches": case == "matching", "order_matches": case != "changed",
+        }
+    assert playlist_client.post(path, json={"review": response.json["review"]}).status_code == 200
+    assert not any("attempt_id" in call for call in store.calls)
+    assert repo.attention_review(author.id, "other", "other-version")
 
 
 def sign_in_to_raid(client, auth, actor):

@@ -1,0 +1,76 @@
+"""Compare only the reviewed playlist with this workspace's last recorded write."""
+
+from dataclasses import dataclass
+
+from .journal import DurableJournal
+from .planner import state_hash
+
+
+@dataclass(frozen=True)
+class RecordedOrder:
+    """Private comparison input. Only the three categorical results leave the server."""
+
+    track_uris: tuple[str, ...]
+    snapshot_id: str | None
+    verified: bool
+
+    def compare(self, snapshot_id, current):
+        return {
+            "history": "verified" if self.verified else "acknowledged",
+            "version_matches": None if not self.snapshot_id else self.snapshot_id == snapshot_id,
+            "order_matches": None if current is None else self.track_uris == current.track_uris,
+        }
+
+
+def recorded_order(document, playlist_id):
+    """An incomplete or rolled-back plan cannot establish the expected order."""
+    if not isinstance(document, dict) or document.get("phase") != "forward" or document.get("compensation"):
+        return None
+    plans = document.get("plans")
+    if not isinstance(plans, list) or not all(isinstance(plan, dict) for plan in plans):
+        return None
+    for index in reversed(range(len(plans))):
+        plan = plans[index]
+        if plan.get("resource") != playlist_id:
+            continue
+        batches, desired = plan.get("batches"), plan.get("desired")
+        if plan.get("kind") not in {"add", "remove", "replace", "move"} or not isinstance(desired, dict):
+            return None
+        if not isinstance(batches, list) or not batches or any(
+            not isinstance(item, dict) or item.get("state") != "acknowledged" for item in batches
+        ):
+            return None
+        tracks = desired.get("track_uris")
+        if not isinstance(tracks, list) or not all(isinstance(uri, str) and uri for uri in tracks):
+            return None
+        last = batches[-1]
+        if last.get("after_hash") != state_hash(desired):
+            return None
+        snapshot = last.get("snapshot_id")
+        return RecordedOrder(tuple(tracks), snapshot if isinstance(snapshot, str) else None,
+                             _verified(document, index))
+    return None
+
+
+def _verified(document, index):
+    """An acceptance or a matching proof covers only the plans in that step."""
+    boundaries = document.get("boundaries")
+    if not isinstance(boundaries, dict):
+        return False
+    accepted = boundaries.get("accepted")
+    if isinstance(accepted, list):
+        for step in accepted:
+            if (isinstance(step, dict) and step.get("state") == "accepted"
+                    and type(step.get("start")) is int and type(step.get("end")) is int
+                    and 0 <= step["start"] <= index < step["end"] <= len(document["plans"])):
+                return True
+    current = boundaries.get("current")
+    if not isinstance(current, dict) or type(current.get("start")) is not int or not 0 <= current["start"] <= index:
+        return False
+    proof = current.get("verified")
+    if not isinstance(proof, dict) or proof.get("end") != len(document["plans"]):
+        return False
+    try:
+        return proof.get("proof") == DurableJournal._step_proof(document, current)
+    except KeyError:
+        return False

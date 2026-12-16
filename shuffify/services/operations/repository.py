@@ -510,7 +510,7 @@ class OperationRepository:
                 return row
         return None
 
-    def attention_review(self, workspace_id, playlist_id, snapshot_id, *, confirmation=_UNSET):
+    def attention_review(self, workspace_id, playlist_id, snapshot_id, *, confirmation=_UNSET, with_evidence=False):
         """Bind a review to one actor, Spotify version and blocking row, without exposing the row ID."""
         from shuffify.services import signed_digest
 
@@ -524,7 +524,14 @@ class OperationRepository:
                 workspace_id=workspace_id, playlist_id=playlist_id, snapshot_id=snapshot_id, operation_id=row.id,
             )
             if not applying:
-                return signed_digest.issue(purpose, facts)
+                review = signed_digest.issue(purpose, facts)
+                if not with_evidence:
+                    return review
+                from .hold_review import recorded_order
+
+                # The same blocking row supplies both the signature and the private comparison.
+                order = recorded_order(row.journal, playlist_id) if row.workspace_id == workspace_id else None
+                return review, order
             if signed_digest.verify(purpose, facts, confirmation, max_age_s=900) is not None:
                 return None
             journal = deepcopy(row.journal or {})

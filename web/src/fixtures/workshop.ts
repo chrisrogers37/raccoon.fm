@@ -6,6 +6,7 @@ import type {
 import type { NamedDraft } from "../pages/workshop/core/types";
 export const workshopScenarios = [
   "workshop-happy",
+  "workshop-hold",
   "workshop-empty",
   "workshop-long",
   "workshop-read-error",
@@ -100,6 +101,7 @@ export function createWorkshopFixtures(scenario: string) {
       _init?: RequestInit,
     ): Promise<Response | null> => null;
   let authLost = false;
+  let held = scenario === "workshop-hold";
   let desired: string[] | null = null,
     baseline: string[] = [],
     reads = 0,
@@ -159,6 +161,15 @@ export function createWorkshopFixtures(scenario: string) {
   ): Promise<Response | null> => {
     const parsed = new URL(path, "https://fixture.invalid"),
       url = parsed.pathname;
+    if (url === "/api/playlist/target/operation-review" && scenario === "workshop-hold") {
+      if (method === "POST") held = false;
+      return json({
+        success: true,
+        message: held ? "Playlist review loaded." : "Released the reviewed hold on this playlist.",
+        review: held ? { version: 1, issued_at: 1, signature: "a".repeat(64) } : null,
+        evidence: held ? { history: "verified", version_matches: false, order_matches: false } : null,
+      });
+    }
     if (method === "GET" && /^\/api\/playlist\/[^/]+\/pair$/.test(url))
       return json({ success: true, paired: false });
     if (method === "GET" && url.endsWith("/raid-status"))

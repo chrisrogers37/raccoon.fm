@@ -264,5 +264,29 @@ def playlist_operation_review(playlist_id, api=None, workspace=None):
         if not repo.attention_review(workspace.id, playlist_id, snapshot, confirmation=body["review"]):
             return json_error("This review has changed or expired. Review the playlist again.", 409)
         return json_success("Released the reviewed hold on this playlist.")
-    review = repo.attention_review(workspace.id, playlist_id, snapshot)
-    return json_success("Playlist review loaded.", review=review)
+    review, recorded = repo.attention_review(workspace.id, playlist_id, snapshot, with_evidence=True) or (None, None)
+    evidence = None
+    if recorded is not None:
+        from shuffify.services.playlist_service import PlaylistAccessError
+        from shuffify.services.workshop_commit_service import (
+            IncompletePlaylistRead,
+            PlaylistChangedDuringRead,
+            UnsupportedPlaylistItems,
+            WorkshopCommitService,
+        )
+        from shuffify.spotify.exceptions import SpotifyForbiddenError, SpotifyNotFoundError
+
+        # The repository transaction has ended. Compare a complete, stable read
+        # with the same revision that was signed, never just its track count.
+        try:
+            current = WorkshopCommitService(api).read_complete(playlist_id, workspace.spotify_connection.spotify_id)
+            if current.snapshot_id != snapshot:
+                raise PlaylistChangedDuringRead()
+        except PlaylistChangedDuringRead:
+            return json_error("The playlist changed while loading. Review it again.", 409)
+        except (PlaylistAccessError, SpotifyForbiddenError, SpotifyNotFoundError):
+            return json_error("This playlist is unavailable or you cannot edit it.", 403)
+        except (IncompletePlaylistRead, UnsupportedPlaylistItems):
+            current = None
+        evidence = recorded.compare(snapshot, current)
+    return json_success("Playlist review loaded.", review=review, evidence=evidence)
