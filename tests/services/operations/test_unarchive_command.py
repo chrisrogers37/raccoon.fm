@@ -1,19 +1,25 @@
 """One archive move owns both playlists until verified acceptance and history publication."""
 
 from copy import deepcopy
-from datetime import datetime, timedelta, timezone
 
 import pytest
 import requests
-from sqlalchemy import update
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import ActivityLog, JobExecution, PlaylistPair, db
+from shuffify.models.db import ActivityLog, PlaylistPair, db
 from shuffify.services.operations.commands.archive_move import capture_unarchive
 from shuffify.services.operations.commands.direct import undo
 from shuffify.services.operations.history import HistoryStore
 from shuffify.worker import OperationWorker
-from tests.services.operations.test_crash_recovery import Crash, uri
+from tests.services.operations.recovery_faults import (
+    after_batches,
+    assert_both_held,
+    crash_after_checkpoint,
+    crash_after_commit,
+    exhaust_recovery_reads,
+    proof_saved,
+)
+from tests.services.operations.test_crash_recovery import uri
 from tests.services.operations.test_routine_commands import routine  # noqa: F401
 from tests.workspaces import session_values
 
@@ -36,7 +42,7 @@ def move(routine):  # noqa: F811
             payload={"version": 1, "command": command.model_dump(mode="json"), "history": binding},
         )
 
-    def run(row, factory=None):
+    def run(row, factory=None, *, finished=True):
         worker = OperationWorker(
             routine.app,
             repository=routine.repository,
@@ -44,11 +50,18 @@ def move(routine):  # noqa: F811
             api_factory=factory or routine.factory,
             heartbeat_interval=0,
         )
-        assert worker.run_once(row.id)
+        assert worker.run_once(row.id) is finished, (routine.repository.get(row.id).state, len(routine.world.writes))
         return routine.repository.get(row.id)
 
     routine.enqueue_move, routine.run_move = enqueue, run
     return routine
+
+
+def assert_move_histories(move):
+    target = HistoryStore().load(move.workspace.id, move.scope, "target")[0]
+    archive = HistoryStore().load(move.workspace.id, move.scope, "archive")[0]
+    assert target["states"] == [[uri(i) for i in (1, 2, 3)], [uri(i) for i in (1, 2, 3, 1, 1, 7)]]
+    assert archive["states"] == [[uri(6), uri(1), uri(1)], [uri(6)]]
 
 
 def test_move_preserves_requested_occurrences_and_accepts_both_histories_once(move):
@@ -64,10 +77,7 @@ def test_move_preserves_requested_occurrences_and_accepts_both_histories_once(mo
         ("POST", "/playlists/target/items"),
         ("DELETE", "/playlists/archive/items"),
     ]
-    target = HistoryStore().load(move.workspace.id, move.scope, "target")[0]
-    archive = HistoryStore().load(move.workspace.id, move.scope, "archive")[0]
-    assert target["states"] == [[uri(i) for i in (1, 2, 3)], [uri(i) for i in (1, 2, 3, 1, 1, 7)]]
-    assert archive["states"] == [[uri(6), uri(1), uri(1)], [uri(6)]]
+    assert_move_histories(move)
     assert len(completed.journal["boundaries"]["accepted"]) == 1
     assert ActivityLog.query.count() == 1
 
@@ -181,49 +191,52 @@ def test_required_local_failure_keeps_verified_move_and_requires_review(move, mo
 
 @pytest.mark.parametrize("boundary", ["target_ack", "acceptance"])
 def test_move_resumes_one_frozen_target_append_and_one_local_receipt(move, monkeypatch, boundary):
-    from shuffify.services.operations.runtime import OperationRuntime
-
-    checkpoint, local, cut = OperationRuntime.checkpoint, OperationRuntime.local_step, []
-
-    def crash_checkpoint(self, document):
-        value = checkpoint(self, document)
-        if (
-            boundary == "target_ack"
-            and not cut
-            and any(
-                plan["resource"] == "target" and any(batch["state"] == "acknowledged" for batch in plan["batches"])
-                for plan in document.get("plans", [])
-            )
-        ):
-            cut.append(True)
-            raise Crash()
-        return value
-
-    def crash_accept(self, name, callback, **kwargs):
-        value = local(self, name, callback, **kwargs)
-        if boundary == "acceptance" and name == "accept.unarchive" and not cut:
-            cut.append(True)
-            raise Crash()
-        return value
-
-    monkeypatch.setattr(OperationRuntime, "checkpoint", crash_checkpoint)
-    monkeypatch.setattr(OperationRuntime, "local_step", crash_accept)
     row = move.enqueue_move()
-    with pytest.raises(Crash):
-        move.run_move(row)
-    with move.repository.engine.begin() as connection:
-        connection.execute(
-            update(JobExecution)
-            .where(JobExecution.id == row.id)
-            .values(lease_expires_at=datetime.now(timezone.utc) - timedelta(seconds=1))
-        )
+    if boundary == "target_ack":
+        saved = crash_after_checkpoint(move, row, monkeypatch, after_batches(1), run=move.run_move)
+        assert saved["plans"][0]["resource"] == "target"
+        assert saved["plans"][0]["batches"][0]["state"] == "acknowledged"
+    else:
+        crash_after_commit(move, row, monkeypatch, "accept.unarchive", move.run_move)
     completed = move.run_move(row)
     assert completed.state == "succeeded"
     assert completed.journal["result"]["unarchived_count"] == 3
     assert move.world.playlists["target"]["track_uris"] == [uri(i) for i in (1, 2, 3, 1, 1, 7)]
     assert move.world.playlists["archive"]["track_uris"] == [uri(6)]
-    assert len(move.world.writes) == 2
+    assert [write[:2] for write in move.world.writes] == [
+        ("POST", "/playlists/target/items"), ("DELETE", "/playlists/archive/items"),
+    ]
+    assert [step["name"] for step in completed.journal["boundaries"]["accepted"]] == ["unarchive"]
+    assert "accept.unarchive" in completed.journal["runtime"]["local_steps"]
+    assert_move_histories(move)
     assert ActivityLog.query.count() == 1
+    assert move.enqueue_move().state == "queued"
+
+
+@pytest.mark.parametrize("boundary", ["prefix", "last_ack", "proof"])
+def test_move_read_exhaustion_rolls_back_only_a_partial_move(move, monkeypatch, boundary):
+    row = move.enqueue_move()
+    stop = {"prefix": after_batches(1), "last_ack": after_batches(2), "proof": proof_saved}[boundary]
+    saved = crash_after_checkpoint(move, row, monkeypatch, stop, run=move.run_move)
+    assert proof_saved(saved) is (boundary == "proof")
+    completed = exhaust_recovery_reads(move, row, monkeypatch, move.run_move)
+    assert "accept.unarchive" not in completed.journal["runtime"].get("local_steps", {})
+    assert not completed.journal["boundaries"]["accepted"]
+    calls = [write[:2] for write in move.world.writes]
+    assert calls[0] == ("POST", "/playlists/target/items")
+    if boundary == "prefix":
+        assert completed.state == "rolled_back"
+        assert calls[1:] == [("PUT", "/playlists/target/items")]
+        assert move.world.playlists["target"]["track_uris"] == [uri(i) for i in (1, 2, 3)]
+        assert move.world.playlists["archive"]["track_uris"] == [uri(i) for i in (6, 1, 1)]
+        assert move.enqueue_move().state == "queued"
+    else:
+        assert completed.state == "needs_attention"
+        assert completed.journal["recovery"]["reason"] == "read_retry_exhausted"
+        assert calls[1:] == [("DELETE", "/playlists/archive/items")]
+        assert move.world.playlists["target"]["track_uris"] == [uri(i) for i in (1, 2, 3, 1, 1, 7)]
+        assert move.world.playlists["archive"]["track_uris"] == [uri(6)]
+        assert_both_held(move, row)
 
 
 def test_http_admission_worker_and_owned_status_publish_both_histories(move, sample_token, monkeypatch):

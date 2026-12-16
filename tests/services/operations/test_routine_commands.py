@@ -41,6 +41,17 @@ from shuffify.spotify.deadline import SpotifyDeadlineError
 from shuffify.spotify.exceptions import SpotifyRateLimitError
 from shuffify.worker import OperationWorker
 from tests.playlist_setup_fixtures import collect_sources
+from tests.services.operations.recovery_faults import (
+    after_batches,
+    assert_both_held,
+    crash_after_checkpoint,
+    crash_after_commit,
+    exhaust_recovery_reads,
+    fail_journal_read,
+    fail_reads,
+    proof_saved,
+    recovery_deadline,
+)
 from tests.services.operations.test_crash_recovery import Crash, World, expire_lease, uri
 from tests.services.operations.test_read_deferral_budget import make_due
 from tests.workspaces import new_workspace
@@ -269,38 +280,6 @@ def advance_journal_clock(patch, seconds):
     patch.setattr(journal, "datetime", Advanced)
 
 
-def fail_reads(routine, monkeypatch, failures, error, *, then_read=True):
-    """Fail the next Spotify reads with fresh errors, then read normally or fail the test."""
-    read = routine.world.read
-
-    def unavailable(resource):
-        nonlocal failures
-        if failures:
-            failures -= 1
-            raise error()
-        if not then_read:
-            pytest.fail("An expired verification must stop before another Spotify read")
-        return read(resource)
-
-    monkeypatch.setattr(routine.world, "read", unavailable)
-
-
-def crash_after_checkpoint(routine, row, monkeypatch, stop):
-    """Crash after the first committed checkpoint that `stop` selects, then expire the lease."""
-    checkpoint = routine.repository.checkpoint
-
-    def interrupt(lease, document, **options):
-        result = checkpoint(lease, document, **options)
-        if stop(document):
-            raise Crash()
-        return result
-
-    with monkeypatch.context() as patch, pytest.raises(Crash):
-        patch.setattr(routine.repository, "checkpoint", interrupt)
-        routine.run(row)
-    expire_lease(routine.repository, row.id)
-
-
 @pytest.mark.parametrize("external_edit", [False, True])
 def test_resumed_swap_defers_final_read_without_repeating_writes(routine, resumed_swap, monkeypatch, external_edit):
     row = resumed_swap
@@ -389,7 +368,7 @@ def test_parked_swap_verification_survives_reconciliation_outage(routine, resume
         fail_reads(routine, monkeypatch, 1, lambda: SpotifyRateLimitError("Long wait", retry_after=120),
                    then_read=False)
     else:
-        fail_reads(routine, monkeypatch, READ_DEADLINE_LIMIT, lambda: SpotifyDeadlineError("Recovery read deadline"))
+        fail_reads(routine, monkeypatch, READ_DEADLINE_LIMIT, recovery_deadline)
     for _ in range(1 if expiry == "elapsed" else READ_DEADLINE_LIMIT - 1):
         retry = routine.run(row, finished=False).journal["read_retry"]
         assert retry["parked"]
@@ -436,7 +415,7 @@ def swap_with_failed_checkpoint(routine, monkeypatch, outage):
 
     if outage == "reconciliation_release":
         def timeout(resource):
-            raise SpotifyDeadlineError("Recovery read deadline")
+            raise recovery_deadline()
 
         with monkeypatch.context() as patch:
             patch.setattr(routine.world, "read", timeout)
@@ -494,52 +473,42 @@ def test_interrupted_swap_only_compensates_a_partial_swap_on_read_exhaustion(rou
 
         boundary = interruption.removeprefix("legacy_")
 
-        def stop(document):
-            current = document.get("boundaries", {}).get("current") or {}
-            count = document.get("progress", {}).get("batches_done", 0)
-            return {"prefix": count == 2, "last_ack": count == 4, "proof": current.get("verified")}[boundary]
-
-        crash_after_checkpoint(routine, row, monkeypatch, stop)
+        stop = {"prefix": after_batches(2), "last_ack": after_batches(4), "proof": proof_saved}[boundary]
+        saved = crash_after_checkpoint(routine, row, monkeypatch, stop)
+        assert proof_saved(saved) is (boundary == "proof")
         if interruption.startswith("legacy_"):
             document = deepcopy(routine.repository.get(row.id).journal)
             document["boundaries"]["current"].pop("verification_end")
             with routine.repository.engine.begin() as connection:
                 connection.execute(update(JobExecution).where(JobExecution.id == row.id).values(journal=document))
 
-    # Recovery cannot read, but Spotify would be healthy again for compensation.
-    fail_reads(routine, monkeypatch, READ_DEADLINE_LIMIT, lambda: SpotifyDeadlineError("Recovery read deadline"))
-    for _ in range(READ_DEADLINE_LIMIT - 1):
-        routine.run(row, finished=False)
-        make_due(routine, row.id)
-    completed = routine.run(row)
+    completed = exhaust_recovery_reads(routine, row, monkeypatch, routine.run)
+    assert "accept.rotate" not in completed.journal["runtime"]["local_steps"]
+    assert not completed.journal["boundaries"]["accepted"]
+    calls = [write[:2] for write in routine.world.writes]
+    assert calls[:2] == [("POST", "/playlists/archive/items"), ("POST", "/playlists/target/items")]
     if interruption in ("prefix", "legacy_prefix"):
         assert completed.state == "rolled_back"
+        assert calls[2:] == [("PUT", "/playlists/archive/items"), ("PUT", "/playlists/target/items")]
         assert routine.world.playlists["target"]["track_uris"] == [uri(1), uri(2), uri(3)]
         assert routine.world.playlists["archive"]["track_uris"] == [uri(6)]
+        assert routine.enqueue("shuffle")[0].state == "queued"
         return
     assert completed.state == "needs_attention"
     assert completed.journal["recovery"]["reason"] == "read_retry_exhausted"
-    assert len(routine.world.writes) == 4
-
-
-def fail_journal_read(routine, patch, fail_at):
-    get = routine.repository.get
-    reads = 0
-
-    def fail_once(*args, **kwargs):
-        nonlocal reads
-        reads += 1
-        if reads == fail_at:
-            raise OperationalError("Reading the verification journal", {}, Exception())
-        return get(*args, **kwargs)
-
-    patch.setattr(routine.repository, "get", fail_once)
+    assert calls[2:] == [("DELETE", "/playlists/target/items"), ("DELETE", "/playlists/archive/items")]
+    outgoing, = routine.world.writes[0][2]["uris"]
+    original = [uri(1), uri(2), uri(3)]
+    original.remove(outgoing)
+    assert routine.world.playlists["target"]["track_uris"] == [*original, uri(6)]
+    assert routine.world.playlists["archive"]["track_uris"] == [outgoing]
+    assert_both_held(routine, row)
 
 
 @pytest.mark.parametrize("fail_at", [2, 3, 4], ids=["runtime", "journal", "recovery"])
 def test_swap_recovery_startup_read_outage_keeps_acknowledged_writes(routine, monkeypatch, fail_at):
     row, _ = routine.enqueue("rotate", origin="scheduler", params={"target_size": 3, "rotation_count": 1})
-    crash_after_checkpoint(routine, row, monkeypatch, lambda doc: doc.get("progress", {}).get("batches_done") == 4)
+    crash_after_checkpoint(routine, row, monkeypatch, after_batches(4))
     with monkeypatch.context() as patch:
         fail_journal_read(routine, patch, fail_at)
         waiting = routine.run(row, finished=False)
@@ -569,7 +538,7 @@ def test_interrupted_swap_batch_retry_cannot_mask_proof_publication_failure(rout
         waiting = routine.run(row, finished=False)
     assert waiting.journal["read_retry"]["key"].startswith("forward:batch:")
     make_due(routine, row.id)
-    crash_after_checkpoint(routine, row, monkeypatch, lambda doc: doc.get("progress", {}).get("batches_done") == 4)
+    crash_after_checkpoint(routine, row, monkeypatch, after_batches(4))
     checkpoint = routine.repository.checkpoint
 
     def fail_proof(lease, document, **options):
@@ -995,33 +964,7 @@ def test_review_or_config_refusal_never_fabricates_a_schedule_run_or_authenticat
 
 def test_lost_accepted_collect_reply_does_not_repeat_append_snapshot_or_staging(routine, monkeypatch):
     row, _ = routine.enqueue("raid_and_drip", direct=True)
-    local = routine.repository.local_step
-
-    def crash(lease, name, callback, **kwargs):
-        value = local(lease, name, callback, **kwargs)
-        if name == "accept.raid":
-            raise Crash()
-        return value
-
-    monkeypatch.setattr(routine.repository, "local_step", crash)
-    runner = OperationWorker(
-        routine.app,
-        repository=routine.repository,
-        handlers=handlers(),
-        api_factory=routine.factory,
-        heartbeat_interval=0,
-    )
-    with pytest.raises(Crash):
-        runner.run_once(row.id)
-    monkeypatch.setattr(routine.repository, "local_step", local)
-    with routine.repository.engine.begin() as connection:
-        connection.execute(
-            update(JobExecution)
-            .where(JobExecution.id == row.id)
-            .values(
-                lease_expires_at=datetime.now(timezone.utc) - timedelta(seconds=1),
-            )
-        )
+    crash_after_commit(routine, row, monkeypatch, "accept.raid", routine.run)
     completed = routine.run(row)
     assert completed.state == "succeeded"
     assert routine.source_reads == ["source"]
