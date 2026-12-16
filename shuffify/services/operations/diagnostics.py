@@ -5,6 +5,7 @@ from contextlib import suppress
 
 from sqlalchemy.exc import SQLAlchemyError
 
+from shuffify.services.operations.control import error_chain
 from shuffify.services.operations.journal import NeedsAttention, OperationAborted, OperationDeferred, ReadRetryExhausted
 from shuffify.services.operations.repository import LeaseLost
 from shuffify.spotify.deadline import SpotifyDeadlineError
@@ -34,13 +35,10 @@ _CAUSES = (
 
 def _cause(error):
     # Command callbacks wrap database errors and sometimes worker control signals.
-    seen = set()
-    while isinstance(error, BaseException) and id(error) not in seen:
-        seen.add(id(error))
+    for current in error_chain(error):
         for kind, name in _CAUSES:
-            if isinstance(error, kind):
+            if isinstance(current, kind):
                 return name
-        error = error.__cause__ or error.__context__ or getattr(error, "cause", None)
     return "other"
 
 

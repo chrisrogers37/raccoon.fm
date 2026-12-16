@@ -27,6 +27,7 @@ from shuffify.spotify.exceptions import (
 from shuffify.spotify.http_client import _quota_exceeded, _retry_after
 from shuffify.spotify.observation import observe_mutations
 
+from .control import error_chain
 from .planner import TRACK_ADDED_AT, advance, batch, content, is_move, plan, state_hash
 from .recovery import CHANGED, CURRENT, STALE, STALE_READ, observation_verdict, reconcile_resource, walk
 
@@ -76,13 +77,7 @@ class ReadRetryExhausted(OperationAborted):
 
 def _busy_dispatch(error):
     """The SpotifyDispatchBusy behind an error, if any: a request the workspace's lock kept from being sent."""
-    current, seen = error, set()
-    while current is not None and id(current) not in seen:
-        if isinstance(current, SpotifyDispatchBusy):
-            return current
-        seen.add(id(current))
-        current = current.__cause__ or current.__context__ or getattr(current, "cause", None)
-    return None
+    return next((item for item in error_chain(error) if isinstance(item, SpotifyDispatchBusy)), None)
 
 
 def _wait_for_workspace(busy):
@@ -488,13 +483,8 @@ class DurableJournal:
         deferrals = totals.get("count", 0) if totals.get("phase") == self._retry_phase() else 0
         if type(deferrals) is not int or deferrals < 0:
             raise JournalError("A retry counter must be a nonnegative integer")
-        current, seen = error, set()
-        while current is not None and id(current) not in seen:
-            seen.add(id(current))
-            if isinstance(current, SpotifyDeadlineError):
-                deadlines += 1
-                break
-            current = current.__cause__ or current.__context__ or getattr(current, "cause", None)
+        if any(isinstance(item, SpotifyDeadlineError) for item in error_chain(error)):
+            deadlines += 1
         retry = {"key": key, "phase": self.doc["phase"], "attempts": attempts + 1,
                  "first_deferred_at": budget.get("first_deferred_at") or now.isoformat(),
                  "deadline_expiries": deadlines,

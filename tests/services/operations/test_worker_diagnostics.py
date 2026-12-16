@@ -1,6 +1,7 @@
 """A failed read, checkpoint and local acceptance can lead to the same public hold."""
 
 import logging
+from datetime import datetime, timezone
 
 import pytest
 from sqlalchemy.exc import OperationalError
@@ -8,9 +9,15 @@ from sqlalchemy.exc import OperationalError
 from shuffify.services.operations import diagnostics as worker_diagnostics
 from shuffify.services.operations.commands import routines
 from shuffify.services.operations.executors import rotate
-from shuffify.services.operations.journal import READ_DEADLINE_LIMIT, OperationAborted
+from shuffify.services.operations.journal import (
+    READ_DEADLINE_LIMIT,
+    NeedsAttention,
+    OperationAborted,
+    OperationDeferred,
+)
 from shuffify.services.operations.repository import Lease, LeaseLost
-from shuffify.spotify.dispatch_guard import SpotifyDispatchBlocked
+from shuffify.spotify.dispatch_guard import SpotifyDispatchBlocked, SpotifyDispatchBusy
+from shuffify.spotify.exceptions import SpotifyQuotaExceededError, SpotifyRateLimitError, SpotifyReadTransientError
 from tests.services.operations.test_read_deferral_budget import make_due
 from tests.services.operations.test_routine_commands import (
     crash_after_checkpoint,
@@ -65,6 +72,19 @@ def test_old_snapshot_during_reconciliation_is_distinct_from_final_verification(
     assert diagnostics(caplog) == [expected(row, "spotify_read", "stale")]
     make_due(routine, row.id)
     assert routine.run(row).state == "succeeded"
+
+
+def test_external_edit_during_verification_reports_a_conflict(swap, monkeypatch, caplog):
+    routine, row = swap
+    verify = rotate.verify_resources
+
+    def edited(runtime, desired, label):
+        routine.world.playlists["target"].update(track_uris=[], snapshot_id="external")
+        return verify(runtime, desired, label)
+
+    monkeypatch.setattr(rotate, "verify_resources", edited)
+    assert routine.run(row).state == "needs_attention"
+    assert diagnostics(caplog) == [expected(row, "spotify_verification", "needs_attention")]
 
 
 def test_verification_deadline_is_distinct_from_publication_even_after_proof(swap, monkeypatch, caplog):
@@ -209,7 +229,25 @@ def test_broken_log_handler_cannot_change_verification_recovery(swap, monkeypatc
     assert routine.run(row).state == "succeeded"
 
 
-@pytest.mark.parametrize("signal", [LeaseLost(), SpotifyDispatchBlocked(), OperationAborted("stop")])
+@pytest.mark.parametrize("error,cause", [
+    (SpotifyQuotaExceededError("private"), "quota"),
+    (SpotifyRateLimitError("private"), "rate_limit"),
+    (SpotifyReadTransientError("private"), "transient_read"),
+    (NeedsAttention("private"), "needs_attention"),
+])
+def test_read_failure_categories_omit_private_context(error, cause, caplog):
+    caplog.set_level(logging.INFO, logger=LOGGER)
+    lease = Lease(1, "private", ("target",), False)
+    worker_diagnostics.log_failure(lease, "spotify_read", error)
+    assert diagnostics(caplog) == [
+        f"operation_id=1 attempt=initial stage=spotify_read cause={cause} proof_retained=False"
+    ]
+
+
+@pytest.mark.parametrize("signal", [
+    LeaseLost(), SpotifyDispatchBlocked(), OperationAborted("stop"),
+    SpotifyDispatchBusy(retry_after=1), OperationDeferred(datetime.now(timezone.utc)),
+])
 def test_worker_control_is_not_a_publication_failure(signal, caplog):
     caplog.set_level(logging.INFO, logger=LOGGER)
     error = RuntimeError("private wrapper")

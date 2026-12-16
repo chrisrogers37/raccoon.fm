@@ -3,6 +3,15 @@
 from shuffify.spotify.observation import current_observer
 
 
+def error_chain(error):
+    """Follow the worker's wrapper precedence once per exception, even for cycles."""
+    seen = set()
+    while isinstance(error, BaseException) and id(error) not in seen:
+        seen.add(id(error))
+        yield error
+        error = error.__cause__ or error.__context__ or getattr(error, "cause", None)
+
+
 def has_open_read_retry(document):
     retry = (document or {}).get("read_retry")
     return bool(retry and not retry.get("exhausted"))
@@ -25,9 +34,8 @@ def read_retry_delay(error, *, include_deadline=True):
         SpotifyWriteUnverifiedError,
     )
 
-    current, seen, delay = error, set(), None
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
+    delay = None
+    for current in error_chain(error):
         if isinstance(current, (SpotifyQuotaExceededError, SpotifyPartialBatchError, SpotifyWriteUnverifiedError)):
             return None
         if isinstance(current, SpotifyRateLimitError):
@@ -36,7 +44,6 @@ def read_retry_delay(error, *, include_deadline=True):
               or isinstance(current, SpotifyDeadlineError) and (include_deadline or raised_by_dispatch_guard(current))
               or isinstance(current, SQLAlchemyError) and raised_by_dispatch_guard(current)):
             delay = 5 if delay is None else delay
-        current = current.__cause__ or current.__context__ or getattr(current, "cause", None)
     return delay
 
 
@@ -45,12 +52,9 @@ def propagate_control(error):
     from .journal import NeedsAttention, OperationAborted, OperationDeferred
     from .repository import LeaseLost
 
-    current, seen = error, set()
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
+    for current in error_chain(error):
         if isinstance(current, (LeaseLost, OperationDeferred, OperationAborted, NeedsAttention)):
             raise current
-        current = current.__cause__ or current.__context__ or getattr(current, "cause", None)
     observer = current_observer()
     if (observer is not None and hasattr(observer, 'defer_read')
             and read_retry_delay(error, include_deadline=False) is not None):
@@ -68,12 +72,9 @@ def propagate_dispatch_refusal(error, journal):
     from shuffify.spotify.dispatch_guard import raised_by_dispatch_guard
     from shuffify.spotify.exceptions import SpotifyRefreshUnavailable
 
-    current, seen = error, set()
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
+    for current in error_chain(error):
         if (isinstance(current, SpotifyRefreshUnavailable)
                 or raised_by_dispatch_guard(current) and read_retry_delay(current) is not None):
             if not journal.has_ambiguous_write():
                 raise error
             return
-        current = current.__cause__ or current.__context__ or getattr(current, "cause", None)
