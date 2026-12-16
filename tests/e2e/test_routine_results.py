@@ -11,7 +11,7 @@ def test_composite_late_failure_keeps_collected_step_in_exact_history(alice, fak
     original = fake.uris(TARGET)
     try:
         fake.arm(operation="DELETE /playlists/{playlist_id}/items", kind="quota", playlist_id=collection)
-        operation = alice.queued(f"/schedules/{sid}/run")
+        operation = alice.queued(f"/schedules/{sid}/run", json=alice.routine_review(sid))
         assert operation["state"] == "rolled_back", operation
         body = operation["result"]
         detail = body["result"]["result_detail"]
@@ -30,7 +30,7 @@ def test_composite_late_failure_keeps_collected_step_in_exact_history(alice, fak
         assert "spotify:track:" not in str(detail)
         assert SOURCE not in str(detail)
     finally:
-        alice.ok("delete", f"/schedules/{sid}")
+        alice.delete_routine(sid)
 
 
 def test_closed_drip_gate_is_saved_as_not_started(alice, fake):
@@ -42,7 +42,7 @@ def test_closed_drip_gate_is_saved_as_not_started(alice, fake):
     alice.ok("put", f"/playlist/{TARGET}/raid-link", json={"drip_enabled": False})
     before = (fake.playlist(TARGET), fake.playlist(collection))
     try:
-        operation = alice.queued(f"/schedules/{sid}/run")
+        operation = alice.queued(f"/schedules/{sid}/run", json=alice.routine_review(sid))
         assert operation["state"] == "failed", operation
         body = operation["result"]
         detail = body["result"]["result_detail"]
@@ -57,7 +57,7 @@ def test_closed_drip_gate_is_saved_as_not_started(alice, fake):
         }
         assert (fake.playlist(TARGET), fake.playlist(collection)) == before
     finally:
-        alice.ok("delete", f"/schedules/{sid}")
+        alice.delete_routine(sid)
 
 
 def test_empty_collection_drip_records_proven_zero_counts(alice, fake):
@@ -68,7 +68,7 @@ def test_empty_collection_drip_records_proven_zero_counts(alice, fake):
     sid = schedule["id"]
     original = fake.playlist(TARGET)
     try:
-        run = alice.write(f"/schedules/{sid}/run")
+        run = alice.write(f"/schedules/{sid}/run", json=alice.routine_review(sid))
         detail = run["result"]["result_detail"]
         assert detail["steps"][0]["status"] == "complete"
         assert detail["steps"][0]["counts"] == {
@@ -79,4 +79,4 @@ def test_empty_collection_drip_records_proven_zero_counts(alice, fake):
         assert history[0]["id"] == run["result"]["execution_id"]
         assert fake.uris(collection) == [] and fake.playlist(TARGET) == original
     finally:
-        alice.ok("delete", f"/schedules/{sid}")
+        alice.delete_routine(sid)

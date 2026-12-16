@@ -116,7 +116,7 @@ class UserSettingsService:
 
     @staticmethod
     def update(
-        workspace_id: int, **kwargs: Any
+        workspace_id: int, *, commit: bool = True, **kwargs: Any
     ) -> WorkspaceSettings:
         """
         Update specific settings for a workspace.
@@ -126,6 +126,7 @@ class UserSettingsService:
 
         Args:
             workspace_id: The internal database workspace ID.
+            commit: False stages the update for a caller-owned transaction and receipt.
             **kwargs: Setting fields to update.
 
         Returns:
@@ -203,11 +204,14 @@ class UserSettingsService:
                 setattr(settings, key, value)
 
             settings.updated_at = datetime.now(timezone.utc)
-            safe_commit(
-                f"update settings for workspace {workspace_id}: "
-                f"{list(kwargs.keys())}",
-                UserSettingsError,
-            )
+            if commit:
+                safe_commit(
+                    f"update settings for workspace {workspace_id}: "
+                    f"{list(kwargs.keys())}",
+                    UserSettingsError,
+                )
+            else:
+                db.session.flush()
             return settings
 
         except UserSettingsError:

@@ -200,7 +200,8 @@ class OperationRuntime:
 
     def get_journal(self):
         with self._journal_io("journal_read"):
-            return deepcopy(self.repository.get(self.lease.operation_id).journal or {})
+            # The repository already returns a detached, private row.
+            return self.repository.get(self.lease.operation_id).journal or {}
 
     def checkpoint(self, document):
         state = "compensating" if document.get("phase") == "compensating" else None

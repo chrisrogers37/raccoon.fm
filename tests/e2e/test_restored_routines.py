@@ -12,13 +12,9 @@ from tests.e2e.test_pages import browser as browser
 from tests.routine_flow import create_routine
 
 
-def test_restore_rebinds_exact_routine_then_requires_explicit_resume(fake, browser):
-    target = pid("alice-morning-mix")
+def restore_workspace(fake, target):
     alice = App("alice", fake.display_name("alice"))
-    bob = App("bob", fake.display_name("bob"))
-    bob_target = bob.ok("get", "/routines")["playlists"][0]["id"]
     original = create_routine(alice, target)
-    routine_id = original["id"]
     alice.ok("post", "/account/close", json={})
     alice.http.close()
 
@@ -32,6 +28,15 @@ def test_restore_rebinds_exact_routine_then_requires_explicit_resume(fake, brows
     assert returning.save_app(returning._session()["setup"]["redirect_url"]).status_code == 200
     assert returning.connect()["setup"]["spotify_connected"] is True
     assert returning.ok("get", "/account/status")["paused"] is True
+    return returning, original
+
+
+def test_restore_rebinds_exact_routine_then_requires_explicit_resume(fake, browser):
+    target = pid("alice-morning-mix")
+    bob = App("bob", fake.display_name("bob"))
+    bob_target = bob.ok("get", "/routines")["playlists"][0]["id"]
+    returning, original = restore_workspace(fake, target)
+    routine_id = original["id"]
 
     listing = returning.ok("get", "/routines")
     assert target in {playlist["id"] for playlist in listing["playlists"]}
@@ -82,7 +87,14 @@ def _rebind_in_browser(view, returning, bob, target, restored):
         **restored["definition"], "target_playlist_id": target,
         "target_playlist_name": reviewed["definition"]["target_playlist_name"],
     }
-    assert returning.ok("get", "/routines")["routines"] == [restored]
+    # Each listing signs a fresh, time-bound delete confirmation. Review must
+    # leave the entire saved routine, its revision and its registration intact.
+    after, = returning.ok("get", "/routines")["routines"]
+    intent = after["delete_intent"]
+    assert intent["version"] == restored["delete_intent"]["version"]
+    assert intent["issued_at"] >= restored["delete_intent"]["issued_at"]
+    assert len(intent["signature"]) == 64
+    assert after == {**restored, "delete_intent": intent}
     request = review_response.value.request.post_data_json
     submit = {
         **request,

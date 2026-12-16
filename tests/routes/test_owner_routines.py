@@ -1,0 +1,398 @@
+"""The same owner selects one saved routine via the browser, installed command parser and MCP."""
+
+import io
+import json
+import sys
+from copy import deepcopy
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import jsonschema
+import pytest
+from sqlalchemy import select
+
+from shuffify.models.db import JobExecution, db
+from shuffify.services import agent_grants, agent_read, agent_writes
+from shuffify.services.owner.bindings import BINDINGS, manifest
+from shuffify.services.owner.routines import routine_evidence
+from tests.routes.live_review_helpers import serving
+from tests.routes.test_agent_oauth import ORIGIN
+from tests.routes.test_agent_routine_run import _args, _dispatch, _friday
+from tests.routes.test_agent_routine_run import worker as worker
+from tests.routes.test_cli_oauth import issue, renew
+from tests.routes.test_mcp_read_tools import call, rpc
+from tests.routes.test_mcp_writes import _token
+from tests.services.test_agent_reorder import STAMPS, X
+from tests.services.test_agent_reorder import agent as agent
+from tests.services.test_agent_reorder import queued as queued
+from tests.workspaces import session_values
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture
+def browser(agent, monkeypatch):
+    app = agent.queued.app
+    monkeypatch.setitem(app.config, "PUBLIC_ORIGIN", ORIGIN)
+    owner = app.test_client()
+    with owner.session_transaction() as state:
+        state.update(session_values(agent.queued.workspace, access_token=None))
+    return owner
+
+
+@pytest.fixture
+def cli(agent, browser, monkeypatch, capsys):
+    return cli_for(agent.queued.app, browser, monkeypatch, capsys)
+
+
+def cli_for(app, browser, monkeypatch, capsys):
+    monkeypatch.syspath_prepend(str(ROOT / "cli/src"))
+    from raccoon_cli import main
+
+    auth = issue(app, browser)
+    url = "/api/cli-sessions/grants/" + auth["grant_ref"] + "/write-access"
+    assert browser.post(url, json={"write_enabled": True}).status_code == 200
+
+    def post(path, body, *, token=None, timeout=30):
+        response = app.test_client().post(
+            path, data=main.client.encode_arguments(body), content_type="application/json",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        return response.status_code, response.json
+
+    def select_session(*args, **kwargs):
+        return "home", {"grant_ref": auth["grant_ref"], "workspace_ref": auth["workspace_ref"]}, auth["access_token"]
+
+    monkeypatch.setattr(main.client, "post", post)
+    monkeypatch.setattr(main.profiles, "select", select_session)
+
+    def invoke(*args, expected=0):
+        code = main.main([*args, "--json"])
+        output = capsys.readouterr()
+        assert code == expected, output
+        assert output.out.count("\n") == 1
+        result = json.loads(output.out)
+        return result["data"] if result["ok"] else result["error"]
+
+    return invoke
+
+
+def test_generated_artifacts_and_closed_requests_match_the_server():
+    assert len({entry.command for entry in BINDINGS}) == len({entry.path for entry in BINDINGS}) == len(BINDINGS)
+    assert json.loads((ROOT / "cli/src/raccoon_cli/operations.json").read_text()) == manifest()
+    context = SimpleNamespace(scopes=agent_grants.SCOPES, write_enabled=True)
+    exposed = {tool["name"]: tool for tool in agent_read.tool_definitions(context)}
+    assert set(exposed) == {entry.tool for entry in BINDINGS} | {"get_operation_status"}
+    commands = manifest()
+    private_fields = {"workspace_id", "grant_id", "history", "journal", "command", "reserved_targets",
+                      "token", "track_uris", "write_enabled", "force", "yes", "skip_confirmation"}
+    for binding in BINDINGS:
+        tool = exposed[binding.tool]
+        schema = tool["inputSchema"]
+        jsonschema.Draft202012Validator.check_schema(schema)
+        assert "$ref" not in json.dumps(schema)
+        assert agent_grants._TOOL.fullmatch(binding.tool)
+        assert schema.get("additionalProperties") is False
+        assert not private_fields.intersection(schema["properties"])
+        assert ("confirmed" in schema["properties"]) == (binding.tool == agent_writes.APPLY)
+        assert binding.path == commands[binding.command]["path"]
+        assert schema == commands[binding.command]["input"]
+        if "outputSchema" in tool:
+            jsonschema.Draft202012Validator.check_schema(tool["outputSchema"])
+    assert all(len(code) <= 20 for code in agent_grants.RESULT_CLASSES)
+    context.write_enabled = False
+    assert set(agent_read.available_tools(context)).isdisjoint(agent_writes.TOOLS)
+    contract = json.loads((ROOT / "tests/contracts/owner/routine.json").read_text())
+    assert contract == {name: {"request": agent_read._INPUT[name], "result": agent_read._DATA[name]}
+                        for name in agent_read.OWNER_READS}
+    for spec in contract.values():
+        jsonschema.Draft202012Validator.check_schema(spec["request"])
+        jsonschema.Draft202012Validator.check_schema(spec["result"])
+        assert not spec["request"]["additionalProperties"]
+
+
+def test_friday_selection_is_identical_and_never_picks_a_first_match(agent, browser, cli):
+    token = _token(agent)
+    first, second, advanced = (_friday(agent) for _ in range(3))
+    advanced.advanced_cron = True
+    first.target_playlist_name = "DO NOT DISCLOSE"
+    db.session.commit()
+    args = {"weekday": "fri"}
+    page = cli("routine", "list", "--weekday", "fri")
+    assert page == browser.post("/api/owner/web/v1/routines/list", json=args).json["data"]
+    assert page == call(agent.queued.app, token, "list_routines", args)["data"]
+    jsonschema.validate(page, agent_read._DATA["list_routines"])
+    assert [entry["schedule_id"] for entry in page["items"]] == [first.id, second.id]
+    assert cli("routine", "list", "--weekday", "fri", "--job-type", "shuffle") == page
+    other = {"weekday": "fri", "job_type": "raid"}
+    empty = cli("routine", "list", "--weekday", "fri", "--job-type", "raid")
+    assert empty == browser.post("/api/owner/web/v1/routines/list", json=other).json["data"]
+    assert empty == call(agent.queued.app, token, "list_routines", other)["data"]
+    assert empty["items"] == [] and empty["advanced_count"] == 0
+    assert page["advanced_count"] == 1 and "DO NOT DISCLOSE" not in json.dumps(page)
+    assert not agent.queued.world.requests and not db.session.scalar(select(JobExecution.id))
+    ref = _args(second)["routine_ref"]
+    detail = cli("routine", "get", "--routine-ref", ref)
+    assert detail == call(agent.queued.app, token, "get_routine", {"schedule_id": second.id})["data"]
+    assert detail["timing"] == {"kind": "weekly", "time": "18:00", "weekday": "fri", "timezone": "America/New_York"}
+    assert detail["revision"] == _args(second)["expected_revision"]
+    cursor = cli("routine", "list", "--limit", "1")["next_cursor"]
+    assert cli("routine", "list", "--limit", "1", "--cursor", cursor)["items"] == [detail]
+    assert cli("routine", "list", "--weekday", "mon", "--cursor", cursor, expected=2)["code"] == "invalid_cursor"
+    assert call(agent.queued.app, token, "list_routines", {"cursor": cursor})["error"]["code"] == "invalid_cursor"
+
+
+@pytest.mark.parametrize("tool,path,args", [
+    ("list_routines", "list", {"weekday": "Friday"}), ("list_routines", "list", {"workspace_id": 1}),
+    ("list_routines", "list", {"limit": True}), ("list_routines", "list", {"limit": 51}),
+    ("list_routines", "list", {"state": None}), ("get_routine", "get", {"schedule_id": 0}),
+    ("get_routine", "get", {"schedule_id": True}), ("get_routine", "get", {}),
+    ("get_routine", "get", {"schedule_id": 1, "routine_ref": "a" * 32}),
+])
+def test_invalid_selectors_share_refusal(agent, browser, tool, path, args):
+    token = _token(agent)
+    error = call(agent.queued.app, token, tool, args)["error"]
+    response = browser.post("/api/owner/web/v1/routines/" + path, json=args)
+    assert response.status_code == 400 and response.json["error"] == error
+    assert error == {"code": "invalid_input", "retryable": False}
+
+
+def test_cli_refresh_recovers_only_settled_receipts_with_unchanged_permission(agent, browser):
+    app = agent.queued.app
+    session = issue(app, browser)
+    toggle = "/api/cli-sessions/grants/" + session["grant_ref"] + "/write-access"
+    args = _args(_friday(agent))
+
+    def post(path, data):
+        return app.test_client().post("/api/owner/v1/" + path, json=data,
+                                      headers={"Authorization": "Bearer " + session["access_token"]})
+
+    denied = post("routines/run/preview", args)
+    _, read_token = agent_grants.create_grant(db.session, agent.owner, agent.workspace_id)
+    db.session.commit()
+    mcp = rpc(app, read_token, "tools/call", {"name": "preview_routine_run", "arguments": args})
+    assert denied.status_code == 403 and denied.json["error"]["code"] == "scope_denied"
+    assert mcp.json["result"]["structuredContent"]["error"] == denied.json["error"]
+    assert not agent.queued.world.requests and not JobExecution.query.count()
+
+    assert browser.post(toggle, json={"write_enabled": True}).status_code == 200
+    refs = [{"preview_ref": post("routines/run/preview", args).json["data"]["preview_ref"]} for _ in range(2)]
+    confirm = {**refs[0], "confirmed": True}
+    receipt = post("previews/apply", confirm)
+    assert receipt.status_code == 202
+    renewed = renew(app, session)
+    assert renewed.status_code == 200 and renewed.json["grant_ref"] == session["grant_ref"]
+    session = renewed.json
+    assert post("previews/get", refs[0]).json == receipt.json
+    assert post("previews/apply", confirm).json == receipt.json
+    assert post("previews/get", refs[1]).status_code == 404
+    assert post("previews/apply", {**refs[1], "confirmed": True}).status_code == 404
+    for enabled in (False, True):
+        assert browser.post(toggle, json={"write_enabled": enabled}).status_code == 200
+    assert post("previews/get", refs[0]).status_code == 404
+    assert JobExecution.query.count() == 1 and not agent.queued.world.requests
+
+
+def test_saved_friday_run_accepts_collaborators_and_rechecks_edit_access(agent, browser, cli):
+    app = agent.queued.app
+    world = agent.queued.world
+    world.owner, world.collaborative = "another-user", True
+    token = _token(agent)
+    row = _friday(agent)
+    args = _args(row)
+    with serving(agent.queued.api):
+        web = browser.get(f"/api/schedules/{row.id}/run-context")
+    assert web.status_code == 200
+    preview = call(app, token, "preview_routine_run", args)["data"]
+    local = cli("routine", "run", "--routine-ref", args["routine_ref"],
+                "--expected-revision", args["expected_revision"])
+    assert local["position_mapping"] == preview["position_mapping"]
+    assert local["position_mapping"] == web.json["context"]["run_once"]["position_mapping"]
+    world.collaborative = False
+    decision = {"preview_ref": preview["preview_ref"], "confirmed": True}
+    assert not call(app, token, "preview_routine_run", args)["ok"]
+    # Confirming an existing review admits locally. The worker checks fresh access before writing.
+    assert call(app, token, "apply_preview", decision)["ok"]
+    assert _dispatch(agent, JobExecution.query.one().id).state != "succeeded"
+    assert not world.requests
+
+
+def test_only_current_workspace_references_are_usable(agent, browser):
+    row = _friday(agent)
+    token = _token(agent)
+    for kind, wid in [("run", agent.workspace_id), ("routine", agent.workspace_id + 1)]:
+        ref = agent_read.make_ref(kind, wid, row.id)
+        response = call(agent.queued.app, token, "get_routine", {"routine_ref": ref})
+        assert response == call(agent.queued.app, token, "get_routine", {"schedule_id": row.id + 1})
+        assert response["error"]["code"] == "not_found"
+    for path in ("/api/owner/web/v1/routines/list", "/api/owner/v1/routines/list"):
+        assert browser.post(path, json={}, headers={"Authorization": f"Bearer {token}"}).status_code == 401
+
+
+class Terminal(io.StringIO):
+    def isatty(self):
+        return True
+
+
+def test_command_to_worker_and_cross_surface_receipt(agent, browser, cli, monkeypatch):
+    app = agent.queued.app
+    monkeypatch.setitem(app.extensions, "interactive_queue_limit", MagicMock())
+    token = _token(agent)
+    row = _friday(agent)
+    initial = _args(row)
+    world = agent.queued.world
+    dates = [STAMPS[k] for k in ("K", "O", "N")]
+    world.uris, world.stamps = [X] * 3, list(dates)
+    agent.pin(1)
+    ref = initial["routine_ref"]
+    for change, expected in [(2, "target_verified"), (0, "unchanged_verified")]:
+        review = cli("routine", "run", "--routine-ref", ref, "--expected-revision", initial["expected_revision"])
+        assert review["occurrence_only"] is bool(change)
+        assert bool(review["recovery_warning"]) is bool(change)
+        cmd = ("preview", "apply", "--preview-ref", review["preview_ref"])
+        with monkeypatch.context() as streams:
+            streams.setattr(sys, "stdin", io.StringIO("yes\n"))
+            assert cli(*cmd, expected=4)["code"] == "confirmation_required"
+            streams.setattr(sys, "stdin", Terminal("y\n"))
+            streams.setattr(sys, "stderr", Terminal())
+            receipt = cli(*cmd, expected=6)
+        assert receipt == cli(*cmd, expected=6)
+        run = receipt["run_ref"]
+        assert receipt["channel"] == "cli" and receipt["trigger"] == "manual"
+        queued = cli("operation", "get", "--run-ref", run, expected=6)
+        assert queued["effect"] == "unknown" and queued["routine_detail"] is None
+        operation_id = agent_read.parse_ref("run", row.workspace_id, run)
+        finished = _dispatch(agent, operation_id)
+        assert finished.state == "succeeded"
+        _assert_incomplete_proof_is_never_verified(finished, change)
+        status = cli("operation", "get", "--run-ref", run)
+        assert (status["effect"], status["changed_positions"]) == (expected, change)
+        detail = status["routine_detail"]
+        assert detail["execution_record"] == "complete"
+        (step,) = detail["steps"]
+        assert step["step"] == "shuffle" and step["status"] == "complete"
+        assert step["resources"][0]["affected_count"] == change
+        assert "resource" not in step["resources"][0] and X not in json.dumps(detail)
+        assert "routine_detail" not in call(app, token, "get_operation_status", {"run_ref": run})["data"]
+        assert status == call(app, token, "get_run", {"run_ref": run})["data"]
+        assert status == browser.post("/api/owner/web/v1/operations/get", json={"run_ref": run}).json["data"]
+        history = cli("routine", "history", "--routine-ref", ref)
+        assert history["items"][0]["run_ref"] == run and history["items"][0]["trigger"] == "manual"
+        assert history == call(app, token, "list_routine_history", {"routine_ref": ref})["data"]
+        assert cli("routine", "latest")["items"] == [{"routine_ref": ref, "latest": history["items"][0]}]
+        activity = cli("activity", "get", "--run-ref", run)
+        assert activity["run_ref"] == run and activity["origin"] == "manual"
+        assert world.stamps == list(reversed(dates))
+        db.session.refresh(row)
+        assert _args(row) == initial
+    assert len(history["items"]) == 2
+
+
+def _assert_incomplete_proof_is_never_verified(finished, changed):
+    journal = finished.journal
+
+    def check_unproven(altered):
+        effect, count, detail = routine_evidence(finished.id, "succeeded", altered)
+        assert (effect, count) == ("unknown", None)
+        if detail is not None:
+            for step in detail.steps:
+                assert step.status == "unknown" and not step.counts
+                assert all(fact.status == "unknown" and fact.affected_count is None for fact in step.resources)
+
+    for state in ("queued", "running", "compensating"):
+        stale = deepcopy(journal)
+        stale["result"]["result_detail"]["outcome"] = "partial"
+        assert routine_evidence(finished.id, state, stale) == ("unknown", None, None)
+    altered = deepcopy(journal)
+    altered.pop("boundaries")
+    check_unproven(altered)
+    if changed:
+        for state in ("prepared", "rejected", "dispatched"):
+            altered = deepcopy(journal)
+            altered["plans"][0]["batches"][0]["state"] = state
+            check_unproven(altered)
+        for key, value in (("resource", "other"), ("batches", [])):
+            altered = deepcopy(journal)
+            altered["plans"][0][key] = value
+            check_unproven(altered)
+    else:
+        for key, value in (("track_uris", None), ("track_added_at", []), ("track_added_at", ["?"] * 3)):
+            altered = deepcopy(journal)
+            result = altered["boundaries"]["accepted"][0]["result"]
+            for side in ("before", "after"):
+                for view in result[side].values():
+                    view[key] = value
+            check_unproven(altered)
+
+
+def test_partial_step_history_is_scoped_to_the_execution_and_redacted():
+    raw = {
+        "version": 1, "operation": "raid_and_shuffle", "outcome": "partial", "run_state": "finished",
+        "execution_id": 16, "execution_record": "unknown", "resource_ids": {"target": "private-id"},
+        "steps": [
+            {"step": "raid", "status": "complete", "counts": {"tracks_collected": 4, "private": 42},
+             "resources": [{"resource": "private-id", "kind": "target", "status": "complete",
+                            "affected_count": 4, "dispatched": True, "track_uris": ["private-track"]}],
+             "bookkeeping": [{"kind": "pending_stage", "status": "complete", "resource": "private-id",
+                              "affected_count": 4}]},
+            {"step": "shuffle", "status": "failed", "error": "private message"},
+        ],
+    }
+    journal = {"result": {"result_detail": raw}}
+    effect, count, detail = routine_evidence(16, "needs_attention", journal)
+    assert (effect, count) == ("partial_known", None)
+    assert [(s.step, s.status) for s in detail.steps] == [("raid", "complete"), ("shuffle", "failed")]
+    assert detail.steps[0].bookkeeping[0].affected_count == 4
+    assert "private" not in detail.model_dump_json()
+    assert routine_evidence(17, "needs_attention", journal) == ("unknown", None, None)
+    assert routine_evidence(16, "succeeded", {}) == ("unknown", None, None)
+    journal["plans"] = [{"resource": "private-id", "batches": [{"state": "dispatched"}]}]
+    effect, count, detail = routine_evidence(16, "needs_attention", journal)
+    assert (effect, count) == ("unknown", None)
+    assert detail.steps[0].status == "unknown" and detail.steps[0].counts == []
+    assert detail.steps[0].resources[0].affected_count is None
+    assert detail.steps[0].bookkeeping[0].affected_count is None
+    raw["run_state"] = "running"
+    assert routine_evidence(16, "succeeded", journal) == ("unknown", None, None)
+
+
+def test_long_playlist_range_is_one_reviewed_write_across_all_surfaces(agent, browser, cli, monkeypatch):
+    """A small sorted tail can move in one request even when the playlist has a thousand tracks."""
+    from tests.routes.test_agent_routine_run import _browser
+
+    app = agent.queued.app
+    monkeypatch.setitem(app.extensions, "interactive_queue_limit", MagicMock())
+    row = _friday(agent)
+    before = _args(row)
+    token = _token(agent)
+    world = agent.queued.world
+    world.uris[:] = [f"spotify:track:{index:022d}" for index in range(1_000)]
+    world.uris[950] = world.uris[0]  # A differently dated copy crosses its original.
+    world.stamps[:] = [STAMPS["O"]] * 950 + [STAMPS["N"]] * 50
+    baseline = world.rows()
+    command = cli("routine", "run", "--routine-ref", before["routine_ref"],
+                  "--expected-revision", before["expected_revision"])
+    preview = call(app, token, "preview_routine_run", before)["data"]
+    web = _browser(agent)
+    with serving(agent.queued.api):
+        review = web.get(f"/api/schedules/{row.id}/run-context").json["context"]
+    assert command["move_count"] == 1
+    for field in ("move_count", "position_mapping", "track_count", "revision", "changes_schedule"):
+        assert command[field] == preview[field] == review["run_once"][field]
+    assert command["position_mapping"] == [*range(951, 1_001), *range(1, 951)]
+    assert not world.requests
+    receipt = call(app, token, "apply_preview", {"preview_ref": preview["preview_ref"], "confirmed": True})["data"]
+    run = receipt["run_ref"]
+    assert cli("operation", "get", "--run-ref", run, expected=6)["state"] == "queued"
+    done = _dispatch(agent, agent_read.parse_ref("run", row.workspace_id, run))
+    assert done.state == "succeeded"
+    assert world.requests == [("PUT", {"range_start": 950, "insert_before": 0, "range_length": 50,
+                                       "snapshot_id": "1"})]
+    assert world.rows() == baseline[950:] + baseline[:950]
+    result = cli("operation", "get", "--run-ref", run)
+    assert result == call(app, token, "get_run", {"run_ref": run})["data"]
+    assert result == browser.post("/api/owner/web/v1/operations/get", json={"run_ref": run}).json["data"]
+    assert (result["effect"], result["changed_positions"]) == ("target_verified", 1_000)
+    db.session.refresh(row)
+    assert _args(row) == before

@@ -72,6 +72,20 @@ TRANSITIONS = {
 }
 
 
+def access_snapshot(storage, workspace_id):
+    # Read scalar columns so a previously loaded connection cannot supply the grant.
+    return storage.execute(
+        select(Workspace.id, Workspace.user_id, SpotifyConnection.id.label("connection_id"),
+               SpotifyConnection.status, SpotifyConnection.credential_generation, SpotifyConnection.control_generation,
+               WorkspaceControl.state, WorkspaceControl.generation,
+               history_visible().label("history_visible"))
+        .select_from(Workspace).join(User, Workspace.user_id == User.id)
+        .outerjoin(SpotifyConnection, SpotifyConnection.workspace_id == Workspace.id)
+        .outerjoin(WorkspaceControl, WorkspaceControl.workspace_id == Workspace.id)
+        .where(Workspace.id == workspace_id, User.is_active.is_(True))
+    ).one_or_none()
+
+
 def type_options():
     return [{"value": kind, "label": label} for kind, label in sorted(FEED_TYPES.items(), key=lambda item: item[1])]
 
@@ -129,6 +143,8 @@ def _event_rows(workspace_id, show_spotify):
                        SpotifyConnection.broken_reason, grant_ended.label("grant_ended"),
                        Schedule.target_playlist_name, Schedule.job_type, SpotifyGrantErasure.outcome_unknown,
                        starter_attribution.label("starter_attribution"),
+                       JobExecution.payload["command"]["cleanup"][0]["kind"].as_string().label("source_task"),
+                       JobExecution.journal["result"]["rollback_scope"].as_string().label("rollback_scope"),
                        history_visible().label("history_visible"), _recorded_origin().label("origin")).join(
         Workspace, Workspace.id == Event.workspace_id,
     ).join(User, User.id == Workspace.user_id).outerjoin(
@@ -227,10 +243,16 @@ def _entry(row, show_spotify):
             "routine_unchanged_failure": "Consecutive scheduled runs failed for the same reason without changes.",
             "routine_busy": "Consecutive scheduled runs missed their retry window while the playlist was busy.",
         }.get(event.type, value["description"])
+        if row.rollback_scope == "track_order_only" and row.JobExecution.state == "rolled_back":
+            value["rollback_scope"] = "track_order_only"
+            value["description"] = "Rollback covers the track order only. Spotify may have reset Date Added."
         if run["schedule_id"] is not None:
             value["href"] = f"/routines?routine_id={run['schedule_id']}&view=history"
     elif show_spotify and row.JobExecution is not None:
         value["operation_id"] = row.JobExecution.id
+        if (row.JobExecution.kind == "workshop_commit" and row.JobExecution.state == "succeeded"
+                and row.source_task in ("promote", "append", "return")):
+            value["source_tasks"] = True
         value["description"] = {
             "queued": "Queued.", "running": "In progress.", "compensating": "Restoration in progress.",
             "succeeded": "Completed.", "failed": "The operation failed.", "rolled_back": "A rollback was recorded.",

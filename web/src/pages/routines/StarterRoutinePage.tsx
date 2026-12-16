@@ -1,3 +1,4 @@
+import { RunPreview } from "./RunPreview";
 import {
   useEffect,
   useEffectEvent,
@@ -1290,6 +1291,7 @@ function ManualShuffle({
       {!review && !pending && !entry && !changed && !error && (
         <p role="status">Loading manual run review…</p>
       )}
+      {!entry && review && !unknown && <RunPreview review={review} />}
       {!entry && review && !unknown && (
         <ul className="sh-starter-candidates">
           {review.resources.map((resource, index) => (

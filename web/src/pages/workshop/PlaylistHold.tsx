@@ -1,15 +1,48 @@
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
 import { useServices } from "../../auth/SessionProvider";
 import { Button } from "../../components/ui/controls";
 
 type Review = { version: number; issued_at: number; signature: string };
+
+type Details = { name?: string | null; description?: string | null; public?: boolean | null };
+
+export function HoldReviewLink({ ticket }: { ticket: string }) {
+  const { api } = useServices();
+  const [target, setTarget] = useState<string>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    void api.request<{ playlist_id: string }>("/api/operations/hold-review", {
+      method: "POST", json: { ticket }, signal, cache: "no-store",
+    }).then(response => {
+      if (signal.aborted) return;
+      if (response.status !== "completed" || typeof response.data.playlist_id !== "string" || !response.data.playlist_id) {
+        setFailed(true);
+      } else {
+        setTarget(response.data.playlist_id);
+      }
+    }).catch(() => {
+      if (!signal.aborted) setFailed(true);
+    });
+    return () => controller.abort();
+  }, [api, ticket]);
+  return <div className="sh-container sh-foundation-page">
+    <h1 className="sh-heading">Playlist hold</h1>
+    {target ? <>
+      <PlaylistHold playlistId={target} />
+      <Link className="sh-button-secondary" to={"/workshop/" + encodeURIComponent(target)}>Open Workshop</Link>
+    </> : <p role="status">{failed ? "This link is unavailable. Request a fresh review." : "Checking this link…"}</p>}
+  </div>;
+}
 
 type Evidence = {
   history: "verified" | "acknowledged";
   version_matches: boolean | null;
   order_matches: boolean | null;
 };
-type Hold = { review: Review; evidence: Evidence | null };
+type Hold = { review: Review; evidence: Evidence | null; current: Details | null };
 
 function comparison(matches: boolean | null, same: string, different: string, unknown: string) {
   if (matches === true) return same;
@@ -55,7 +88,7 @@ function ReviewEvidence({ evidence }: Pick<Hold, "evidence">) {
 
 type Props = {
   playlistId: string;
-  refreshHolds: () => Promise<void>;
+  refreshHolds?: () => Promise<void>;
 };
 
 export function PlaylistHold(props: Props) {
@@ -77,7 +110,12 @@ function HoldDecision({ playlistId, refreshHolds }: Props) {
     setBusy(true);
     setMessage("");
     try {
-      const result = await api.request<{ review: Review | null; evidence?: Evidence | null; message: string }>(
+      const result = await api.request<{
+        review: Review | null;
+        evidence?: Evidence | null;
+        current_metadata?: Details | null;
+        message: string;
+      }>(
         `/api/playlist/${encodeURIComponent(playlistId)}/operation-review`,
         review ? { method: "POST", json: { review } } : {},
       );
@@ -87,12 +125,12 @@ function HoldDecision({ playlistId, refreshHolds }: Props) {
         setMessage(result.data.message);
       } else {
         const { review: next, evidence = null } = result.data;
-        setHold(next ? { review: next, evidence } : null);
+        setHold(next ? { review: next, evidence, current: result.data.current_metadata ?? null } : null);
         setMessage(next ? "" : "This playlist has no hold to review.");
       }
       if (review || !result.data.review) {
         try {
-          await refreshHolds();
+          await refreshHolds?.();
         } catch {
           setMessage(review
             ? "The hold was released. Review again to refresh the Workshop receipt."
@@ -112,10 +150,29 @@ function HoldDecision({ playlistId, refreshHolds }: Props) {
         <>
           <div className="sh-workshop-panel-stack">
             <h3 tabIndex={-1} ref={heading}>Keep this version?</h3>
+            {hold.current && (
+              <>
+                <dl className="sh-tools-facts">
+                  <div>
+                    <dt>Name</dt>
+                    <dd>{hold.current.name || "Unavailable"}</dd>
+                  </div>
+                  <div>
+                    <dt>Visibility</dt>
+                    <dd>{hold.current.public == null ? "Unavailable" : hold.current.public ? "Public" : "Private"}</dd>
+                  </div>
+                </dl>
+                <div>
+                  <p className="sh-caption sh-text-muted">Description</p>
+                  <p>{hold.current.description || "No description"}</p>
+                </div>
+              </>
+            )}
             <ReviewEvidence evidence={hold.evidence} />
             <p className="sh-caption sh-text-muted">
-              Keeping this playlist releases this hold for future changes. It won’t
-              restore tracks, repeat the change or rerun a skipped time slot.
+              Keeping this playlist releases one hold on future changes. Other holds
+              and restore options stay in place. It won’t restore tracks, repeat the
+              change or rerun a skipped time slot.
             </p>
           </div>
           <a

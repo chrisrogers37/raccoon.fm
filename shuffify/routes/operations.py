@@ -234,6 +234,24 @@ def operation_restore_admit(operation_id, workspace=None):
     )
 
 
+@api_bp.post("/operations/hold-review")
+@no_store
+@require_session_and_db
+def open_playlist_hold(workspace=None):
+    """Open one private Workshop. The link neither loads approval nor releases a hold."""
+    from flask import request
+
+    from shuffify.services.owner.holds import workshop_target
+
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or set(body) != {"ticket"} or request.args or "Authorization" in request.headers:
+        return json_error("Invalid hold link.", 400)
+    target = workshop_target(workspace, body["ticket"]) if can_show_spotify_history(workspace) else None
+    if target is None:
+        return json_error("This hold link is unavailable. Request a new review.", 404)
+    return json_success("Playlist hold selected.", playlist_id=target)
+
+
 @api_bp.route("/playlist/<playlist_id>/operation-review", methods=["GET", "POST"])
 @no_store
 @require_auth_and_db
@@ -258,19 +276,24 @@ def playlist_operation_review(playlist_id, api=None, workspace=None):
     )
     if error:
         return error
+    from shuffify.services.owner.holds import playlist_revision
+
     snapshot = playlist["snapshot_id"]
+    revision = playlist_revision(playlist)
     repo = OperationRepository()
     if applying:
-        if not repo.attention_review(workspace.id, playlist_id, snapshot, confirmation=body["review"]):
+        if not repo.attention_review(workspace.id, playlist_id, snapshot, confirmation=body["review"],
+                                     playlist_revision=revision):
             return json_error("This review has changed or expired. Review the playlist again.", 409)
         return json_success("Released the reviewed hold on this playlist.")
-    review, recorded = repo.attention_hold(workspace.id, playlist_id, snapshot)
+    review, recorded = repo.attention_hold(workspace.id, playlist_id, snapshot, playlist_revision=revision)
     evidence = None
     if recorded is not None:
         evidence, error = _compare_hold(api, workspace.spotify_connection.spotify_id, playlist_id, snapshot, recorded)
         if error:
             return error
-    return json_success("Playlist review loaded.", review=review, evidence=evidence)
+    metadata = {key: playlist.get(key) for key in ("name", "description", "public")} if review else None
+    return json_success("Playlist review loaded.", review=review, current_metadata=metadata, evidence=evidence)
 
 
 def _compare_hold(api, spotify_id, playlist_id, snapshot, recorded):

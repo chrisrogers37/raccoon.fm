@@ -1,0 +1,256 @@
+"""Owner snapshot timeline, confirmed local changes and journaled restore using only fixture Spotify."""
+
+import json
+from contextlib import contextmanager
+
+import pytest
+
+from shuffify.enums import SnapshotType
+from shuffify.models.db import JobExecution, PlaylistSnapshot, db
+from shuffify.services import agent_read, agent_writes
+from shuffify.services.operations.history import HistoryStore
+from shuffify.services.operations.repository import OperationRepository
+from shuffify.services.playlist_snapshot_service import PlaylistSnapshotService
+from shuffify.services.user_settings_service import UserSettingsService
+from tests.routes.test_agent_confirmed_changes import set_write
+from tests.routes.test_agent_connections import create, sign_in
+from tests.routes.test_agent_oauth import ORIGIN
+from tests.routes.test_mcp_playlist_targets import URL, provider, ref_of
+from tests.routes.test_mcp_read_tools import call, rpc
+from tests.routes.test_mcp_writes import worker as worker
+from tests.routes.test_owner_settings import device, device_call, reviewed
+from tests.routes.test_spotify_app import postgres_app as postgres_app
+from tests.services.operations.test_crash_recovery import World, uri
+from tests.services.operations.test_direct_worker_integration import worker_for
+from tests.services.operations.test_queued_direct_services import api_for
+from tests.services.operations.test_repository import postgres_repository as postgres_repository
+
+CURRENT = [uri(1), uri(2), uri(1)]
+DESIRED = [uri(2), uri(1), uri(1)]
+PLAYLIST = "Secret playlist"
+DESCRIPTION = "Personal note"
+
+
+@contextmanager
+def connected(app):
+    app.config["PUBLIC_ORIGIN"] = ORIGIN
+    owner, workspace, _ = sign_in(app, "owner")
+    grant, token = create(owner)
+    set_write(owner, grant["ref"], True)
+    world = World(CURRENT)
+    api = api_for(world)
+    api.get_playlist_summary = api.get_playlist
+    with app.app_context(), provider(api):
+        yield owner, workspace, token, world, ref_of(app, token, url=URL)
+
+
+def save(workspace, tracks=DESIRED, playlist="target"):
+    return PlaylistSnapshotService.create_snapshot(
+        workspace, playlist, PLAYLIST, tracks, SnapshotType.MANUAL, trigger_description=DESCRIPTION,
+    ).id
+
+
+def selected(app, token, playlist):
+    row = call(app, token, "list_snapshots", {"playlist_ref": playlist})["data"]["items"][0]
+    return {"snapshot_ref": row["snapshot_ref"], "expected_revision": row["revision"]}
+
+
+def private(data):
+    encoded = json.dumps(data)
+    for forbidden in (PLAYLIST, DESCRIPTION, "spotify:track:", "track_uris", "playlist_id", "snapshot_id"):
+        assert forbidden not in encoded
+
+
+def test_timeline_is_owned_grant_bound_and_stable(db_app):
+    with connected(db_app) as (owner, workspace, token, world, playlist):
+        save(workspace)
+        save(workspace, [uri(2)])
+        save(workspace, CURRENT, "other")
+        _, foreign, _ = sign_in(db_app, "foreign")
+        save(foreign, [uri(6)])
+        _, other_token = create(owner)
+        cli = device(db_app, owner)
+        args = {"playlist_ref": playlist, "limit": 1}
+        first = call(db_app, token, "list_snapshots", args)["data"]
+        private(first)
+        row, = first["items"]
+        assert row["track_count"] == 1 and row["snapshot_type"] == "manual"
+        selector = {"snapshot_ref": row["snapshot_ref"]}
+        assert call(db_app, token, "get_snapshot", selector)["data"] == row
+        assert call(db_app, other_token, "get_snapshot", selector)["error"]["code"] == "not_found"
+        assert device_call(db_app, cli, "/snapshots/get", selector)["error"]["code"] == "not_found"
+        assert call(db_app, token, "get_snapshot", {"snapshot_ref": playlist})["error"]["code"] == "not_found"
+        wrong_role = call(db_app, token, "list_snapshots", {"playlist_ref": row["snapshot_ref"]})
+        assert wrong_role["error"]["code"] == "not_found"
+        next_args = {**args, "cursor": first["next_cursor"]}
+        second = call(db_app, token, "list_snapshots", next_args)["data"]
+        assert second["next_cursor"] is None and second["items"][0]["track_count"] == 3
+        save(workspace, [uri(4)])
+        assert call(db_app, token, "list_snapshots", next_args)["error"]["code"] == "invalid_cursor"
+        assert not world.writes
+
+
+def test_confirmed_delete_preserves_other_rows_and_rolls_back_when_receipt_fails(db_app, monkeypatch):
+    with connected(db_app) as (_, workspace, token, world, playlist):
+        keep = save(workspace)
+        remove = save(workspace, CURRENT)
+        args = selected(db_app, token, playlist)
+        stale = {**args, "expected_revision": "0" * 64}
+        assert call(db_app, token, "preview_snapshot_delete", stale)["error"]["code"] == "review_changed"
+        change = reviewed(db_app, token, "preview_snapshot_delete", args)
+        assert PlaylistSnapshot.query.count() == 2
+
+        def expire(*args):
+            raise agent_read.ToolError("review_expired")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(agent_writes, "_finish", expire)
+            assert call(db_app, token, "apply_preview", change)["error"]["code"] == "review_expired"
+        assert PlaylistSnapshot.query.count() == 2
+        receipt = call(db_app, token, "apply_preview", change)["data"]
+        assert receipt["status"] == "applied" and receipt["deleted_count"] == 1
+        assert call(db_app, token, "apply_preview", change)["data"] == receipt
+        assert PlaylistSnapshot.query.one().id == keep
+        assert db.session.get(PlaylistSnapshot, remove) is None and not world.writes
+        private(receipt)
+
+
+def test_create_binds_the_current_order_and_rotation_on_cli(db_app):
+    with connected(db_app) as (owner, workspace, _, world, _):
+        cli = device(db_app, owner)
+        UserSettingsService.update(workspace, max_snapshots_per_playlist=1)
+        original = save(workspace)
+        playlist = device_call(db_app, cli, "/playlists/resolve", {"url": URL})["data"]["playlist_ref"]
+        args = {"playlist_ref": playlist}
+        preview = device_call(db_app, cli, "/snapshots/create/preview", args)["data"]
+        assert preview["deleted_count"] == 1 and preview["retention_limit"] == 1
+        assert preview["source"] == "current_playlist" and not preview["changes_spotify"]
+        private(preview)
+        change = {"preview_ref": preview["preview_ref"], "confirmed": True}
+        world.playlists["target"]["track_uris"] = DESIRED
+        assert device_call(db_app, cli, "/previews/apply", change)["error"]["code"] == "review_changed"
+        assert PlaylistSnapshot.query.one().id == original
+        world.playlists["target"]["track_uris"] = CURRENT
+        receipt = device_call(db_app, cli, "/previews/apply", change)["data"]
+        assert receipt["status"] == "applied" and receipt["track_count"] == len(CURRENT)
+        assert device_call(db_app, cli, "/previews/apply", change)["data"] == receipt
+        assert PlaylistSnapshot.query.one().track_uris == CURRENT and not world.writes
+        private(receipt)
+
+
+@pytest.mark.parametrize("fixture", ["db_app", pytest.param("postgres_app", marks=pytest.mark.integration)])
+def test_restore_is_accepted_then_verified_by_the_direct_worker(request, fixture, worker):
+    app = request.getfixturevalue(fixture)
+    with connected(app) as (_, workspace, token, world, playlist):
+        save(workspace)
+        selection = selected(app, token, playlist)
+        preview = call(app, token, "preview_snapshot_restore", selection)["data"]
+        private(preview)
+        assert preview["order_changed"] and not preview["added_count"] and not preview["removed_count"]
+        assert not JobExecution.query.count()
+        change = {"preview_ref": preview["preview_ref"], "confirmed": True}
+        receipt = call(app, token, "apply_preview", change)["data"]
+        assert receipt["status"] == "accepted" and receipt["action"] == "snapshot.restore"
+        assert call(app, token, "apply_preview", change)["data"] == receipt
+        run = {"run_ref": receipt["run_ref"]}
+        status = call(app, token, "get_run", run)["data"]
+        assert status["state"] == "queued" and status["effect"] != "target_verified"
+        assert world.writes == []
+        job = JobExecution.query.one()
+        assert job.kind == "snapshot_restore" and job.payload["command"]["reviewed"]["reviewed_before_order"]
+        scope, job_id = job.payload["history"]["scope"], job.id
+        db.session.rollback()
+        repository = OperationRepository()
+        assert worker_for(app, repository, world).run_once(job_id)
+        assert repository.get(job_id).state == "succeeded"
+        assert world.playlists["target"]["track_uris"] == DESIRED and len(world.writes) == 1
+        entry, history_id = HistoryStore(repository.engine).load(workspace, scope, "target")
+        assert history_id == job_id and entry["states"][entry["current_index"]] == DESIRED
+        result = repository.get(job_id).journal["result"]
+        evidence, = result["operation"]["resources"]
+        assert evidence["step"] == "snapshot_restore" and evidence["verification"] == "ordered"
+        assert evidence["desired_track_uris"] == evidence["current_track_uris"] == DESIRED
+        for field, value in (("step", "shuffle"), ("resource", "elsewhere"), ("current_track_uris", CURRENT),
+                             ("verification", "count"), ("status", "pending"), ("error_code", "unknown")):
+            invalid = {**result, "operation": {**result["operation"], "resources": [{**evidence, field: value}]}}
+            assert agent_read._effect("succeeded", invalid, kind="snapshot_restore", targets=["target"]) == "unknown"
+        status = call(app, token, "get_run", run)["data"]
+        assert status["state"] == "succeeded" and status["effect"] == "target_verified"
+        assert call(app, token, "apply_preview", change)["data"] == receipt
+        assert JobExecution.query.count() == 1
+        private(receipt)
+        unchanged = call(app, token, "preview_snapshot_restore", selection)["data"]
+        assert unchanged["status"] == "no_changes" and "preview_ref" not in unchanged
+
+
+@pytest.mark.parametrize("tool", ["preview_snapshot_restore", "preview_snapshot_delete"])
+def test_reviewed_snapshot_replacement_does_not_get_an_approval(db_app, worker, tool):
+    with connected(db_app) as (_, workspace, token, world, playlist):
+        key = save(workspace)
+        selection = selected(db_app, token, playlist)
+        approval = reviewed(db_app, token, tool, selection)
+        row = db.session.get(PlaylistSnapshot, key)
+        row.track_uris = CURRENT
+        db.session.commit()
+        assert call(db_app, token, "apply_preview", approval)["error"]["code"] == "review_changed"
+        assert call(db_app, token, "get_snapshot", {
+            "snapshot_ref": selection["snapshot_ref"],
+        })["error"]["code"] == "not_found"
+        assert PlaylistSnapshot.query.one().track_uris == CURRENT
+        assert not JobExecution.query.count() and not world.writes
+
+
+def test_restore_order_is_checked_before_and_after_queue_admission(db_app, worker):
+    with connected(db_app) as (_, workspace, token, world, playlist):
+        save(workspace)
+        approval = reviewed(db_app, token, "preview_snapshot_restore", selected(db_app, token, playlist))
+        changed = [uri(1), uri(1), uri(2)]
+        world.playlists["target"]["track_uris"] = changed
+        assert call(db_app, token, "apply_preview", approval)["error"]["code"] == "review_changed"
+        assert not JobExecution.query.count()
+        world.playlists["target"]["track_uris"] = CURRENT
+        receipt = call(db_app, token, "apply_preview", approval)["data"]
+        assert receipt["status"] == "accepted"
+        job_id = JobExecution.query.one().id
+        world.playlists["target"]["track_uris"] = changed
+        db.session.rollback()
+        repository = OperationRepository()
+        assert worker_for(db_app, repository, world).run_once(job_id)
+        assert repository.get(job_id).state == "failed"
+        assert not world.writes and world.playlists["target"]["track_uris"] == changed
+        status = call(db_app, token, "get_run", {"run_ref": receipt["run_ref"]})["data"]
+        assert status["effect"] != "target_verified"
+        assert call(db_app, token, "apply_preview", approval)["data"] == receipt
+
+
+def test_create_rechecks_retention_and_permission(db_app):
+    with connected(db_app) as (owner, workspace, token, world, playlist):
+        save(workspace)
+        args = {"playlist_ref": playlist}
+        assert call(db_app, token, "preview_snapshot_create", {
+            **args, "track_uris": CURRENT,
+        })["error"]["code"] == "invalid_input"
+        approval = reviewed(db_app, token, "preview_snapshot_create", args)
+        UserSettingsService.update(workspace, max_snapshots_per_playlist=1)
+        assert call(db_app, token, "apply_preview", approval)["error"]["code"] == "review_changed"
+        grant = owner.get("/api/agent-connections").json["grants"][0]
+        set_write(owner, grant["ref"], False)
+        response = rpc(db_app, token, "tools/call", {"name": "apply_preview", "arguments": approval})
+        assert response.json["result"]["structuredContent"]["error"]["code"] == "scope_denied"
+        assert PlaylistSnapshot.query.one().track_uris == DESIRED and not world.writes
+
+
+def test_holds_and_busy_operations_do_not_allow_snapshot_changes(db_app):
+    with connected(db_app) as (_, workspace, token, world, playlist):
+        save(workspace)
+        choice = selected(db_app, token, playlist)
+        repository = OperationRepository()
+        accepted = repository.enqueue(kind="shuffle", workspace_id=workspace, targets=["target"], payload={})
+        for state, expected in (("queued", "playlist_busy"), ("needs_attention", "check_playlist")):
+            row = db.session.get(JobExecution, accepted.id)
+            row.state = state
+            db.session.commit()
+            for tool, args in (("preview_snapshot_delete", choice), ("preview_snapshot_restore", choice),
+                               ("preview_snapshot_create", {"playlist_ref": playlist})):
+                assert call(db_app, token, tool, args)["error"]["code"] == expected
+        assert PlaylistSnapshot.query.one().track_uris == DESIRED and not world.writes

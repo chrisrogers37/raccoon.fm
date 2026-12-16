@@ -4,6 +4,21 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { commitPreflight } from "../src/pages/workshop/core/save-plan.ts";
 
+test("a replacement cannot retain a pinned copy by leaving its slot unchanged", () => {
+  const baseline = ["a", "x", "b", "c", "x"];
+  const draft = {
+    baseline_track_uris: baseline,
+    baseline_added_at: baseline.map((_, i) => `2026-01-0${i + 1}T00:00:00Z`),
+    baseline_snapshot_id: "snapshot",
+  };
+  const plan = (sources, pinned) => commitPreflight({
+    ...draft, sources, track_uris: sources.map(i => baseline[i]),
+  }, pinned);
+  assert.equal(plan([2, 1, 0, 4], true).error, "pin_unresolved");
+  assert.equal(plan([2, 1, 0, 4], false).mode, "replace");
+  assert.equal(plan([0, 1, 2, 4], true).mode, "remove");
+});
+
 const vectors = JSON.parse(
   readFileSync(new URL("../../tests/fixtures/workshop_save_preflight.json", import.meta.url), "utf8"),
 );

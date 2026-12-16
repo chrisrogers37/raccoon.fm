@@ -10,6 +10,7 @@ import {
   refPrefix, revokeGrant, rotateGrant, setAccess, setWriteAccess, showTime, tokenVariable,
 } from "./model";
 import { AgentSetup, CheckAgentRead, CopyValue } from "./AgentSetup";
+import type { Review } from "../settings/OwnerReview";
 import type { AgentAccount } from "./AgentSetup";
 import type { Grant, HistoryItem, Issued, Overview } from "./model";
 
@@ -21,7 +22,15 @@ function failure(error: unknown, unknownMessage: string): string {
 
 type Shown = { ref: string; label: string; token: string };
 
-export function AgentConnectionsPage({ mcpUrl, account }: { mcpUrl: string | null; account: AgentAccount }) {
+export function AgentConnectionsPage({ mcpUrl, account, review }: {
+  mcpUrl: string | null; account: AgentAccount; review?: Review;
+}) {
+  const action = review?.command;
+  const target = review?.options.grant_ref;
+  const showHistory = !review || action === "connection history";
+  const historyStart = review?.options.cursor ?? null;
+  const historyLimit = review?.options.limit ?? 25;
+  const showList = !review || action === "connection list" || !!target;
   const { api } = useServices();
   const { confirm } = useConfirm();
   const [overview, setOverview] = useState<Overview | null>(null);
@@ -35,8 +44,8 @@ export function AgentConnectionsPage({ mcpUrl, account }: { mcpUrl: string | nul
   const [pagingBusy, setPagingBusy] = useState(false);
   const [shown, setShown] = useState<Shown | null>(null);
   const [copyStatus, setCopyStatus] = useState("");
-  const [label, setLabel] = useState("");
-  const [days, setDays] = useState("");
+  const [label, setLabel] = useState(review?.options.label ?? "");
+  const [days, setDays] = useState(review?.options.expires_in_days?.toString() ?? "");
   const alive = useRef(true);
   const writing = useRef(false);
   const paging = useRef(false);
@@ -70,13 +79,14 @@ export function AgentConnectionsPage({ mcpUrl, account }: { mcpUrl: string | nul
     }
   }, [api]);
   const loadHistory = useCallback(async (signal?: AbortSignal) => {
+    if (!showHistory) return;
     const mine = ++historyGeneration.current;
     paging.current = false;
     setPagingBusy(false);
     setHistoryLoading(true);
     setHistoryError("");
     try {
-      const page = await readHistory(api, null, signal);
+      const page = await readHistory(api, historyStart, signal, historyLimit);
       if (!alive.current || mine !== historyGeneration.current) return;
       setHistory(page.items);
       setCursor(page.next_cursor);
@@ -86,7 +96,7 @@ export function AgentConnectionsPage({ mcpUrl, account }: { mcpUrl: string | nul
       setHistoryError("History could not be loaded.");
       setHistoryLoading(false);
     }
-  }, [api]);
+  }, [api, showHistory, historyStart, historyLimit]);
   const load = useCallback((signal?: AbortSignal) => {
     void loadOverview(signal);
     void loadHistory(signal);
@@ -129,7 +139,7 @@ export function AgentConnectionsPage({ mcpUrl, account }: { mcpUrl: string | nul
     setPagingBusy(true);
     const mine = historyGeneration.current;
     try {
-      const page = await readHistory(api, cursor);
+      const page = await readHistory(api, cursor, undefined, historyLimit);
       if (!alive.current || mine !== historyGeneration.current) return;
       setHistory((rows) => [...rows, ...page.items]);
       setCursor(page.next_cursor);
@@ -205,12 +215,13 @@ export function AgentConnectionsPage({ mcpUrl, account }: { mcpUrl: string | nul
     void change(() => createGrant(api, label.trim(), lifetime));
   }
   async function rotate(grant: Grant) {
+    const lifetime = review?.options.expires_in_days ?? overview?.limits.default_lifetime_days ?? 30;
     if (!await confirm({
       title: `Replace the token for “${grant.label}”?`,
-      message: "The earlier token stops working immediately. You will see the new token once. Allow confirmed changes again if you want the replacement token to have that permission.",
+      message: `The earlier token stops working immediately. The replacement expires in ${lifetime} days and appears once. Allow confirmed changes again if you want the replacement token to have that permission.`,
       confirmLabel: "Replace token",
     })) return;
-    await change(() => rotateGrant(api, grant.ref, overview?.limits.default_lifetime_days ?? 30));
+    await change(() => rotateGrant(api, grant.ref, lifetime));
   }
   async function revoke(grant: Grant) {
     if (!await confirm({
@@ -221,7 +232,7 @@ export function AgentConnectionsPage({ mcpUrl, account }: { mcpUrl: string | nul
     await change(async () => {
       const revoked = await revokeGrant(api, grant.ref);
       if (alive.current) showGrant(revoked);
-    });
+    }, "The revocation could not be confirmed. Check the refreshed connection list.");
   }
   async function toggleWriteAccess(grant: Grant) {
     const enabled = !grant.write_enabled;
@@ -259,14 +270,16 @@ export function AgentConnectionsPage({ mcpUrl, account }: { mcpUrl: string | nul
   const atLimit = !!overview && active >= overview.limits.max_active_grants;
   const signIn = !!overview?.enabled && overview.oauth_enabled && !!endpoint;
   // Off: turning it on is the first step. On: the destructive switch sits below the setup and the list.
-  const accessSection = overview && (
+  const accessSection = (!review || action === "connection set") && overview && (
     <section className="sh-settings-section" aria-labelledby="agent-access-title" aria-busy={busy}>
       <h2 className="sh-heading" id="agent-access-title">Agent access</h2>
       <p role="status">{overview.enabled ? "Agent access is on." : "Agent access is off."}</p>
-      <Button variant={overview.enabled ? "danger" : "primary"} busy={busy} onClick={() => void toggle(!overview.enabled)}>
+      {review && review.options.enabled === overview.enabled
+        ? <p role="status">Agent access already matches the requested setting.</p>
+        : <Button variant={overview.enabled ? "danger" : "primary"} busy={busy} onClick={() => void toggle(!overview.enabled)}>
         {overview.enabled ? "Turn off and revoke all" : "Turn on agent access"}
-      </Button>
-      <p className="sh-field-help">Works without Spotify connected. Turning access off revokes every connection.</p>
+      </Button>}
+      <p className="sh-field-help">Works without Spotify connected. Turning access off revokes every agent connection. CLI sessions stay signed in.</p>
     </section>
   );
 
@@ -274,9 +287,9 @@ export function AgentConnectionsPage({ mcpUrl, account }: { mcpUrl: string | nul
     <div className="sh-container sh-settings-page">
       <div className="sh-settings-content sh-agent-page">
         <header className="sh-settings-heading">
-          <h1 className="sh-heading" tabIndex={-1}>Agent connections</h1>
+          {!review && <h1 className="sh-heading" tabIndex={-1}>Agent connections</h1>}
           <p className="sh-text-muted">Connections start read-only. {agentAccess.reads} {agentAccess.privacy} With read-only access, your agent can’t activate routines or change playlists or settings.</p>
-          <p><Link to="/settings">Back to Settings</Link></p>
+          {!review && <p><Link to="/settings">Back to Settings</Link></p>}
         </header>
         {error && <p className="sh-field-error" role="alert">{error}</p>}
         {loadError && (
@@ -304,9 +317,12 @@ export function AgentConnectionsPage({ mcpUrl, account }: { mcpUrl: string | nul
               </section>
             )}
 
-            {signIn && endpoint && <AgentSetup endpoint={endpoint} account={account} />}
+            {!review && signIn && endpoint && <AgentSetup endpoint={endpoint} account={account} />}
 
-            <ManualWrap secondary={signIn}>
+            {review && !overview.enabled && action === "connection create" && (
+              <p role="status">Agent access is off. Open Agent connections in Settings to review access first.</p>
+            )}
+            {(!review || action === "connection create") && <ManualWrap secondary={signIn && !review}>
             {overview.enabled && (
               <section className="sh-settings-section" aria-labelledby="agent-create-title">
                 <h2 className="sh-heading" id="agent-create-title">Create a read-only token</h2>
@@ -326,7 +342,7 @@ export function AgentConnectionsPage({ mcpUrl, account }: { mcpUrl: string | nul
               </section>
             )}
 
-            {overview.enabled && (
+            {!review && overview.enabled && (
               <section className="sh-settings-section" aria-labelledby="agent-connect-title">
                 <h2 className="sh-heading" id="agent-connect-title">Connect an agent</h2>
                 {endpoint ? (
@@ -345,23 +361,31 @@ export function AgentConnectionsPage({ mcpUrl, account }: { mcpUrl: string | nul
               </section>
             )}
 
-            </ManualWrap>
+            </ManualWrap>}
 
-            <section className="sh-settings-section" aria-labelledby="agent-list-title">
+            {showList && <section className="sh-settings-section" aria-labelledby="agent-list-title">
               <h2 className="sh-heading" id="agent-list-title">Connections</h2>
               {active > 0 && <p className="sh-field-help">
                 Allow confirmed changes for a connection to make write tools available. Review a preview and say yes in your agent conversation before each change.
-                Turning permission off invalidates pending previews. Changes already accepted and schedules already approved can continue.
+                This permission includes changing playlists and settings, deleting snapshots and pausing the workspace.
+                Pausing cancels queued work. Turning permission off invalidates pending previews. Changes already accepted and schedules already approved can continue.
               </p>}
               <Button variant="secondary" busy={refreshing} aria-disabled={busy} onClick={() => void refresh()}>Refresh</Button>
+              {action === "connection list" && <p>Agent access is {overview.enabled ? "on" : "off"}.
+                {" "}{active} of {overview.limits.max_active_grants} active agent connections.
+                {" "}Manual tokens last {overview.limits.default_lifetime_days} days by default and up to {overview.limits.max_lifetime_days} days.
+              </p>}
+              {target && !overview.grants.some(grant => grant.ref === target && grant.state === "active") &&
+                <p role="status">The selected connection is no longer active.</p>}
               {overview.grants.length === 0 ? <p>No connections yet.</p> : (
                 <ul className="sh-agent-list">
-                  {overview.grants.map((grant) => {
+                  {overview.grants.filter(grant => !target || target === grant.ref).map((grant) => {
                     const endTime = grant.state === "revoked" ? grant.ended_at : grant.expires_at;
                     return (
                       <li key={grant.ref}>
                         <h3>{grant.label} <span className="sh-text-muted">({grantStatus(grant, overview.oauth_enabled)}, {grant.write_enabled ? "confirmed changes allowed" : "read-only"}, ref {refPrefix(grant)})</span></h3>
                         <dl>
+                          <div><dt>Connection</dt><dd>Hosted MCP · {grant.token_class === "oauth" ? "Browser sign-in" : "Manual token"} · <code>{grant.ref}</code></dd></div>
                           <div><dt>Created</dt><dd><time dateTime={grant.created_at}>{showTime(grant.created_at)}</time></dd></div>
                           <div><dt>{grant.state === "active" ? "Expires" : grant.state === "expired" ? "Expired" : "Revoked"}</dt>
                             <dd>{endTime ? <time dateTime={endTime}>{showTime(endTime)}</time> : "—"}</dd></div>
@@ -378,14 +402,17 @@ export function AgentConnectionsPage({ mcpUrl, account }: { mcpUrl: string | nul
                         )}
                         {grant.state === "active" && overview.enabled && (
                           <div>
+                            {action === "connection write" && grant.write_enabled === review?.options.enabled &&
+                              <p role="status">This connection already has the requested permission.</p>}
+                            {(!review || (action === "connection write" && grant.write_enabled !== review.options.enabled)) &&
                             <Button variant="secondary" className="sh-agent-write" role="switch" aria-checked={grant.write_enabled}
                               aria-disabled={busy || (staleView && !grant.write_enabled)}
                               aria-label={`Allow confirmed changes for ${grant.label}, ref ${refPrefix(grant)}`}
                               onClick={() => void toggleWriteAccess(grant)}>
                               <span aria-hidden="true" />Allow confirmed changes
-                            </Button>
-                            {grant.token_class === "manual" && <Button variant="secondary" aria-disabled={busy} onClick={() => void rotate(grant)} aria-label={`Replace token for ${grant.label}`}>Replace token</Button>}
-                            <Button variant="danger" aria-disabled={busy} onClick={() => void revoke(grant)} aria-label={`Revoke ${grant.label}`}>Revoke</Button>
+                            </Button>}
+                            {(!review || action === "connection rotate") && grant.token_class === "manual" && <Button variant="secondary" aria-disabled={busy} onClick={() => void rotate(grant)} aria-label={`Replace token for ${grant.label}`}>Replace token</Button>}
+                            {(!review || action === "connection revoke") && <Button variant="danger" aria-disabled={busy} onClick={() => void revoke(grant)} aria-label={`Revoke ${grant.label}`}>Revoke</Button>}
                           </div>
                         )}
                       </li>
@@ -393,12 +420,12 @@ export function AgentConnectionsPage({ mcpUrl, account }: { mcpUrl: string | nul
                   })}
                 </ul>
               )}
-            </section>
+            </section>}
 
             {overview.enabled && accessSection}
           </>
         )}
-        <section className="sh-settings-section" aria-labelledby="agent-history-title">
+        {showHistory && <section className="sh-settings-section" aria-labelledby="agent-history-title">
           <h2 className="sh-heading" id="agent-history-title">History</h2>
           <p className="sh-field-help">Changes and tool calls{overview ? `, kept ${overview.limits.history_retention_days} days` : ""}. No token or playlist data is recorded.</p>
           {historyError && (
@@ -421,7 +448,7 @@ export function AgentConnectionsPage({ mcpUrl, account }: { mcpUrl: string | nul
             </ol>
           )}
           {cursor && !historyLoading && <Button variant="secondary" busy={pagingBusy} aria-disabled={pagingBusy} onClick={() => void more()}>Load older history</Button>}
-        </section>
+        </section>}
       </div>
     </div>
   );

@@ -225,7 +225,7 @@ class LiveActionContextService:
             },
         )
 
-    def snapshot_restore(self, snapshot_id, workspace):
+    def snapshot_restore(self, snapshot_id, workspace, *, require_owner=False):
         """(payload, status) reviewing a restore of one owned snapshot against a fresh complete read."""
         kind = "snapshot_restore"
         try:
@@ -245,7 +245,7 @@ class LiveActionContextService:
             LivePlaylistService.validate_order(desired)
             # The review compares against fresh Spotify contents, never a local working draft.
             observed = WorkshopCommitService(self.api).read_complete(
-                playlist_id, workspace.spotify_connection.spotify_id
+                playlist_id, workspace.spotify_connection.spotify_id, require_owner=require_owner,
             )
         except Exception as error:
             return failure_rejected(kind, read_failure(error))

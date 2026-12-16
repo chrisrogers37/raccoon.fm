@@ -607,7 +607,12 @@ def test_hold_review_compares_only_the_editors_playlist_without_writing(
             "history": "verified", "version_matches": case in {"matching", "missing_items"},
             "order_matches": None if case == "missing_items" else case != "changed",
         }
-    assert playlist_client.post(path, json={"review": response.json["review"]}).status_code == 200
+    assert response.json["current_metadata"]["name"] == playlist.name
+    playlist.description = "Edited without a snapshot change"
+    assert playlist_client.post(path, json={"review": response.json["review"]}).status_code == 409
+    renewed = playlist_client.get(path).json
+    assert renewed["current_metadata"]["description"] == playlist.description
+    assert playlist_client.post(path, json={"review": renewed["review"]}).status_code == 200
     assert not any("attempt_id" in call for call in store.calls)
     assert repo.attention_review(author.id, "other", "other-version")
 

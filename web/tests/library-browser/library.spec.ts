@@ -454,6 +454,7 @@ test("keyboard ordering, clamped position, validation, native drag and clean res
     name: "Move to position for Weekend discoveries",
     exact: true,
   });
+  await expect(position).toHaveValue("2");
   await position.fill("");
   await position.press("Enter");
   await expect(position).toBeFocused();

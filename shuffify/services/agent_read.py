@@ -34,15 +34,24 @@ from shuffify.models.db import ActivityLog, JobExecution, Workspace, db
 from shuffify.services import agent_playlist_targets as targets
 from shuffify.services import agent_setup_draft as setup_draft
 from shuffify.services import routine_draft, routine_graph, signed_digest
-from shuffify.services.agent_grants import SCOPE_READ
+from shuffify.services.agent_grants import SCOPE_READ, WRITE_ERRORS
 from shuffify.services.agent_playlist_match import MAX_NAME_LENGTH, MAX_URL_LENGTH
+from shuffify.services.owner.bindings import READS
 
-INSTRUCTIONS = "Read-only access to one Raccoon workspace's setup and recent activity."
+INSTRUCTIONS = "Read-only access to one Raccoon workspace, its playlists, saved routines, settings and activity."
 LOOKUP_TOOLS = ("resolve_playlist", "get_playlist_setup")
-READ_TOOLS = ("get_setup_status", "list_recent_activity", "get_operation_status", *LOOKUP_TOOLS)
+PUBLIC_READS = {operation.tool: operation for operation in READS}
+OWNER_READS = {op.tool: (op.request, op.result, op.description) for op in READS if op.domain in ("routines", "graphs")}
+READ_TOOLS = ("get_setup_status", "list_recent_activity", "get_operation_status",
+              *(op.tool for op in READS if not op.provider_read), *LOOKUP_TOOLS,
+              *(op.tool for op in READS if op.provider_read))
 DRAFTERS = {"draft_routine": routine_draft.draft_routine, "draft_routine_graph": routine_graph.draft_routine_graph}
 ALL_TOOLS = (*READ_TOOLS, *DRAFTERS, setup_draft.TOOL)
 MAX_INPUT_BYTES = 4096
+MAX_BATCH_INPUT_BYTES = 8192
+# ASCII-escaped Unicode can take three times its UTF-8 size. Ordinary JSON spacing
+# costs less per byte than that. Bound JSON-RPC framing separately from normalized intent.
+MAX_WIRE_BYTES = 3 * MAX_BATCH_INPUT_BYTES + 1024
 _PLAYLIST_REF = re.compile(r"[A-Za-z0-9_-]+")
 MAX_CURSOR = 512
 MAX_RESPONSE_BYTES = 32768
@@ -215,12 +224,17 @@ def _spotify_visible(workspace):
 # --- input validation ---------------------------------------------------------
 
 
-def _check_size(arguments):
+def input_limit(tool):
+    """Maximum compact UTF-8 argument bytes, shared by both transports and the CLI manifest."""
+    return MAX_BATCH_INPUT_BYTES if tool in ("stage_draft", "preview_inbox_dismiss") else MAX_INPUT_BYTES
+
+
+def _check_size(tool, arguments):
     try:
-        encoded = json.dumps(arguments, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    except (UnicodeEncodeError, RecursionError):
+        encoded = json.dumps(arguments, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    except (TypeError, ValueError, RecursionError):
         raise ToolError("invalid_input") from None
-    if len(encoded) > MAX_INPUT_BYTES:
+    if len(encoded) > input_limit(tool):
         raise ToolError("invalid_input")
 
 
@@ -228,8 +242,8 @@ def validate_input(tool, arguments):
     """The closed input of ``tool``, or ``ToolError('invalid_input'|'invalid_cursor')``."""
     if not isinstance(arguments, dict):
         raise ToolError("invalid_input")
-    _check_size(arguments)
-    if tool in DRAFTERS or tool in LOOKUP_TOOLS or tool == setup_draft.TOOL:
+    _check_size(tool, arguments)
+    if tool in (*PUBLIC_READS, *DRAFTERS, *LOOKUP_TOOLS, setup_draft.TOOL):
         return arguments  # the draft parsers and the targets service own their closed shapes
     allowed = {"get_setup_status": set(), "list_recent_activity": {"limit", "cursor"},
                "get_operation_status": {"run_ref"}}[tool]
@@ -547,10 +561,12 @@ def _rollback_evidence(journal):
     return "retained" if accepted else "baseline"
 
 
-def _verified_shuffle(state, result, targets):
-    """A direct shuffle can verify its ordered readback even when history confirmation fails."""
+def _verified_direct_order(kind, state, result, targets):
+    """A direct playlist operation can verify its ordered readback even when history confirmation fails."""
     operation = result.get("operation")
-    if not isinstance(operation, dict) or operation.get("kind") != "shuffle":
+    if kind not in ("shuffle", "snapshot_restore", "undo"):
+        return False
+    if not isinstance(operation, dict) or operation.get("kind") != kind:
         return False
     aggregate = operation.get("aggregate_status")
     succeeded = state == "succeeded" and result.get("success") is True and aggregate == "complete"
@@ -567,9 +583,28 @@ def _verified_shuffle(state, result, targets):
     desired = resource.get("desired_track_uris")
     return (
         isinstance(targets, list) and len(targets) == 1 and resource.get("resource") == targets[0]
-        and resource.get("step") == "shuffle" and resource.get("verification") == "ordered"
+        and resource.get("step") == kind and resource.get("verification") == "ordered"
         and resource.get("status") in ("complete", "not_required") and resource.get("error_code") is None
         and isinstance(desired, list) and desired == resource.get("current_track_uris")
+    )
+
+
+def _verified_visibility(state, result, targets):
+    operation = result.get("operation")
+    if (state != "succeeded" or result.get("success") is not True or not isinstance(operation, dict)
+            or operation.get("kind") != "privacy" or operation.get("aggregate_status") != "complete"):
+        return False
+    resources = operation.get("resources")
+    if not isinstance(resources, list) or len(resources) != 1 or not isinstance(resources[0], dict):
+        return False
+    resource = resources[0]
+    desired, actual = resource.get("desired_metadata"), resource.get("current_metadata")
+    return (
+        isinstance(targets, list) and len(targets) == 1 and resource.get("resource") == targets[0]
+        and resource.get("step") == "privacy" and resource.get("mutation_type") == "metadata"
+        and resource.get("verification") == "metadata" and resource.get("status") in ("complete", "not_required")
+        and resource.get("error_code") is None and isinstance(desired, dict) and isinstance(actual, dict)
+        and type(result.get("public")) is bool and desired.get("public") is actual.get("public") is result["public"]
     )
 
 
@@ -603,6 +638,26 @@ def _effect(state, result, journal=None, *, kind=None, targets=None):
         # Settled compensation outranks the original abort's ``partial``; no proof leaves that result in charge.
         if proof is not None:
             return {"baseline": "baseline_verified", "retained": "partial_known"}[proof]
+    if kind == "unarchive":
+        from shuffify.services.owner import unarchive
+
+        return unarchive.effect(state, journal, targets)
+    if kind in ("setup_playlist_create", "raid_link_create", "pair_create"):
+        from shuffify.services.owner import creation
+
+        return creation.effect(kind, state, journal, targets)
+    if kind in ("undo", "snapshot_restore"):
+        return "target_verified" if _verified_direct_order(kind, state, result, targets) else "unknown"
+    if kind == "visibility":
+        return "target_verified" if _verified_visibility(state, result, targets) else "unknown"
+    if kind in ("workshop_finalize_raids", "workshop_finalize_restore", "workshop_archive_append"):
+        from shuffify.services.owner import cleanup
+
+        return cleanup.effect(kind, state, journal, targets)
+    if kind == "pending_dismiss":
+        from shuffify.services.owner import inbox
+
+        return inbox.effect(state, journal)
     if target == "partial":
         return "partial_known"
     if rolled_back:
@@ -612,7 +667,7 @@ def _effect(state, result, journal=None, *, kind=None, targets=None):
         return "target_verified"  # the worker verified the playlist; only its saved history needs review
     if state == "succeeded" and target in ("saved", "already_applied"):
         return "target_verified"
-    if kind == "shuffle" and target is None and _verified_shuffle(state, result, targets):
+    if target is None and _verified_direct_order(kind, state, result, targets):
         return "target_verified"
     if state == "failed" and target == "not_written":
         return "none_verified"
@@ -654,11 +709,13 @@ def _restored(workspace_id, parent_id, journal):
     if child is None or child.kind != "operation_restore" or child.state != "succeeded" or child.completed_at is None:
         return False
     final = child.journal.get("result") if isinstance(child.journal, dict) else None
-    return (isinstance(final, dict) and final.get("success") is True and final.get("parent_resolution") == "complete"
+    # Early restoration receipts predate status. An explicit non-complete status always wins.
+    return (isinstance(final, dict) and final.get("success") is True and final.get("status", "complete") == "complete"
+            and final.get("parent_resolution") == "complete"
             and final.get("parent_operation_id") == parent_id and type(final.get("parent_operation_id")) is int)
 
 
-def owned_run_detail(workspace, run_ref):
+def owned_run_detail(workspace, run_ref, *, expanded=False):
     """Return (operation, status) from one owned row, or raise ToolError('not_found')."""
     from shuffify.services.operations.repository import public_operation
     from shuffify.services.operations.restore_attempts import blocking_attempt
@@ -671,6 +728,7 @@ def owned_run_detail(workspace, run_ref):
         JobExecution.id, JobExecution.workspace_id, JobExecution.kind, JobExecution.state,
         JobExecution.admitted_at, JobExecution.started_at, JobExecution.completed_at, JobExecution.heartbeat_at,
         JobExecution.lease_owner, JobExecution.lease_expires_at, JobExecution.targets, JobExecution.journal,
+        JobExecution.schedule_id, JobExecution.scheduled_for, _COMMAND_ORIGIN.label("origin"),
     ).where(JobExecution.id == operation_id, JobExecution.workspace_id == workspace.id,
             JobExecution.kind.is_not(None), JobExecution.state.is_not(None))
     if not visible:
@@ -685,6 +743,31 @@ def owned_run_detail(workspace, run_ref):
     state = row.state if row.state in STATES else "unknown"
     journal = row.journal if visible and isinstance(row.journal, dict) else {}
     effect = _effect(state, journal.get("result"), journal, kind=row.kind, targets=row.targets)
+    if visible and effect == "unknown" and "verified_target_v1" in journal:
+        from shuffify.services.operations.retention import retained_target_verified
+
+        if retained_target_verified(row):
+            effect = "target_verified"
+    if visible and row.kind == "operation_restore" and state == "succeeded":
+        from shuffify.services.owner.recovery import confirmed_child
+
+        effect = "target_verified" if confirmed_child(workspace.id, operation_id, journal) else "unknown"
+    positions = detail = None
+    if row.kind in ("schedule_run", "raid_now", "drip_now", "raid_and_drip") and effect not in (
+        "baseline_verified", "none_verified",
+    ):
+        # Require a settled journal even if a generic target label says saved.
+        if row.kind == "schedule_run":
+            from shuffify.services.owner.routines import routine_evidence
+
+            proof, positions, detail = routine_evidence(operation_id, state, journal)
+        else:
+            from shuffify.services.owner.immediate import evidence
+
+            proof, positions, detail = evidence(operation_id, state, journal, row.kind)
+        if state == "rolled_back" and effect == "partial_known":
+            proof = effect
+        effect = proof if expanded or proof in EFFECTS else "unknown"
     recovery = operation.get("recovery") or {}
     resolution = "none"
     if state == "needs_attention":
@@ -707,6 +790,12 @@ def owned_run_detail(workspace, run_ref):
         progress.append(row.lease_expires_at)
     overdue = state in ("queued", "running", "compensating") and (
         now - _utc(max(progress, key=_utc))).total_seconds() > OVERDUE_SECONDS
+    result = journal.get("result")
+    order_only = (row.kind == "schedule_run" and isinstance(result, dict) and result.get("execution_id") == row.id
+                  and result.get("rollback_scope") == "track_order_only")
+    if order_only and not expanded and effect == "baseline_verified":
+        # Legacy status has no scope field. It cannot promise that Date Added was restored.
+        effect = "partial_known"
     if resolution == "restored":
         next_action = "none"  # a completed restore settles the parent whatever its original effect was
     elif state == "needs_attention" and resolution == "open":
@@ -716,8 +805,21 @@ def owned_run_detail(workspace, run_ref):
         next_action = "review_activity"
     else:
         next_action = "none"
+    extra = {}
+    if expanded:
+        from shuffify.services.owner.routines import _trigger
+
+        routine_id = row.schedule_id if visible and row.kind == "schedule_run" else None
+        if order_only:
+            extra["rollback_scope"] = "track_order_only"
+        extra.update({
+            "changed_positions": positions,
+            "routine_detail": detail,
+            "trigger": _trigger(row.scheduled_for, row.origin) if visible else "unknown",
+            "routine_ref": make_ref("routine", workspace.id, routine_id) if routine_id else None,
+        })
     return operation, {
-        "run_ref": run_ref, "state": state, "effect": effect, "overdue": overdue,
+        **extra, "run_ref": run_ref, "state": state, "effect": effect, "overdue": overdue,
         "accepted_at": utc_text(accepted_at), "updated_at": utc_text(updated),
         "completed_at": utc_text(row.completed_at),
         "restore_candidate": restore_candidate, "attention_resolution": resolution, "next_action": next_action,
@@ -764,9 +866,12 @@ def run_tool(tool, context, arguments):
 
         if not isinstance(arguments, dict):
             raise ToolError("invalid_input")
-        _check_size(arguments)
+        _check_size(tool, arguments)
         return agent_writes.run(tool, context, arguments)
     given = validate_input(tool, arguments)
+    if tool in PUBLIC_READS:
+        operation = PUBLIC_READS[tool]
+        return getattr(operation.service(), operation.tool)(context, given), None
     if tool == setup_draft.TOOL:
         return setup_draft.draft(context, given), None
     if tool in DRAFTERS:
@@ -817,7 +922,7 @@ _DATA = {
 }
 _ERROR = _obj({
     "ok": {"const": False},
-    "error": _obj({"code": {"enum": list(ERROR_CODES)}, "retryable": {"type": "boolean"},
+    "error": _obj({"code": {"enum": sorted(set(ERROR_CODES + WRITE_ERRORS))}, "retryable": {"type": "boolean"},
                    "retry_after_s": {"type": "integer", "minimum": 1}, "web_url": _URL},
                   required=("code", "retryable")),
 })
@@ -970,6 +1075,29 @@ TARGET_DRAFT_INSTRUCTIONS = (
 )
 
 
+def _inline_schema(model):
+    """Embed non-recursive public types under an MCP result envelope without dangling root references."""
+    schema = model.model_json_schema()
+    definitions = schema.pop("$defs", {})
+
+    def inline(value):
+        if isinstance(value, list):
+            return [inline(item) for item in value]
+        if not isinstance(value, dict):
+            return value
+        if "$ref" in value:
+            return inline(definitions[value["$ref"].split("/")[-1]])
+        return {key: inline(item) for key, item in value.items() if key != "title" and item is not None}
+
+    return inline(schema)
+
+
+for _entry in READS:
+    _INPUT[_entry.tool] = _inline_schema(_entry.request)
+    _DATA[_entry.tool] = _inline_schema(_entry.result)
+    _DESCRIPTION[_entry.tool] = _entry.description
+
+
 def instructions(context):
     """The server instructions: base, then playlist lookup, then drafting with its target."""
     if not available_tools(context):
@@ -982,6 +1110,11 @@ def instructions(context):
     return intro + LOOKUP_INSTRUCTIONS + DRAFT_INSTRUCTIONS + TARGET_DRAFT_INSTRUCTIONS
 
 
+def output_schema(data):
+    """Both transports return the same success projection or sanitized failure."""
+    return {"type": "object", "oneOf": [_obj({"ok": {"const": True}, "data": data}), _ERROR]}
+
+
 def tool_definitions(context):
     """Discover the tools this connection can use right now."""
     if not available_tools(context):
@@ -991,14 +1124,15 @@ def tool_definitions(context):
         from shuffify.services import agent_writes
 
         writes = agent_writes.definitions()
+    staging = {"stage_draft", "shuffle_draft", "stage_pending", "stage_archived", "discard_draft"}
     return [{
         "name": name, "description": _DESCRIPTION[name], "inputSchema": _INPUT[name],
-        "outputSchema": {
-            "type": "object", "oneOf": [_obj({"ok": {"const": True}, "data": _DATA[name]}), _ERROR],
-        },
+        "outputSchema": output_schema(_DATA[name]),
         "annotations": {
-            "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True,
-            "openWorldHint": name in LOOKUP_TOOLS or name in DRAFTERS or name == setup_draft.TOOL,
+            "readOnlyHint": name not in staging, "destructiveHint": name == "discard_draft",
+            "idempotentHint": name not in staging,
+            "openWorldHint": (PUBLIC_READS[name].provider_read if name in PUBLIC_READS
+                              else name in (*LOOKUP_TOOLS, *DRAFTERS, setup_draft.TOOL)),
         },
     } for name in ALL_TOOLS] + writes
 

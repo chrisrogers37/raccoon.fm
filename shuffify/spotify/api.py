@@ -340,7 +340,9 @@ class SpotifyAPI:
 
         playlists = []
 
-        all_items = self._http.get_all_pages("/me/playlists")
+        # A refresh overwrites the Library cache. An incomplete page sequence must leave the old entry intact.
+        all_items = (self._http.get_all_pages("/me/playlists", require_complete=True) if skip_cache
+                     else self._http.get_all_pages("/me/playlists"))
         for playlist in all_items:
             # Include playlists the user owns or can collaborate on
             if playlist["owner"]["id"] == user_id or playlist.get("collaborative"):
@@ -825,7 +827,7 @@ class SpotifyAPI:
         Args:
             query: Search query string.
             limit: Maximum number of results (1-10, default 10).
-            skip_cache: If True, bypass cache and fetch fresh data.
+            skip_cache: If True, neither read nor populate the search cache.
 
         Returns:
             List of playlist summary dictionaries with keys:
@@ -873,7 +875,7 @@ class SpotifyAPI:
         logger.debug("Playlist search returned %d results", len(playlists))
 
         # Cache the results
-        if self._cache and playlists:
+        if self._cache and not skip_cache and playlists:
             self._cache.set_search_playlists(query, limit, playlists)
 
         return playlists
@@ -895,7 +897,7 @@ class SpotifyAPI:
             limit: Maximum number of results (1-10, default 10).
             offset: Result offset for pagination (default 0).
             market: ISO 3166-1 alpha-2 country code.
-            skip_cache: If True, bypass cache and fetch fresh data.
+            skip_cache: If True, neither read nor populate the search cache.
 
         Returns:
             List of track dictionaries from Spotify search.
@@ -935,7 +937,7 @@ class SpotifyAPI:
         logger.debug("Search returned %d tracks (offset=%d, limit=%d)", len(tracks), offset, limit)
 
         # Cache the results
-        if self._cache and tracks:
+        if self._cache and not skip_cache and tracks:
             self._cache.set_search_results(query, offset, tracks)
 
         return tracks

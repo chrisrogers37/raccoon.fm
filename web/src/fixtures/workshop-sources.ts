@@ -111,6 +111,7 @@ export function createWorkshopSourcesFixtures(scenario: string) {
     created_at: "2026-01-01T12:00:00Z",
     resolved_at: null,
   }));
+  let returned: string[] = [];
   let archive = [uri(6), uri(7), uri(scenario === "workshop-sources-duplicate-archive" ? 6 : 8)],
     archiveRevision = 1,
     collection = pending.map((row) => row.track_uri),
@@ -136,6 +137,9 @@ export function createWorkshopSourcesFixtures(scenario: string) {
   const routines = JSON.parse(
     JSON.stringify(routineSeed).replaceAll("target1", "target"),
   ) as typeof routineSeed;
+  for (const row of routines.guided.routines) {
+    Object.assign(row, { delete_intent: { version: 1, issued_at: 1, signature: "d".repeat(64) } });
+  }
   if (
     ["workshop-sources-create-unknown", "workshop-sources-unlinked"].includes(
       scenario,
@@ -148,6 +152,19 @@ export function createWorkshopSourcesFixtures(scenario: string) {
     kind: string,
     body: JsonRecord,
   ): { state: Operation["state"]; facts: JsonRecord } => {
+    if (kind === "unarchive") {
+      const before = archive.length;
+      current.push(...returned);
+      archive = archive.filter((u) => !returned.includes(u));
+      return {
+        state: "succeeded",
+        facts: {
+          success: true, status: "complete", playlist_id: "target", archive_playlist_id: "archive",
+          unarchived_count: returned.length, tracks_added: returned.length, tracks_total: current.length,
+          removed_count: before - archive.length,
+        },
+      };
+    }
     if (kind === "workshop_commit") {
       current = body.track_uris as string[];
       return {
@@ -482,9 +499,23 @@ export function createWorkshopSourcesFixtures(scenario: string) {
     if (path === "/api/playlist/target/pair/archive-tracks")
       return json({
         success: true,
-        tracks: archive.map((x) => workshopTrack(Number(x.split(":")[2]))),
+        tracks: archive.map((x, i) => ({
+          ...workshopTrack(Number(x.split(":")[2])),
+          archive_position: i + 1,
+        })),
         total: archive.length,
       });
+    if (path.endsWith("/pair/unarchive/preview")) {
+      returned = body.track_uris as string[];
+      const removed = archive.filter((x) => returned.includes(x)).length;
+      return json({ success: true, review: {
+        action: "archive.unarchive", archive_playlist_id: "archive", playlist_id: "target",
+        preview_ref: "a".repeat(64), request_key: "b".repeat(64),
+        append_positions: body.positions, tracks_added: returned.length, removed_count: removed,
+        additional_copies_removed: removed - returned.length, archive_pins_affected: 0,
+        target_total_after: current.length + returned.length, archive_total_after: archive.length - removed,
+      } });
+    }
     if (url.pathname === "/api/user-playlists")
       return json({
         success: true,
@@ -556,10 +587,12 @@ export function createWorkshopSourcesFixtures(scenario: string) {
       return json({ success: true, ...row });
     }
     if (/^\/api\/schedules\/\d+$/.test(path) && method === "DELETE") {
-      routines.guided.routines = routines.guided.routines.filter(
-        (x) => x.schedule_id !== Number(path.split("/")[3]),
-      );
-      return json({ success: true });
+      const id = Number(path.split("/")[3]);
+      const row = routines.guided.routines.find((x) => x.schedule_id === id);
+      if (!row || body.confirmed !== true || body.expected_revision !== row.schedule_revision)
+        return error("Review this routine again.", 409);
+      routines.guided.routines = routines.guided.routines.filter((x) => x.schedule_id !== id);
+      return json({ success: true, schedule_id: id, deleted: true });
     }
     if (
       path === "/api/playlist/target/live-context" ||
@@ -719,6 +752,8 @@ export function createWorkshopSourcesFixtures(scenario: string) {
           ? "workshop_commit"
           : path.endsWith("/pending-raids/dismiss")
             ? "pending_dismiss"
+            : path.endsWith("/pair/unarchive/confirm")
+              ? "unarchive"
             : path.endsWith("/pending-raids/finalize")
               ? "workshop_finalize_raids"
               : path.endsWith("/pair/finalize-restore")
@@ -759,7 +794,7 @@ export function createWorkshopSourcesFixtures(scenario: string) {
             ((kind === "pair_create" || kind === "raid_link_create") &&
               body.create_new)
               ? []
-              : body.source_playlist_id
+              : kind === "unarchive" ? ["archive"] : body.source_playlist_id
                 ? [String(body.source_playlist_id)]
                 : ["collection", "archive"]),
           ];

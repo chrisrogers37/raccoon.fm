@@ -10,10 +10,12 @@ from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
+from shuffify.enums import ActivityType
 from shuffify.models.activity_email import UNSUBMITTED
 from shuffify.models.activity_email import ActivityEmailDelivery as Delivery
+from shuffify.models.activity_feed import RUN_LOG_TYPES, manual_collect_failure, manual_run_completed
 from shuffify.models.activity_feed import WorkspaceFeedEvent as Event
-from shuffify.models.db import Workspace, db
+from shuffify.models.db import JobExecution, Workspace, db
 from shuffify.services.account_closure import lock_account, utcnow
 from shuffify.services.activity_email import eligible_recipient, transport_for_owner
 from shuffify.services.activity_email_message import render_activity_message
@@ -48,6 +50,36 @@ def _lock_opening_root(storage, event):
                         .with_for_update(read=True))
 
 
+def _routine_mail_allowed(storage, event, entry):
+    """Recheck pre-upgrade markers and unsubmitted mail against the worker's final proof."""
+    if manual_collect_failure(event.type, entry.get("triggered_by")):
+        return False
+    if event.type not in RUN_LOG_TYPES:
+        return True
+    # lookup_entry resolves origin from the scheduled slot, receipt, command or legacy summary.
+    if entry.get("triggered_by") == "scheduler":
+        return True
+    if (event.type != ActivityType.SCHEDULE_RUN or entry.get("triggered_by") != "manual"
+            or not entry["run"] or entry["run"]["status"] != "success"):
+        return False
+    run = storage.execute(select(
+        JobExecution.id, JobExecution.completed_at, JobExecution.status, JobExecution.state, JobExecution.journal,
+    ).where(
+        JobExecution.workspace_id == event.workspace_id, JobExecution.id == event.execution_id,
+        JobExecution.kind == "schedule_run", JobExecution.scheduled_for.is_(None),
+    )).one_or_none()
+    if run is None or not manual_run_completed(run):
+        return False
+    from shuffify.services.owner.routines import routine_evidence
+
+    try:
+        effect, _, _ = routine_evidence(run.id, run.state, run.journal)
+    except (TypeError, ValueError, AttributeError, KeyError):
+        # A malformed old receipt must neither produce an email nor stall the rest of the queue.
+        return False
+    return effect in ("target_verified", "unchanged_verified", "inbox_verified")
+
+
 def _message(storage, event, key):
     if event.historical:
         return None
@@ -70,7 +102,7 @@ def _message(storage, event, key):
     if recipient is None:
         return None
     entry = lookup_entry(storage, event.workspace_id, entry_id=root_id, show_spotify=True)
-    if entry is None or entry["type"] != event.type:
+    if entry is None or entry["type"] != event.type or not _routine_mail_allowed(storage, event, entry):
         return None
     msg = render_activity_message(entry, recipient.address, key)
     config = current_app.config

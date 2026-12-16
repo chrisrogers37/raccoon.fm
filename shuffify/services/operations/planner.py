@@ -10,7 +10,7 @@ import hashlib
 import json
 from copy import deepcopy
 
-from shuffify.services.occurrence_moves import plan_moves
+from shuffify.services.occurrence_moves import plan_ranges
 from shuffify.spotify.api import MAX_PLAYLIST_TRACKS, TOO_MANY_TRACKS
 
 BATCH_SIZE = 100
@@ -161,8 +161,8 @@ def plan(kind, resource, before, *, uris=(), position=None, details=None, source
                 or any(type(source) is not int for source in sources)
                 or [rows[source] for source in sources if 0 <= source < len(rows)] != values):
             raise ValueError("The row sources do not describe a rearrangement of the baseline")
-        for start, before_index in plan_moves(sources):
-            append("PUT", path, {"range_start": start, "insert_before": before_index, "range_length": 1})
+        for start, before_index, length in plan_ranges(sources):
+            append("PUT", path, {"range_start": start, "insert_before": before_index, "range_length": length})
     elif kind == "details":
         body = {key: deepcopy(value) for key, value in (details or {}).items()
                 if key in DETAIL_FIELDS and (key not in current["metadata"] or current["metadata"][key] != value)}

@@ -167,6 +167,7 @@ export function createWorkshopFixtures(scenario: string) {
         success: true,
         message: held ? "Playlist review loaded." : "Released the reviewed hold on this playlist.",
         review: held ? { version: 1, issued_at: 1, signature: "a".repeat(64) } : null,
+        current_metadata: held ? { name: "Evening Collection", description: "After dark", public: false } : null,
         evidence: held ? { history: "verified", version_matches: false, order_matches: false } : null,
       });
     }

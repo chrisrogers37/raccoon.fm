@@ -36,6 +36,7 @@ function isEntry(value: unknown): value is FeedEntry {
       (typeof value.href === "string" &&
         /^\/(?!\/)[^\\\u0000-\u001f]*$/u.test(value.href))) &&
     (value.run === null || isActivityExecution(value.run)) &&
+    (value.source_tasks === undefined || (value.source_tasks === true && id(value.operation_id))) &&
     (value.operation_id === undefined ||
       (id(value.operation_id) &&
         (!value.run || value.operation_id === value.run.id))) &&

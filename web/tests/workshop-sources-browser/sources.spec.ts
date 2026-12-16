@@ -531,6 +531,12 @@ test("routine panel uses exact IDs and revisions for state, retained history and
     .getByRole("button", { name: "Delete routine", exact: true })
     .click();
   await expect(first).toHaveCount(0);
+  const deletion = calls.find((x) => x.path === "/api/schedules/1" && x.method === "DELETE");
+  expect(JSON.parse(deletion!.body!)).toEqual({
+    expected_revision: "b".repeat(64),
+    confirmed: true,
+    intent: { version: 1, issued_at: 1, signature: "d".repeat(64) },
+  });
   await expect(
     panel(page)
       .locator('[data-routine-id="2"]')
@@ -1014,4 +1020,31 @@ test("delayed review cannot replace a newer playlist search", async ({ page }) =
   await expect(search).toBeFocused();
   await expect(search).toHaveValue("morning");
   expect(calls.filter(c => c.method === "POST")).toHaveLength(0);
+
+});
+
+test("direct archive return reviews every matching copy and confirms only its original selection", async ({
+  page,
+}) => {
+  const calls = await start(page, "workshop-sources-duplicate-archive");
+  await open(page, "Archive");
+  const view = panel(page);
+  await view.getByText("Return tracks now", { exact: true }).click();
+  await view.getByRole("checkbox", { name: /Example Track 6 .* row 3/ }).check();
+  await view.getByRole("button", { name: "Review return" }).click();
+  await expect(view.getByText(/also removes 1 unselected duplicate/)).toBeVisible();
+  expect(calls.filter((c) => c.method === "POST").map((c) => c.path)).toEqual([
+    "/api/playlist/target/pair/unarchive/preview",
+  ]);
+  const preview = calls.find((c) => c.path.endsWith("/unarchive/preview"))!;
+  expect(JSON.parse(preview.body!).positions).toEqual([3]);
+  await view.getByRole("button", { name: "Confirm return now" }).click();
+  await expect(view.locator("[data-archive-row]")).toHaveCount(1);
+  const confirmations = calls.filter((c) => c.path.endsWith("/unarchive/confirm"));
+  expect(confirmations).toHaveLength(1);
+  expect(confirmations[0]!.key).toBe("b".repeat(64));
+  expect(JSON.parse(confirmations[0]!.body!)).toEqual({ preview_ref: "a".repeat(64), confirmed: true });
+  expect(calls.some((c) => c.path.endsWith("/commit") || c.path.endsWith("/pair/unarchive"))).toBe(false);
+  await close(page);
+  await expect(page.locator("[data-occurrence]")).toHaveCount(4);
 });

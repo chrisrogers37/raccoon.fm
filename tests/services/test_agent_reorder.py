@@ -298,9 +298,12 @@ def test_large_positional_preview_fits_the_mcp_response_budget(agent, duplicate)
     assert len(json.dumps(private)) < 1_024
 
 
-def test_unique_track_preview_rejects_an_over_budget_positional_save(agent):
+@pytest.mark.parametrize("size,page_size", [(2_551, 50), (2_550, 49)])
+def test_unique_track_preview_rejects_an_over_budget_positional_save(agent, size, page_size):
     world = agent.queued.world
-    size = 2_551
+    agent.queued.api.get_playlist_items_raw = lambda target, limit, offset: world.get_playlist_items_raw(
+        target, limit=min(limit, page_size), offset=offset,
+    )
     world.uris[:] = [f"spotify:track:{index:022d}" for index in range(size)]
     world.stamps[:] = [STAMPS["O"], STAMPS["N"], *([STAMPS["K"]] * (size - 2))]
     with pytest.raises(ReorderRejected, match="^too_many_moves$"):

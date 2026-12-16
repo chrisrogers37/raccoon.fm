@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from functools import partial
 
 from shuffify.enums import JOB_STEPS, ActivityType
-from shuffify.models.db import PlaylistPair, RaidPlaylistLink, Schedule, db
+from shuffify.models.db import PlaylistPair, RaidPlaylistLink, Schedule, UpstreamSource, db
 from shuffify.models.routine_graph import RoutineGraphMember
 from shuffify.schemas.playlist_setup_requests import DRIP_COUNT_RANGE, RAID_COUNT_RANGE, is_playlist_id
 from shuffify.services import signed_digest
@@ -229,17 +229,29 @@ class SetupState:
     schedules: tuple
 
 
-def read_state(workspace_id, target_id):
+def read_state(workspace_id, target_id, *, storage=None):
     """The rows for (workspace, target), read fresh: no Spotify call and no write.
 
     The link, pair and sources (ordered by id) are the rows a Collect run reads
     (live_review_scope.read_inputs). Routines are every job type on the target,
     ordered by id.
     """
-    rows = read_inputs(("raid",), workspace_id, target_id)
+    # Queue admission runs in its own locked transaction, outside the request's scoped session.
+    session = db.session if storage is None else storage
     with fresh_reads():
+        if storage is None:
+            rows = read_inputs(("raid",), workspace_id, target_id)
+        else:
+            filters = {"workspace_id": workspace_id, "target_playlist_id": target_id}
+            rows = {
+                "sources": session.query(UpstreamSource).filter_by(**filters).order_by(UpstreamSource.id).all(),
+                "link": session.query(RaidPlaylistLink).filter_by(**filters).first(),
+                "pair": session.query(PlaylistPair).filter_by(
+                    workspace_id=workspace_id, production_playlist_id=target_id,
+                ).first(),
+            }
         schedules = (
-            Schedule.query.filter_by(workspace_id=workspace_id, target_playlist_id=target_id)
+            session.query(Schedule).filter_by(workspace_id=workspace_id, target_playlist_id=target_id)
             .order_by(Schedule.id).all()
         )
     return SetupState(workspace_id, target_id, tuple(rows["sources"]), rows["link"], rows["pair"], tuple(schedules))

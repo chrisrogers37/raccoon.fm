@@ -4,7 +4,8 @@ from pydantic import ValidationError
 from sqlalchemy import select
 
 from shuffify.models.db import PlaylistPair, RaidPlaylistLink, Workspace
-from shuffify.services.playlist_setup_service import ALREADY, DESCRIPTIONS
+from shuffify.models.routine_graph import RoutineGraphMember
+from shuffify.services.playlist_setup_service import ALREADY, DESCRIPTIONS, configuration_revision, read_state
 
 from .asset_schemas import AssetCommand
 
@@ -41,6 +42,22 @@ def _changed():
     return AssetCaptureRejected("association_changed", "The linked playlist changed. Review its settings again.")
 
 
+def reviewed_asset_state(storage, workspace_id, playlist_id, purpose, kind, revision):
+    """Fence the exact setup visible at confirmation. Creating an unlinked asset does not change graph inputs."""
+    state = read_state(workspace_id, playlist_id, storage=storage)
+    if revision is not None and configuration_revision(state) != revision:
+        raise _changed()
+    if (state.link if purpose == "collection" else state.pair) is not None:
+        raise AssetCaptureRejected("already_linked", ALREADY[purpose][1])
+    if kind != "setup_playlist_create" and state.schedules and storage.scalar(
+        select(RoutineGraphMember.schedule_id).where(
+            RoutineGraphMember.schedule_id.in_([row.id for row in state.schedules])
+        ).limit(1)
+    ) is not None:
+        raise AssetCaptureRejected("routine_graph_linked", "Review dependent routines before changing this link.")
+    return state
+
+
 def capture_asset(
     storage,
     workspace_id,
@@ -55,6 +72,8 @@ def capture_asset(
     asset_playlist_name=None,
     drip_count=3,
     drip_enabled=False,
+    reviewed_revision=None,
+    archive_name=None,
 ):
     """Freeze the requested asset and the exact owned existing-link identity without autoflush."""
     with storage.no_autoflush:
@@ -62,7 +81,11 @@ def capture_asset(
         purpose = purpose or ("collection" if kind == "raid_link_create" else "archive")
         if purpose not in {"archive", "collection"}:
             raise AssetCaptureRejected("invalid_request", "Choose an archive or collection.", 400)
+        if reviewed_revision is not None:
+            reviewed_asset_state(storage, workspace_id, playlist_id, purpose, kind, reviewed_revision)
         binding, row = _association(storage, workspace_id, playlist_id, purpose)
+        if binding is not None and reviewed_revision is not None:
+            raise _changed()
         if binding is not None and kind != "raid_link_create":
             raise AssetCaptureRejected(
                 "already_paired" if purpose == "archive" else "already_linked",
@@ -77,7 +100,7 @@ def capture_asset(
             create_new, asset_playlist_id = False, binding["playlist_id"]
             asset_playlist_name = row["raid_playlist_name"]
         if kind == "pair_create":
-            authored_name = f"{target_playlist_name or 'Playlist'} [Archive]"
+            authored_name = archive_name or f"{target_playlist_name or 'Playlist'} [Archive]"
             description = "Archive playlist for removed tracks"
         elif kind == "raid_link_create":
             authored_name = f"{target_playlist_name or playlist_id} [Raids]"
@@ -100,6 +123,7 @@ def capture_asset(
                 existing_binding=binding,
                 drip_count=drip_count,
                 drip_enabled=drip_enabled,
+                reviewed_revision=reviewed_revision,
             )
         except ValidationError:
             raise AssetCaptureRejected("invalid_request", "Review the playlist creation settings.", 400) from None
@@ -109,6 +133,9 @@ def recapture_asset(storage, workspace_id, command, *, lock=False):
     """Refuse association identity drift before provider work or the fenced local receipt."""
     with storage.no_autoflush:
         _owner(storage, workspace_id)
+        if command.reviewed_revision is not None:
+            reviewed_asset_state(storage, workspace_id, command.playlist_id, command.purpose,
+                                 command.kind, command.reviewed_revision)
         current, _row = _association(storage, workspace_id, command.playlist_id, command.purpose, lock=lock)
         expected = command.existing_binding.model_dump(mode="json") if command.existing_binding else None
         if current != expected:

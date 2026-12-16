@@ -87,6 +87,38 @@ test("routine graph restrictions explain disabled edit and manual run actions", 
   await expect(card(page, 1).getByRole("button", { name: "Run now", exact: true })).toBeEnabled();
   await expect(card(page, 2).getByRole("button", { name: "Run now", exact: true })).toBeDisabled();
   await expect(card(page, 2)).toContainText("Run now is unavailable because this routine starts as part of a scheduled graph run.");
+  const ref = "r".repeat(32);
+  const graph = "g".repeat(32);
+  await page.route("**/api/owner/web/v1/**", (route) => {
+    const request = route.request();
+    const args = request.postDataJSON();
+    const path = new URL(request.url()).pathname;
+    const ok = (data: unknown) => route.fulfill({ json: { v: 1, ok: true, data } });
+    if (path.endsWith("/routines/get") && args.schedule_id === 2)
+      return ok({ schedule_id: 2, routine_ref: ref });
+    if (path.endsWith("/graphs/get") && args.routine_ref === ref)
+      return ok({ graph_ref: graph, revision: "a".repeat(64), manual_scope: "anchor_only", members: [
+        { node_id: 1, routine_ref: "s".repeat(32), anchor: true, actions: ["collect"], depends_on: [] },
+        { node_id: 2, routine_ref: ref, anchor: false, actions: ["shuffle"], depends_on: [1] },
+      ] });
+    if (path.endsWith("/graphs/history") && args.graph_ref === graph)
+      return ok({
+        next_cursor: args.cursor ? null : "older",
+        items: [{ scheduled_for: args.cursor ? "2026-11-27T17:00:00Z" : "2026-12-04T17:00:00Z",
+          state: args.cursor ? "succeeded" : "blocked",
+          nodes: [{ node_id: 2, state: args.cursor ? "succeeded" : "blocked",
+            reason: args.cursor ? null : "upstream_failed", run_ref: null }] }],
+      });
+    return route.abort();
+  });
+  const dependencies = card(page, 2);
+  await dependencies.getByRole("button", { name: "Show dependencies" }).click();
+  await expect(dependencies).toContainText("Step 2 · shuffle · waits for 1");
+  await expect(dependencies).toContainText("Step 2 · blocked · upstream failed");
+  await dependencies.getByRole("button", { name: "Load older runs" }).click();
+  await expect(dependencies).toContainText("Step 2 · succeeded");
+  await dependencies.getByRole("button", { name: "Hide dependencies" }).click();
+  await expect(dependencies).not.toContainText("Step 2 · succeeded");
 });
 test("a grant replaced after the list cannot mix Run now or History with the old cards", async ({
   page, context,
@@ -245,6 +277,27 @@ test("scheduled proof revalidates on return, keeps filters and drops withdrawn n
     checking.resolve();
   }
 });
+test("weekday and operation filters select saved Friday shuffles", async ({ page }) => {
+  await setup(page, "/routines", "routines-happy", false, ({ routines }) => {
+    routines[0].timing = { ...routines[0].timing, kind: "weekly", weekday: "fri", time: "18:00", text: "Every Friday at 18:00" };
+    routines[1].timing = { ...routines[1].timing, kind: "weekly", weekday: "mon", time: "18:00", text: "Every Monday at 18:00" };
+    routines[2].timing = { ...routines[2].timing, kind: "daily", time: "18:00", text: "Every day at 18:00" };
+  });
+  const weekday = page.getByLabel("Weekday", { exact: true });
+  const operation = page.getByLabel("Operation", { exact: true });
+  await weekday.selectOption({ label: "Friday" });
+  await expect(weekday).toHaveValue("fri");
+  await operation.selectOption("shuffle");
+  await expect(page.getByText("1 of 3 routines shown", { exact: true })).toBeVisible();
+  await expect(card(page, 1).getByText(/Every Friday at 18:00/u)).toBeVisible();
+  await operation.selectOption("raid");
+  await expect(page.getByText("0 of 3 routines shown", { exact: true })).toBeVisible();
+  await operation.selectOption("");
+  await weekday.selectOption("mon");
+  await expect(card(page, 2)).toBeVisible();
+  await weekday.selectOption("");
+  await expect(page.locator(".sh-routine-card")).toHaveCount(3);
+});
 test("exact cards, local filters, deep links and desired state retain identity", async ({
   page,
 }) => {
@@ -343,6 +396,56 @@ test("graph timing shows one timer and updates dependent rows when the anchor pa
   await expect(card(page, 2)).toContainText("Waits for Routine #1 and Routine #3 to succeed in the same run.");
 });
 
+test("a batch rebuild discloses the date impact before a single reviewed run", async ({ page }) => {
+  const state = await setup(page);
+  const fixture = createRoutinesFixtures("routines-happy");
+  await page.route("**/api/schedules/1/run-context", async (route) => {
+    const headers = route.request().headers();
+    expect(headers["x-run-review-version"]).toBe("2");
+    const response = await fixture("/api/schedules/1/run-context", "GET", { headers });
+    const body = await response!.json();
+    Object.assign(body.context.run_once, {
+      track_count: 101, order_method: "replace", move_count: null,
+      date_warning: "Spotify will reset Date Added when Raccoon replaces these tracks in batches. Undo and snapshots cannot restore those dates.",
+    });
+    await route.fulfill({ json: body });
+  });
+  await card(page, 1).getByRole("button", { name: "Run now", exact: true }).click();
+  const region = page.getByRole("region", { name: "One-time run" });
+  await expect(region).toContainText("Rebuild 101 tracks");
+  await expect(region).toContainText("Spotify will reset Date Added");
+  await expect(region).toContainText("Schedule stays enabled");
+  await expect(region).not.toContainText("Already in order");
+  expect(state.calls.filter((call) => call.path.endsWith("/run"))).toHaveLength(0);
+  await page.getByRole("button", { name: "Rebuild and reorder" }).click();
+  await expect.poll(() => state.calls.filter((call) => call.path.endsWith("/run")).length).toBe(1);
+});
+
+test("a dated duplicate move explains its recovery limit before any decision", async ({ page }) => {
+  const state = await setup(page);
+  const fixture = createRoutinesFixtures("routines-happy");
+  await page.route("**/api/schedules/1/run-context", async (route) => {
+    const response = await fixture("/api/schedules/1/run-context", "GET", {
+      headers: route.request().headers(),
+    });
+    const body = await response!.json();
+    Object.assign(body.context.run_once, {
+      occurrence_only: true, track_count: 3, move_count: 2, pinned_positions: [2], position_mapping: [3, 2, 1],
+    });
+    await route.fulfill({ json: body });
+  });
+  await card(page, 1).getByRole("button", { name: "Run now", exact: true }).click();
+  const region = page.getByRole("region", { name: "One-time run" });
+  await expect(region).toContainText("2 moves across 3 tracks");
+  await expect(region).toContainText("Keep pinned position 2");
+  await region.getByText("Proposed order by original position").click();
+  await expect(region.getByText("3, 2, 1", { exact: true })).toBeVisible();
+  await expect(region).toContainText("Undo and snapshots can’t restore the original add dates");
+  await page.keyboard.press("Escape");
+  await expect(region).toHaveCount(0);
+  expect(state.calls.filter((call) => call.path.endsWith("/run"))).toHaveLength(0);
+});
+
 test("run reviews first, submits once, keeps observing after close and leaves Pause available", async ({
   page,
 }) => {
@@ -354,6 +457,11 @@ test("run reviews first, submits once, keeps observing after close and leaves Pa
     page.getByRole("heading", { name: "Run routine #1", exact: true }),
   ).toBeFocused();
   const panel = page.locator(".sh-task-panel:visible");
+  const review = panel.getByRole("region", { name: "One-time run" });
+  await expect(review).toContainText("Schedule stays enabled");
+  await expect(review).toContainText("Every day · UTC");
+  await expect(review).toContainText("Review expires");
+  expect(state.calls.filter((call) => call.path.endsWith("/run"))).toHaveLength(0);
   await panel
     .getByRole("button", { name: "Run reviewed routine", exact: true })
     .dblclick();
@@ -1043,7 +1151,9 @@ test("the first offer enrolls before click, and lost activation reconciles by th
 }) => {
   const state = await setup(page, "/routines", "starter-activation-unknown");
   const offer = page.getByRole("link", { name: "Schedule your first shuffle" });
-  await expect(offer).toBeVisible();
+  await expect(page.getByText("0 of 0 routines shown", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("State", { exact: true })).toHaveCount(0);
+  await expect(offer).toBeInViewport({ ratio: 1 });
   await expect.poll(() => state.calls.filter((call) => call.path === "/api/routines/starter/visit").length).toBe(1);
   await offer.click();
   await page.getByRole("region", { name: "Choose a playlist" })
@@ -1262,3 +1372,157 @@ test("Shuffle now is a separate reviewed action and keeps the next scheduled slo
   await expect.poll(() => runs().map((call) => call.path)).toEqual(["/api/schedules/1/run"]);
   await expect(scheduleNote).toHaveText(scheduled ?? "");
 });
+
+test("draft, approve and recover the same sequence without starting a run", async ({ page }) => {
+  let removed = false;
+  const { unexpected } = await setup(page, "/routines", "routines-happy", false, data => {
+    if (removed) data.playlists = [];
+  });
+  const editor = page.locator(".sh-graph-editor");
+  const sameSetup = { saved_source_count: 2, linked_collection: "owned", automatic_add: true, active_pin_count: 0 };
+  const approval = { nonce: "n".repeat(32), digest: "a".repeat(64), revision: "b".repeat(64) };
+  let proposal: unknown;
+  const decisions: unknown[] = [];
+  await page.route("**/api/routines/draft", route => {
+    const input = route.request().postDataJSON();
+    expect(input.steps).toEqual([{ action: "collect" }]);
+    return route.fulfill({ json: { success: true, routine: { ...input,
+      prerequisites: ["select_target_playlist"], execution: { support: "supported" } } } });
+  });
+  await page.route("**/api/playlist/target1/routines/graph/**", route => {
+    const req = route.request();
+    const body = req.postDataJSON();
+    if (req.url().endsWith("/review")) {
+      proposal = body;
+      return route.fulfill({ json: { success: true, approval,
+        comparison: { current: sameSetup, proposed: sameSetup, missing: [], saved_routines: [],
+          routine: { ...body.routine, execution: { support: "supported" } } },
+        preview: { consequences: ["Confirmation enables the sequence."] } } });
+    }
+    decisions.push(body);
+    if (req.url().endsWith("/activate")) return route.abort();
+    return route.fulfill({ json: { success: true, status: "activated", routines: 3,
+      graph_ref: "g".repeat(32), accepted_at: "2026-12-12T10:00:00Z" } });
+  });
+  await editor.locator("summary").click();
+  await editor.getByRole("button", { name: "Review draft" }).click();
+  await expect(editor).toContainText("Draft only");
+  await editor.getByLabel("Sequence playlist").selectOption("target1");
+  await editor.getByText("Add linked routine").click();
+  await editor.getByText("Add linked routine").click();
+  await editor.getByLabel("Maximum to add").fill("4");
+  await editor.getByLabel("Order").selectOption("newest");
+  await editor.getByText("Review draft").click();
+  await expect(editor).toContainText("Confirmation enables the sequence.");
+  expect(proposal).toEqual({ routine: {
+    trigger: { kind: "weekly", time: "08:00", weekday: "fri", timezone: "America/New_York" },
+    nodes: [
+      { id: 1, depends_on: [], steps: [{ action: "collect" }] },
+      { id: 2, depends_on: [1], steps: [{ action: "add", count: 4 }] },
+      { id: 3, depends_on: [2], steps: [{ action: "shuffle", method: "newest_first" }] },
+    ],
+  } });
+  expect(decisions).toEqual([]);
+  await editor.getByLabel("Time zone").fill("UTC");
+  await expect(editor.getByText("Activate reviewed sequence")).toHaveCount(0);
+  await editor.getByText("Review draft").click();
+  await editor.getByText("Activate reviewed sequence").click();
+  await expect(editor.getByText("Check activation receipt")).toBeVisible();
+  removed = true;
+  await page.getByRole("button", {name: "Reload routines"}).click();
+  await expect(editor.getByText("Retry same approval")).toBeDisabled();
+  await expect(editor).toContainText("This playlist is no longer listed");
+  await editor.getByText("Check activation receipt").click();
+  await expect(editor).toContainText("Activated 3 routines");
+  await editor.getByLabel("Sequence playlist").selectOption("");
+  await expect(editor.getByText("Review draft")).toBeEnabled();
+  expect(decisions).toEqual([{ proposal, approval, confirmed: true }, { proposal, approval }]);
+  expect(unexpected).toEqual([]);
+  expect(await editor.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
+});
+
+test("setup comparison can propose sources and explicit false without a save", async ({ page }) => {
+  await setup(page);
+  const editor = page.locator(".sh-graph-editor");
+  const current = { saved_source_count: 1, linked_collection: "owned", automatic_add: true, active_pin_count: 0 };
+  const inputs: unknown[] = [];
+  await page.route("**/api/playlist/target1/routines/graph/**", route => {
+    expect(route.request().url()).toContain("/review");
+    const request = route.request().postDataJSON();
+    inputs.push(request);
+    return route.fulfill({ json: { success: true, comparison: {
+      current, proposed: { ...current, automatic_add: inputs.length === 1 }, missing: [],
+      saved_routines: [], saved_sources: [{ source_ref: "8", ordinal: 1, count: 10, proposed_count: 10 }],
+    } } });
+  });
+  await editor.locator("summary").click();
+  await editor.getByLabel("Sequence playlist").selectOption("target1");
+  await editor.getByText("Compare setup only").click();
+  await editor.getByLabel("Source 1 limit").fill("7");
+  await editor.getByText("Compare another source").click();
+  await editor.getByLabel("Search source").fill("Wind in trees");
+  await editor.getByRole("combobox", { name: "Automatic additions", exact: true }).selectOption("off");
+  await editor.getByLabel("Automatic additions per run").fill("4");
+  await editor.getByText("Compare setup only").click();
+  await expect(editor).toContainText("automatic additions off");
+  expect(inputs).toEqual([{}, { changes: [
+    { op: "add_search_source", query: "Wind in trees" },
+    { op: "set_source_count", source_ref: "8", count: 7 },
+    { op: "set_automatic_add", enabled: false, count: 4 },
+  ] }]);
+  await expect(editor.getByText("Activate reviewed sequence")).toHaveCount(0);
+  expect(await editor.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
+});
+
+for (const mode of ["disconnected", "unavailable"] as const) {
+  test("signed-in draft without Spotify when " + mode, async ({ page }) => {
+    const drafts: unknown[] = [];
+    const providerRequests: string[] = [];
+    const backend = createRoutinesFixtures("routines-happy");
+    await page.route("**/api/**", async route => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (path === "/api/session") {
+        return route.fulfill({ json: mode === "disconnected"
+          ? { ...session, setup: { ...session.setup, spotify_connected: false, spotify_grant_scope: null } }
+          : session });
+      }
+      if (path === "/api/routines/draft") {
+        expect(request.headers()["x-spotify-grant-scope"]).toBeUndefined();
+        const draft = request.postDataJSON();
+        drafts.push(draft);
+        return route.fulfill({ json: { success: true, routine: {
+          ...draft, prerequisites: ["select_target_playlist"], execution: { support: "supported" },
+        } } });
+      }
+      if (path === "/api/routines") {
+        providerRequests.push(path);
+        return route.fulfill({ status: 503, json: { success: false, category: "error",
+          error_code: "unavailable", message: "Spotify is unavailable." } });
+      }
+      if (path.includes("/playlist/") || request.method() === "POST") providerRequests.push(path);
+      const reply = await backend(path, request.method());
+      if (reply) return route.fulfill({ status: reply.status, json: await reply.json() });
+      return route.abort();
+    });
+    await page.goto("/routines");
+    if (mode === "unavailable") await expect(page.getByText("Routines need attention")).toBeVisible();
+    const editor = page.locator(".sh-graph-editor");
+    await editor.locator("summary").click();
+    await expect(editor.getByLabel("Sequence playlist")).toBeDisabled();
+    await editor.getByText("Review draft").click();
+    await expect(editor).toContainText("Draft only");
+    await editor.getByText("Add linked routine").click();
+    await editor.getByText("Review draft").click();
+    await expect(editor).toContainText("Add up to 3");
+    expect(drafts).toEqual([
+      expect.objectContaining({ steps: [{ action: "collect" }] }),
+      expect.objectContaining({ nodes: [
+        { id: 1, depends_on: [], steps: [{action: "collect"}] },
+        { id: 2, depends_on: [1], steps: [{action: "add", count: 3}] },
+      ] }),
+    ]);
+    await expect(editor.getByText("Activate reviewed sequence")).toHaveCount(0);
+    expect(providerRequests).toEqual(mode === "unavailable" ? ["/api/routines"] : []);
+  });
+}

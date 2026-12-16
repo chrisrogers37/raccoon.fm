@@ -3,6 +3,8 @@ import type { JsonRecord, WorkshopTrack } from "../../../api/contracts.ts";
 import { ProtocolError } from "../../../api/errors.ts";
 import { count, id as positive, record } from "../../../api/guards.ts";
 import type {
+  ArchiveReturnReview,
+  QueuedAction,
   SourceContext,
   SourceResult,
   SourceTask,
@@ -10,6 +12,36 @@ import type {
   Staging,
   PendingTrack,
 } from "./types.ts";
+export function createSourceAction(
+  key: () => string,
+  values: Pick<
+    QueuedAction,
+    "label" | "kind" | "path" | "body" | "resources"
+  > & {
+    key?: string;
+    id?: string;
+    requestedIds?: readonly number[];
+    declaredSteps?: readonly string[];
+    archiveReturn?: ArchiveReturnReview;
+  },
+): QueuedAction {
+  const token = values.key ?? key();
+  return freeze({
+    ...values,
+    id: values.id ?? token,
+    key: token,
+    phase: "ready",
+    operationId: null,
+    blockingOperationId: null,
+    operation: null,
+    error: "",
+    retryUntil: 0,
+    result: null,
+    requestedIds: values.requestedIds ?? [],
+    declaredSteps: values.declaredSteps ?? [],
+  });
+}
+
 export const records = (v: unknown): Record<string, unknown>[] =>
   Array.isArray(v) ? v.filter(record) : [];
 // The backend's PlaylistID: 1 to 255 letters and digits.

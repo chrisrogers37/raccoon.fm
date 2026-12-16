@@ -12,6 +12,8 @@ from shuffify.models.db import (
     db,
 )
 from shuffify.services.operations.repository import OperationRepository
+from tests.routes.live_review_helpers import reviewed_run, serving
+from tests.routes.test_live_raid_outcomes import MutableSpotify
 from tests.workspaces import workspace_of
 
 
@@ -54,7 +56,12 @@ def test_run_now_accepts_one_row_and_replays_before_capturing_changed_configurat
     db.session.add(schedule)
     db.session.commit()
     path = f"/api/schedules/{schedule.id}/run"
-    response = auth_client.post(path, headers={"Idempotency-Key": "same-run"})
+    provider = MutableSpotify()
+    provider.playlists["archive"] = []
+    with serving(provider):
+        reviewed = reviewed_run(auth_client, schedule.id)
+        another = reviewed_run(auth_client, schedule.id)
+    response = auth_client.post(path, headers={"Idempotency-Key": "same-run"}, json=reviewed)
     assert response.status_code == 202
     operation_id = response.json["operation_id"]
     row = JobExecution.query.one()
@@ -64,7 +71,7 @@ def test_run_now_accepts_one_row_and_replays_before_capturing_changed_configurat
     assert row.payload["command"]["triggered_by"] == "manual"
     assert row.payload["command"]["definition"]["job_type"] == job_type
     assert response.headers["Location"] == f"/api/operations/{operation_id}"
-    busy = auth_client.post(path, headers={"Idempotency-Key": "different-run"})
+    busy = auth_client.post(path, headers={"Idempotency-Key": "different-run"}, json=another)
     assert busy.status_code == 409
     assert busy.json["operation_id"] == operation_id
     conflict = auth_client.post("/api/playlist/collection/toggle-visibility", json={"public": False},
@@ -75,7 +82,7 @@ def test_run_now_accepts_one_row_and_replays_before_capturing_changed_configurat
     repository.finish(repository.claim(operation_id=operation_id), "succeeded")
     schedule.target_playlist_id = "changed-target"
     db.session.commit()
-    replay = auth_client.post(path, headers={"Idempotency-Key": "same-run"})
+    replay = auth_client.post(path, headers={"Idempotency-Key": "same-run"}, json=reviewed)
     assert replay.status_code == 202
     assert replay.json["operation_id"] == operation_id
     assert repository.get(operation_id).payload["command"]["playlist_id"] == "target"

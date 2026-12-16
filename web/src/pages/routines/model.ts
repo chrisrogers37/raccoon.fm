@@ -6,6 +6,7 @@ import type {
   PlaylistRef,
   RoutineDefinition,
   RoutineRow,
+  SavedRunReview,
   RoutinesContext,
 } from "../../api/contracts.ts";
 import { ProtocolError } from "../../api/errors.ts";
@@ -65,6 +66,13 @@ export function graphTiming(graph: NonNullable<RoutineRow["graph"]>) {
   const upstream = new Intl.ListFormat("en").format(graph.upstream_ids.map((value) => `Routine #${value}`));
   return `Waits for ${upstream} to succeed in the same run.`;
 }
+export function deletionMessage(row: RoutineRow) {
+  const graph = row.graph
+    ? " Removing this graph member stops the remaining routines from running as a graph."
+    : "";
+  return `Delete routine #${row.schedule_id} and its legacy history?${graph} The Spotify playlist, run receipts and snapshots stay available.`;
+}
+
 export function normalizeRow(value: unknown): RoutineRow {
   if (
     !record(value) ||
@@ -227,6 +235,7 @@ export interface SetupReview {
   acknowledgment: JsonRecord;
 }
 export interface RunReview {
+  run_once?: SavedRunReview;
   review_binding: { scope: string };
   resources: {
     resource: string;

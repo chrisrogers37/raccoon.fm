@@ -59,6 +59,10 @@
         "id": {
           "$ref": "#/definitions/DatabaseId"
         },
+        "source_tasks": {
+          "type": "boolean",
+          "const": true
+        },
         "operation_id": {
           "$ref": "#/definitions/DatabaseId"
         },

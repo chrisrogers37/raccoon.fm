@@ -128,6 +128,7 @@ class WorkshopSessionService:
         record_activity: bool = False,
         occurrence_map: Optional[dict] = None,
         draft_write_id: Optional[str] = None,
+        commit: bool = True,
     ) -> Optional[WorkshopSession]:
         """
         Save a workshop session for a workspace.
@@ -198,12 +199,15 @@ class WorkshopSessionService:
                 workspace.id, ActivityType.WORKSHOP_SESSION_SAVE, f"Saved workshop session '{session_name}'",
                 playlist_id=playlist_id, metadata={"session_name": session_name, "track_count": len(track_uris)},
             )
-        safe_commit(
-            f"save workshop session '{session_name}' for "
-            f"workspace {workspace.id}, playlist {playlist_id} "
-            f"({len(track_uris)} tracks)",
-            WorkshopSessionError,
-        )
+        if commit:
+            safe_commit(
+                f"save workshop session '{session_name}' for "
+                f"workspace {workspace.id}, playlist {playlist_id} "
+                f"({len(track_uris)} tracks)",
+                WorkshopSessionError,
+            )
+        else:
+            db.session.flush()
         return ws
 
     @staticmethod
@@ -275,6 +279,7 @@ class WorkshopSessionService:
         occurrence_map: Optional[dict] = None,
         draft_write_id: Optional[str] = None,
         expected_revision: Optional[str] = None,
+        commit: bool = True,
     ) -> Optional[WorkshopSession]:
         """
         Update an existing workshop session.
@@ -307,17 +312,21 @@ class WorkshopSessionService:
         if session_name is not None:
             ws.session_name = session_name.strip()
         _stage_write(workspace_id, ws.playlist_id, draft_write_id, request_hash)
-        safe_commit(
-            f"update workshop session {session_id}: "
-            f"'{ws.session_name}' ({len(track_uris)} tracks)",
-            WorkshopSessionError,
-        )
+        if commit:
+            safe_commit(
+                f"update workshop session {session_id}: "
+                f"'{ws.session_name}' ({len(track_uris)} tracks)",
+                WorkshopSessionError,
+            )
+        else:
+            db.session.flush()
         return ws
 
     @staticmethod
     def delete_session(
         session_id: int, workspace_id: int, *, record_activity: bool = False,
         draft_write_id: Optional[str] = None, expected_revision: Optional[str] = None,
+        commit: bool = True,
     ) -> bool:
         """
         Delete a saved workshop session.
@@ -347,8 +356,11 @@ class WorkshopSessionService:
             _stage_session_activity(
                 workspace_id, ActivityType.WORKSHOP_SESSION_DELETE, f"Deleted workshop session {session_id}",
             )
-        safe_commit(
-            f"delete workshop session {session_id}",
-            WorkshopSessionError,
-        )
+        if commit:
+            safe_commit(
+                f"delete workshop session {session_id}",
+                WorkshopSessionError,
+            )
+        else:
+            db.session.flush()
         return True

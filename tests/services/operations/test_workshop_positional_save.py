@@ -94,9 +94,14 @@ def queued(db_app):
         elif "range_start" in body:
             if world.apply_moves:
                 start, before = body["range_start"], body["insert_before"]
+                length = body["range_length"]
+                assert 0 < length <= 100 and 0 <= start <= len(world.uris) - length
+                assert 0 <= before <= len(world.uris) and not start <= before <= start + length
                 for rows in (world.uris, world.stamps):
-                    row = rows.pop(start)
-                    rows.insert(before - 1 if before > start else before, row)
+                    moved = rows[start:start + length]
+                    del rows[start:start + length]
+                    position = before - length if before > start else before
+                    rows[position:position] = moved
         else:
             world.uris = list(body["uris"])
             world.stamps = ["REPLACED"] * len(world.uris)
@@ -135,6 +140,27 @@ def run(runtime):
 
     with runtime.journal.observe():
         return workshop_commit(runtime)
+
+
+def test_fresh_journal_reads_are_independent_until_checkpoint(queued):
+    operation, lease = queued.accept(list(queued.world.uris), list(range(len(queued.world.uris))))
+    runtime = queued.runtime(lease)
+    initial = {"runtime": {"prepared": {"positions": [1, 2]}}}
+    saved = runtime.checkpoint(initial)
+    saved["runtime"]["prepared"]["positions"].clear()
+    assert initial["runtime"]["prepared"]["positions"] == [1, 2]
+    assert runtime.get_journal() == initial
+    first = runtime.get_journal()
+    first["runtime"]["prepared"]["positions"].reverse()
+    assert runtime.get_journal() == initial
+    detached = queued.repository.get(operation.id)
+    detached.payload["command"]["sources"].clear()
+    detached.targets.clear()
+    assert queued.repository.get(operation.id).payload == operation.payload
+    assert queued.repository.get(operation.id).targets == operation.targets
+    runtime.checkpoint(first)
+    first["runtime"]["prepared"]["positions"].clear()
+    assert runtime.get_journal()["runtime"]["prepared"]["positions"] == [2, 1]
 
 
 def test_two_positional_writes_reorder_duplicates_and_keep_every_added_at(queued):
@@ -257,6 +283,29 @@ def _expected_pair(stage):
 
 
 @pytest.mark.usefixtures("fixed_lease_clock")
+@pytest.mark.parametrize("size,amount", [(1_000, 50), (1_000, 120)])
+def test_registered_worker_moves_contiguous_blocks_with_snapshot_and_dated_duplicates(queued, size, amount):
+    before = _large_duplicate_playlist(queued.world, size=size)
+    sources = [*range(amount, size), *range(amount)]
+    desired = [before[source] for source in sources]
+    operation, _ = queued.accept([uri for uri, _ in desired], sources, added_at=list(queued.world.stamps), claim=False)
+    worker = OperationWorker(
+        queued.app, repository=queued.repository, handlers=COMMAND_HANDLERS,
+        api_factory=lambda _: queued.api, heartbeat_interval=0,
+    )
+    assert worker.run_once(operation.id)
+    assert queued.repository.get(operation.id).state == "succeeded"
+    assert queued.world.rows() == desired
+    assert queued.world.requests == [
+        ("PUT", {"range_start": 0, "insert_before": size, "range_length": min(amount - index, 100),
+                 "snapshot_id": str(index // 100 + 1)}) for index in range(0, amount, 100)
+    ]
+    # Each scan has 20 item pages and 2 metadata reads. Include the paired
+    # snapshot checks and the actual write, independent of the planner's estimate.
+    assert len(queued.world.reads) + len(queued.world.requests) == (315 if amount == 50 else 361)
+
+
+@pytest.mark.usefixtures("fixed_lease_clock")
 @pytest.mark.parametrize("review", [
     pytest.param({}, id="unreviewed"),
     pytest.param({"reviewed_mode": "move", "baseline_snapshot_id": "1"}, id="reviewed"),
@@ -359,6 +408,25 @@ def test_worker_waits_for_final_revision_without_resending_either_move(queued, m
     assert result["bookkeeping"]["history"] == "confirmed"
     assert [body["snapshot_id"] for _, body in queued.world.requests] == ["1", "2"]
     assert queued.world.stamps == [STAMPS[name] for name in "NOKHI"]
+
+
+@pytest.mark.usefixtures("fixed_lease_clock")
+def test_short_pages_recheck_the_budget_before_the_first_move(queued):
+    before = _large_duplicate_playlist(queued.world, size=2_550)
+    sources = [*range(1, len(before)), 0]
+    desired = [before[source][0] for source in sources]
+    queued.api.get_playlist_items_raw = lambda target, limit, offset: queued.world.get_playlist_items_raw(
+        target, limit=min(limit, 49), offset=offset,
+    )
+    _, lease = queued.accept(desired, sources, added_at=list(queued.world.stamps))
+    runtime = queued.runtime(lease)
+    with pytest.raises(OperationAborted) as stopped:
+        run(runtime)
+    assert stopped.value.result["error_code"] == "positional_save_too_large"
+    assert stopped.value.result["target_status"] == "not_written"
+    assert not runtime.journal.doc["plans"]
+    assert not queued.world.requests
+    assert queued.world.rows() == before
 
 
 @pytest.mark.usefixtures("fixed_lease_clock")

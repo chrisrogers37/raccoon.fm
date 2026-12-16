@@ -9,6 +9,7 @@ from shuffify.models.db import JobExecution, Workspace, db
 from shuffify.services.workshop_recovery import capture_source_plan, pending_source_save
 from tests.mutable_spotify import uri
 from tests.paths import api_path
+from tests.routes.test_mcp_writes import worker as worker
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
 from tests.workspaces import new_workspace
 
@@ -28,7 +29,8 @@ def _post(client, body):
     return client.post(api_path("/workshop/target/commit"), json=body, headers={"Idempotency-Key": "parent"})
 
 
-def test_recover_only_owned_source_work_in_order(auth_client):
+def test_recover_only_owned_source_work_in_order(auth_client, worker):
+    worker["workshop_review_version"] = 1
     body = _plan()
     accepted = _post(auth_client, body)
     assert accepted.status_code == 202, accepted.json

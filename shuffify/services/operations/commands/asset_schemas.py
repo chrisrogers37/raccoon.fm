@@ -34,6 +34,8 @@ class AssetCommand(AssetModel):
     existing_binding: AssetBinding | None = None
     drip_count: DripCount = 3
     drip_enabled: bool = False
+    # Legacy web admissions must still serialize to their original command during rollout.
+    reviewed_revision: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$", exclude_if=lambda v: v is None)
 
     @property
     def already_linked(self):

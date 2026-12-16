@@ -92,57 +92,78 @@ def starter_playlist_candidate(playlist, owner_id):
     )
 
 
-def _visit_binding(workspace_id, grant, surface):
+def _visit_binding(workspace_id, grant, surface, principal=None):
     connection_id, credential_generation, control_generation = grant
     return {
+        **({"principal": principal} if principal is not None else {}),
         "workspace_id": workspace_id, "connection_id": connection_id, "surface": surface,
         "credential_generation": credential_generation, "control_generation": control_generation,
     }
 
 
-def starter_eligibility(api, workspace, surface, grant, login_session_id):
-    if not login_session_id:
-        return {"status": "unavailable"}
+def starter_candidates(api, workspace, surface, grant):
+    """List plausible, owned targets or None when the offer is no longer available."""
     workspace_id = workspace.id
     owner_id = workspace.spotify_connection.spotify_id
     playlists = PlaylistService(api).get_user_playlists()
     if not starter_available(db.session, workspace_id, grant, surface=surface):
-        return {"status": "unavailable"}
+        return None
     candidates = {}
     for row in playlists:
         if starter_playlist_candidate(row, owner_id):
             name = row.get("name")
             candidates.setdefault(row["id"], {"id": row["id"], "name": name if isinstance(name, str) else "Playlist"})
+    return list(candidates.values())
+
+
+def visit_assertion(workspace_id, grant, surface, *, principal=None):
+    return signed_digest.issue(VISIT_PURPOSE, _visit_binding(workspace_id, grant, surface, principal))
+
+
+def starter_eligibility(api, workspace, surface, grant, login_session_id):
+    if not login_session_id:
+        return {"status": "unavailable"}
+    candidates = starter_candidates(api, workspace, surface, grant)
+    if candidates is None:
+        return {"status": "unavailable"}
     if not candidates:
         return {"status": "no_candidate"}
     return {
         "status": "eligible",
         "scope": starter_browser_scope(workspace, grant, login_session_id),
-        "assertion": signed_digest.issue(VISIT_PURPOSE, _visit_binding(workspace_id, grant, surface)),
-        "playlists": list(candidates.values()),
+        "assertion": visit_assertion(workspace.id, grant, surface),
+        "playlists": candidates,
     }
+
+
+def stage_starter_visit(workspace_id, grant, surface, assertion, *, principal=None):
+    """Stage the first eligible visit without committing the caller's confirmation or audit transaction."""
+    storage = db.session
+    control = lock_control(storage, workspace_id)
+    binding = _visit_binding(workspace_id, grant, surface, principal)
+    if (
+        not starter_available(storage, workspace_id, grant, surface=surface, control=control)
+        or signed_digest.verify(VISIT_PURPOSE, binding, assertion, max_age_s=VISIT_ASSERTION_AGE_S)
+    ):
+        return None
+
+    visit = storage.scalar(select(RoutineStarterVisit).where(RoutineStarterVisit.workspace_id == workspace_id))
+    if visit is None:
+        visit = RoutineStarterVisit(
+            workspace_id=workspace_id, surface=surface, eligible_at=datetime.now(timezone.utc),
+            credential_generation=grant[1], control_generation=grant[2],
+        )
+        storage.add(visit)
+    return {"eligible_at": visit.eligible_at.isoformat(), "surface": visit.surface}
 
 
 def record_starter_visit(workspace_id, grant, surface, assertion):
     """Serialize enrollment with other visits, routine creation and grant controls."""
     storage = db.session
     try:
-        control = lock_control(storage, workspace_id)
-        binding = _visit_binding(workspace_id, grant, surface)
-        if (
-            not starter_available(storage, workspace_id, grant, surface=surface, control=control)
-            or signed_digest.verify(VISIT_PURPOSE, binding, assertion, max_age_s=VISIT_ASSERTION_AGE_S)
-        ):
+        result = stage_starter_visit(workspace_id, grant, surface, assertion)
+        if result is None:
             return None
-
-        visit = storage.scalar(select(RoutineStarterVisit).where(RoutineStarterVisit.workspace_id == workspace_id))
-        if visit is None:
-            visit = RoutineStarterVisit(
-                workspace_id=workspace_id, surface=surface, eligible_at=datetime.now(timezone.utc),
-                credential_generation=grant[1], control_generation=grant[2],
-            )
-            storage.add(visit)
-        result = {"eligible_at": visit.eligible_at.isoformat(), "surface": visit.surface}
         storage.commit()
         return result
     except NoResultFound:

@@ -1,3 +1,4 @@
+import { RunPreview } from "../../routines/RunPreview";
 import { Button } from "../../../components/ui/controls";
 import type { WorkshopToolContext } from "../workspace";
 import { useTasks } from "../../../components/tasks/TaskPanel";
@@ -48,6 +49,7 @@ export function RunReview({
             This fresh review changes nothing. Running uses the exact reviewed
             settings and resources.
           </p>
+          {r.kind === "schedule" && <RunPreview review={context} />}
           <ol>
             {steps.map((step, i) => (
               <li key={i}>

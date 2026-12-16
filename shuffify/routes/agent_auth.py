@@ -61,7 +61,7 @@ def _limited():
     return response, status
 
 
-def agent_grant_required(scope):
+def agent_grant_required(scope, *, audience="mcp"):
     """Decorate a view that needs an agent grant carrying ``scope``."""
 
     def decorate(view):
@@ -69,7 +69,9 @@ def agent_grant_required(scope):
         def authorized(*args, **kwargs):
             try:
                 try:
-                    grant = agent_grants.authenticate(db.session, request.headers.get("Authorization"))
+                    grant = agent_grants.authenticate(
+                        db.session, request.headers.get("Authorization"), audience=audience,
+                    )
                 except AgentAuthError:
                     import shuffify
 

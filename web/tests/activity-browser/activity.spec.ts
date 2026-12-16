@@ -3,6 +3,7 @@ import type { Page } from "@playwright/test";
 import { fixtureEntries, fixtureFeed } from "../../src/fixtures/activity-feed";
 import { parseActivityContext } from "../../src/pages/activity/model";
 import type { FeedEntry } from "../../src/api/contracts";
+import accepted from "../../fixtures/valid/operation-accepted.json" with { type: "json" };
 import initial from "../../fixtures/activity/initial.json" with { type: "json" };
 import signedIn from "../../fixtures/valid/session-signed-in.json" with { type: "json" };
 import signedOut from "../../fixtures/valid/session-signed-out.json" with { type: "json" };
@@ -1083,4 +1084,55 @@ test("reviewing a partial updates its history without releasing the playlist hol
   await expect(page.getByRole("region", {name: "Activity history"})).toContainText("Marked reviewed.");
   await expect(page.getByRole("button", {name: "Mark reviewed"})).toHaveCount(0);
   expect(writes).toEqual(["/api/activity/feed/98/review"]);
+});
+
+test("Workshop source recovery checks the saved target and requires separate approval", async ({ page }) => {
+  const source = parseActivityContext(initial);
+  const entry: FeedEntry = {
+    id: 98, operation_id: 44, source_tasks: true, run: null, activity: null, type: "workshop_commit",
+    state: null, title: "Saved in Workshop", description: "The target order was verified.",
+    occurred_at: monday.occurred_at, href: null, history: [],
+  };
+  const item = { task_ref: "Q".repeat(32), kind: "return", selected_count: 1, last_run_ref: null };
+  const ref = "c".repeat(64);
+  let confirmed = 0;
+  const other: string[] = [];
+  await page.route("**/api/**", (route) => {
+    other.push(route.request().url());
+    return route.abort();
+  });
+  await page.route("**/api/session", (route) => route.fulfill({ json: signedIn }));
+  await page.route("**/api/activity/feed**", (route) =>
+    route.fulfill({ json: fixtureFeed(route.request().url(), [entry], source) }));
+  await page.route("**/api/operations/44/cleanup", (route) =>
+    route.fulfill({ json: { success: true, items: [item] } }));
+  await page.route("**/api/operations/44/cleanup/review", (route) => {
+    expect(route.request().postDataJSON()).toEqual({ task_ref: item.task_ref });
+    return route.fulfill({ json: { success: true, review: {
+      ...item, status: confirmed ? "complete" : "ready", target_write: false,
+      retry_allowed: !confirmed, affects_all_matching_copies: true, matching_source_count: 3,
+      preview_ref: ref, request_key: "source-44-0:" + ref,
+    } } });
+  });
+  await page.route("**/api/operations/44/cleanup/confirm", (route) => {
+    expect(route.request().headers()["idempotency-key"]).toBe("source-44-0:" + ref);
+    expect(route.request().postDataJSON()).toEqual({ preview_ref: ref, confirmed: true });
+    confirmed++;
+    return route.fulfill({ status: 202, json: {
+      ...accepted, operation: { ...accepted.operation, kind: "workshop_finalize_restore" },
+    } });
+  });
+  await page.goto("/activity");
+  await page.getByRole("button", { name: "Review source work" }).click();
+  const check = page.getByRole("button", { name: /Remove returned tracks/ });
+  await check.click();
+  await expect(page.getByText(/Removes all 3 matching copies/)).toBeVisible();
+  expect(confirmed).toBe(0);
+  await page.getByRole("button", { name: "Confirm source changes" }).click();
+  await expect(page.getByText(/Source work queued as run #1/)).toBeVisible();
+  expect(confirmed).toBe(1);
+  await check.click();
+  await expect(page.getByText(/Source work verified/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Confirm source changes" })).toHaveCount(0);
+  expect(other).toEqual([]);
 });

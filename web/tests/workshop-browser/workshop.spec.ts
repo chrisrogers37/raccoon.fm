@@ -1522,3 +1522,51 @@ test("Compare distinguishes a later remote edit from an earlier local move", asy
   await expect(task).toContainText("2 positions differ from the original playlist. #3, #4");
   expect(calls.filter(call => call.method !== "GET")).toHaveLength(0);
 });
+
+test("private hold link selects one playlist and keeps its metadata inside Workshop", async ({ page }) => {
+  await start(page);
+  const ticket = "t".repeat(60);
+  const methods: string[] = [];
+  const review = { version: 1, issued_at: 1, signature: "a".repeat(64) };
+  await page.route("**/api/operations/hold-review", route => {
+    expect(route.request().postDataJSON()).toEqual({ ticket });
+    return route.fulfill({ json: { success: true, playlist_id: "target" } });
+  });
+  await page.route("**/api/playlist/target/operation-review", route => {
+    const request = route.request();
+    methods.push(request.method());
+    if (request.method() === "POST") {
+      expect(request.postDataJSON()).toEqual({ review });
+      return route.fulfill({ json: { success: true, message: "One hold released." } });
+    }
+    return route.fulfill({ json: { success: true, review, current_metadata: {
+      name: "Sunday draft", description: "Only in this Workshop", public: false,
+    } } });
+  });
+  await page.goto("/workshop#hold=" + ticket);
+  await expect(page.getByRole("link", { name: "Open Workshop" })).toHaveAttribute("href", "/workshop/target");
+  expect(methods).toEqual([]);
+  await page.getByRole("button", { name: "Review playlist hold" }).click();
+  await expect(page.getByText("Only in this Workshop")).toBeVisible();
+  await expect(page.getByText("Private", { exact: true })).toBeVisible();
+  expect(methods).toEqual(["GET"]);
+  await page.getByRole("button", { name: "Keep current playlist and release hold" }).click();
+  await expect(page.getByText("One hold released.")).toBeVisible();
+  expect(methods).toEqual(["GET", "POST"]);
+});
+
+
+for (const count of [100, 101]) {
+  test(`date impact before saving a ${count}-track order`, async ({ page }) => {
+    const calls = await start(page, "workshop-happy", "/workshop/target", count);
+    const rows = page.locator("[data-occurrence]");
+    await rows.nth(1).locator("[data-row-actions]").click();
+    await page.getByRole("button", { name: "Move up", exact: true }).click();
+    await page.getByRole("button", { name: "Review changes", exact: true }).click();
+    const move = page.getByText(/Move tracks in place to keep/);
+    const replace = page.getByText(/Saving will replace every entry/);
+    await expect(count === 100 ? move : replace).toBeVisible();
+    await expect(count === 100 ? replace : move).toHaveCount(0);
+    expect(calls.filter((call) => call.path.endsWith("/commit"))).toHaveLength(0);
+  });
+}

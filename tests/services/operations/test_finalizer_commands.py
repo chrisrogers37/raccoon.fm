@@ -35,7 +35,7 @@ def cleanup(routine):  # noqa: F811
     routine.world.playlists["archive"]["track_uris"] = [uri(1), uri(2), uri(6)]
     routine.pending_ids = [row.id for row in pending]
 
-    def enqueue(kind="raids", **overrides):
+    def enqueue(kind="raids", *, reviewed_source=None, **overrides):
         values = {
             "source_playlist_id": "collection" if kind == "raids" else "archive",
             "target_track_uris": [uri(1), uri(2), uri(3)],
@@ -63,6 +63,8 @@ def cleanup(routine):  # noqa: F811
             command = {"raids": capture_raids, "append": capture_append, "restore": capture_restore}[kind](
                 storage, routine.workspace.id, "target", **values
             )
+        if reviewed_source:
+            command = command.model_copy(update={"reviewed_source": reviewed_source})
         return routine.repository.enqueue(
             kind=command.kind,
             workspace_id=routine.workspace.id,
@@ -100,6 +102,15 @@ def test_finalizer_accepts_one_source_step_without_changing_saved_target(cleanup
     assert cleanup.world.playlists["target"] == target
     assert all(item[1] != "/playlists/target/items" for item in cleanup.world.writes)
     assert len(completed.journal["boundaries"]["accepted"]) == 1
+    from shuffify.services.owner.cleanup import effect
+
+    assert effect(completed.kind, completed.state, completed.journal, completed.targets) == "target_verified"
+    damaged = deepcopy(completed.journal)
+    damaged["boundaries"]["accepted"][0]["result"].pop("after")
+    assert effect(completed.kind, completed.state, damaged, completed.targets) == "unknown"
+    damaged = deepcopy(completed.journal)
+    damaged["boundaries"]["accepted"][0]["result"].pop("receipt")
+    assert effect(completed.kind, completed.state, damaged, completed.targets) == "unknown"
     assert ActivityLog.query.count() == 1
     if kind == "raids":
         assert result["database_status"] == result["source_status"] == "complete"
@@ -214,6 +225,11 @@ def test_confirmed_finalizer_rollback_reports_restored_source_and_no_database_tr
     assert completed.state == "rolled_back", completed.journal["result"]
     result = completed.journal["result"]
     assert result["source_status"] == "restored"
+    from shuffify.services.operations.commands.finalizers import HANDLERS
+    from shuffify.services.owner.cleanup import _status
+
+    captured = HANDLERS[completed.kind].schema.model_validate(completed.payload["command"])
+    assert _status(captured, completed, source["track_uris"], selected) == "ready"
     if kind == "raids":
         assert result["database_status"] == "not_started"
     assert result[count_key] == result["affected_count"] == 0
@@ -661,3 +677,21 @@ def test_first_quota_refusal_with_external_source_edit_keeps_unknown_facts(clean
     assert cleanup.world.playlists["collection"]["track_uris"][-1] == uri(99)
     assert PendingRaidTrack.query.filter_by(status="pending").count() == 2
     assert ActivityLog.query.count() == 0 and completed.journal["boundaries"]["accepted"] == []
+
+
+@pytest.mark.parametrize("changed", ["target", "collection"])
+def test_reviewed_source_rejects_same_order_after_replacement_and_allows_fresh_review(cleanup, changed):
+    from shuffify.services.live_review_bindings import fingerprint
+    from shuffify.services.operations.commands.finalizer_schemas import FinalizeRaidsCommand
+    from shuffify.services.owner.cleanup import _status
+
+    source = cleanup.world.playlists["collection"]
+    target = cleanup.world.playlists["target"]
+    reviewed = fingerprint([source["track_uris"], source["snapshot_id"], target["track_uris"], target["snapshot_id"]])
+    row = cleanup.enqueue_cleanup(reviewed_source=reviewed)
+    cleanup.world.playlists[changed]["snapshot_id"] = "same-songs-new-copies"
+    completed = cleanup.run_cleanup(row)
+    assert completed.state == "failed" and completed.journal["result"]["error_code"] == "source_changed"
+    assert not cleanup.world.writes
+    command = FinalizeRaidsCommand.model_validate(row.payload["command"])
+    assert _status(command, completed, source["track_uris"], command.target_track_uris) == "ready"

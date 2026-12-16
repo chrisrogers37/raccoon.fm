@@ -343,16 +343,12 @@ class SpotifyCache:
             key = self._make_key("search", normalized_query, str(offset))
             data = self._redis.get(key)
             if data:
-                logger.debug(
-                    f"Cache hit for search: {normalized_query} offset={offset}"
-                )
+                logger.debug("Track search cache hit at offset %d", offset)
                 return self._deserialize(data)
-            logger.debug(
-                f"Cache miss for search: {normalized_query} offset={offset}"
-            )
+            logger.debug("Track search cache miss at offset %d", offset)
             return None
         except redis.RedisError as e:
-            logger.warning(f"Redis error getting search cache: {e}")
+            logger.warning("Redis error getting search cache (%s)", type(e).__name__)
             return None
 
     def set_search_results(
@@ -379,13 +375,10 @@ class SpotifyCache:
             key = self._make_key("search", normalized_query, str(offset))
             ttl = ttl or 120
             self._redis.setex(key, ttl, self._serialize(results))
-            logger.debug(
-                f"Cached {len(results)} search results for: "
-                f"{normalized_query} offset={offset} (TTL: {ttl}s)"
-            )
+            logger.debug("Cached %d track results at offset %d (TTL %ds)", len(results), offset, ttl)
             return True
         except redis.RedisError as e:
-            logger.warning(f"Redis error setting search cache: {e}")
+            logger.warning("Redis error setting search cache (%s)", type(e).__name__)
             return False
 
     # =========================================================================
@@ -411,12 +404,12 @@ class SpotifyCache:
             )
             data = self._redis.get(key)
             if data:
-                logger.debug(f"Cache hit for playlist search: {query!r}")
+                logger.debug("Playlist search cache hit")
                 return self._deserialize(data)
-            logger.debug(f"Cache miss for playlist search: {query!r}")
+            logger.debug("Playlist search cache miss")
             return None
         except redis.RedisError as e:
-            logger.warning(f"Redis error getting search cache: {e}")
+            logger.warning("Redis error getting search cache (%s)", type(e).__name__)
             return None
 
     def set_search_playlists(
@@ -444,13 +437,10 @@ class SpotifyCache:
             )
             ttl = ttl or self._default_ttl
             self._redis.setex(key, ttl, self._serialize(results))
-            logger.debug(
-                f"Cached {len(results)} playlist search results for "
-                f"{query!r} (TTL: {ttl}s)"
-            )
+            logger.debug("Cached %d playlist results (TTL %ds)", len(results), ttl)
             return True
         except redis.RedisError as e:
-            logger.warning(f"Redis error setting search cache: {e}")
+            logger.warning("Redis error setting search cache (%s)", type(e).__name__)
             return False
 
     # =========================================================================

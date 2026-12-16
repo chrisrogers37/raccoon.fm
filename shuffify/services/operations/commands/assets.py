@@ -129,6 +129,18 @@ class AssetHandler:
             def apply():
                 with Session(runtime.repository.engine) as storage:
                     recapture_asset(storage, runtime.workspace.id, command)
+                if command.reviewed_revision is not None:
+                    # A collaborator might still be editable after the reviewed owner lost ownership.
+                    # Generated names and the selected existing link must also still match the review.
+                    owner = runtime.workspace.spotify_connection.spotify_id
+                    for resource in command.reserved_targets:
+                        meta = runtime.api.get_playlist(resource, skip_cache=True)
+                        expected = (command.target_playlist_name if resource == command.playlist_id
+                                    else command.asset_playlist_name)
+                        if (meta.get("id") != resource
+                                or (meta.get("owner") or {}).get("id") != owner
+                                or expected is not None and (meta.get("name") or "")[:255] != expected):
+                            raise AssetCaptureRejected("review_changed", "The reviewed playlist changed.")
                 if command.create_new:
                     return execute_creation(
                         runtime,

@@ -580,7 +580,7 @@ async function sameDateReload(pinKind, { slotMatches = true, partialInitial = fa
   };
 }
 
-test("a replacement save refreshes duplicate pins and establishes the dates for the next save", async () => {
+test("a replacement requires unpinning and refreshes duplicate pins and dates after save", async () => {
   const oldDate = "2026-01-01T00:00:00Z";
   const newDate = "2026-01-02T00:00:00Z";
   const baseline = [track(3), track(1, oldDate), track(2), track(1, oldDate)];
@@ -634,6 +634,13 @@ test("a replacement save refreshes duplicate pins and establishes the dates for 
   await h.t.toggleLock(added.key);
   assert.equal(h.calls.filter((c) => c.path.endsWith("/locks/toggle")).length, 0);
 
+  const blocked = await h.c.prepareReview();
+  assert.equal(blocked.preflight.error, "pin_unresolved");
+  assert.equal(await h.c.submitReviewed(blocked.id), false);
+  assert.equal(posts, 0);
+  // Simulate the lock panel reporting the owner's removal of the pins. A later
+  // read can still observe a newly pinned copy and must ignore stale replies.
+  assert.equal(h.c.setLocks({}), true);
   const review = await h.c.prepareReview();
   assert.deepEqual(review.body.sources, [2, 3, null, null]);
   assert.deepEqual(review.body.baseline_added_at, baseline.map((t) => t.added_at));
@@ -871,7 +878,7 @@ test("a legacy pin with an unresolved saved slot still establishes its same-date
   await reload(h);
   assertPinConflict(h);
 });
-test("a confirmed save resets the group count for the surviving pin", async () => {
+test("a duplicate replacement requires unpinning and resets group count on fresh pin read", async () => {
   const original = track(1);
   const sibling = { ...original, name: "Sibling copy" };
   const other = track(2);
@@ -896,6 +903,8 @@ test("a confirmed save resets the group count for the surviving pin", async () =
   await h.t.initialize();
   assert.deepEqual(h.c.getPreviewInput().locked_positions, { 0: uri(1) });
   h.c.removeOccurrence(h.c.getSnapshot().working[2].key);
+  assert.equal(h.c.getCommitPreflight().error, "pin_unresolved");
+  assert.equal(h.c.setLocks({}), true);
   const review = await h.c.prepareReview();
   assert.equal(await h.c.submitReviewed(review.id), true);
   h.publish(operation(2001, "succeeded", {

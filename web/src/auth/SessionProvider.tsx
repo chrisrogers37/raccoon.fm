@@ -84,7 +84,9 @@ export function isConnected(snapshot: SessionState): boolean {
     snapshot.session.setup.spotify_connected
   );
 }
-export function AuthGuard({ children, returnTo }: { children: ReactNode; returnTo?: string }) {
+export function AuthGuard({ children, returnTo, signedOutHint }: {
+  children: ReactNode; returnTo?: string; signedOutHint?: string;
+}) {
   const snapshot = useSession(),
     { session } = useServices(),
     signedIn = snapshot.status === "ready" && snapshot.session.signed_in,
@@ -121,7 +123,7 @@ export function AuthGuard({ children, returnTo }: { children: ReactNode; returnT
             </State>
           ) : (
             <State heading="h1" kind="empty" title="Sign in to continue">
-              <p>Your session has ended. Sign in to continue.</p>
+              <p>{signedOutHint ?? "Your session has ended. Sign in to continue."}</p>
               <form
                 className="sh-reconnect-form"
                 action="/login"

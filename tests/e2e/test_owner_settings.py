@@ -1,0 +1,212 @@
+"""Owner preferences, CLI sessions and private consent with the harness's fake identities."""
+
+import json
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from tests.e2e.conftest import APP, App
+from tests.e2e.owner_clients import SURFACES, authorize
+from tests.e2e.test_agent_writes import TARGET
+from tests.e2e.test_queued_routine_operations import _executions
+from tests.routes.test_agent_oauth import authorize_query
+from tests.routine_flow import create_routine
+
+
+@pytest.mark.parametrize("surface", ["cli"])
+def test_local_profiles(terminal_cli, alice, fake, monkeypatch, record_property, surface):
+    from raccoon_cli import profiles
+
+    cli = terminal_cli
+    home = cli("auth", "login")
+    assert home["status"] == "signed_in" and home["workspace"] == "home"
+    saved, = alice.ok("get", "/cli-sessions")["grants"]
+    assert saved["ref"] == home["grant_ref"] and not saved["write_enabled"]
+    assert cli("auth", "status")["write_enabled"] is False
+    record_property("owner.C02", "owner_handoff")
+
+    bob = App("bob", fake.display_name("bob"))
+    monkeypatch.setattr(profiles.oauth, "login", lambda: authorize(bob))
+    other = cli("auth", "login", "--workspace", "other")
+    assert other["workspace_ref"] != home["workspace_ref"]
+    rows = cli("workspace", "list")["items"]
+    assert {row["workspace"]: row["grant_ref"] for row in rows} == {
+        "home": home["grant_ref"], "other": other["grant_ref"],
+    }
+    assert not any(row["default"] for row in rows)
+    record_property("owner.C03", "verified_result")
+
+    cli("workspace", "use", "--workspace", "other")
+    assert cli("account", "get")["workspace_ref"] == other["workspace_ref"]
+    assert cli("account", "get", "--workspace", "home")["workspace_ref"] == home["workspace_ref"]
+    assert cli("auth", "status")["grant_ref"] == other["grant_ref"]
+    record_property("owner.C04", "verified_result")
+
+    assert cli("auth", "logout", "--workspace", "home")["revoked"]
+    assert alice.ok("get", "/cli-sessions")["grants"] == []
+    assert cli("auth", "status")["workspace"] == "other"
+    forgotten = cli("auth", "forget")
+    assert forgotten["local_access_removed"] and not forgotten["revoked"]
+    assert cli("workspace", "list")["items"] == []
+    remaining, = bob.ok("get", "/cli-sessions")["grants"]
+    assert remaining["ref"] == other["grant_ref"] and remaining["state"] == "active"
+    record_property("owner.C06", "owner_handoff")
+
+
+@SURFACES
+def test_settings_and_email(owner, alice, surface, record_property):
+    session = alice.ok("get", "/session")
+    account = alice.ok("get", "/account/status")
+    for read in (owner.cli, owner.mcp):
+        assert read("setup status")["step"] == "ready"
+        assert read("account get")["connected"] == account["connected"] == session["setup"]["spotify_connected"] is True
+    record_property("owner.C01", "verified_result")
+
+    profile = owner.run("auth", "status")
+    for read, audience, path in ((owner.cli, "cli", "/cli-sessions"), (owner.mcp, "mcp", "/agent-connections")):
+        grant, = alice.ok("get", path)["grants"]
+        status = read("account get")
+        assert status["workspace_ref"] == profile["workspace_ref"]
+        current = status["connection"]
+        assert current["grant_ref"] == grant["ref"] and current["audience"] == audience
+        assert current["write_enabled"] and current["expires_at"]
+        assert "access_token" not in json.dumps(status)
+        if audience == "cli":
+            assert profile["grant_ref"] == grant["ref"] and profile["session_expires_at"] == current["expires_at"]
+    record_property("owner.C05", "verified_result")
+
+    web = alice.ok("get", "/settings")
+    before = owner.cli("settings get")
+    assert before == owner.mcp("settings get") and before["revision"] == web["revision"]
+    assert before["auto_snapshot_enabled"] is web["settings"]["auto_snapshot_enabled"] is True
+    assert "NewestFirstShuffle" in before["algorithm_options"] and "extra" not in before
+    record_property("owner.C07", "verified_result")
+    changes = {"auto_snapshot_enabled": False, "max_snapshots_per_playlist": 12, "theme": "light"}
+    request = {"expected_revision": before["revision"], **changes}
+    if surface == "web":
+        alice.ok("post", "/settings", json=request)
+        assert alice.post("/api/settings", json=request).status_code == 409
+    else:
+        review = owner("settings update", **request)
+        assert owner("settings get") == before
+        assert owner.apply(review)["status"] == "applied"
+    after = owner.mcp("settings get")
+    saved = alice.ok("get", "/settings")["settings"]
+    assert after == owner.cli("settings get") and after["revision"] != before["revision"]
+    assert all(saved[k] == after[k] == v for k, v in changes.items())
+    assert after["dashboard_show_recent_activity"] == before["dashboard_show_recent_activity"]
+    record_property("owner.C08", "verified_result")
+
+    mail = alice.ok("get", "/activity/email")
+    prefs = owner.cli("email get")
+    assert prefs == owner.mcp("email get") and mail["types"] == prefs["types"]
+    assert mail["recipient"] and mail["recipient"] not in json.dumps(prefs)
+    assert prefs["manual_routine_failures"] == mail["manual_routine_failures"] == "activity_only"
+    assert prefs["scheduled_routine_alerts"] == mail["scheduled_routine_alerts"] == "per_type"
+    record_property("owner.C09", "verified_result")
+    change = {"type": "routine_partial", "enabled": True}
+    if surface == "web":
+        body = {"action": "preference", "workspace_id": mail["workspace_id"], **change}
+        alice.ok("post", "/activity/email", json=body)
+    else:
+        review = owner("email update", expected_revision=prefs["revision"], **change)
+        assert review["future_events_only"] and owner("email get") == prefs
+        assert owner.apply(review)["status"] == "applied"
+    changed = owner.mcp("email get")
+    assert changed == owner.cli("email get")
+    assert changed["types"] == alice.ok("get", "/activity/email")["types"]
+    assert changed["types"] == [dict(item, enabled=True) if item["value"] == change["type"] else item
+                                for item in mail["types"]]
+    assert prefs["revision"] != changed["revision"]
+    record_property("owner.C10", "verified_result")
+
+
+@SURFACES
+def test_pause_retains_schedule(owner, alice, surface, record_property):
+    sid = create_routine(alice, TARGET)["id"]
+    before = owner.cli("routine get", schedule_id=sid)
+    assert before["enabled"]
+    for desired in (True, False):
+        state = owner.mcp("account get")
+        if surface == "web":
+            alice.ok("post", "/account/pause", json={"paused": desired})
+        else:
+            expected = owner("account get")["revision"]
+            review = owner("workspace pause", expected_revision=expected, paused=desired)
+            assert not review["changes_routine_definitions"]
+            assert owner.mcp("account get")["paused"] == state["paused"] != desired
+            assert owner.apply(review)["paused"] is desired
+        assert alice.ok("get", "/account/status")["paused"] is desired
+        assert owner.cli("account get")["paused"] is owner.mcp("account get")["paused"] is desired
+        row, = alice.ok("get", "/routines")["routines"]
+        assert row["schedule"]["is_enabled"] and row["schedule_id"] == sid
+        assert row["definition"]["schedule_value"] == "daily"
+    assert owner.cli("routine get", schedule_id=sid)["enabled"]
+    assert not _executions()
+    record_property("owner.C13", "verified_result")
+
+
+@SURFACES
+def test_private_settings_decisions(owner, alice, fake, connection, surface, record_property):
+    """Only an authenticated owner can open a connection's instructions. Opening must never authorize a change."""
+    guest = App("bob", fake.display_name("bob"))
+    query = authorize_query(resource=APP + "/mcp")
+    pending = alice.get("/api/agent-oauth/authorize?" + query, allow_redirects=False)
+    request, = parse_qs(urlsplit(pending.headers["Location"]).query)["request"]
+    ref = connection[1].split("/")[-1]
+    state = alice.ok("get", "/account/status")
+    for read in (owner.cli, owner.mcp):
+        status = read("account get")
+        assert status["account_state"] == state["state"] == "active"
+        assert status["connected"] == state["connected"] and status["setup_step"] == "ready"
+        assert status["can_pause"] and not status["can_resume"]
+        assert status["queued_count"] == status["running_count"] == 0
+        assert "purge_at" not in status
+    profile = owner.run("auth", "status")
+    address = alice.ok("get", "/activity/email")["recipient"]
+    resolve = "/api/owner/web/v1/continuations/resolve"
+    for journey, command, options in (
+        ("C11", "email recipient", {"action": "replace"}),
+        ("C12", "account change", {"action": "close"}),
+        ("C14", "spotify setup", {}),
+        ("C15", "spotify connect", {"intent": "repair"}),
+        ("C16", "spotify disconnect", {}),
+        ("C18", "connection list", {}),
+        ("C19", "connection set", {"enabled": False}),
+        ("C20", "connection create", {"label": "Private test name", "expires_in_days": 28}),
+        ("C21", "connection rotate", {"grant_ref": ref, "expires_in_days": 7}),
+        ("C22", "connection write", {"grant_ref": ref, "enabled": False}),
+        ("C23", "connection revoke", {"grant_ref": profile["grant_ref"]}),
+        ("C24", "connection history", {"limit": 10}),
+        ("C25", "connection consent", {"request_ref": request}),
+    ):
+        # The web half consumes a handoff created on an existing connection.
+        source = "mcp" if surface == "web" else surface
+        handoff = (owner.mcp(command, **options) if surface == "web" else owner(command, exit_code=4, **options))
+        assert handoff["status"] == "owner_review_required" and handoff["changes_applied"] is False
+        assert handoff["workspace_ref"] == profile["workspace_ref"]
+        assert not any(value in json.dumps(handoff) for value in (address, "Private test name", request))
+        url = urlsplit(handoff["web_url"])
+        assert handoff["web_url"].startswith(APP + "/settings#owner-review=") and not url.query
+        body = {"instruction": url.fragment.removeprefix("owner-review=")}
+        assert guest.post(resolve, json=body).status_code == 404
+        review = alice.ok("post", resolve, json=body)["review"]
+        assert review["command"] == command and review["source"] == source and review["options"] == options
+        if "grant_ref" in options:
+            assert review["audience"] == ("cli" if journey == "C23" else "mcp")
+        record_property("owner." + journey, "owner_handoff")
+
+    restore = (owner.mcp("account change", action="restore") if surface == "web"
+               else owner("account change", exit_code=4, action="restore"))
+    assert restore["web_url"] == APP + "/settings" and restore["check_status_with"] == "owner_only"
+    assert not restore["changes_applied"] and alice.ok("get", "/account/status") == state
+    record_property("owner.C17", "owner_handoff")
+
+    denied = alice.ok("post", "/agent-oauth/decision", json={"request": request, "allow": False})
+    assert parse_qs(urlsplit(denied["redirect_url"]).query)["error"] == ["access_denied"]
+    assert alice.post(resolve, json=body).status_code == 404
+    inventory = alice.ok("get", "/agent-connections")
+    assert inventory["enabled"] and [row["ref"] for row in inventory["grants"]] == [ref]
+    assert inventory["grants"][0]["write_enabled"] and owner.run("auth", "status")["write_enabled"]
+    assert alice.ok("get", "/activity/email")["recipient"] == address
+    assert not _executions()

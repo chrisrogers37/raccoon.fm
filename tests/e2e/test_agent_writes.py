@@ -3,42 +3,11 @@
 import time
 from datetime import timedelta
 
-import pytest
-import requests
-
 from harness.fake_spotify.store import _ADDED_AT_EPOCH
-from tests.e2e.conftest import APP, pid
+from tests.e2e.conftest import pid
 from tests.e2e.test_live_operation_outcomes import _registration
 
 TARGET = pid("alice-morning-mix")
-BASE = "/agent-connections"
-
-
-@pytest.fixture
-def connection(alice):
-    alice.ok("post", BASE + "/enable", json={})
-    created = alice.post("/api" + BASE + "/grants", json={"label": "Harness"})
-    assert created.status_code == 201
-    grant = created.json()["grant"]["ref"]
-    path = f"{BASE}/grants/{grant}"
-
-    def invoke(method, **params):
-        response = requests.post(
-            APP + "/mcp", json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
-            headers={"Authorization": "Bearer " + created.json()["token"]}, timeout=30,
-        )
-        response.raise_for_status()
-        return response.json()["result"]
-
-    def call(name, **arguments):
-        result = invoke("tools/call", name=name, arguments=arguments)["structuredContent"]
-        assert result["ok"], result.get("error")
-        return result["data"]
-
-    assert "apply_preview" not in {tool["name"] for tool in invoke("tools/list")["tools"]}
-    alice.ok("post", path + "/write-access", json={"write_enabled": True})
-    assert "apply_preview" in {tool["name"] for tool in invoke("tools/list")["tools"]}
-    return call, path
 
 
 def test_owner_grant_preview_and_confirm_registers_one_routine_that_survives_revocation(alice, fake, connection):

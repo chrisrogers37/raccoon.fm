@@ -1,4 +1,4 @@
-"""Read-only OAuth for known public agent clients, authorization code with PKCE, rotating refresh.
+"""OAuth for known public clients with authorization code, PKCE and rotating refresh.
 
 OAuthLib validates the protocol; ``Validator`` is its storage side. Nothing is stored for a pending request but
 its query string, kept in the browser's session until the owner decides. An approval stores a keyed digest of
@@ -20,7 +20,8 @@ from sqlalchemy import select, update
 from shuffify.models.agent_grant import AgentGrant
 from shuffify.models.agent_oauth import AgentOAuthArtifact
 from shuffify.services import agent_grants
-from shuffify.services.agent_grants import SCOPE_READ, AgentAccessConflict, AgentGrantNotFound
+from shuffify.services.agent_grants import CLI, CLI_CLIENT_ID, MCP, SCOPE_READ, AgentAccessConflict, AgentGrantNotFound
+from shuffify.services.agent_read import make_ref
 from shuffify.services.agent_read import public_origin as canonical_origin
 
 PENDING_KEY = "agent_oauth_requests"
@@ -37,6 +38,7 @@ _PORT = r"([1-9][0-9]{0,4})"
 _CLAUDE_HOSTED_ID = "https://claude.ai/oauth/mcp-oauth-client-metadata"
 _CLAUDE_HOSTED_CALLBACK = "https://claude.ai/api/mcp/auth_callback"
 _LOOPBACK_CLIENTS = (
+    ("Raccoon CLI", re.compile(re.escape(CLI_CLIENT_ID)), re.compile(rf"http://127\.0\.0\.1:{_PORT}/callback")),
     ("Claude Code", re.compile(r"https://claude\.ai/oauth/claude-code-client-metadata"),
      re.compile(rf"http://(?:localhost|127\.0\.0\.1):{_PORT}/callback")),
     ("Codex", re.compile(r"https://chatgpt\.com/oauth/codex/([A-Za-z0-9_-]{12})/client\.json"),
@@ -49,9 +51,15 @@ def available():
     return bool(canonical_origin())
 
 
-def resource_url():
+def audience_for(client_id):
+    """The registered client determines the resource. A request cannot choose a different one."""
+    return CLI if client_id == CLI_CLIENT_ID else MCP
+
+
+def resource_url(client_id=None):
     origin = canonical_origin()
-    return origin + "/mcp" if origin else None
+    path = "/api/owner/v1" if audience_for(client_id) == CLI else "/mcp"
+    return origin + path if origin else None
 
 
 def client_name(client_id, redirect_uri=None):
@@ -135,13 +143,13 @@ def claim_decision(storage, workspace_id, ref, client_id, now, expires_at):
     return claimed == 1 and agent_grants.utcnow() < expires_at
 
 
-def lock_open_workspace(storage, workspace_id):
-    """Take the lifecycle lock, then recheck whether the workspace still allows agent access."""
+def lock_open_workspace(storage, workspace_id, *, audience=MCP):
+    """Take the lifecycle lock, then recheck the account and any required switch."""
     try:
         agent_grants.lock_workspace(storage, workspace_id)
     except AgentAccessConflict:
         return False
-    return agent_grants.switch_open(storage, workspace_id)
+    return agent_grants.switch_open(storage, workspace_id, audience=audience)
 
 
 def replacement_grant(storage, workspace_id, ref, now):
@@ -226,7 +234,8 @@ class Validator(RequestValidator):
         row = _find(self.storage, "code", code)
         if row is None or row.client_id != client_id:
             return False
-        if not lock_open_workspace(self.storage, row.workspace_id):
+        audience = audience_for(client_id)
+        if not lock_open_workspace(self.storage, row.workspace_id, audience=audience):
             return False
         row = _find(self.storage, "code", code)
         if row is None:
@@ -241,10 +250,12 @@ class Validator(RequestValidator):
             return False
         replaced = None
         if row.replace_ref:
+            if audience != MCP:
+                return False  # Never exchange an old CLI replacement request.
             replaced = replacement_grant(self.storage, row.workspace_id, row.replace_ref, now)
             if replaced is None:
                 return False
-        if not agent_grants.room_for_grant(self.storage, row.workspace_id, now, replacing=replaced):
+        if audience == MCP and not agent_grants.room_for_grant(self.storage, row.workspace_id, now, replacing=replaced):
             return False
         claimed = self.storage.execute(update(AgentOAuthArtifact).where(
             AgentOAuthArtifact.id == row.id, AgentOAuthArtifact.used_at.is_(None),
@@ -265,13 +276,14 @@ class Validator(RequestValidator):
         row = _find(self.storage, "refresh", refresh_token)
         if row is None or row.client_id != client.client_id or row.grant_id is None:
             return False
-        if not lock_open_workspace(self.storage, row.workspace_id):
+        audience = audience_for(client.client_id)
+        if not lock_open_workspace(self.storage, row.workspace_id, audience=audience):
             return False
         row = _find(self.storage, "refresh", refresh_token)
         if row is None:
             return False
         grant = self.storage.get(AgentGrant, row.grant_id, populate_existing=True)
-        if grant is None:
+        if grant is None or grant.audience != audience or grant.workspace_id != row.workspace_id:
             return False
         now = agent_grants.utcnow()
         if row.used_at is not None:
@@ -291,19 +303,24 @@ class Validator(RequestValidator):
                 agent_grants.end_grant(self.storage, request.agent_replaced, "replaced", now)
             grant = AgentGrant(
                 ref=agent_grants._ref(), workspace_id=code.workspace_id, label=client_name(request.client_id),
+                audience=audience_for(code.client_id),
                 scope=SCOPE_READ, token_class=agent_grants.OAUTH_CLASS, state="active", generation=1,
                 created_at=now, expires_at=now + GRANT_TTL,
             )
             self.storage.add(grant)
             self.storage.flush()
             code.grant_id = grant.id
-            agent_grants._event(self.storage, grant.workspace_id, "grant_created", grant.ref, now)
+            agent_grants._event(self.storage, grant.workspace_id, "grant_created", grant.ref, now,
+                                audience=grant.audience)
         else:
             grant = request.agent_grant
             request.agent_refresh.used_at = now
             # Fence reads authenticated with the previous credential, keeping any recorded first read.
             grant.generation += 1
         _new_access(self.storage, grant, token, request.client_id, now)
+        if grant.audience == CLI:
+            token["workspace_ref"] = make_ref("workspace", grant.workspace_id, grant.workspace_id)
+            token["grant_ref"] = grant.ref
         self.storage.flush()
 
 
@@ -318,7 +335,7 @@ def _expires_in(request):
 
 def server(storage):
     return WebApplicationServer(
-        Validator(storage), token_generator=lambda request: agent_grants.new_token(),
+        Validator(storage), token_generator=lambda request: agent_grants.new_token(audience_for(request.client_id)),
         token_expires_in=_expires_in,
         refresh_token_generator=lambda request: REFRESH_PREFIX + secrets.token_urlsafe(agent_grants.TOKEN_BYTES),
     )
@@ -328,7 +345,7 @@ def replaceable(storage, workspace_id, now=None):
     """The workspace's active OAuth grants an owner may replace when reconnecting."""
     now = now or agent_grants.utcnow()
     grants = storage.scalars(select(AgentGrant).where(
-        AgentGrant.workspace_id == workspace_id, AgentGrant.state == "active",
+        AgentGrant.workspace_id == workspace_id, AgentGrant.state == "active", AgentGrant.audience == MCP,
         AgentGrant.token_class == agent_grants.OAUTH_CLASS, AgentGrant.expires_at > now,
     ).order_by(AgentGrant.id.desc())).all()
     return [{

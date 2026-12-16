@@ -32,6 +32,8 @@ class AgentGrant(db.Model):
     label = db.Column(db.String(40), nullable=False)
     scope = db.Column(db.String(20), nullable=False)
     token_class = db.Column(db.String(10), nullable=False)
+    # Existing grants, including manual tokens, are only valid for MCP.
+    audience = db.Column(db.String(8), nullable=False, default="mcp", server_default="mcp")
     state = db.Column(db.String(10), nullable=False)
     # A credential is current only while its generation is the grant's.
     generation = db.Column(db.Integer, nullable=False)
@@ -76,6 +78,7 @@ class AgentHistory(db.Model):
     workspace_id = db.Column(db.Integer, db.ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
     # Kept as a plain reference so history outlives the grant row.
     grant_ref = db.Column(db.String(22))
+    audience = db.Column(db.String(8), nullable=False, default="mcp", server_default="mcp")
     occurred_at = db.Column(UTCDateTime, nullable=False)
     kind = db.Column(db.String(20), nullable=False)
     tool = db.Column(db.String(40))

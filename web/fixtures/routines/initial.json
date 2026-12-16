@@ -152,7 +152,7 @@
         "timing": {
           "kind": "weekly",
           "timezone": "UTC",
-          "text": "Every day",
+          "text": "Every Monday at 09:30",
           "schedule_type": "cron",
           "schedule_value": "30 9 * * mon",
           "effective_timezone": "UTC",
@@ -231,7 +231,7 @@
         "id": 3,
         "operation": "Shuffle",
         "is_enabled": true,
-        "timing_text": "Every day"
+        "timing_text": "Every Monday at 09:30"
       }
     ],
     "limits": {
@@ -304,7 +304,7 @@
           "id": 3,
           "operation": "Shuffle",
           "is_enabled": true,
-          "timing_text": "Every day"
+          "timing_text": "Every Monday at 09:30"
         }
       ],
       "limits": {
@@ -472,7 +472,7 @@
         "timing": {
           "kind": "weekly",
           "timezone": "UTC",
-          "text": "Every day",
+          "text": "Every Monday at 09:30",
           "schedule_type": "cron",
           "schedule_value": "30 9 * * mon",
           "effective_timezone": "UTC",

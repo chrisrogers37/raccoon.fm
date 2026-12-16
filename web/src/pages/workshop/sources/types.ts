@@ -42,6 +42,18 @@ export interface RaidLink {
   drip_count: number;
   drip_enabled: boolean;
 }
+export type ArchivedTrack = WorkshopTrack & { archive_position?: number };
+export interface ArchiveReturnReview {
+  archiveId: string;
+  previewRef: string;
+  key: string;
+  positions: number[];
+  removed: number;
+  pins: number;
+  tracksAdded: number;
+  totalAfter: number;
+  archiveAfter: number;
+}
 export interface ArchivePair {
   id: number;
   production_playlist_id: string;
@@ -101,6 +113,7 @@ export interface QueuedAction {
   result: JsonRecord | null;
   requestedIds: readonly number[];
   declaredSteps: readonly string[];
+  archiveReturn?: ArchiveReturnReview;
 }
 export interface RetainedTask {
   task: SourceTask;
@@ -120,7 +133,7 @@ export interface SourceState {
   status: ReadState<RaidStatus | null>;
   pending: ReadState<PendingTrack[]>;
   archive: ReadState<{
-    tracks: WorkshopTrack[];
+    tracks: ArchivedTrack[];
     total: number;
   }>;
   owned: ReadState<PlaylistChoice[]>;

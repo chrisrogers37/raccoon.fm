@@ -47,7 +47,7 @@ class FakeSpotify:
         if path == "/me/playlists":
             page = int(parse_qs(url.query).get("page", ["1"])[0])
             more = f"{BASE_URL}/me/playlists?page={page + 1}" if page < self.pages else None
-            body = {"items": [], "next": more}
+            body = {"items": [], "next": more, "total": 0, "offset": 0, "limit": 50}
         elif path == "/me":
             body = {"id": "alice"}
         elif path == "/playlists/source":

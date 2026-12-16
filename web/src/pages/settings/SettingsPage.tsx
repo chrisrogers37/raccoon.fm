@@ -12,6 +12,7 @@ import {
   isDirty,
   loadSettings,
   maxSnapshotLimit,
+  savedOptions,
   saveSettings,
   settingsProblem,
   validateDraft,
@@ -19,6 +20,9 @@ import {
 import type { FieldErrors, SettingsDraft, SettingsProblem } from "./model";
 const labels: Record<keyof SettingsDraft, string> = {
   default_algorithm: "Default shuffle algorithm",
+  default_algorithm_params: "Shuffle options",
+  theme: "Theme preference",
+  notifications_enabled: "Legacy notification preference",
   auto_snapshot_enabled: "Save a snapshot before shuffling",
   max_snapshots_per_playlist: "Maximum snapshots per playlist",
   dashboard_show_recent_activity: "Show recent activity",
@@ -44,7 +48,7 @@ function SettingsToggle({
   error,
   onChange,
 }: {
-  name: "auto_snapshot_enabled" | "dashboard_show_recent_activity";
+  name: "auto_snapshot_enabled" | "dashboard_show_recent_activity" | "notifications_enabled";
   checked: boolean;
   help: string;
   error?: string;
@@ -149,25 +153,38 @@ export function SettingsPage() {
     key: K,
     value: SettingsDraft[K],
   ) {
-    setDraft((previous) =>
-      previous ? { ...previous, [key]: value } : previous,
-    );
+    setDraft(previous => {
+      if (!previous) return previous;
+      const next = { ...previous, [key]: value };
+      if (key === "default_algorithm") delete next.default_algorithm_params;
+      return next;
+    });
     setFields((previous) => {
       const next = { ...previous };
       delete next[key];
+      if (key === "default_algorithm") delete next.default_algorithm_params;
       return next;
     });
     setToast(null);
   }
+  const algorithm = context?.algorithms.find(item => item.class_name === draft?.default_algorithm);
+  const options = draft?.default_algorithm_params ?? (algorithm && context ? savedOptions(context.settings, algorithm) : {});
+  function setOption(name: string, raw: string) {
+    const next = { ...options };
+    if (raw === "") delete next[name];
+    else next[name] = algorithm?.parameters[name]?.type === "string" ? raw : Number(raw);
+    change("default_algorithm_params", next);
+  }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (inFlight.current || seconds > 0 || !draft) return;
-    const invalid = validateDraft(draft);
+    if (inFlight.current || seconds > 0 || !draft || !context || (context.revision && !dirty)) return;
+    const invalid = validateDraft(draft, algorithm);
     setFields(invalid);
     setProblem(null);
     setToast(null);
     if (Object.keys(invalid).length) {
-      limitRef.current?.focus();
+      if (invalid.default_algorithm_params) document.getElementById("default_algorithm_params")?.focus();
+      else limitRef.current?.focus();
       return;
     }
     // Capture before disabling the controls; a resend after a CSRF refusal sends this same body.
@@ -175,7 +192,7 @@ export function SettingsPage() {
     inFlight.current = true;
     setSaving(true);
     try {
-      const saved = await saveSettings(api, captured);
+      const saved = await saveSettings(api, captured, context);
       if (mounted.current) {
         setContext(saved);
         setDraft(draftFromSettings(saved.settings));
@@ -286,6 +303,30 @@ export function SettingsPage() {
                     </Select>
                   )}
                 </Field>
+                {algorithm && Object.keys(algorithm.parameters).length > 0 && (
+                  <div id="default_algorithm_params" tabIndex={-1}>
+                    <p className="sh-field-help">
+                      Leave an option empty to use the algorithm default. Editing these options replaces your saved options.
+                    </p>
+                    {Object.entries(algorithm.parameters).map(([name, info]) => (
+                      <Field key={name} id={`shuffle-option-${name}`} label={info.description}
+                        help={`Default value is ${info.default}.`}>
+                        {props => info.type === "string"
+                          ? <Select {...props} value={options[name] ?? ""} onChange={event => setOption(name, event.target.value)}>
+                              <option value="">Use default</option>
+                              {info.options.map(option => <option key={option} value={option}>{option}</option>)}
+                            </Select>
+                          : <Input {...props} type="number" step={info.type === "integer" ? 1 : "any"}
+                              min={info.min} max={info.max} value={options[name] ?? ""} placeholder={String(info.default)}
+                              onChange={event => setOption(name, event.target.value)} />}
+                      </Field>
+                    ))}
+                    {fields.default_algorithm_params && <p role="alert">{fields.default_algorithm_params}</p>}
+                    <Button type="button" variant="secondary" onClick={() => change("default_algorithm_params", {})}>
+                      Reset shuffle options
+                    </Button>
+                  </div>
+                )}
                 {unavailableDefault && (
                   <p className="sh-field-help">
                     Your saved algorithm is currently unavailable. Choose an
@@ -360,6 +401,21 @@ export function SettingsPage() {
                   }
                 />
               </section>
+              <section className="sh-settings-section" aria-labelledby="stored-settings-title">
+                <h2 className="sh-heading" id="stored-settings-title">Saved preferences</h2>
+                <Field id="theme" label={labels.theme} help="Saving a theme leaves the current appearance unchanged.">
+                  {props => <Select {...props} value={draft.theme ?? context.settings.theme}
+                    onChange={event => change("theme", event.target.value as SettingsContext["settings"]["theme"])}>
+                    <option value="system">System</option>
+                    <option value="light">Light</option>
+                    <option value="dark">Dark</option>
+                  </Select>}
+                </Field>
+                <SettingsToggle name="notifications_enabled"
+                  checked={draft.notifications_enabled ?? context.settings.notifications_enabled}
+                  help="This saved preference has no effect on delivery. Choose email alerts by type under Activity email."
+                  onChange={value => change("notifications_enabled", value)} />
+              </section>
             </fieldset>
             {problem && (
               <div
@@ -405,7 +461,7 @@ export function SettingsPage() {
               <Button
                 type="submit"
                 busy={saving}
-                aria-disabled={seconds > 0 || unavailableDefault}
+                aria-disabled={seconds > 0 || unavailableDefault || (!!context.revision && !dirty)}
               >
                 {saving ? "Saving…" : "Save settings"}
               </Button>

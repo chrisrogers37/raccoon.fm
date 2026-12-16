@@ -4,6 +4,7 @@ import { Button } from "../../../components/ui/controls";
 import { useTasks } from "../../../components/tasks/TaskPanel";
 import type { WorkshopToolContext } from "../workspace";
 import { ArchiveSetupPanel } from "./ArchiveSetupPanel";
+import { DirectArchiveReturn } from "./DirectArchiveReturn";
 import {
   SourceActor,
   Continuations,
@@ -167,6 +168,7 @@ export function ArchivePanel(context: WorkshopToolContext) {
             </Button>
           )}
           {!draft.allowed && <p>{draft.reason}</p>}
+          <DirectArchiveReturn controller={c} />
         </section>
       )}
       <Continuations controller={c} />

@@ -11,30 +11,47 @@ from sqlalchemy import select
 
 from shuffify.models.agent_preview import AgentPreview
 from shuffify.models.db import db
+from shuffify.schemas.owner import outcomes
+from shuffify.schemas.owner.routines import RunPreviewRequest
+from shuffify.schemas.owner.starter import StarterVisit
 from shuffify.services import agent_grants, agent_playlist_targets, agent_setup_draft, signed_digest
-from shuffify.services.agent_read import ToolError, utc_text, valid_opaque_ref
+from shuffify.services.agent_read import ToolError, _inline_schema, output_schema, utc_text, valid_opaque_ref
 from shuffify.services.agent_reorder_preview import ReorderRejected
+from shuffify.services.owner.bindings import CONFIGURATION, QUEUED
 from shuffify.services.routine_draft import object_schema as obj
-from shuffify.services.worker_control import WorkerControlClient
+from shuffify.services.worker_control import WorkerControlClient, review_worker_ready
 
 REORDER = "preview_reorder"
 SETUP = "preview_playlist_setup"
+RUN = "preview_routine_run"
+GET = "get_preview"
 APPLY = "apply_preview"
 CANCEL = "cancel_preview"
-TOOLS = (REORDER, SETUP, APPLY, CANCEL)
+LOCAL = {operation.tool: operation for operation in CONFIGURATION}
+DURABLE = {operation.tool: operation for operation in QUEUED}
+ADMISSIONS = (REORDER, RUN, *DURABLE)
+PREVIEWS = (*ADMISSIONS, SETUP, *LOCAL)
+VISIT = "record_starter_visit"
+TOOLS = (*PREVIEWS, GET, APPLY, CANCEL, VISIT)
 _PURPOSE = "raccoon.agent.preview.v1"
 _TTL = timedelta(minutes=10)
 _RECEIPT_TTL = timedelta(days=1)
 INSTRUCTIONS = (
     "This connection allows changes. A draft is never permission to save. For a requested change, use "
-    "preview_reorder or preview_playlist_setup. Show the target the user supplied, the complete proposed "
+    "the matching preview tool. To run an existing routine once, "
+    "use list_routines and get_routine to identify it, then preview_routine_run. Ask which one if ambiguous. "
+    "Show the target the user supplied, the complete proposed "
     "change, including order or schedule and dependencies, and ask for a simple yes. Wait for the user's "
     "next message. Only then apply that exact preview. Never confirm for the user. If they change their "
     "mind, cancel it. A different request or expired preview needs a new preview and confirmation. "
-    "An accepted reorder is queued. Use get_operation_status to verify it before reporting success. "
-    "Approved routines continue in Raccoon when the agent is disconnected."
+    "Accepted runs, restores and reorders are queued. Use get_run to verify each effect before reporting success. "
+    "A preview's move_count counts contiguous range moves. Compare positions to explain which rows change. "
+    "For an immediate collection action, use preview_collection_run. inbox_verified means tracks were staged "
+    "in the Inbox without a playlist write. Approved routines continue in Raccoon when the agent is disconnected."
 )
 _DESCRIPTION = {
+    **{op.tool: op.description for op in (*CONFIGURATION, *QUEUED)},
+    VISIT: "Record an explicit visit to a guided example the user chose to view. Never call for discovery.",
     REORDER: "Preview Newest First on an owned playlist, preserving pins. Resolve the user's exact link or name "
              "first. Position mapping lists original positions in the proposed order, starting at 1. Show every "
              "position and pinned slot. Explain that track titles are private and unavailable in chat. "
@@ -44,6 +61,10 @@ _DESCRIPTION = {
            "Show the effects, affected routines, exact schedule and dependencies. If existing_routine, ask "
            "whether to add a separate routine. Use create_another only if the user explicitly asks for an "
            "additional schedule. Ask for a separate yes to save.",
+    RUN: "Review one manual run of the selected saved routine. Its timer and enabled state will not change. "
+         "A graph anchor runs alone. No graph cascade. Show the saved action and time, affected resources, "
+         "pins, any position mapping and warnings. Even zero moves need a separate yes to record a run.",
+    GET: "Recover this connection's exact review, cancellation or acceptance receipt without applying anything.",
     APPLY: "Apply exactly the change just reviewed. Set confirmed to true only after the user says yes in "
            "response to that preview. Repeat the same reference to recover the same receipt.",
     CANCEL: "Discard an unconfirmed preview. This cannot undo an accepted operation or stop a saved routine.",
@@ -55,16 +76,36 @@ _INPUT = {
         **agent_setup_draft.INPUT_SCHEMA,
         "properties": {**agent_setup_draft.INPUT_SCHEMA["properties"], "create_another": {"type": "boolean"}},
     },
+    **{op.tool: _inline_schema(op.request) for op in (*CONFIGURATION, *QUEUED)},
+    RUN: RunPreviewRequest.model_json_schema(),
+    VISIT: _inline_schema(StarterVisit),
+    GET: obj({"preview_ref": _REF}),
     APPLY: obj({"preview_ref": _REF, "confirmed": {"type": "boolean", "const": True}}),
     CANCEL: obj({"preview_ref": _REF}),
 }
 
 
+RESULTS = {
+    **dict.fromkeys((REORDER, SETUP, RUN), outcomes.PREVIEW),
+    **{entry.tool: entry.result for entry in (*CONFIGURATION, *QUEUED)},
+    GET: outcomes.RECOVERED,
+    APPLY: outcomes.APPLIED,
+    CANCEL: (outcomes.Cancelled,),
+    VISIT: (outcomes.VisitReceipt,),
+}
+
+
 def definitions():
+    operations = {**LOCAL, **DURABLE}
     return [{
         "name": name, "description": _DESCRIPTION[name], "inputSchema": _INPUT[name],
-        "annotations": {"readOnlyHint": False, "destructiveHint": name == APPLY,
-                        "idempotentHint": name in (APPLY, CANCEL), "openWorldHint": name != CANCEL},
+        "outputSchema": output_schema({"anyOf": [_inline_schema(model) for model in RESULTS[name]]}),
+        "annotations": {
+            "readOnlyHint": name == GET, "destructiveHint": name == APPLY,
+            "idempotentHint": name in (APPLY, CANCEL, GET, VISIT),
+            "openWorldHint": (operations[name].provider_read if name in operations
+                              else name not in (CANCEL, GET, VISIT)),
+        },
     } for name in TOOLS]
 
 
@@ -86,9 +127,21 @@ def _prepare(context, tool, args):
 
         if set(args) != {"playlist_ref"}:
             raise ToolError("invalid_input")
-        workspace, _, binding = agent_playlist_targets._begin(context)
-        target = agent_playlist_targets._open(context, binding, args["playlist_ref"])
+        workspace, _, binding = agent_playlist_targets.current_binding(context)
+        target = agent_playlist_targets.open_reference(context, binding, args["playlist_ref"])
         private, public = agent_reorder.prepare(context, target)
+    elif tool in DURABLE:
+        operation = DURABLE[tool]
+        if operation.domain in ("direct", "creation"):
+            private, public = operation.service().prepare(context, tool, args)
+        else:
+            private, public = operation.service().prepare(context, args)
+    elif tool in LOCAL:
+        private, public = LOCAL[tool].service().prepare(context, tool, args)
+    elif tool == RUN:
+        from shuffify.services.owner import routine_run
+
+        private, public = routine_run.prepare(context, args)
     else:
         from shuffify.services import agent_setup_apply
 
@@ -97,7 +150,7 @@ def _prepare(context, tool, args):
     if tool == REORDER:
         # Reorder reads in its own transaction. Fence withdrawal through the preview commit.
         agent_playlist_targets.require_current_binding(context, workspace, binding, write=True)
-    if public.get("status") == "no_changes":
+    if public.get("status") in ("no_changes", "owner_review_required"):
         return public
     now = agent_grants.utcnow()
     expires = min(now + _TTL, context.expires_at, grant.expires_at)
@@ -105,11 +158,13 @@ def _prepare(context, tool, args):
         expires = min(expires, datetime.fromisoformat(public["expires_at"]))
     if expires <= now:
         raise ToolError("review_expired")
-    ref = secrets.token_urlsafe(24)
+    ref = private.pop("_activation_preview_ref", None) or secrets.token_urlsafe(24)
     row = AgentPreview(digest=_digest(ref), grant_id=context.grant_id, generation=context.generation,
                        write_version=context.write_version, tool=tool, expires_at=expires)
     nonce = secrets.token_bytes(12)
-    row.plan = nonce + _cipher().encrypt(nonce, json.dumps(private).encode(), _aad(row))
+    # Keep the original safe projection alongside the sealed plan for review on another invocation.
+    sealed = {"private": private, "public": public}
+    row.plan = nonce + _cipher().encrypt(nonce, json.dumps(sealed).encode(), _aad(row))
     db.session.add(row)
     return {**public, "status": "preview", "requires_confirmation": True,
             "preview_ref": ref, "expires_at": utc_text(expires)}
@@ -117,11 +172,16 @@ def _prepare(context, tool, args):
 
 def _preview(storage, context, digest, *, lock=False):
     query = select(AgentPreview).filter_by(digest=digest, grant_id=context.grant_id,
-                                           generation=context.generation, write_version=context.write_version)
+                                           write_version=context.write_version)
     if lock:
         query = query.with_for_update().execution_options(populate_existing=True)
     row = storage.scalar(query)
-    if row is None:
+    # OAuth renewal replaces the access token, not the connection. A terminal
+    # receipt has no executable plan. Never revive a pending or rotated preview.
+    if row is None or (row.generation != context.generation and not (
+        context.token_class == agent_grants.OAUTH_CLASS and row.generation < context.generation
+        and row.plan is None and row.receipt is not None
+    )):
         raise ToolError("not_found")
     if row.expires_at <= agent_grants.utcnow():
         raise ToolError("review_expired")
@@ -133,6 +193,8 @@ def _finish(storage, context, digest, receipt):
     agent_grants.require_write(storage, context)
     row = _preview(storage, context, digest, lock=True)
     if row.receipt is not None:
+        if row.tool in (RUN, *DURABLE, *LOCAL) and row.receipt == receipt:
+            return
         raise ToolError("review_changed")
     row.plan, row.receipt = None, receipt
     # A lost response at the approval deadline must still be recoverable after it.
@@ -146,10 +208,12 @@ def _decide(context, tool, args):
     if tool == APPLY and args["confirmed"] is not True:
         raise ToolError("invalid_input")
     digest = _digest(ref)
-    row = _preview(db.session, context, digest)
+    if tool == GET:
+        agent_grants.require_write(db.session, context)
+    row = _preview(db.session, context, digest, lock=tool == GET)
     if row.receipt is not None:
         agent_grants.require_write(db.session, context)
-        if (row.receipt["status"] == "cancelled") != (tool == CANCEL):
+        if tool != GET and (row.receipt["status"] == "cancelled") != (tool == CANCEL):
             raise ToolError("review_changed")
         return row.receipt
     if tool == CANCEL:
@@ -160,20 +224,73 @@ def _decide(context, tool, args):
         plan = json.loads(_cipher().decrypt(row.plan[:12], row.plan[12:], _aad(row)))
     except (InvalidTag, ValueError):
         raise ToolError("review_changed") from None
-    if row.tool == REORDER or plan.get("routine"):
+    if tool == GET:
+        if "public" not in plan:
+            # A pre-migration preview is still applicable but cannot be reconstructed faithfully.
+            raise ToolError("review_changed")
+        return {**plan["public"], "status": "preview", "requires_confirmation": True,
+                "preview_ref": ref, "expires_at": utc_text(row.expires_at)}
+    plan = plan.get("private", plan)
+    if row.tool in ADMISSIONS or plan.get("routine") or plan.get("watch_timing"):
         # A previous worker can still lead during a rolling deployment. It would give
         # every graph node its own timer and does not understand occurrence-only moves.
         worker = WorkerControlClient().registrations([])
-        if (not worker or worker.get("agent_command_version") != 1 or worker.get("leader") is not True
-                or worker.get("scheduler_running") is not True):
+        required = ["agent_command_version"]
+        if row.tool in DURABLE:
+            domain = DURABLE[row.tool].domain
+            if domain == "draft_commit" and (plan.get("membership") or plan.get("replace_order")):
+                required.append("workshop_review_version")
+            if domain == "cleanup" or (domain == "draft_commit" and plan.get("tasks")):
+                required.append("cleanup_review_version")
+            if domain == "unarchive":
+                required.append("unarchive_review_version")
+            if domain == "creation":
+                required.append("asset_review_version")
+        if not review_worker_ready(worker, *required):
             raise ToolError("unavailable", retryable=True)
-    if row.tool == REORDER:
+    if row.tool in ADMISSIONS:
         from shuffify.services import agent_reorder
 
+        if row.tool == RUN:
+            from shuffify.services.owner import routine_run as admitted
+
+            if not admitted.order_worker_ready(plan, worker):
+                raise ToolError("unavailable", retryable=True)
+        elif row.tool in DURABLE:
+            admitted = DURABLE[row.tool].service()
+        else:
+            admitted = agent_reorder
         # Admission owns a separate transaction. End our read before it locks the queue.
         db.session.rollback()
-        return agent_reorder.apply(context, plan, digest,
-                                   on_admit=lambda storage, receipt: _finish(storage, context, digest, receipt))
+        try:
+            return admitted.apply(context, plan, digest,
+                                  on_admit=lambda storage, receipt: _finish(storage, context, digest, receipt))
+        except (ToolError, ReorderRejected):
+            # A parallel decision can finish between reading this preview and checking the live baseline.
+            # Recover only its exact locked receipt after discarding any work staged by this request.
+            db.session.rollback()
+            agent_grants.require_write(db.session, context)
+            saved = _preview(db.session, context, digest, lock=True).receipt
+            if saved and saved.get("status") == "accepted":
+                return saved
+            raise
+    if row.tool in LOCAL:
+        def prior_receipt():
+            previous = _preview(db.session, context, digest, lock=True).receipt
+            if previous and previous.get("status") == "cancelled":
+                raise ToolError("review_changed")
+            return previous
+
+        operation = LOCAL[row.tool]
+        if operation.domain == "pins":
+            # The service commits while the playlist lock is still held.
+            return operation.service().apply(
+                context, plan, prior_receipt=prior_receipt,
+                on_apply=lambda receipt: _finish(db.session, context, digest, receipt),
+            )
+        receipt = operation.service().apply(context, plan, prior_receipt=prior_receipt)
+        _finish(db.session, context, digest, receipt)
+        return receipt
     if row.tool != SETUP:
         raise ToolError("review_changed")
     from shuffify.services import agent_setup_apply
@@ -185,7 +302,15 @@ def _decide(context, tool, args):
 
 def run(tool, context, args):
     try:
-        data = _prepare(context, tool, args) if tool in (REORDER, SETUP) else _decide(context, tool, args)
+        if tool == VISIT:
+            from shuffify.services.owner.starter import record_starter_visit
+
+            agent_grants.require_write(db.session, context)
+            data = record_starter_visit(context, args)
+        elif tool in PREVIEWS:
+            data = _prepare(context, tool, args)
+        else:
+            data = _decide(context, tool, args)
     except ReorderRejected as error:
         code = {
             "indistinguishable_copies": "ambiguous_copy", "unsupported_playlist_items": "unsupported_order",
