@@ -18,6 +18,7 @@ from shuffify.services.scheduled_admission import admit_scheduled, build_cadence
 from shuffify.services.track_lock_service import TrackLockService
 from tests.paths import api_path
 from tests.playlist_setup_fixtures import SetupSpotify
+from tests.routes.live_review_helpers import reviewed_run, serving
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
 from tests.workspaces import saved_workspace, session_values, workspace_of
 
@@ -359,6 +360,9 @@ def test_manual_starter_replay_checks_grant_under_admission_lock(backend, reques
             assert JobExecution.query.count() == 0
 
             body["starter_session_scope"] = client.get("/api/routines/starter/session").json["scope"]
+            assert client.post(url, headers=key, json=body).status_code == 409
+            with serving(StarterSpotify()):
+                body.update(reviewed_run(client, schedule.id))
             accepted = client.post(url, headers=key, json=body)
             assert accepted.status_code == 202, accepted.json
             operation = JobExecution.query.one()

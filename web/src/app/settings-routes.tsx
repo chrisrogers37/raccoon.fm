@@ -1,6 +1,6 @@
 import { Fragment, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { Link, Navigate, useSearchParams } from "react-router";
+import { Link, Navigate, useLocation, useSearchParams } from "react-router";
 import type { SessionContext } from "../api/contracts";
 import {
   AuthGuard,
@@ -9,7 +9,9 @@ import {
 } from "../auth/SessionProvider";
 import { AppShell } from "../shell/Shell";
 import { Button } from "../components/ui/controls";
+import { OwnerReview } from "../pages/settings/OwnerReview";
 import { ActivityEmail } from "../pages/settings/ActivityEmail";
+import { CliSessions } from "../pages/settings/CliSessions";
 import { AccountControls } from "../pages/settings/AccountControls";
 import type { AccountStatus } from "../pages/settings/account";
 import { WaitlistPage } from "../pages/ops/WaitlistPage";
@@ -20,12 +22,27 @@ import { grantRef } from "../pages/agent/model";
 import { State } from "../components/ui/States";
 
 function SettingsRoute() {
+  const { hash } = useLocation();
   const snapshot = useSession();
   const signedIn = snapshot.status === "ready" && snapshot.session.signed_in
     ? snapshot.session : null;
   const identity = useRef<string | null>(null);
   // Keep a draft through session loss, scoped to the identity that owns it.
   if (signedIn) identity.current = JSON.stringify([signedIn.user.id, signedIn.workspace.id]);
+  if (hash.startsWith("#owner-review=") && !signedIn) {
+    // Keep the sealed fragment out of provider URLs and persistent storage.
+    return <AppShell><AuthGuard signedOutHint="After signing in, reopen the original review link in this browser. If it expires, request a new link.">
+      <></>
+    </AuthGuard></AppShell>;
+  }
+  if (signedIn && hash.startsWith("#owner-review=")) {
+    return <AppShell><OwnerReview key={JSON.stringify([identity.current, hash])}
+      instruction={hash.slice("#owner-review=".length)} owner={{
+        mcpUrl: signedIn.features?.mcp_url ?? null,
+        account: { name: signedIn.user.display_name || signedIn.user.id, workspace: signedIn.workspace.name },
+        workspaceId: signedIn.workspace.id, emailAvailable: !!signedIn.activity_email_settings_enabled,
+      }} /></AppShell>;
+  }
   return <WorkspaceSettings key={identity.current} signedIn={signedIn} showSessionCheck={snapshot.status === "ready"} />;
 }
 
@@ -80,19 +97,12 @@ function WorkspaceSettings({
                 </p>
                 <AccountControls account={account} onStatus={setAccount} />
                 <p><Link to="/settings/agent-connections">Agent connections</Link></p>
+                {account?.state === "active" && <CliSessions />}
                 {showPreferences && (
                   <>
                     <p><a href="/setup/3">Change Spotify app</a></p>
-                    <dl className="sh-settings-unavailable">
-                      <div>
-                        <dt className="sh-field-label">Appearance</dt>
-                        <dd className="sh-field-help">Theme selection is not available yet. Your saved preference is preserved.</dd>
-                      </div>
-                      {!signedIn.activity_email_settings_enabled && <div>
-                        <dt className="sh-field-label">Routine notifications</dt>
-                        <dd className="sh-field-help">Notifications are not available yet. Your saved preference is preserved.</dd>
-                      </div>}
-                    </dl>
+                    {!signedIn.activity_email_settings_enabled &&
+                      <p className="sh-field-help">Activity email is unavailable in this workspace.</p>}
                   </>
                 )}
                 <form id="settings-logout-form" action="/logout" method="post" data-navigation data-app-logout>

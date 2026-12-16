@@ -22,13 +22,20 @@ from shuffify.services.workshop_commit_service import IncompletePlaylistRead
 EXCERPT_LIMIT = 6
 
 
-def _excerpt(before, after, locked):
+def _excerpt(before, after, locked, *, sources=None):
     # When the first few positions are pinned, still show up to two positions that actually changed.
     moves = list(islice(
         (index for index, (old, new) in enumerate(zip(before, after)) if old["uri"] != new["uri"]), 2,
     ))
     first_positions = [index for index in range(min(len(before), EXCERPT_LIMIT)) if index not in moves]
     positions = sorted((moves + first_positions)[:EXCERPT_LIMIT])
+
+    if sources is not None:
+        return {
+            "sampled_positions": [index + 1 for index in positions],
+            "sampled_source_positions": [sources[index] + 1 for index in positions],
+            "sampled_pinned_positions": [index + 1 for index in positions if index in locked],
+        }
 
     def rows(tracks):
         return [{
@@ -41,7 +48,7 @@ def _excerpt(before, after, locked):
     return {"before": rows(before), "after": rows(after)}
 
 
-def starter_preview(api, workspace, target_id, grant):
+def starter_preview(api, workspace, target_id, grant, *, positions_only=False):
     try:
         playlist, locked, movable = read_starter_playlist(api, workspace, target_id)
     except IncompletePlaylistRead:
@@ -60,12 +67,14 @@ def starter_preview(api, workspace, target_id, grant):
         return starter_unavailable()
     example = None
     if starter_tracks_are_viable(movable):
-        # Basic Shuffle with default settings permutes only the movable occurrences.
-        # Keep each occurrence's metadata attached and give this example its own RNG.
-        Random(f"{target_id}:{playlist.snapshot_id}").shuffle(movable)
-        shuffled = iter(movable)
-        after = [track if index in locked else next(shuffled) for index, track in enumerate(playlist.tracks)]
-        example = _excerpt(playlist.tracks, after, locked)
+        # Shuffle source positions so even duplicate copies have an unambiguous, content-free example.
+        slots = range(len(playlist.tracks))
+        free = [index for index in slots if index not in locked]
+        Random(f"{target_id}:{playlist.snapshot_id}").shuffle(free)
+        shuffled = iter(free)
+        sources = [index if index in locked else next(shuffled) for index in slots]
+        after = [playlist.tracks[index] for index in sources]
+        example = _excerpt(playlist.tracks, after, locked, sources=sources if positions_only else None)
     elif not candidates:
         return error_payload(
             STARTER_MOVABLE_TRACKS_REQUIRED, 422, error_code="starter_playlist_ineligible",

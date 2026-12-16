@@ -7,7 +7,9 @@ import pytest
 from shuffify.services.occurrence_moves import (
     fingerprints,
     plan_moves,
+    plan_ranges,
     positional_save_fits_budget,
+    range_move_count,
     verify_occurrences,
 )
 
@@ -66,7 +68,9 @@ def test_swapping_the_ends_of_a_large_order_takes_two_moves():
 def test_save_budget_counts_playlist_pages_and_minimum_moves():
     assert positional_save_fits_budget([*range(1, 2_550), 0], read_page_size=50)
     assert not positional_save_fits_budget([*range(1, 2_551), 0], read_page_size=50)
-    assert not positional_save_fits_budget([*range(2, 2_550), 0, 1], read_page_size=50)
+    # Adjacent rows now move together. Two isolated moves still exceed the same budget.
+    assert positional_save_fits_budget([*range(2, 2_550), 0, 1], read_page_size=50)
+    assert not positional_save_fits_budget([*range(2, 2_550), 1, 0], read_page_size=50)
 
 
 @pytest.mark.parametrize("sources", [[0, None], [0, 0], [1, 2]])
@@ -89,3 +93,33 @@ def test_copies_with_one_fingerprint_are_interchangeable():
 def test_a_replace_write_that_reset_added_at_does_not_verify():
     baseline = fingerprints([{"uri": "d", "added_at": "2020"}, {"uri": "x", "added_at": "2021"}])
     assert not verify_occurrences(baseline, [0, 1], [("d", "2026"), ("x", "2026")])
+
+
+def test_range_plan_replays_every_small_permutation_and_preserves_exact_duplicate_occurrences():
+    for sources in itertools.permutations(range(7)):
+        baseline = [("same-uri", day) for day in range(7)]
+        rows = baseline[:]
+        moves = plan_ranges(sources)
+        assert len(moves) == range_move_count(sources) <= len(plan_moves(sources))
+        for start, before, length in moves:
+            assert 0 <= start <= len(rows) - length and 0 < length <= 100
+            assert 0 <= before <= len(rows) and not start <= before <= start + length
+            # Interpret insert_before against the original list independently of the worker.
+            if before < start:
+                rows = rows[:before] + rows[start:start + length] + rows[before:start] + rows[start + length:]
+            else:
+                rows = rows[:start] + rows[start + length:before] + rows[start:start + length] + rows[before:]
+        assert verify_occurrences(baseline, sources, rows)
+
+
+@pytest.mark.parametrize("sources", [[0, None], [1, 1], [0, True], [-1, 1], [0, 2]])
+def test_range_planner_rejects_partial_or_ambiguous_permutations(sources):
+    for function in (plan_ranges, range_move_count):
+        with pytest.raises(ValueError):
+            function(sources)
+
+
+def test_one_hundred_row_reads_budget_actual_ranges_without_raising_the_request_cap():
+    assert positional_save_fits_budget([*range(50, 5_100), *range(50)], read_page_size=100)
+    assert not positional_save_fits_budget([*range(50, 5_101), *range(50)], read_page_size=100)
+    assert not positional_save_fits_budget([*range(100, 5_100), *reversed(range(100))], read_page_size=100)

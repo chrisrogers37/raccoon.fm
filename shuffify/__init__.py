@@ -1161,6 +1161,8 @@ def create_app(config_name=None):
     csrf.exempt(app.view_functions["site.mcp"])
     # The OAuth token endpoint takes a code or refresh token from a native client and reads no cookie.
     csrf.exempt(app.view_functions["api.agent_oauth_token"])
+    # These endpoints accept only an owner CLI bearer. Session views retain CSRF checks.
+    csrf.exempt(app.view_functions["api.cli_operation"])
     _apply_rate_limits(app, _limiter)
 
     # Register global error handlers

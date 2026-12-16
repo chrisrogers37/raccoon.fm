@@ -8,6 +8,12 @@ from . import ShuffleAlgorithm
 _DATETIME_MIN = datetime.min.replace(tzinfo=timezone.utc)
 
 
+def exact_newest_first(job_type, algorithm_name, params):
+    """Only a standalone shuffle with jitter one has an exact dated permutation."""
+    return (job_type == "shuffle" and algorithm_name == "NewestFirstShuffle"
+            and isinstance(params, dict) and type(params.get("jitter")) is int and params["jitter"] == 1)
+
+
 class NewestFirstShuffle(ShuffleAlgorithm):
     """Reorder tracks by date added, newest first, with optional jitter."""
 

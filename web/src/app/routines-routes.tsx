@@ -4,6 +4,7 @@ import { AppShell } from "../shell/Shell";
 import { TaskProvider } from "../components/tasks/TaskPanel";
 import { State } from "../components/ui/States";
 import { Button } from "../components/ui/controls";
+import { GraphEditor } from "../pages/routines/GraphEditor";
 import { RoutinesPage } from "../pages/routines/RoutinesPage";
 import { RoutineSetupPage } from "../pages/routines/RoutineSetupPage";
 import { StarterRoutinePage } from "../pages/routines/StarterRoutinePage";
@@ -18,8 +19,19 @@ function StarterRoute() {
 function RoutinesRoute() {
   const authority = useProofReadAuthority();
   const { session, owner } = authority;
-  if (session && (!session.signed_in || !session.setup.spotify_connected))
-    return <AuthGuard>{null}</AuthGuard>;
+  if (session && !session.signed_in) return <AuthGuard>{null}</AuthGuard>;
+  if (session?.signed_in && !session.setup.spotify_connected) {
+    const identity = JSON.stringify([session.user.id, session.workspace.id]);
+    return <>
+      <AuthGuard>{null}</AuthGuard>
+      <div className="sh-container sh-foundation-page">
+        <h2 className="sh-heading">Draft routines</h2>
+        <p>You can check steps and dependencies now. Connect Spotify to choose a playlist and activate.</p>
+        <GraphEditor key={identity} playlists={[]} signal={null} grant={undefined}
+          onSaved={authority.recheck} recheck={authority.recheck} />
+      </div>
+    </>;
+  }
   if (!owner) return (
     <div className="sh-container">
       <h1 className="sh-heading" tabIndex={-1}>Routines</h1>

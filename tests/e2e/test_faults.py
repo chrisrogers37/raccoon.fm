@@ -44,10 +44,11 @@ def test_a_scheduled_shuffle_that_spotify_refuses_says_why_and_breaks_the_app(al
     """A refused run has a local receipt, and only an actual revocation withdraws the grant."""
     before = fake.uris(LONG_HAUL)
     schedule_id = _daily_shuffle(alice)
+    review = alice.routine_review(schedule_id)
     calls_before = len(fake.calls())
     fake.arm(**fault)
 
-    accepted = alice.post(api_path(f"/schedules/{schedule_id}/run"))
+    accepted = alice.post(api_path(f"/schedules/{schedule_id}/run"), json=review)
     assert accepted.status_code == 202, accepted.text
     operation_id = accepted.json()["operation_id"]
     location = accepted.headers["Location"]
@@ -102,7 +103,7 @@ def test_a_scheduled_shuffle_rides_out_a_rate_limit(alice, fake):
     fake.arm(operation="PUT /playlists/{playlist_id}/items", kind="rate_limit", retry_after=1,
              playlist_id=LONG_HAUL)
 
-    alice.write(f"/schedules/{schedule_id}/run")
+    alice.write(f"/schedules/{schedule_id}/run", json=alice.routine_review(schedule_id))
 
     after = fake.uris(LONG_HAUL)
     assert sorted(after) == sorted(before) and after != before
@@ -117,7 +118,7 @@ def test_a_scheduled_shuffle_refused_partway_is_rolled_back(alice, fake):
     schedule_id = _daily_shuffle(alice)
     fake.arm(operation="POST /playlists/{playlist_id}/items", kind="quota", playlist_id=LONG_HAUL)
 
-    operation = alice.queued(f"/schedules/{schedule_id}/run")
+    operation = alice.queued(f"/schedules/{schedule_id}/run", json=alice.routine_review(schedule_id))
     assert operation["state"] == "rolled_back", operation
     outcome = operation["result"]
     assert outcome["success"] is False
@@ -138,7 +139,7 @@ def test_a_late_write_requires_review_without_guessing_a_restore(alice, fake):
     schedule_id = _daily_shuffle(alice)
     fake.arm(operation="PUT /playlists/{playlist_id}/items", kind="slow",
              playlist_id=LONG_HAUL, delay=33)
-    operation = alice.queued(f"/schedules/{schedule_id}/run")
+    operation = alice.queued(f"/schedules/{schedule_id}/run", json=alice.routine_review(schedule_id))
     assert operation["state"] == "needs_attention", operation
     effect = operation["result"]["operation"]["resources"][0]
     assert effect["status"] == "unknown"

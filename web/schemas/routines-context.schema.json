@@ -51,6 +51,26 @@
         "schedule_revision": {
           "type": "string"
         },
+        "delete_intent": {
+          "type": "object",
+          "properties": {
+            "version": {
+              "type": "number"
+            },
+            "issued_at": {
+              "type": "number"
+            },
+            "signature": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "version",
+            "issued_at",
+            "signature"
+          ],
+          "additionalProperties": false
+        },
         "timing": {
           "$ref": "#/definitions/RoutineTiming"
         },

@@ -137,7 +137,9 @@ def capture_schedule(storage, workspace_id, schedule_id, *, reviewed=None, trigg
             "timezone": row["timezone"],
         }
     return ScheduleRunCommand(playlist_id=row["target_playlist_id"], definition=definition, config=config,
-                              reviewed=reviewed, triggered_by=triggered_by, starter_attribution=attribution)
+                              reviewed=reviewed, triggered_by=triggered_by, starter_attribution=attribution,
+                              exact_order_method=original.exact_order_method if original else None,
+                              exact_order_digest=original.exact_order_digest if original else None)
 
 
 def capture_proposed(storage, workspace_id, definition, *, now=None):

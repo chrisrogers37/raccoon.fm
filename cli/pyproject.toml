@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "raccoon-fm"
+version = "0.1.0"
+description = "Owner terminal client for the hosted Raccoon workspace API"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = ["keyring>=25.6,<26"]
+
+[project.scripts]
+raccoon = "raccoon_cli.main:main"
+
+[tool.setuptools.package-data]
+raccoon_cli = ["operations.json"]

@@ -79,6 +79,15 @@ class PendingRaidService:
         return db.session.scalars(statement).all()
 
     @staticmethod
+    def pending_identities(workspace_id, target_playlist_id):
+        """Version an Inbox page in Workshop order without loading provider display data."""
+        row = PendingRaidTrack
+        statement = _pending_query(workspace_id, row.id, row.track_uri, row.created_at).where(
+            row.target_playlist_id == target_playlist_id,
+        ).order_by(*_NEWEST_FIRST)
+        return db.session.execute(statement).all()
+
+    @staticmethod
     def inbox_summary(workspace_id: int, after: str | None = None):
         """Read destination counts and newest previews in one database snapshot."""
         destinations = {}

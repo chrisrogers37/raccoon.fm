@@ -57,7 +57,8 @@ def test_saved_routine_uses_one_accepted_row_and_replays_its_key(alice, fake, jo
     set_routine_enabled(alice, schedule_id, False)
     previous = _executions()
     try:
-        operation = complete(alice, f"/api/schedules/{schedule_id}/run", key="saved-routine")
+        review = alice.routine_review(schedule_id)
+        operation = complete(alice, f"/api/schedules/{schedule_id}/run", key="saved-routine", json=review)
         result = _assert_result_identity(operation)
         assert result["result"]["execution_id"] == operation["id"]
         row = _execution(operation["id"], previous)
@@ -81,7 +82,7 @@ def test_saved_routine_uses_one_accepted_row_and_replays_its_key(alice, fake, jo
             assert len(fake.uris(TARGET)) == len(before) + 2
             assert len(fake.uris(collection)) == 3
     finally:
-        alice.ok("delete", f"/schedules/{schedule_id}")
+        alice.delete_routine(schedule_id)
 
 
 @pytest.mark.parametrize("action,kind", [

@@ -3,10 +3,8 @@
 from functools import wraps
 
 from flask import request, session
-from sqlalchemy import select
 
-from shuffify.models.db import SpotifyConnection, User, Workspace, db
-from shuffify.models.workspace_control import WorkspaceControl
+from shuffify.models.db import db
 from shuffify.routes import api_bp, get_db_workspace, json_error, json_success, no_store
 from shuffify.routes.proof_scope import proof_read_scope_error, proof_scope_mismatch
 from shuffify.services import DashboardService, activity_feed
@@ -14,17 +12,7 @@ from shuffify.services.routine_starter_eligibility import starter_browser_scope
 
 
 def _access(workspace_id):
-    # Read scalar columns so a previously loaded connection cannot supply the grant.
-    return db.session.execute(
-        select(Workspace.id, Workspace.user_id, SpotifyConnection.id.label("connection_id"),
-               SpotifyConnection.status, SpotifyConnection.credential_generation, SpotifyConnection.control_generation,
-               WorkspaceControl.state, WorkspaceControl.generation,
-               activity_feed.history_visible().label("history_visible"))
-        .select_from(Workspace).join(User, Workspace.user_id == User.id)
-        .outerjoin(SpotifyConnection, SpotifyConnection.workspace_id == Workspace.id)
-        .outerjoin(WorkspaceControl, WorkspaceControl.workspace_id == Workspace.id)
-        .where(Workspace.id == workspace_id, User.is_active.is_(True))
-    ).one_or_none()
+    return activity_feed.access_snapshot(db.session, workspace_id)
 
 
 def _show_history(access):

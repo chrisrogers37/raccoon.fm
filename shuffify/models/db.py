@@ -22,6 +22,7 @@ from shuffify.enums import (
     ScheduleType,
     SnapshotType,
 )
+from shuffify.models.journal_storage import journal_json
 
 logger = logging.getLogger(__name__)
 
@@ -884,7 +885,7 @@ class JobExecution(db.Model):
     targets = db.Column(db.JSON, nullable=True)
     payload = db.Column(db.JSON, nullable=True)
     state = db.Column(db.String(32), nullable=True)
-    journal = db.Column(db.JSON, nullable=True)
+    journal = db.Column(journal_json, nullable=True)
     lease_owner = db.Column(db.String(128), nullable=True)
     lease_expires_at = db.Column(UTCDateTime, nullable=True)
     heartbeat_at = db.Column(UTCDateTime, nullable=True)

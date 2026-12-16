@@ -35,6 +35,8 @@ from shuffify.services.operations.executors.shuffle import (
     ShuffleConfig,
     execute_shuffle,
     prepare_shuffle,
+    require_replacement_source,
+    validate_frozen_exact_shuffle,
     validate_frozen_legacy_shuffle,
 )
 from shuffify.services.operations.planner import TRACK_ADDED_AT
@@ -70,7 +72,13 @@ from .routine_capture import (
     require_review,
 )
 from .routine_facts import BINDING_KEY, build_result, input_key, plan_key
-from .routine_schemas import DripNowCommand, RaidAndDripCommand, RaidNowCommand, ScheduleRunCommand
+from .routine_schemas import (
+    DripNowCommand,
+    RaidAndDripCommand,
+    RaidNowCommand,
+    ScheduleRunCommand,
+    preserves_reviewed_dates,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -275,7 +283,7 @@ def _config(runtime, name, values, *, bound_command=None):
         workspace_id, target, definition.algorithm_name, params,
         {lock.position: lock.track_uri for lock in config.locks},
         captured_config=config,
-        reviewed_command=bound_command if bound_command is not None and bound_command.reviewed else None,
+        command=bound_command,
     )
 
 
@@ -317,7 +325,12 @@ def _apply(runtime, command, name):
         with Session(runtime.repository.engine) as storage:
             recapture(storage, runtime.workspace.id, command, steps=(name,))
     # Includes read-only target/archive exclusions, before Rotate's archive purge.
-    observe_resources(runtime, prepared["before"])
+    if name == "shuffle" and preserves_reviewed_dates(prepared["config"]):
+        runtime.journal.observe_resource(
+            command.playlist_id, expected_baseline=prepared["before"][command.playlist_id], occurrences=True,
+        )
+    else:
+        observe_resources(runtime, prepared["before"])
     snapshots = _snapshots(runtime, name, prepared)
     applied = execute(runtime, config, prepare_key=plan_key(name))
     applied["snapshots"] = snapshots
@@ -369,6 +382,8 @@ def _commit(runtime, name, storage, applied):
                 runtime.workspace.id,
                 applied["local_actions"]["pending_stage"]["target_playlist_id"],
                 applied["local_actions"],
+                routine_origin=(runtime.operation.payload["command"].get("triggered_by", "manual")
+                                if runtime.operation.kind == "schedule_run" else None),
             )
         elif name == "drip":
             target = applied["local_actions"]["pending_promotion"]["target_playlist_id"]
@@ -427,13 +442,22 @@ class RoutineHandler:
         # An accepted Collect is outside this child's dispatch boundary.
         scope = runtime.journal.compensation_scope(document)
         plans = document["plans"][scope["start"]:scope["end"]]
-        # A definitive rejection has no target effect. Recheck before sending its retry.
-        if runtime.journal.compensation_has_effects(document):
-            return None
         frozen = prepared.get(plan_key("shuffle"))
         if frozen is None and not plans:
             return None
         command = self.schema.model_validate(prepared[BINDING_KEY]["command"])
+        if command.exact_order_digest is not None or (frozen and frozen.get("version") == 2):
+            try:
+                validate_frozen_exact_shuffle(frozen, command, plans)
+                if plans:
+                    require_replacement_source(runtime, command.playlist_id, frozen)
+            except (ReviewChanged, KeyError, TypeError, IndexError, ValueError):
+                return build_result(runtime, command, "failed", error_code="review_changed", http_status=409,
+                                    message=REVIEW_CHANGED)
+            return None
+        # A definitive rejection has no target effect. Recheck before sending its retry.
+        if runtime.journal.compensation_has_effects(document):
+            return None
         inputs = self.schema.model_validate(prepared[input_key("shuffle")]["command"])
         if not any(pin_slots_need_observation(locks) and not has_occurrence_pins(locks)
                    for locks in (command.config.locks, inputs.config.locks)):

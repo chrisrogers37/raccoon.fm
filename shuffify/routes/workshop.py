@@ -8,12 +8,13 @@ import re
 
 from flask import jsonify, request, session
 from pydantic import ValidationError
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from shuffify import is_db_available
 from shuffify.error_handlers import format_validation_error, json_error_response
-from shuffify.models.db import db
+from shuffify.models.db import TrackLock, db
 from shuffify.routes import (
     api_bp,
     get_db_workspace,
@@ -24,14 +25,14 @@ from shuffify.routes import (
     require_session_and_db,
     validate_json,
 )
-from shuffify.routes.queue import capture_direct_history, enqueue_command
+from shuffify.routes.queue import AdmissionRejected, capture_direct_history, enqueue_command
 from shuffify.schemas import (
     ExternalPlaylistRequest,
     WorkshopCommitRequest,
     WorkshopSearchRequest,
     parse_shuffle_request,
 )
-from shuffify.schemas.requests import TRACK_URI_RE, search_page_fits
+from shuffify.schemas.requests import search_page_fits
 from shuffify.services import (
     PlaylistAccessError,
     PlaylistError,
@@ -49,10 +50,11 @@ from shuffify.services.workshop_commit_service import (
     WorkshopCommitService,
     WorkshopTargetResult,
 )
+from shuffify.services.workshop_draft_identity import valid_map
 from shuffify.services.workshop_finalize_service import WorkshopFinalizeService
 from shuffify.services.workshop_recovery import capture_source_plan
 from shuffify.services.workshop_request_status import lookup_request_status
-from shuffify.services.workshop_save_plan import plan_workshop_save
+from shuffify.services.workshop_save_plan import large_workshop_order, plan_workshop_save
 from shuffify.services.workshop_session_service import WorkshopSessionConflict
 from shuffify.spotify.api import MAX_PLAYLIST_TRACKS, TOO_MANY_TRACKS
 from shuffify.spotify.exceptions import SpotifyError, SpotifyRefreshUnavailable, spotify_failure_of
@@ -152,16 +154,70 @@ def workshop_commit(playlist_id, workspace=None):
         plan = plan_workshop_save(
             commit_request.baseline_track_uris, commit_request.track_uris,
             commit_request.sources, commit_request.baseline_added_at, commit_request.baseline_snapshot_id,
+            reviewed_mode=commit_request.reviewed_mode,
         )
         error = plan.error or ("review_mode_changed" if plan.mode != commit_request.reviewed_mode else None)
         if error:
             result = WorkshopCommitService.save_plan_failure(error)
             return jsonify(result.to_dict()), result.http_status
-    command = WorkshopCommitCommand(playlist_id=playlist_id, **commit_request.model_dump())
+    baseline = commit_request.baseline_track_uris
+    sources = commit_request.sources
+    dates = commit_request.baseline_added_at
+    replacement = commit_request.reviewed_mode == "replace"
+    # Existing reviewed moves already carry the snapshot and the exact date mapping.
+    # Recover the same guarantee for legacy small, unique, dated permutations.
+    dated_order = bool(
+        commit_request.reviewed_mode is None and baseline and len(baseline) <= 100
+        and len(set(baseline)) == len(baseline) and sources and len(sources) == len(baseline)
+        and None not in sources and dates and all(dates)
+    )
+    from shuffify.services.live_review_bindings import fingerprint
+
+    command = WorkshopCommitCommand(
+        playlist_id=playlist_id, preserve_dated_order=dated_order,
+        # Preserve the existing idempotency intent. Only large pure reorders
+        # already included a pin revision before server-side capture.
+        membership_pin_revision=fingerprint([]) if replacement and large_workshop_order(baseline, sources) else None,
+        **commit_request.model_dump(),
+    )
 
     def build(storage):
+        incremental = command.reviewed_mode in ("add", "remove")
+        if dated_order or replacement or incremental:
+            from shuffify.services.worker_control import WorkerControlClient, review_worker_ready
+
+            worker = WorkerControlClient().registrations([])
+            if not review_worker_ready(worker, "workshop_review_version"):
+                raise AdmissionRejected(_commit_preflight_error("Reviewed saves are temporarily unavailable.", 503))
+        captured = command
+        if incremental or replacement:
+            from shuffify.services.agent_reorder_review import pin_evidence
+            from shuffify.services.track_lock_service import ObservedPinRows, TrackLockConflict, TrackLockService
+
+            pins = storage.scalars(select(TrackLock).where(
+                TrackLock.workspace_id == workspace.id, TrackLock.spotify_playlist_id == playlist_id,
+                TrackLockService._active_filter(),
+            )).all()
+            if pins and replacement:
+                raise AdmissionRejected(_commit_preflight_error(
+                    "Replacing the playlist would reset pinned copies. Review the pinned tracks first.", 409,
+                ))
+            if pins:
+                rows = ObservedPinRows(
+                    [{"uri": uri, "added_at": stamp} for uri, stamp in zip(baseline, dates, strict=True)],
+                    command.baseline_snapshot_id,
+                )
+                try:
+                    locked = rows.resolve_locks(pins)
+                except TrackLockConflict:
+                    locked = {}
+                if len(locked) != len(pins) or any(i >= len(sources) or sources[i] != i for i in locked):
+                    raise AdmissionRejected(_commit_preflight_error(
+                        "Keep each pinned copy in its original position or unpin it before saving.", 409,
+                    ))
+            captured = command.model_copy(update={"membership_pin_revision": fingerprint(pin_evidence(pins))})
         binding, _mapping = capture_direct_history(workspace, playlist_id, "workshop_commit", storage=storage)
-        return command, binding
+        return captured, binding
 
     intent = command.model_dump(mode="json", exclude_none=True)
     if source_plan is not None:
@@ -262,10 +318,7 @@ def workshop_search(api=None, workspace=None):
             ),
         })
 
-    logger.info(
-        f"Workshop search for '{search_request.query}' "
-        f"returned {len(tracks)} tracks"
-    )
+    logger.info("Workshop search returned %d tracks", len(tracks))
 
     # A full page can have more results behind it, and the next page must
     # still end inside the results Spotify's search serves.
@@ -346,11 +399,7 @@ def _load_playlist_by_url(api, ext_request, current_user_id=None):
         session.modified = True
 
         if is_restricted:
-            logger.info(
-                f"External playlist "
-                f"'{playlist.name}' is restricted "
-                f"(Spotify returned none of its tracks)"
-            )
+            logger.info("External playlist listing restricted")
             return jsonify({
                 "success": True,
                 "mode": "restricted",
@@ -371,11 +420,7 @@ def _load_playlist_by_url(api, ext_request, current_user_id=None):
                 "suggested_search": playlist.name,
             })
 
-        logger.info(
-            f"Loaded external playlist "
-            f"'{playlist.name}' "
-            f"({len(playlist)} tracks)"
-        )
+        logger.info("Loaded external playlist with %d tracks", len(playlist))
 
         return jsonify({
             "success": True,
@@ -391,9 +436,7 @@ def _load_playlist_by_url(api, ext_request, current_user_id=None):
         })
 
     except PlaylistError as e:
-        logger.error(
-            f"Failed to load external playlist: {e}"
-        )
+        logger.error("Failed to load external playlist (%s)", type(e).__name__)
         return json_error(
             "Could not load playlist. "
             "It may be private or deleted.",
@@ -408,11 +451,7 @@ def _search_playlists_by_query(api, ext_request):
             ext_request.query, limit=10
         )
 
-        logger.info(
-            f"External playlist search for "
-            f"'{ext_request.query}' "
-            f"returned {len(results)} results"
-        )
+        logger.info("External playlist search returned %d results", len(results))
 
         return jsonify({
             "success": True,
@@ -423,10 +462,7 @@ def _search_playlists_by_query(api, ext_request):
     except SpotifyError:
         raise
     except Exception as e:
-        logger.error(
-            f"Playlist search failed: {e}",
-            exc_info=True,
-        )
+        logger.error("Playlist search failed (%s)", type(e).__name__)
         return json_error(
             "Search failed. Please try again.", 500
         )
@@ -518,34 +554,6 @@ def _draft_revision(data):
     return revision, None
 
 
-def _valid_draft_label(value, limit):
-    return (
-        isinstance(value, str) and bool(value.strip()) and len(value) <= limit
-        and not any(character == "\x00" or 0xD800 <= ord(character) <= 0xDFFF for character in value)
-    )
-
-
-def _valid_draft_additions(additions, sources):
-    if not isinstance(additions, dict) or len(additions) > len(sources):
-        return False
-    for position, track in additions.items():
-        if not re.fullmatch(r"0|[1-9][0-9]{0,3}", position):
-            return False
-        index = int(position)
-        if index >= len(sources) or sources[index] is not None:
-            return False
-        if not isinstance(track, dict) or set(track) != {"name", "artists"}:
-            return False
-        name, artists = track["name"], track["artists"]
-        if not _valid_draft_label(name, 256):
-            return False
-        if not isinstance(artists, list) or len(artists) > 5 or any(
-            not _valid_draft_label(artist, 128) for artist in artists
-        ):
-            return False
-    return True
-
-
 def _draft_occurrence_map(data, track_uris):
     """Validate the optional copy references. They never authorize a Spotify write."""
     mapping = data.get("occurrence_map")
@@ -556,38 +564,8 @@ def _draft_occurrence_map(data, track_uris):
         return None, json_error("Invalid saved draft write ID.", 400)
     if mapping is None:
         return None, None
-    fields = {"version", "baseline_count", "fingerprint", "snapshot_id", "sources"}
-
-    def invalid():
+    if "track_uris" not in data or not valid_map(mapping, track_uris):
         return None, json_error("Invalid saved draft occurrence map.", 400)
-
-    if not isinstance(mapping, dict) or set(mapping).difference({"additions"}) != fields:
-        return invalid()
-    count = mapping["baseline_count"]
-    snapshot = mapping["snapshot_id"]
-    sources = mapping["sources"]
-    if (
-        type(mapping["version"]) is not int or mapping["version"] != 1
-        or type(count) is not int or not 0 <= count <= MAX_PLAYLIST_TRACKS
-        or not isinstance(mapping["fingerprint"], str)
-        or not re.fullmatch(r"[0-9a-f]{64}", mapping["fingerprint"])
-        or (snapshot is not None and (
-            not isinstance(snapshot, str) or not snapshot.strip() or len(snapshot) > 512
-        ))
-        or "track_uris" not in data or track_uris is None
-        or not all(isinstance(uri, str) and TRACK_URI_RE.fullmatch(uri) for uri in track_uris)
-        or not isinstance(sources, list) or len(sources) != len(track_uris)
-    ):
-        return invalid()
-    seen = set()
-    for position in sources:
-        if position is None:
-            continue
-        if type(position) is not int or not 0 <= position < count or position in seen:
-            return invalid()
-        seen.add(position)
-    if "additions" in mapping and not _valid_draft_additions(mapping["additions"], sources):
-        return invalid()
     return mapping, None
 
 

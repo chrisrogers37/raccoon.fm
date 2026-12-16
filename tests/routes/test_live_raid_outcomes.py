@@ -18,7 +18,7 @@ from shuffify.spotify.exceptions import (
 )
 from tests.paths import api_path
 from tests.queued_operations import post_and_run
-from tests.routes.live_review_helpers import serving
+from tests.routes.live_review_helpers import reviewed_run, serving
 
 
 def uri(number):
@@ -309,7 +309,8 @@ def test_schedule_run_returns_exact_failed_child_in_legacy_envelope(live_raid):
     )
     db.session.add(unrelated)
     db.session.commit()
-    response = post_and_run(client, api, api_path(f"/schedules/{routine.id}/run"))
+    body = reviewed_run(client, routine.id)
+    response = post_and_run(client, api, api_path(f"/schedules/{routine.id}/run"), json=body)
     data = response.get_json()
     assert response.status_code == 200, data
     assert data["success"] is False
@@ -389,7 +390,8 @@ def test_contradictory_legacy_label_cannot_report_success_or_start_drip(
         return value
 
     with patch.dict(routines.EXECUTORS, {"raid": (prepare, inconsistent)}):
-        response = post_and_run(client, api, endpoint, json={})
+        body = reviewed_run(client, routine.id) if action == "schedule" else {}
+        response = post_and_run(client, api, endpoint, json=body)
     data = response.get_json()
     assert response.status_code == 200
     assert data["success"] is False

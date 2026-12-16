@@ -70,7 +70,12 @@ def test_shared_preflight(case):
         dates = case["dates"]
         snapshot = case.get("snapshot")
 
-    plan = plan_workshop_save(baseline, desired, sources, dates, snapshot)
+    # A legacy save has no reviewed method. The browser explicitly reviews
+    # replacement for long unique orders, including inexpensive rotations.
+    if "legacy_mode" in case:
+        legacy = plan_workshop_save(baseline, desired, sources, dates, snapshot)
+        assert legacy.mode == case["legacy_mode"] and legacy.error is None
+    plan = plan_workshop_save(baseline, desired, sources, dates, snapshot, reviewed_mode=case.get("reviewed_mode"))
     expected = case["result"]
     outcome = (plan.mode, plan.error)
     if expected in _MODES:

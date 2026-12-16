@@ -80,9 +80,7 @@ class SearchPathway:
             propagate_control(e)
             if isinstance(e, SpotifyRateLimitError) and remaining_seconds() is not None:
                 raise
-            logger.warning(
-                "Search failed for query '%s': %s", query, e
-            )
+            logger.warning("Track search failed (%s)", type(e).__name__)
             if all_uris:
                 return ResolveResult(
                     track_uris=all_uris,

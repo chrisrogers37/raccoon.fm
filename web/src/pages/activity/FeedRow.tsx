@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import type { FeedEntry } from "../../api/contracts";
 import { ExecutionDetails } from "../../components/results/ExecutionDetails";
 import { HistoricalOperationRestoration } from "../../components/results/OperationRestoration";
+import { SourceTasks } from "./SourceTasks";
 import { attentionLabels } from "./feed";
 import { dateText, exactDetail, originLabel, playlistHref, runTitle } from "./model";
 
@@ -117,6 +118,7 @@ export function FeedRow({
               )}
             </>
           )}
+          {entry.source_tasks && <SourceTasks key={operationId} operationId={operationId} />}
           {!run?.scheduled_skip && (
             <HistoricalOperationRestoration operationId={operationId} actor={actor} />
           )}

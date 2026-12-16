@@ -5,7 +5,7 @@ import { createApiClient } from "../src/api/client.ts";
 import { ApiRequestError, NetworkError, isOutcomeUnknown } from "../src/api/errors.ts";
 import {
   claudeCodeCommand, claudeConnectorSetup, codexCommand, createGrant, decide, describeHistory, describeRun,
-  endpointUrl, grantStatus, oauthCallback, oauthClients, parseGrant, parseHistory, readConsent,
+  endpointUrl, grantStatus, oauthCallback, oauthClients, parseGrant, parseHistory, readConsent, readCliSessions, parseConsent,
   parseOverview, refPrefix, readHistory, readOverview, readRun, revokeGrant, rotateGrant, setAccess, setWriteAccess, validRunRef,
 } from "../src/pages/agent/model.ts";
 
@@ -143,6 +143,8 @@ test("history wording is fixed and carries no free text", () => {
   assert.equal(describeHistory(item), "Read run status: Not found");
   assert.equal(describeHistory({ ...item, tool: "draft_routine", result_class: "ok" }), "Draft routine: Succeeded");
   assert.equal(describeHistory({ ...item, tool: "draft_playlist_setup", result_class: "ok" }), "Draft playlist setup: Succeeded");
+  assert.equal(describeHistory({ ...item, tool: "apply_preview", result_class: "ok" }),
+    "Confirmation received. Check Activity for the outcome.");
   assert.equal(describeHistory({ ...item, tool: "apply_preview", result_class: "review_expired" }), "Apply confirmed preview: Preview expired");
   assert.equal(describeHistory({ ...item, tool: "draft_routine_graph", result_class: "ok" }), "Draft routine graph: Succeeded");
   assert.equal(describeHistory({ ...item, tool: "resolve_playlist", result_class: "ok" }), "Look up playlist: Succeeded");
@@ -329,4 +331,22 @@ test("both authorization and decline preserve the Claude and loopback callback p
       assert.deepEqual(JSON.parse(calls[0].init.body), { request: REF, allow });
     }
   }
+});
+
+test("the session list accepts active OAuth grants only and CLI consent has no replacement picker", async () => {
+  const session = grant({ token_class: "oauth" });
+  const read = async grants => {
+    const { api } = harness((path, init) => {
+      assert.equal(path, "/api/cli-sessions");
+      assert.equal(init.cache, "no-store");
+      return json({ success: true, grants });
+    });
+    return readCliSessions(api, new AbortController().signal);
+  };
+  assert.deepEqual(await read([session]), [parseGrant(session)]);
+  for (const list of [[session, session], [grant()], [{ ...session, state: "revoked" }], [{ ...session, state: "expired" }]]) {
+    await assert.rejects(read(list), /CLI sessions/);
+  }
+  assert.throws(() => parseConsent({ client_name: "Raccoon CLI", scope: session.scope, expires_at: session.expires_at,
+    replaceable: [{ ref: session.ref, label: session.label }] }), /CLI consent/);
 });

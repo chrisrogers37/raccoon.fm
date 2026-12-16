@@ -1,0 +1,197 @@
+"""One exact reviewed shuffle or explicit visibility change, verified by offline workers."""
+
+import json
+import sys
+from copy import deepcopy
+from types import SimpleNamespace
+
+import pytest
+
+from shuffify.models.db import JobExecution, db
+from shuffify.schemas.requests import ShuffleRequest
+from shuffify.services import agent_grants, agent_playlist_targets, agent_read
+from shuffify.services.operations.repository import OperationRepository
+from shuffify.services.shuffle_service import ShuffleService
+from shuffify.shuffle_algorithms import basic
+from shuffify.shuffle_algorithms.registry import ShuffleRegistry
+from tests.routes.test_agent_routine_run import _dispatch
+from tests.routes.test_mcp_read_tools import call
+from tests.routes.test_mcp_writes import _token
+from tests.routes.test_mcp_writes import worker as worker
+from tests.routes.test_owner_routines import Terminal
+from tests.routes.test_owner_routines import browser as browser
+from tests.routes.test_owner_routines import cli as cli
+from tests.routes.test_owner_settings import reviewed
+from tests.routes.test_owner_snapshots import connected, private
+from tests.services.operations.test_direct_worker_integration import worker_for
+from tests.services.test_agent_reorder import PLAYLIST, STAMPS, X
+from tests.services.test_agent_reorder import agent as agent
+from tests.services.test_agent_reorder import queued as queued
+
+SHUFFLE = "preview_playlist_shuffle"
+VISIBILITY = "preview_playlist_visibility"
+
+
+def target(agent):
+    app, token = agent.queued.app, _token(agent)
+    context = agent_grants.authenticate(db.session, f"Bearer {token}")
+    binding = agent_playlist_targets.current_binding(context)[2]
+    ref = agent_playlist_targets.seal_reference(context, binding, PLAYLIST)
+    db.session.commit()
+    return app, token, ref
+
+
+def test_visibility_is_metadata_only_with_verified_effect_and_false_preserved(db_app, worker):
+    with connected(db_app) as (_, _, token, world, ref):
+        world.playlists["target"]["metadata"]["public"] = True
+        world.playlists["target"]["track_uris"] = ["unsupported"]
+        args = {"playlist_ref": ref, "public": False}
+        for invalid in ({}, {"public": 0}, {"public": None}, {"public": "false"}, {"public": False, "force": True}):
+            assert call(db_app, token, VISIBILITY, {"playlist_ref": ref, **invalid})["error"]["code"] == "invalid_input"
+        preview = call(db_app, token, VISIBILITY, args)["data"]
+        assert preview["current_public"] and preview["public"] is False
+        private(preview)
+        approval = {"preview_ref": preview["preview_ref"], "confirmed": True}
+        receipt = call(db_app, token, "apply_preview", approval)["data"]
+        assert receipt["status"] == "accepted" and receipt["action"] == "playlist.visibility"
+        assert not world.writes
+        job = JobExecution.query.one()
+        assert job.kind == "visibility" and "history" not in job.payload
+        job_id = job.id
+        db.session.rollback()
+        repository = OperationRepository()
+        assert worker_for(db_app, repository, world).run_once(job_id)
+        assert len(world.writes) == 1 and world.playlists["target"]["metadata"]["public"] is False
+        assert world.playlists["target"]["track_uris"] == ["unsupported"]
+        assert call(db_app, token, "apply_preview", approval)["data"] == receipt
+        status = call(db_app, token, "get_run", {"run_ref": receipt["run_ref"]})["data"]
+        assert status["state"] == "succeeded" and status["effect"] == "target_verified"
+        result = repository.get(job_id).journal["result"]
+        for field, value in (("step", "shuffle"), ("resource", "elsewhere"), ("current_metadata", {"public": True}),
+                             ("verification", "ordered"), ("status", "pending"), ("desired_metadata", {"public": 0})):
+            invalid = deepcopy(result)
+            invalid["operation"]["resources"][0][field] = value
+            assert agent_read._effect("succeeded", invalid, kind="visibility", targets=["target"]) == "unknown"
+        noop = call(db_app, token, VISIBILITY, args)["data"]
+        assert noop["status"] == "no_changes" and "preview_ref" not in noop
+
+
+def test_stale_visibility_is_refused_before_admission(db_app, worker):
+    with connected(db_app) as (_, _, token, world, ref):
+        change = reviewed(db_app, token, VISIBILITY, {"playlist_ref": ref, "public": True})
+        world.playlists["target"]["metadata"]["public"] = True
+        assert call(db_app, token, "apply_preview", change)["error"]["code"] == "review_changed"
+        assert not JobExecution.query.count() and not world.writes
+
+
+@pytest.mark.parametrize("algorithm", list(ShuffleRegistry.get_available_algorithms()))
+def test_all_algorithm_defaults_come_from_web_and_omit_provider_data(agent, algorithm):
+    app, token, ref = target(agent)
+    world = agent.queued.world
+
+    def albums(page):
+        for index, item in enumerate(world._stamped(page)["items"]):
+            item["item"]["album"] = {"name": f"Secret album {index}"}
+        return page
+
+    world.page_transform = albums
+    response = call(app, token, SHUFFLE, {"playlist_ref": ref, "algorithm_name": algorithm})
+    assert response["ok"], response
+    preview = response["data"]
+    assert preview["algorithm_name"] == algorithm
+    assert preview["algorithm_params"] == ShuffleRequest(algorithm=algorithm).get_algorithm_params()
+    assert preview["track_count"] == len(world.uris)
+    assert preview["status"] in ("preview", "no_changes")
+    assert (sorted(preview["position_mapping"]) == list(range(1, 6))) == preview["changes_spotify"]
+    private(preview)
+    for hidden in ("Fictional mix", "Artist", "Secret album", "added_at", "snapshot_id", "track_uris"):
+        assert hidden not in json.dumps(preview).replace("ArtistSpacingShuffle", "")
+    assert not world.requests and not JobExecution.query.count()
+
+
+def test_shuffle_is_sampled_once_and_keeps_pinned_duplicate_dates(agent, worker, monkeypatch):
+    app, token, ref = target(agent)
+    world = agent.queued.world
+    agent.pin(1)
+    original = world.rows()
+    samples = []
+    execute = ShuffleService.execute_occurrences
+
+    def calculate(*args, **kwargs):
+        samples.append(args[0])
+        return execute(*args, **kwargs)
+
+    monkeypatch.setattr(ShuffleService, "execute_occurrences", calculate)
+    preview = call(app, token, SHUFFLE, {
+        "playlist_ref": ref, "algorithm_name": "NewestFirstShuffle", "algorithm_params": {"jitter": 1},
+    })["data"]
+    assert preview["position_mapping"] == [5, 2, 4, 3, 1] and preview["pinned_positions"] == [2]
+    approval = {"preview_ref": preview["preview_ref"], "confirmed": True}
+    receipt = call(app, token, "apply_preview", approval)["data"]
+    assert receipt["status"] == "accepted" and receipt["action"] == "playlist.shuffle"
+    assert call(app, token, "apply_preview", approval)["data"] == receipt
+    assert not world.requests
+    job_id = JobExecution.query.one().id
+    assert _dispatch(agent, job_id).state == "succeeded"
+    assert world.rows() == [original[index - 1] for index in preview["position_mapping"]]
+    assert world.rows()[:2] == [(X, STAMPS["N"]), (X, STAMPS["O"])]
+    assert all("range_start" in body for _, body in world.requests)
+    assert call(app, token, "get_run", {"run_ref": receipt["run_ref"]})["data"]["effect"] == "target_verified"
+    assert samples == ["NewestFirstShuffle"]
+
+
+def test_shuffle_rejects_changed_rows_and_pin_state_and_ambiguous_copies(agent, worker):
+    app, token, ref = target(agent)
+    world = agent.queued.world
+    args = {"playlist_ref": ref, "algorithm_name": "NewestFirstShuffle", "algorithm_params": {"jitter": 1}}
+    approval = reviewed(app, token, SHUFFLE, args)
+    world.stamps[4] = world.stamps[1]
+    assert call(app, token, "apply_preview", approval)["error"]["code"] == "review_changed"
+    assert call(app, token, SHUFFLE, args)["error"]["code"] == "ambiguous_copy"
+    world.stamps[4] = STAMPS["N"]
+    agent.pin(1)
+    assert call(app, token, "apply_preview", approval)["error"]["code"] == "review_changed"
+    assert not world.requests and not JobExecution.query.count()
+
+
+def test_cli_random_shuffle_saves_only_the_permutation_the_owner_approved(agent, cli, worker, monkeypatch):
+    world = agent.queued.world
+    original = world.rows()
+    samples = []
+
+    def sample(rows):
+        samples.append(list(rows))
+        rows.reverse()
+
+    monkeypatch.setattr(basic, "random", SimpleNamespace(shuffle=sample))
+    monkeypatch.setattr(agent.queued.api, "get_playlist_summary", lambda key, **kwargs: {
+        "id": key, **world.get_playlist(key, skip_cache=True),
+    })
+    playlist = cli("playlist", "resolve", "--url", "https://open.spotify.com/playlist/playlist")["playlist_ref"]
+    preview = cli("playlist", "shuffle", "--playlist-ref", playlist, "--algorithm-params", '{"keep_first":1}')
+    assert preview["algorithm_name"] == "BasicShuffle" and preview["position_mapping"][0] == 1
+    assert len(samples) == 1 and not world.requests
+    command = ("preview", "apply", "--preview-ref", preview["preview_ref"])
+    with monkeypatch.context() as streams:
+        streams.setattr(sys, "stdin", Terminal("yes\n"))
+        streams.setattr(sys, "stderr", Terminal())
+        receipt = cli(*command, expected=6)
+    assert cli(*command, expected=6) == receipt
+    job_id = JobExecution.query.one().id
+    assert _dispatch(agent, job_id).state == "succeeded"
+    assert cli("operation", "get", "--run-ref", receipt["run_ref"])["effect"] == "target_verified"
+    assert world.rows() == [original[index - 1] for index in preview["position_mapping"]]
+    assert len(samples) == 1
+
+
+def test_shuffle_refuses_unsupported_parameters_and_zero_effect(agent):
+    app, token, ref = target(agent)
+    args = {"playlist_ref": ref, "algorithm_name": "NewestFirstShuffle"}
+    for options in ({"locked_positions": {}}, {"section_count": 2}, {"jitter": True}, {"jitter": None},
+                    {"jitter": "1"}, {"jitter": 51}, {"jitter": 0}, {"track_uris": []}):
+        assert call(app, token, SHUFFLE, {**args, "algorithm_params": options})["error"]["code"] == "invalid_input"
+    response = call(app, token, SHUFFLE, {
+        "playlist_ref": ref, "algorithm_name": "PercentageShuffle", "algorithm_params": {"shuffle_percentage": 0},
+    })
+    assert response["data"]["status"] == "no_changes" and "preview_ref" not in response["data"]
+    assert not agent.queued.world.requests and not JobExecution.query.count()

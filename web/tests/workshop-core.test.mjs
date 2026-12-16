@@ -238,3 +238,15 @@ test("a restored draft keeps distinct credited additions and legacy additions re
   assert.notEqual(legacy[1].track.name, legacy[2].track.name);
   assert.match(legacy[1].track.name, new RegExp(legacy[1].track.id));
 });
+
+test("named drafts match the hosted copy fingerprint for distinct and equivalent dates", async () => {
+  const { readFileSync } = await import("node:fs");
+  const cases = JSON.parse(readFileSync(new URL("../../tests/fixtures/workshop_draft_identity.json", import.meta.url)));
+  for (const { date, snapshot, expected } of cases) {
+    const baseline = occurrences([track(1), track(2), track(1, date)]);
+    const map = await encodeDraft("p", baseline, [baseline[2], baseline[1]], "snapshot-2");
+    assert.equal(map.fingerprint, expected);
+    assert.equal(map.snapshot_id, snapshot);
+    assert.deepEqual(map.sources, [2, 1]);
+  }
+});

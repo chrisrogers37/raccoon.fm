@@ -5,6 +5,7 @@ import { useConfirm } from "../../components/tasks/ConfirmDialog";
 import type { ConfirmOptions } from "../../components/tasks/ConfirmDialog";
 import { Button } from "../../components/ui/controls";
 import { changeAccount, readAccount } from "./account";
+import type { Review } from "./OwnerReview";
 import type { AccountAction, AccountStatus } from "./account";
 
 const actionLabels = {
@@ -37,7 +38,9 @@ const confirmations: Partial<Record<AccountAction, ConfirmOptions>> = {
 export function AccountControls({
   account,
   onStatus,
+  review,
 }: {
+  review?: Review;
   account: AccountStatus | null;
   onStatus: (value: AccountStatus | null) => void;
 }) {
@@ -120,6 +123,9 @@ export function AccountControls({
       aria-disabled={action !== null} onClick={() => void run(next)}>{actionLabels[next]}</Button>;
   }
   const checkStatus = <Button variant="secondary" aria-disabled={action !== null} onClick={refresh}>Check account status</Button>;
+  const disconnect = !review || review.command === "spotify disconnect";
+  const connect = !review || review.command === "spotify connect";
+  const closing = !review || (review.command === "account change" && review.options.action === "close");
   const deadline = account?.purge_at;
   const canRestore = !!deadline && Date.parse(deadline) > now;
 
@@ -130,7 +136,7 @@ export function AccountControls({
         error ? checkStatus : <p role="status">Loading account status…</p>
       ) : account.state === "active" ? (
         <>
-          {account.connected && (
+          {!review && account.connected && (
             <div>
               <p role="status">{account.paused ? "New work is paused." : "New work is enabled."}</p>
               {control(account.paused ? "resume" : "pause")}
@@ -142,12 +148,15 @@ export function AccountControls({
             </div>
           )}
           <div>
-            {account.connected ? (
+            {account.connected && review?.command === "spotify connect" && <p role="status">Spotify is already connected.</p>}
+            {!account.connected && review?.command === "spotify disconnect" && <p role="status">Spotify is disconnected.</p>}
+            {account.connected && disconnect && (
               <>
                 {control("disconnect")}
                 <p className="sh-field-help">This immediately withdraws Spotify access. A change already sent to Spotify may still happen. raccoon.fm then deletes what it keeps about your playlists, such as snapshots and activity. Reconnecting does not bring them back. Your playlists stay in Spotify.</p>
               </>
-            ) : (
+            )}
+            {!account.connected && connect && (
               <>
                 <p role="status">Spotify is disconnected.</p>
                 {!account.reconnect_ready ? (
@@ -167,7 +176,8 @@ export function AccountControls({
               </>
             )}
           </div>
-          <div>{control("close", true)}</div>
+          {closing && <div>{control("close", true)}</div>}
+          {review?.options.action === "restore" && <p role="status">This account is active.</p>}
         </>
       ) : account.state === "closing" ? (
         <>

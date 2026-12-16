@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 from shuffify.models.db import Schedule, db
 from tests.paths import api_path
 from tests.queued_operations import post_and_run
-from tests.routes.live_review_helpers import serving
+from tests.routes.live_review_helpers import reviewed_run, serving
 from tests.routes.test_live_raid_outcomes import MutableSpotify, uri
 from tests.workspaces import workspace_of
 
@@ -68,7 +68,9 @@ class TestDeleteSchedule:
     ):
         mock_auth.return_value = MagicMock()
 
-        resp = auth_client.delete(api_path("/schedules/1"))
+        resp = auth_client.delete(
+            api_path("/schedules/1"), json={"expected_revision": "0" * 64, "intent": {}, "confirmed": True},
+        )
         assert resp.status_code == 200
         data = resp.get_json()
         assert data["success"] is True
@@ -92,7 +94,9 @@ class TestDeleteSchedule:
             ScheduleNotFoundError("not found")
         )
 
-        resp = auth_client.delete(api_path("/schedules/99"))
+        resp = auth_client.delete(
+            api_path("/schedules/99"), json={"expected_revision": "0" * 64, "intent": {}, "confirmed": True},
+        )
         assert resp.status_code == 404
 
 
@@ -112,7 +116,8 @@ class TestRunScheduleNow:
         row, api = self.routine(), MutableSpotify()
         api.playlists["target"] = [uri(number) for number in range(1, 5)]
         with serving(api):
-            resp = post_and_run(auth_client, api, api_path(f"/schedules/{row.id}/run"))
+            resp = post_and_run(auth_client, api, api_path(f"/schedules/{row.id}/run"),
+                                json=reviewed_run(auth_client, row.id))
         data = resp.get_json()
         assert resp.status_code == 200, data
         assert resp.accepted.status_code == 202
@@ -131,9 +136,10 @@ class TestRunScheduleNow:
         def unavailable(*args, **kwargs):
             raise SpotifyAPIError("private execution detail")
 
-        api.get_playlist = unavailable
         with serving(api):
-            resp = post_and_run(auth_client, api, api_path(f"/schedules/{row.id}/run"))
+            body = reviewed_run(auth_client, row.id)
+            api.get_playlist = unavailable
+            resp = post_and_run(auth_client, api, api_path(f"/schedules/{row.id}/run"), json=body)
         data = resp.get_json()
         assert resp.status_code == 200, data
         assert resp.operation["state"] in {"failed", "needs_attention"}

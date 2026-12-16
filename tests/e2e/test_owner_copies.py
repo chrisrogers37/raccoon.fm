@@ -1,0 +1,153 @@
+"""Occurrence identity, private staging and durable pins across the three Workshop surfaces."""
+
+import json
+import re
+
+from playwright.sync_api import expect
+
+from tests.e2e.conftest import APP, pid
+from tests.e2e.owner_clients import SURFACES
+from tests.e2e.test_pages import Visit
+from tests.e2e.test_pages import browser as browser
+from tests.e2e.test_playlist_workspace import _close_tool, _open_tool, _panel, _rows, _shown
+from tests.e2e.test_queued_routine_operations import _executions
+
+DUP = pid("alice-on-repeat")
+URL = f"https://open.spotify.com/playlist/{DUP}"
+PATH = f"/workshop/{DUP}"
+
+
+def _browser_draft(browser, alice, before):
+    view = Visit(browser, "desktop")
+    try:
+        view.context.add_cookies([{"name": c.name, "value": c.value, "url": APP} for c in alice.http.cookies])
+        page = view.page
+        page.set_default_timeout(10000)
+        page.goto(APP + PATH, wait_until="networkidle")
+        start = _shown(page)
+        assert [uri for _, uri in start] == before and start[1][0] != start[6][0]
+        _rows(page).nth(6).get_by_role("button", name=re.compile("^Actions for ")).click()
+        page.get_by_role("button", name="Move up", exact=True).click()
+        expect(_rows(page).nth(5)).to_have_attribute("data-occurrence", start[6][0])
+        assert _shown(page)[1] == start[1]
+        _open_tool(page, "Shuffle options")
+        page.get_by_label("Shuffle algorithm", exact=True).select_option("NewestFirstShuffle")
+        page.locator("#tools-param-jitter").fill("1")
+        with page.expect_response(APP + "/api" + PATH + "/preview-shuffle"):
+            _panel(page).get_by_role("button", name="Preview shuffle", exact=True).click()
+        _close_tool(page)
+        expect(_rows(page).first).to_have_attribute("data-occurrence", start[-1][0])
+        assert _shown(page) == start[::-1]
+        page.get_by_role("button", name="Discard draft changes", exact=True).click()
+        page.get_by_role("button", name="Discard draft", exact=True).click()
+        expect(_rows(page).first).to_have_attribute("data-occurrence", start[0][0])
+        assert _shown(page) == start and not view.problems
+    finally:
+        view.close()
+
+
+def _draft_version(draft):
+    return {"draft_ref": draft["draft_ref"], "expected_revision": draft["revision"]}
+
+
+@SURFACES
+def test_private_draft(alice, fake, owner, surface, request, record_property):
+    before = fake.uris(DUP)
+    assert len(before) == 10 and before[1] == before[6]
+    assert alice.ok("get", PATH + "/current-state")["current_track_uris"] == before
+    picks = {"query": "Velvet", "limit": 3}
+    web_tracks = alice.ok("post", "/workshop/search", json=picks)["tracks"]
+    external = alice.ok("post", "/workshop/load-external-playlist", json={"url": URL})
+    assert [row["uri"] for row in external["tracks"]] == before
+    for read in (owner.cli, owner.mcp):
+        ref = read("playlist resolve", url=URL)["playlist_ref"]
+        live = read("workshop get", playlist_ref=ref)
+        assert live["total"] == len(before)
+        assert live["items"][6]["duplicate_of"] == 2
+        assert live["items"][6]["occurrence_ref"] != live["items"][1]["occurrence_ref"]
+        assert not read("pin list", playlist_ref=ref)["active_pin_count"]
+        results = read("track search", **picks)
+        assert len(results["items"]) == len(web_tracks) == 3 and results["next_offset"] == 3
+        more = read("track search", **picks, offset=results["next_offset"])
+        assert more["items"] and more["items"][0]["occurrence_ref"] != results["items"][0]["occurrence_ref"]
+        page = read("playlist external", url=URL)["tracks"]
+        assert page["total"] == len(before) and page["items"][6]["duplicate_of"] == 2
+        assert "spotify:track:" not in json.dumps([page, live, results, more])
+    for journey in ("W01", "W02", "W03"):
+        record_property("owner." + journey, "verified_result")
+
+    if surface == "web":
+        _browser_draft(request.getfixturevalue("browser"), alice, before)
+    else:
+        ref = owner.playlist(DUP)
+        current = owner("workshop get", playlist_ref=ref)
+        start = {"playlist_ref": ref, "expected_revision": current["revision"]}
+        first = owner("draft stage", **start, edits=[])
+        draft = owner("draft stage", **start, edits=[{"op": "move", "position": 7, "to": 6}])
+        assert draft["draft_ref"] != first["draft_ref"]
+        assert owner("draft get", draft_ref=draft["draft_ref"]) == draft
+        assert [row["source_position"] for row in draft["items"]] == [1, 2, 3, 4, 5, 7, 6, 8, 9, 10]
+        preview = owner("draft shuffle", **_draft_version(draft), algorithm_name="NewestFirstShuffle",
+                        algorithm_params={"jitter": 1})
+        assert [row["source_position"] for row in preview["items"]] == list(range(10, 0, -1))
+        assert owner("draft discard", **_draft_version(preview)) == {"status": "discarded"}
+        assert owner("draft get", draft_ref=first["draft_ref"]) == first
+    assert fake.uris(DUP) == before and not _executions() and not alice.ok("get", PATH + "/sessions")["sessions"]
+    for journey in ("W04", "W05", "W06", "W07"):
+        record_property("owner." + journey, "verified_result")
+
+
+@SURFACES
+def test_exact_duplicate_pin(alice, fake, owner, surface, record_property):
+    before = fake.uris(DUP)
+    dates = [t["added_at"] for t in alice.ok("get", PATH + "/current-state")["current_tracks"]]
+    assert before[1] == before[6] and dates[1] != dates[6]
+    locks = PATH + "/locks"
+    ref = owner.playlist(DUP) if surface != "web" else None
+    pick = {"position": 1, "track_uri": before[1], "added_at": dates[1]}
+
+    def change(command, **fields):
+        revision = owner("pin list", playlist_ref=ref)["revision"]
+        return owner.apply(owner(command, playlist_ref=ref, expected_revision=revision, **fields))
+
+    if surface == "web":
+        saved = alice.ok("post", locks + "/toggle", json=pick)["lock"]
+        assert saved["position"] == 1 and saved["lock_tier"] == "standard"
+        alice.ok("post", locks + "/toggle", json={**pick, "lock_id": saved["id"]})
+    else:
+        saved = change("pin update", position=2, action="pin")
+        assert saved["tier"] == "standard" and saved["expires_at"]
+        change("pin update", pin_ref=saved["pin_ref"], action="make_permanent")
+    lock, = alice.ok("get", locks)["locks"]
+    assert lock["position"] == 1 and lock["lock_tier"] == "super" and not lock["expires_at"]
+    assert not _executions() and fake.uris(DUP) == before
+    record_property("owner.W16", "verified_result")
+
+    for read in (owner.cli, owner.mcp):
+        target = read("playlist resolve", url=URL)["playlist_ref"]
+        pin, = read("pin list", playlist_ref=target)["items"]
+        assert pin["current_position"] == 2 and pin["proof"] == "date"
+        assert read("pin get", playlist_ref=target, position=2)["pin"] == pin
+        assert read("pin get", playlist_ref=target, position=7)["pin"] is None
+    record_property("owner.W15", "verified_result")
+
+    indices = [9, 1, 8, 7, 6, 5, 4, 3, 2, 0]
+    expected = [before[i] for i in indices]
+    if surface == "web":
+        alice.write(PATH + "/commit", json={"baseline_track_uris": before, "track_uris": expected,
+                                            "sources": indices, "baseline_added_at": dates})
+    else:
+        preview = owner("playlist reorder", playlist_ref=ref)
+        assert preview["pinned_positions"] == [2] and preview["position_mapping"] == [i + 1 for i in indices]
+        owner.execute(alice, preview)
+        assert owner("playlist reorder", playlist_ref=ref)["status"] == "no_changes"
+    actual = alice.ok("get", PATH + "/current-state")["current_tracks"]
+    assert fake.uris(DUP) == expected and [t["added_at"] for t in actual] == [dates[i] for i in indices]
+    assert len(_executions()) == 1
+    record_property("owner.W14", "verified_effect")
+    if surface == "web":
+        alice.ok("post", locks + "/unlock-all", json={})
+    else:
+        assert change("pin clear")["removed"] == 1
+    assert not alice.ok("get", locks)["locks"] and fake.uris(DUP) == expected
+    record_property("owner.W17", "verified_result")

@@ -8,10 +8,11 @@ command's fenced database receipt, after verified source removal.
 
 import json
 from copy import deepcopy
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 
 from shuffify.schemas.requests import TRACK_URI_RE
 from shuffify.services.executors.base_executor import JobExecutionError
+from shuffify.services.live_review_bindings import fingerprint
 from shuffify.services.workshop_finalize_service import WorkshopFinalizeResult
 
 from .collect_common import apply, validate
@@ -48,12 +49,16 @@ class _FinalizerConfig:
     source_playlist_id: str | None
     linked_source_playlist_id: str | None
     target_track_uris: tuple[str, ...]
+    reviewed_source: str | None = field(default=None, kw_only=True)
 
     def __post_init__(self):
         object.__setattr__(self, "target_track_uris", tuple(self.target_track_uris))
 
     def document(self):
-        return json.loads(json.dumps(asdict(self), allow_nan=False))
+        values = asdict(self)
+        if self.reviewed_source is None:
+            values.pop("reviewed_source")
+        return json.loads(json.dumps(values, allow_nan=False))
 
 
 @dataclass(frozen=True)
@@ -168,6 +173,10 @@ def _prepare(runtime, config, label):
     desired = deepcopy(before)
     actions, local = [], {}
     current = before[source]["track_uris"] if source else []
+    if config.reviewed_source is not None and (
+            fingerprint([current, before[source]["snapshot_id"] if source else None,
+                         before[target]["track_uris"], before[target]["snapshot_id"]]) != config.reviewed_source):
+        raise FinalizerRejected("source_changed", "The reviewed source changed before cleanup.")
     name = before[source].get("metadata", {}).get("name") if source else None
     selected = set(requested)
     present = [value for value in current if value in selected]

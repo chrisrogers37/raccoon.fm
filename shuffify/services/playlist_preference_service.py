@@ -12,7 +12,7 @@ from typing import Dict, List
 from sqlalchemy.exc import NoResultFound
 
 from shuffify.models.db import PlaylistPreference, db
-from shuffify.services.base import safe_commit
+from shuffify.services.base import commit_or_stage
 from shuffify.services.storage_limits import lock_storage_inventory
 from shuffify.spotify.dispatch_guard import SpotifyDispatchBlocked, check_spotify_under_lock
 
@@ -71,6 +71,7 @@ class PlaylistPreferenceService:
     def save_order(
         workspace_id: int,
         ordered_playlist_ids: List[str],
+        *, commit: bool = True,
     ) -> int:
         """
         Bulk upsert sort_order for an ordered list of
@@ -109,7 +110,8 @@ class PlaylistPreferenceService:
                 db.session.add(pref)
             count += 1
 
-        safe_commit(
+        commit_or_stage(
+            commit,
             f"save playlist order ({count} items) "
             f"for workspace {workspace_id}",
             PlaylistPreferenceError,
@@ -120,6 +122,7 @@ class PlaylistPreferenceService:
     def toggle_hidden(
         workspace_id: int,
         spotify_playlist_id: str,
+        *, commit: bool = True,
     ) -> bool:
         """
         Toggle the is_hidden flag for a playlist.
@@ -145,7 +148,8 @@ class PlaylistPreferenceService:
             )
             db.session.add(pref)
 
-        safe_commit(
+        commit_or_stage(
+            commit,
             f"toggle hidden for playlist "
             f"{spotify_playlist_id} (workspace {workspace_id})",
             PlaylistPreferenceError,
@@ -156,6 +160,7 @@ class PlaylistPreferenceService:
     def toggle_pinned(
         workspace_id: int,
         spotify_playlist_id: str,
+        *, commit: bool = True,
     ) -> bool:
         """
         Toggle the is_pinned flag for a playlist.
@@ -181,7 +186,8 @@ class PlaylistPreferenceService:
             )
             db.session.add(pref)
 
-        safe_commit(
+        commit_or_stage(
+            commit,
             f"toggle pinned for playlist "
             f"{spotify_playlist_id} (workspace {workspace_id})",
             PlaylistPreferenceError,
@@ -189,7 +195,7 @@ class PlaylistPreferenceService:
         return pref.is_pinned
 
     @staticmethod
-    def reset_preferences(workspace_id: int) -> int:
+    def reset_preferences(workspace_id: int, *, commit: bool = True) -> int:
         """
         Delete all playlist preferences for a workspace.
 
@@ -200,7 +206,8 @@ class PlaylistPreferenceService:
         count = PlaylistPreference.query.filter_by(
             workspace_id=workspace_id
         ).delete()
-        safe_commit(
+        commit_or_stage(
+            commit,
             f"reset all playlist preferences "
             f"({count} deleted) for workspace {workspace_id}",
             PlaylistPreferenceError,

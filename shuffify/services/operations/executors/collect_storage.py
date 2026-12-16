@@ -146,7 +146,7 @@ def _optional(storage, callback, error_code):
         return {'status': 'failed', 'error_code': error_code}
 
 
-def apply_raid_local(storage, workspace_id, target_id, actions):
+def apply_raid_local(storage, workspace_id, target_id, actions, *, routine_origin=None):
     """Return exact receipts; repository.local_step owns the single atomic commit."""
     from shuffify.services.activity_log_service import ActivityLogService
 
@@ -171,9 +171,13 @@ def apply_raid_local(storage, workspace_id, target_id, actions):
         receipt['scraper_cache'].append(_optional(storage, cache, 'source_cache_failed'))
     for action in actions.get('activities', []):
         def activity(action=action):
+            # Only saved routines carry the server-captured trigger. Direct Collect keeps its own policy.
+            metadata = action.get('metadata')
+            if routine_origin is not None:
+                metadata = {**(metadata or {}), 'triggered_by': routine_origin}
             row = ActivityLogService.log(workspace_id, action['activity_type'], action['description'],
                                          playlist_id=target_id,
-                                         metadata=action.get('metadata'), session=storage, commit=False)
+                                         metadata=metadata, session=storage, commit=False)
             return {'status': 'complete', 'id': row.id}
 
         receipt['activities'].append(_optional(storage, activity, 'activity_log_failed'))

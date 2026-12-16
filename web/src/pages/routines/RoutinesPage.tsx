@@ -1,3 +1,4 @@
+import { RunPreview } from "./RunPreview";
 import {
   getAdmissionRegistry,
   spotifyResources,
@@ -19,6 +20,7 @@ import type {
   RoutinesContext,
 } from "../../api/contracts";
 import { ApiRequestError } from "../../api/errors";
+import { weekdays } from "./starter-state";
 import { formatNextRun, legacyTimingNote, timingLine } from "./timingDisplay";
 import { useServices, useSession } from "../../auth/SessionProvider";
 import type { useProofReadAuthority } from "../../auth/useProofReadAuthority";
@@ -31,9 +33,12 @@ import { useNavigationBlocker } from "../../navigation/NavigationGuard";
 import { ExecutionDetails } from "../../components/results/ExecutionDetails";
 import { getOperationStore } from "../../operations/store";
 import { activityRunHref, originLabel, starterStatus } from "../activity/model";
+import { GraphEditor } from "./GraphEditor";
+import { GraphHistoryPanel } from "./GraphHistoryPanel";
 import { createRoutineClient } from "./client";
 import {
   labels,
+  deletionMessage,
   graphEditMessage,
   graphRunMessage,
   graphTiming,
@@ -267,7 +272,7 @@ function RunTask({
       <p>
         {operationLabel(row.schedule.job_type)} · Routine #{row.schedule_id}
       </p>
-      {row.registration.starter_timing && row.registration.next_run_at && (
+      {!review?.run_once && row.registration.starter_timing && row.registration.next_run_at && (
         <p>Next scheduled run {formatNextRun(
           row.registration.next_run_at,
           row.timing.effective_timezone ?? undefined,
@@ -280,10 +285,8 @@ function RunTask({
       )}
       {!observed && !unknown && review && (
         <>
-          <p>
-            Review the resources for this exact saved routine. This review
-            changes nothing.
-          </p>
+          <RunPreview review={review} />
+          <p>Review the playlists this routine can read or change.</p>
           <ul>
             {review.resources.map((resource, index) => (
               <li key={index}>
@@ -314,7 +317,7 @@ function RunTask({
           >
             {unknown || !review
               ? "Check the same run request"
-              : "Run reviewed routine"}
+              : review.run_once?.order_method === "replace" ? "Rebuild and reorder" : "Run reviewed routine"}
           </Button>
         </>
       )}
@@ -375,6 +378,7 @@ export function RoutinesPage({ authority, owner }: {
     [problem, setProblem] = useState<{ scope: AbortSignal; message: string }>(),
     [playlist, setPlaylist] = useState(""),
     [kind, setKind] = useState(""),
+    [weekday, setWeekday] = useState(""),
     [state, setState] = useState(""),
     [createTarget, setCreateTarget] = useState(""),
     [pending, setPending] = useState(new Set<number>()),
@@ -502,15 +506,16 @@ export function RoutinesPage({ authority, owner }: {
       (row) =>
         (!playlist || row.schedule.target_playlist_id === playlist) &&
         (!kind || row.schedule.job_type === kind) &&
+        (!weekday || (row.timing.kind === "weekly" && row.timing.weekday === weekday)) &&
         (!state || row.state === state),
     ) ?? [];
   useEffect(() => {
     if (context)
       announce(
         `${rows.length} of ${context.routines.length} routines shown.`,
-        `routine-filter-${playlist}-${kind}-${state}-${context.routines.length}`,
+        `routine-filter-${playlist}-${kind}-${weekday}-${state}-${context.routines.length}`,
       );
-  }, [playlist, kind, state, context, rows.length, announce]);
+  }, [playlist, kind, weekday, state, context, rows.length, announce]);
   async function stateAction(row: RoutineRow) {
     if (!signal || signal.aborted || inflight.current.has(row.schedule_id)) return;
     inflight.current.add(row.schedule_id);
@@ -567,8 +572,7 @@ export function RoutinesPage({ authority, owner }: {
       inflight.current.has(row.schedule_id) ||
       !(await confirm({
         title: `Delete routine #${row.schedule_id}?`,
-        message:
-          "This removes the saved routine. It does not delete the Spotify playlist.",
+        message: deletionMessage(row),
         confirmLabel: "Delete routine",
         danger: true,
       }))
@@ -578,7 +582,7 @@ export function RoutinesPage({ authority, owner }: {
     inflight.current.add(row.schedule_id);
     setPending(new Set(inflight.current));
     try {
-      await client.remove(row.schedule_id);
+      await client.remove(row);
       if (signal.aborted) return;
       setRead((old) =>
         old?.scope === signal
@@ -642,6 +646,8 @@ export function RoutinesPage({ authority, owner }: {
             {error}
           </State>
         )}
+        {signal && <GraphEditor key={browserScope} playlists={error ? [] : context?.playlists ?? []}
+          grant={grant} signal={signal} onSaved={refresh} recheck={recheck} />}
         {!context && !authority.failed && (!signal || !error) ? (
           <State kind="loading" title="Loading routines" />
         ) : (
@@ -681,52 +687,69 @@ export function RoutinesPage({ authority, owner }: {
                 )}
                 {context.routines.length > 0 && <StarterSetupLink surface="routines" />}
               </section>
-              <div className="sh-routine-filters">
-                <div>
-                  <label htmlFor="routine-playlist-filter">Playlist</label>
-                  <Select
-                    id="routine-playlist-filter"
-                    value={playlist}
-                    onChange={(event) => setPlaylist(event.currentTarget.value)}
-                  >
-                    <option value="">All playlists</option>
-                    {context.playlists.map((value) => (
-                      <option value={value.id} key={value.id}>
-                        {value.name}
-                      </option>
-                    ))}
-                  </Select>
+              {context.routines.length > 0 && (
+                <div className="sh-routine-filters">
+                  <div>
+                    <label htmlFor="routine-playlist-filter">Playlist</label>
+                    <Select
+                      id="routine-playlist-filter"
+                      value={playlist}
+                      onChange={(event) => setPlaylist(event.currentTarget.value)}
+                    >
+                      <option value="">All playlists</option>
+                      {context.playlists.map((value) => (
+                        <option value={value.id} key={value.id}>
+                          {value.name}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                  <div>
+                    <label htmlFor="routine-type-filter">Operation</label>
+                    <Select
+                      id="routine-type-filter"
+                      value={kind}
+                      onChange={(event) => setKind(event.currentTarget.value)}
+                    >
+                      <option value="">All operations</option>
+                      {Object.entries(labels).map(([value, label]) => (
+                        <option value={value} key={value}>
+                          {label}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                  <div>
+                    <label htmlFor="routine-weekday-filter">Weekday</label>
+                    <Select
+                      id="routine-weekday-filter"
+                      value={weekday}
+                      onChange={(event) => setWeekday(event.currentTarget.value)}
+                    >
+                      <option value="">All days</option>
+                      {weekdays.map(([value, label]) => (
+                        <option value={value} key={value}>
+                          {label}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                  <div>
+                    <label htmlFor="routine-state-filter">State</label>
+                    <Select
+                      id="routine-state-filter"
+                      value={state}
+                      onChange={(event) => setState(event.currentTarget.value)}
+                    >
+                      <option value="">All states</option>
+                      <option value="active">Active</option>
+                      <option value="paused">Paused</option>
+                      <option value="workspace_paused">Workspace paused</option>
+                      <option value="needs_attention">Needs attention</option>
+                    </Select>
+                  </div>
                 </div>
-                <div>
-                  <label htmlFor="routine-type-filter">Operation</label>
-                  <Select
-                    id="routine-type-filter"
-                    value={kind}
-                    onChange={(event) => setKind(event.currentTarget.value)}
-                  >
-                    <option value="">All operations</option>
-                    {Object.entries(labels).map(([value, label]) => (
-                      <option value={value} key={value}>
-                        {label}
-                      </option>
-                    ))}
-                  </Select>
-                </div>
-                <div>
-                  <label htmlFor="routine-state-filter">State</label>
-                  <Select
-                    id="routine-state-filter"
-                    value={state}
-                    onChange={(event) => setState(event.currentTarget.value)}
-                  >
-                    <option value="">All states</option>
-                    <option value="active">Active</option>
-                    <option value="paused">Paused</option>
-                    <option value="workspace_paused">Workspace paused</option>
-                    <option value="needs_attention">Needs attention</option>
-                  </Select>
-                </div>
-              </div>
+              )}
               <p className="sh-caption sh-text-muted">
                 {rows.length} of {context.routines.length} routines shown
               </p>
@@ -827,6 +850,12 @@ export function RoutinesPage({ authority, owner }: {
                         <div id={graphRestrictions} className="sh-caption">
                           <p>{graphEditMessage}</p>
                           {graphRunBlocked && <p>{graphRunMessage}</p>}
+                          {signal && <GraphHistoryPanel
+                            client={client}
+                            scheduleId={row.schedule_id}
+                            signal={signal}
+                            onError={(error) => { if (isSessionChanged(error)) recheck(); }}
+                          />}
                         </div>
                       )}
                       {row.state === "workspace_paused" ? (

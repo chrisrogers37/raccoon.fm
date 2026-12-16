@@ -39,7 +39,7 @@ def _fail(code, retryable=False, retry_after_s=None):
     return ToolError(code, retryable=retryable, retry_after_s=retry_after_s)
 
 
-def _begin(context):
+def current_binding(context):
     """Bind the provider read to the currently connected workspace and its control state."""
     from shuffify.routes import usable_connection
     from shuffify.services.agent_read import _workspace
@@ -58,7 +58,7 @@ def _begin(context):
     return workspace, connection.spotify_id, binding
 
 
-def _aad(context, binding, role):
+def binding_bytes(context, binding, role):
     parts = (PURPOSE, context.grant_id, context.generation, context.workspace_id, *binding)
     # Keep the existing wire format for owned playlist references.
     if role != "playlist":
@@ -66,15 +66,15 @@ def _aad(context, binding, role):
     return ":".join(str(part) for part in parts).encode()
 
 
-def _seal(context, binding, playlist_id, *, role="playlist"):
+def seal_reference(context, binding, playlist_id, *, role="playlist"):
     from shuffify.services.agent_read import _b64
 
     body = struct.pack(">Q", int(time.time()) + TTL_SECONDS) + playlist_id.encode("ascii")
     nonce = secrets.token_bytes(12)
-    return _b64(nonce + AESGCM(signed_digest.key(PURPOSE)).encrypt(nonce, body, _aad(context, binding, role)))
+    return _b64(nonce + AESGCM(signed_digest.key(PURPOSE)).encrypt(nonce, body, binding_bytes(context, binding, role)))
 
 
-def _open(context, binding, ref, *, role="playlist"):
+def open_reference(context, binding, ref, *, role="playlist"):
     """The playlist ID a reference names for exactly this grant and state; anything else is not_found."""
     from shuffify.services.agent_read import _unb64
 
@@ -82,7 +82,7 @@ def _open(context, binding, ref, *, role="playlist"):
         if not isinstance(ref, str) or not 0 < len(ref) <= MAX_REF:
             raise ValueError
         raw = _unb64(ref)
-        body = AESGCM(signed_digest.key(PURPOSE)).decrypt(raw[:12], raw[12:], _aad(context, binding, role))
+        body = AESGCM(signed_digest.key(PURPOSE)).decrypt(raw[:12], raw[12:], binding_bytes(context, binding, role))
         if len(body) < 9 or struct.unpack(">Q", body[:8])[0] <= time.time():
             raise ValueError
         playlist_id = body[8:].decode("ascii")
@@ -93,7 +93,7 @@ def _open(context, binding, ref, *, role="playlist"):
     return playlist_id
 
 
-def _guarded(context, workspace, binding, read, *, write=False):
+def guarded_read(context, workspace, binding, read, *, write=False):
     """Run Spotify ``read`` with closed errors, then prove the workspace did not change underneath it."""
     from shuffify.services.agent_read import ToolError
     from shuffify.services.executors.base_executor import JobExecutionError, JobExecutorService
@@ -148,7 +148,7 @@ def require_current_binding(context, workspace, binding, *, write):
     if workspace.spotify_connection is not None:
         db.session.expire(workspace.spotify_connection)
     try:
-        current = _begin(context)[2]
+        current = current_binding(context)[2]
     except ToolError:
         if write:
             raise _fail("review_changed") from None
@@ -159,7 +159,7 @@ def require_current_binding(context, workspace, binding, *, write):
 
 def resolve_playlist(context, arguments):
     """``{"status": "ambiguous"}`` or ``{"status": "matched", "playlist_ref": ...}`` for an owned playlist."""
-    workspace, owner, binding = _begin(context)
+    workspace, owner, binding = current_binding(context)
     if not isinstance(arguments, dict) or set(arguments) not in ({"name"}, {"url"}):
         raise _fail("invalid_input")
 
@@ -171,10 +171,10 @@ def resolve_playlist(context, arguments):
                 return None
             raise
 
-    playlist_id = _guarded(context, workspace, binding, read)
+    playlist_id = guarded_read(context, workspace, binding, read)
     if playlist_id is None:
         return {"status": "ambiguous"}
-    return {"status": "matched", "playlist_ref": _seal(context, binding, playlist_id)}
+    return {"status": "matched", "playlist_ref": seal_reference(context, binding, playlist_id)}
 
 
 def _pin_check(observed, locks, slot, *, creating=False):
@@ -221,10 +221,32 @@ def get_playlist_setup(context, arguments):
     return inspect_setup(context, arguments["playlist_ref"], position)
 
 
-def inspect_setup(context, playlist_ref, position, *, proposal=None):
+def inspect_setup(context, playlist_ref, position, *, proposal=None, metadata_reader=None):
     """Inspect an optional proposal and current settings under one grant and configuration revision."""
-    workspace, owner, binding = _begin(context)
-    playlist_id = _open(context, binding, playlist_ref)
+    workspace, owner, binding = current_binding(context)
+    playlist_id = open_reference(context, binding, playlist_ref)
+    return inspect_bound_setup(
+        workspace, owner, playlist_id, playlist_ref, position, proposal=proposal, metadata_reader=metadata_reader,
+        run_read=lambda read: guarded_read(context, workspace, binding, read),
+        resolve=lambda ref, role: open_reference(context, binding, ref, role=role),
+        seal=lambda value, role: seal_reference(context, binding, str(value), role=role),
+    )
+
+
+def setup_revision(state, pins):
+    """One private fingerprint for the compared setup, its schedules and every active pin."""
+    from shuffify.services.agent_read import utc_text
+    from shuffify.services.live_review_bindings import fingerprint
+    from shuffify.services.playlist_setup_service import configuration_revision
+
+    rows = sorted((p.id, p.position, p.track_uri, utc_text(p.occurrence_added_at), p.occurrence_snapshot_id,
+                   p.lock_tier, utc_text(p.expires_at)) for p in pins)
+    return fingerprint([configuration_revision(state), rows])
+
+
+def inspect_bound_setup(workspace, owner, playlist_id, playlist_ref, position, *, proposal, run_read, resolve, seal,
+                        metadata_reader=None, include_revision=False):
+    """Compare one setup through the caller's own authorized reader and reference format."""
     from shuffify.services import playlist_setup_service
     from shuffify.services.live_review_scope import fresh_reads
     from shuffify.services.track_lock_service import TrackLockService
@@ -234,16 +256,12 @@ def inspect_setup(context, playlist_ref, position, *, proposal=None):
         with fresh_reads():
             state = playlist_setup_service.read_state(workspace.id, playlist_id)
             locks = TrackLockService.get_locks_for_playlist(workspace.id, playlist_id)
-            revision = playlist_setup_service.configuration_revision(state)
-            pins = {(p.id, p.position, p.track_uri, p.occurrence_added_at, p.occurrence_snapshot_id) for p in locks}
-            return state, locks, (revision, pins)
+            return state, locks, setup_revision(state, locks)
 
     state, locks, before = inputs()
     collection_id = state.link.raid_playlist_id if state.link else None
     if proposal is not None:
-        changes = proposal.resolve(
-            state, lambda ref, role: _open(context, binding, ref, role=role),
-        )
+        changes = proposal.resolve(state, resolve)
 
     def read(api):
         match.confirm_owned(api, owner, playlist_id)
@@ -262,9 +280,10 @@ def inspect_setup(context, playlist_ref, position, *, proposal=None):
         projection = None
         if proposal is not None:
             projection = proposal.evaluate(api, workspace, state, changes, linked)
-        return linked, observed, projection
+        metadata = metadata_reader(api, owner, playlist_id) if metadata_reader is not None else None
+        return linked, observed, projection, metadata
 
-    linked, observed, projection = _guarded(context, workspace, binding, read)
+    linked, observed, projection, metadata = run_read(read)
     state, locks, after = inputs()
     if before != after:
         raise _fail("unavailable", True)
@@ -281,9 +300,9 @@ def inspect_setup(context, playlist_ref, position, *, proposal=None):
         "pin_check": check,
         "existing_routine_count": len(state.schedules),
     }
+    if metadata_reader is not None:
+        return current, metadata
     if proposal is None:
         return current
-    return proposal.result(
-        current, state, observed, projection,
-        lambda value, role: _seal(context, binding, str(value), role=role),
-    )
+    comparison = proposal.result(current, state, observed, projection, seal)
+    return (comparison, before) if include_revision else comparison

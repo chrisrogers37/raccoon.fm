@@ -283,3 +283,23 @@ test("Settings fixture initial context satisfies the same generated schema as ba
   }).compile(schema);
   assert.equal(validate(value), true, JSON.stringify(validate.errors));
 });
+
+test("Settings web sends only the edited fields and the revision from the loaded context", async () => {
+  const data = { ...context, revision: "a".repeat(64) };
+  const draft = { ...draftFromSettings(data.settings), auto_snapshot_enabled: false };
+  assert.deepEqual(updateFromDraft(draft, data), {
+    expected_revision: data.revision, auto_snapshot_enabled: false,
+  });
+  assert.deepEqual(updateFromDraft(draft, context), { auto_snapshot_enabled: false });
+  assert.deepEqual(updateFromDraft({ ...draftFromSettings(data.settings), default_algorithm: "" }, data), {
+    expected_revision: data.revision, default_algorithm: null,
+  });
+  const api = { request: async (_path, options) => {
+    assert.deepEqual(options.json, { expected_revision: data.revision, auto_snapshot_enabled: false });
+    return { status: "completed", data: { ...data, revision: "b".repeat(64) } };
+  } };
+  assert.equal((await saveSettings(api, draft, data)).revision, "b".repeat(64));
+  await assert.rejects(loadSettings({ request: async () => ({
+    status: "completed", data: { ...data, revision: null },
+  }) }), ProtocolError);
+});

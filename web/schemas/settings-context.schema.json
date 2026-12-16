@@ -16,6 +16,10 @@
           "type": "string",
           "const": "success"
         },
+        "revision": {
+          "type": "string",
+          "description": "Opaque preference revision, omitted by older servers."
+        },
         "settings": {
           "$ref": "#/definitions/UserSettings"
         },

@@ -1,6 +1,7 @@
 """Reviewed, exact-ID routine activation and desired-state changes."""
 
 from contextlib import ExitStack
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -25,6 +26,7 @@ from shuffify.services.playlist_setup_service import (
     source_is_complete,
 )
 from shuffify.services.routine_policy import (
+    NEWEST_FIRST_NOTICE,
     RoutinePolicyError,
     check_routine_definition_edit,
     check_routine_write,
@@ -54,6 +56,7 @@ from shuffify.services.workspace_control import (
     require_current_grant,
     require_retained_grant,
 )
+from shuffify.shuffle_algorithms.newest_first import exact_newest_first
 from shuffify.shuffle_algorithms.registry import ShuffleRegistry
 from shuffify.shuffle_algorithms.utils import split_locked_tracks
 from shuffify.spotify.dispatch_guard import SpotifyDispatchBlocked, SpotifyDispatchBusy, check_spotify_under_lock
@@ -138,8 +141,14 @@ def _payload_hash(workspace_id, target_id, request):
     })
 
 
+def _shows_date_notice(definition):
+    return exact_newest_first(definition.get("job_type"), definition.get("algorithm_name"),
+                              definition.get("algorithm_params"))
+
+
 def _intent_payload(workspace_id, target_id, request):
     return {
+        **({"date_notice": NEWEST_FIRST_NOTICE} if _shows_date_notice(request["definition"]) else {}),
         "workspace_id": workspace_id, "target_id": target_id,
         "request_key": request["request_key"],
         "payload_hash": _payload_hash(workspace_id, target_id, request),
@@ -431,9 +440,11 @@ def _starter_intent(api, workspace, target_id, definition, existing, request):
 
 def _schedule_payload(schedule, registration=None, link=None, anchor_registration=None):
     from shuffify.scheduler import get_schedule_registration
-    from shuffify.services.routine_graph_registration import apply_graph
+    from shuffify.services.routine_graph_registration import apply_graph, graph_links
+    from shuffify.services.scheduler_service import DELETE_PURPOSE, deletion_facts
 
     if registration is None:
+        link = graph_links(db.session, [schedule]).get(schedule.id)
         if schedule.starter_policy_version is not None:
             registration = get_schedule_registration(schedule, include_starter_timing=True)
         else:
@@ -452,6 +463,7 @@ def _schedule_payload(schedule, registration=None, link=None, anchor_registratio
     payload = {
         "schedule_id": schedule.id, "schedule": schedule.to_dict(),
         "definition": stored_definition(schedule), "schedule_revision": schedule_revision(schedule),
+        "delete_intent": signed_digest.issue(DELETE_PURPOSE, deletion_facts(schedule, link and link["_membership"])),
         "timing": serialize_timing(schedule, effective_timezone=registration["effective_timezone"]),
         "registration": registration, "state": code,
     }
@@ -531,6 +543,46 @@ def _rebind_selection(workspace_id, request):
 
 def _with_target(schedule, target_id, name):
     return {**stored_definition(schedule), "target_playlist_id": target_id, "target_playlist_name": name[:255]}
+
+
+def validate_resume(api, workspace, schedule, state):
+    """Recheck the exact stored options and dependent playlists before resuming."""
+    target_id = schedule.target_playlist_id
+    params = schedule.algorithm_params or {}
+    _validate_options(schedule.job_type, schedule.algorithm_name, params, stored_params=params)
+    _validate_dependencies(
+        api, workspace, target_id, state, schedule.job_type,
+        extra_source_ids=schedule.source_playlist_ids or [], editable_cache={},
+    )
+
+
+def stage_state_change(schedule, enabled, broken_grant):
+    """Stage the validated state transition and Activity entry in the caller's transaction."""
+    if not enabled:
+        # Enable already takes this lock in check_routine_write.
+        # An old pause request must not add history after erasure.
+        control = lock_control(db.session, schedule.workspace_id)
+        if control.blocks_spotify:
+            raise SpotifyDispatchBlocked()
+        check_spotify_under_lock(db.session)
+    schedule.is_enabled = enabled
+    if schedule.is_enabled:
+        record_enabled_routine(db.session, broken_grant)
+    ActivityLogService.log(
+        workspace_id=schedule.workspace_id, activity_type=ActivityType.SCHEDULE_TOGGLE,
+        description=f"{'Resumed' if schedule.is_enabled else 'Paused'} routine #{schedule.id}",
+        playlist_id=schedule.target_playlist_id, metadata={"schedule_id": schedule.id}, commit=False,
+    )
+
+
+@dataclass(frozen=True)
+class ActivationEvidence:
+    """Validated provider facts. The caller retains target locks through staging and commit."""
+
+    existing: Schedule | None
+    scope: dict
+    policy: int | None
+    due: datetime | None
 
 
 class RoutineActivationService:
@@ -623,6 +675,11 @@ class RoutineActivationService:
             [row.id for row in state.schedules if row.job_type == definition["job_type"]]
             if not existing else []
         )
+        warnings = []
+        if candidates and not request.get("create_another"):
+            warnings.append("Choose an exact routine or Create another routine before activation.")
+        if _shows_date_notice(definition):
+            warnings.append(NEWEST_FIRST_NOTICE)
         return {
             "success": True, "definition": definition,
             "resource_scope": {
@@ -634,8 +691,7 @@ class RoutineActivationService:
             "dependency_revision": revision,
             "schedule_revision": schedule_revision(existing) if existing else None,
             "candidate_schedule_ids": candidates,
-            "warnings": (["Choose an exact routine or Create another routine before activation."]
-                         if candidates and not request.get("create_another") else []),
+            "warnings": warnings,
             "intent": intent,
         }, 200
 
@@ -668,6 +724,40 @@ class RoutineActivationService:
         receipt = _receipt(workspace.id, request["request_key"])
         if receipt:
             return _replay_receipt(workspace.id, target_id, receipt, payload_hash)
+        evidence = RoutineActivationService.validate_activation(api, workspace, target_id, request)
+        if not isinstance(evidence, ActivationEvidence):
+            return evidence
+        try:
+            receipt = RoutineActivationService.stage_activation(workspace, target_id, request, evidence)
+            if not isinstance(receipt, RoutineActivationReceipt):
+                return receipt
+            db.session.commit()
+        except RoutinePolicyError as exc:
+            # A create on another target can accept this key while we wait for
+            # the owner's last slot. Its durable receipt takes precedence.
+            winner = _receipt(workspace.id, request["request_key"])
+            if winner:
+                return _replay_receipt(workspace.id, target_id, winner, payload_hash)
+            return _error(exc.code, exc.status, str(exc))
+        except SpotifyDispatchBlocked:
+            db.session.rollback()
+            return _error("spotify_not_connected", 409, "Reload the current Spotify connection.")
+        except IntegrityError:
+            db.session.rollback()
+            winner = _receipt(workspace.id, request["request_key"])
+            if winner is None:
+                return _error("activation_failed", 503, "Activation could not be saved. Try the same request key.")
+            return _replay_receipt(workspace.id, target_id, winner, payload_hash)
+        except Exception:
+            db.session.rollback()
+            return _error("activation_failed", 503, "Activation could not be saved. Try the same request key.")
+        if receipt.rejection_code:
+            return _starter_due_elapsed()
+        return _accepted_locked(workspace.id, target_id, receipt, replayed=False)
+
+    @staticmethod
+    def validate_activation(api, workspace, target_id, request):
+        """Verify the signed review, current definition, resources and provider permissions under target locks."""
         binding = _intent_payload(workspace.id, target_id, request)
         intent = request["intent"]
         starter = intent.get("starter")
@@ -740,93 +830,83 @@ class RoutineActivationService:
             return _error("invalid_definition", 422, str(exc), exc.path)
         except SpotifyError as error:
             return _prerequisite_failure(error)
-        try:
-            broken_grant = check_routine_write(
-                workspace.id, target_id, definition["schedule_type"], definition["schedule_value"],
-                existing_id=schedule_id, definition_edit=True,
-            )
-            # Use one acceptance time after all provider reads and admission lock waits.
-            if starter is not None:
-                _check_scope(workspace.id, scope)
-                if read_control(db.session, workspace.id).state != "active":
-                    return _error("workspace_paused", 409, "Resume new work before saving this routine.")
-            accepted_at = datetime.now(timezone.utc)
-            # The unique key is reusable after its outcome expires. Reclaim it
-            # in the same transaction for both acceptance and cutoff refusal.
-            RoutineActivationReceipt.query.filter(
-                RoutineActivationReceipt.accepted_at < accepted_at - RECEIPT_RETENTION,
-            ).delete(synchronize_session=False)
-            if due is not None and accepted_at >= due:
-                db.session.add(RoutineActivationReceipt(
-                    workspace_id=workspace.id, request_key=request["request_key"], payload_hash=payload_hash,
-                    accepted_at=accepted_at, target_playlist_id=target_id, rejection_code="starter_due_elapsed",
-                    **scope,
-                ))
-                db.session.commit()
-                return _starter_due_elapsed()
-            if rebind:
-                # The workspace lock held by check_routine_write fences this
-                # write against account control changes and the local scrub.
-                db.session.refresh(existing)
-                if existing.target_playlist_id or schedule_revision(existing) != request["expected_revision"]:
-                    return _error("routine_changed", 409, "This routine changed. Review it again.", "expected_revision")
-                schedule = existing
-                schedule.target_playlist_id = target_id
-                schedule.target_playlist_name = definition["target_playlist_name"]
-                schedule.is_enabled = False
-            else:
-                schedule = existing or Schedule(workspace_id=workspace.id)
-                for name in DEFINITION_COLUMNS:
-                    setattr(schedule, name, definition.get(name))
-                desired = request.get("desired_enabled")
-                schedule.is_enabled = desired if desired is not None else (existing.is_enabled if existing else True)
-            if starter is not None:
-                schedule.starter_policy_version = policy
-                if due is not None or policy is None:
-                    schedule.starter_first_due_at = due
-                if due is not None:
-                    schedule.definition_changed_at = accepted_at
-                if not existing:
-                    schedule.created_at = accepted_at
-            db.session.add(schedule)
-            db.session.flush()
-            if schedule.is_enabled:
-                record_enabled_routine(db.session, broken_grant)
-            now = accepted_at if starter is not None else datetime.now(timezone.utc)
+        return ActivationEvidence(existing, scope, policy, due)
+
+    @staticmethod
+    def stage_activation(workspace, target_id, request, evidence):
+        """Stage the exact validated activation, audit entry and durable receipt. The caller owns commit."""
+        payload_hash = _payload_hash(workspace.id, target_id, request)
+        existing, scope, policy, due = evidence.existing, evidence.scope, evidence.policy, evidence.due
+        starter = request["intent"].get("starter")
+        definition = request["definition"]
+        schedule_id = request.get("schedule_id")
+        rebind = request.get("rebind_target", False)
+        broken_grant = check_routine_write(
+            workspace.id, target_id, definition["schedule_type"], definition["schedule_value"],
+            existing_id=schedule_id, definition_edit=True,
+        )
+        # Use one acceptance time after all provider reads and admission lock waits.
+        if starter is not None:
+            _check_scope(workspace.id, scope)
+            if read_control(db.session, workspace.id).state != "active":
+                return _error("workspace_paused", 409, "Resume new work before saving this routine.")
+        accepted_at = datetime.now(timezone.utc)
+        # The unique key is reusable after its outcome expires. Reclaim it
+        # in the same transaction for both acceptance and cutoff refusal.
+        RoutineActivationReceipt.query.filter(
+            RoutineActivationReceipt.accepted_at < accepted_at - RECEIPT_RETENTION,
+        ).delete(synchronize_session=False)
+        if due is not None and accepted_at >= due:
             receipt = RoutineActivationReceipt(
                 workspace_id=workspace.id, request_key=request["request_key"], payload_hash=payload_hash,
-                accepted_at=now, schedule_id=schedule.id, schedule_created_at=schedule.created_at,
-                target_playlist_id=target_id, **scope,
+                accepted_at=accepted_at, target_playlist_id=target_id, rejection_code="starter_due_elapsed",
+                **scope,
             )
             db.session.add(receipt)
-            ActivityLogService.log(
-                workspace_id=workspace.id,
-                activity_type=ActivityType.SCHEDULE_UPDATE if existing else ActivityType.SCHEDULE_CREATE,
-                description=f"{'Updated' if existing else 'Activated'} routine #{schedule.id}",
-                playlist_id=target_id, playlist_name=definition["target_playlist_name"],
-                metadata={"schedule_id": schedule.id, "request_key": request["request_key"]}, commit=False,
-            )
-            db.session.commit()
-        except RoutinePolicyError as exc:
-            # A create on another target can accept this key while we wait for
-            # the owner's last slot. Its durable receipt takes precedence.
-            winner = _receipt(workspace.id, request["request_key"])
-            if winner:
-                return _replay_receipt(workspace.id, target_id, winner, payload_hash)
-            return _error(exc.code, exc.status, str(exc))
-        except SpotifyDispatchBlocked:
-            db.session.rollback()
-            return _error("spotify_not_connected", 409, "Reload the current Spotify connection.")
-        except IntegrityError:
-            db.session.rollback()
-            winner = _receipt(workspace.id, request["request_key"])
-            if winner is None:
-                return _error("activation_failed", 503, "Activation could not be saved. Try the same request key.")
-            return _replay_receipt(workspace.id, target_id, winner, payload_hash)
-        except Exception:
-            db.session.rollback()
-            return _error("activation_failed", 503, "Activation could not be saved. Try the same request key.")
-        return _accepted_locked(workspace.id, target_id, receipt, replayed=False)
+            return receipt
+        if rebind:
+            # The workspace lock held by check_routine_write fences this
+            # write against account control changes and the local scrub.
+            db.session.refresh(existing)
+            if existing.target_playlist_id or schedule_revision(existing) != request["expected_revision"]:
+                return _error("routine_changed", 409, "This routine changed. Review it again.", "expected_revision")
+            schedule = existing
+            schedule.target_playlist_id = target_id
+            schedule.target_playlist_name = definition["target_playlist_name"]
+            schedule.is_enabled = False
+        else:
+            schedule = existing or Schedule(workspace_id=workspace.id)
+            for name in DEFINITION_COLUMNS:
+                setattr(schedule, name, definition.get(name))
+            desired = request.get("desired_enabled")
+            schedule.is_enabled = desired if desired is not None else (existing.is_enabled if existing else True)
+        if starter is not None:
+            schedule.starter_policy_version = policy
+            if due is not None or policy is None:
+                schedule.starter_first_due_at = due
+            if due is not None:
+                schedule.definition_changed_at = accepted_at
+            if not existing:
+                schedule.created_at = accepted_at
+        db.session.add(schedule)
+        db.session.flush()
+        if schedule.is_enabled:
+            record_enabled_routine(db.session, broken_grant)
+        now = accepted_at if starter is not None else datetime.now(timezone.utc)
+        receipt = RoutineActivationReceipt(
+            workspace_id=workspace.id, request_key=request["request_key"], payload_hash=payload_hash,
+            accepted_at=now, schedule_id=schedule.id, schedule_created_at=schedule.created_at,
+            target_playlist_id=target_id, **scope,
+        )
+        db.session.add(receipt)
+        ActivityLogService.log(
+            workspace_id=workspace.id,
+            activity_type=ActivityType.SCHEDULE_UPDATE if existing else ActivityType.SCHEDULE_CREATE,
+            description=f"{'Updated' if existing else 'Activated'} routine #{schedule.id}",
+            playlist_id=target_id, playlist_name=definition["target_playlist_name"],
+            metadata={"schedule_id": schedule.id, "request_key": request["request_key"]}, commit=False,
+        )
+        return receipt
 
     @staticmethod
     def lookup_receipt(workspace, target_id, key):
@@ -883,17 +963,13 @@ class RoutineActivationService:
                 return _error("routine_changed", 409, "This routine changed. Review it again.", "expected_revision")
             if schedule_revision(schedule) != request["expected_revision"]:
                 return _error("routine_changed", 409, "This routine changed. Review it again.", "expected_revision")
+            broken_grant = None
             if request["desired_enabled"]:
                 setup, state, error = _target_context(api, workspace, target_id)
                 if error:
                     return error
                 try:
-                    params = schedule.algorithm_params or {}
-                    _validate_options(schedule.job_type, schedule.algorithm_name, params, stored_params=params)
-                    _validate_dependencies(
-                        api, workspace, target_id, state, schedule.job_type,
-                        extra_source_ids=schedule.source_playlist_ids or [], editable_cache={},
-                    )
+                    validate_resume(api, workspace, schedule, state)
                     broken_grant = check_routine_write(
                         workspace.id, target_id, schedule.schedule_type, schedule.schedule_value,
                         existing_id=schedule_id,
@@ -906,21 +982,7 @@ class RoutineActivationService:
                     return _prerequisite_failure(error)
             if schedule.is_enabled != request["desired_enabled"]:
                 try:
-                    if not request["desired_enabled"]:
-                        # Enable already takes this lock in check_routine_write.
-                        # An old pause request must not add history after erasure.
-                        control = lock_control(db.session, workspace.id)
-                        if control.blocks_spotify:
-                            raise SpotifyDispatchBlocked()
-                        check_spotify_under_lock(db.session)
-                    schedule.is_enabled = request["desired_enabled"]
-                    if schedule.is_enabled:
-                        record_enabled_routine(db.session, broken_grant)
-                    ActivityLogService.log(
-                        workspace_id=workspace.id, activity_type=ActivityType.SCHEDULE_TOGGLE,
-                        description=f"{'Resumed' if schedule.is_enabled else 'Paused'} routine #{schedule.id}",
-                        playlist_id=target_id, metadata={"schedule_id": schedule.id}, commit=False,
-                    )
+                    stage_state_change(schedule, request["desired_enabled"], broken_grant)
                     db.session.commit()
                 except SpotifyDispatchBlocked:
                     db.session.rollback()

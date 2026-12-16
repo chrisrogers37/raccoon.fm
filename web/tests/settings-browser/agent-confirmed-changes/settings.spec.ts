@@ -81,9 +81,10 @@ test("an owner opts in one connection and can turn its confirmed changes off", a
   await expect(page.getByRole("heading", { name: /Laptop.*read-only/ })).toBeVisible();
   expect(requests).toEqual([true, false]);
   const history = page.getByRole("region", { name: "History" });
+  await expect(history.getByText("Apply confirmed preview: Succeeded")).toHaveCount(0);
   for (const label of [
     "Confirmed changes turned on", "Confirmed changes turned off", "Preview playlist reorder",
-    "Preview playlist setup", "Apply confirmed preview", "Cancel preview",
+    "Preview playlist setup", "Confirmation received. Check Activity for the outcome.", "Cancel preview",
   ]) {
     await expect(history.getByText(new RegExp(label))).toBeVisible();
   }

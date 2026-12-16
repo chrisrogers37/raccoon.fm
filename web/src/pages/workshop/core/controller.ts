@@ -51,6 +51,7 @@ import {
   summarizeRows,
   uris,
 } from "./occurrences.ts";
+import { captureReview, reviewMatches } from "./review.ts";
 import { receiptNeedsAttention, workshopPermission } from "./permissions.ts";
 import type {
   CommitBody,
@@ -677,29 +678,10 @@ export function createWorkshopController(
   }
   const configurationChanged = () =>
     update({ configRevision: state.configRevision + 1 });
-  function validateReview(review: ReviewedAction) {
-    return (
-      review.revision === state.revision &&
-      review.configRevision === state.configRevision &&
-      review.lockRevision === state.lockRevision &&
-      review.sourceRevision === state.sourceRevision
-    );
-  }
-  function snapshotReviewBase() {
-    return {
-      id: ++reviewIssued,
-      revision: state.revision,
-      configRevision: state.configRevision,
-      lockRevision: state.lockRevision,
-      sourceRevision: state.sourceRevision,
-      key: options.key?.() ?? crypto.randomUUID(),
-      target: { id: playlistId, name: state.context!.playlist.name },
-      baseline: [...state.baseline],
-      desired: [...state.working],
-      staging: structuredClone(state.staging),
-      summary: summarizeRows(state.baseline, state.working),
-    };
-  }
+  const validateReview = (review: Parameters<typeof reviewMatches>[1]) =>
+    reviewMatches(state, review);
+  const snapshotReviewBase = () =>
+    captureReview(state, playlistId, ++reviewIssued, options.key?.() ?? crypto.randomUUID());
   const reviewCoordinators = new Map<number, SourceCoordinator>();
   const handedOff = new Set<number>();
   function commitBody(): CommitBody {
@@ -711,7 +693,7 @@ export function createWorkshopController(
       ...(state.baselineSnapshotId ? { baseline_snapshot_id: state.baselineSnapshotId } : {}),
     };
   }
-  const getCommitPreflight = () => commitPreflight(commitBody());
+  const getCommitPreflight = () => commitPreflight(commitBody(), Object.keys(state.locks).length > 0);
   // An operation already complete on entry must not overwrite a later Spotify
   // read. If it finishes while we're watching the old baseline, adopt the
   // verified result exactly as for a save started on this page.
@@ -740,7 +722,7 @@ export function createWorkshopController(
     const desired = remap(state.baseline, track_uris);
     const review: ReviewedAction = freeze({
       ...snapshotReviewBase(), key, kind: "commit" as const, sourceReview, body,
-      preflight: pending.reviewed_mode ? { mode: pending.reviewed_mode } : commitPreflight(body),
+      preflight: pending.reviewed_mode ? { mode: pending.reviewed_mode } : commitPreflight(body, Object.keys(state.locks).length > 0),
       baseline, desired, summary: summarizeRows(baseline, desired),
     });
     reviewCoordinators.set(review.id, coordinator);
@@ -777,7 +759,7 @@ export function createWorkshopController(
       throw Error(message);
     }
     const body = commitBody();
-    const preflight = commitPreflight(body);
+    const preflight = commitPreflight(body, Object.keys(state.locks).length > 0);
     const captured = freeze({
       ...snapshotReviewBase(),
       kind: "commit" as const,
@@ -860,7 +842,7 @@ export function createWorkshopController(
     update({ reviewing: true });
     try {
       const context = await client.snapshotReview(snapshotId);
-      if (!authenticated() || !validateReview(base as ReviewedAction))
+      if (!authenticated() || !validateReview(base))
         throw Error("The draft changed. Review the snapshot again.");
       const review = freeze({
         ...base,

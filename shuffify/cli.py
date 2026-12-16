@@ -274,16 +274,33 @@ def register_cli(app: Flask) -> None:
         on = f" on Neon endpoint {endpoint}." if endpoint else "; the database isn't on Neon."
         click.echo(f"Built the schema from the models and stamped it at head ({head}){on}")
 
-    from shuffify.services.operations.retention import MAX_PAGE, cleanup_page
+    from shuffify.services.operations.retention import MAX_PAGE, cleanup_page, report_page
 
     @app.cli.command("prune-executions")
-    @click.option("--after-id", type=click.IntRange(min=0), default=0, show_default=True)
+    @click.option("--after-id", type=click.IntRange(min=0, max=2**63 - 1), default=0, show_default=True)
     @click.option("--limit", type=click.IntRange(1, MAX_PAGE), default=MAX_PAGE, show_default=True)
-    def prune_executions(after_id, limit):
-        """Clean one page of expired execution history and print the continuation cursor."""
+    @click.option("--report", is_flag=True, help="Only count actions and overlapping holds. No data is changed.")
+    @click.option("--as-of", type=click.DateTime(formats=["%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%dT%H:%M:%S.%f%z"]),
+                  help="Reuse the report's UTC age reference across pages. Requires --report.")
+    def prune_executions(after_id, limit, report, as_of):
+        """Clean one page of expired execution history or estimate its eligibility without taking write locks."""
+        from sqlalchemy.exc import SQLAlchemyError
+
         from shuffify.models.db import db
 
-        click.echo(json.dumps(cleanup_page(db.engine, after_id=after_id, limit=limit)))
+        if as_of is not None and not report:
+            raise click.UsageError("--as-of requires --report.")
+        if report:
+            try:
+                bind = db.session.connection() if db.engine.dialect.name == "sqlite" else db.engine
+                page = report_page(bind, after_id=after_id, limit=limit, as_of=as_of)
+            except OverflowError:
+                raise click.UsageError("--as-of must support the full retention window in UTC.") from None
+            except SQLAlchemyError:
+                raise click.ClickException("Execution retention report failed.") from None
+        else:
+            page = cleanup_page(db.engine, after_id=after_id, limit=limit)
+        click.echo(json.dumps(page))
 
     from shuffify.services import account_closure
 

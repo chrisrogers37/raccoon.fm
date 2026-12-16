@@ -17,6 +17,20 @@ def serving(api):
         yield
 
 
+def reviewed_delete(schedule):
+    from shuffify.services.routine_activation_service import schedule_payloads
+
+    row, = schedule_payloads([schedule])
+    return {"expected_revision": row["schedule_revision"], "intent": row["delete_intent"], "confirmed": True}
+
+
+def reviewed_run(client, schedule_id):
+    """Request the signed-in browser's one-use review before submitting a manual routine."""
+    response = client.get(api_path(f"/schedules/{schedule_id}/run-context"))
+    assert response.status_code == 200, response.json
+    return {"reviewed_scope": response.json["context"]["review_binding"]["scope"]}
+
+
 def post_context(client, target, body):
     """POST one review request for ``target``; a review reply is never cached."""
     response = client.post(api_path(f"/playlist/{target}/live-context"), json=body)

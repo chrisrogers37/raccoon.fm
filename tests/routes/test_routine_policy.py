@@ -9,6 +9,7 @@ from apscheduler.triggers.cron import CronTrigger
 from shuffify.models.db import ActivityLog, RoutineActivationReceipt, Schedule, UpstreamSource, db
 from shuffify.services.schedule_utils import schedule_revision
 from tests.playlist_setup_fixtures import SetupSpotify
+from tests.routes.live_review_helpers import reviewed_delete
 from tests.workspaces import new_workspace, session_values, workspace_of
 
 SOURCE = "s" * 22
@@ -167,7 +168,7 @@ def test_exact_capacity_replay_pause_one_over_and_other_owner(accounts, scope, l
         assert create(bob, full)[0].status_code == 200
     else:
         assert create(alice, "mix22")[0].status_code == 200
-    assert alice.delete(f"/api/schedules/{row.id}").status_code == 200
+    assert alice.delete(f"/api/schedules/{row.id}", json=reviewed_delete(row)).status_code == 200
     assert raid_watch(alice, full).status_code == 200
     assert Schedule.query.count() == limit + 2 and UpstreamSource.query.count() == 1
 
@@ -192,7 +193,7 @@ def test_legacy_subhour_edit_resume_replay_and_cleanup(accounts, provider):
     corrected, _ = create(alice, "mix0", definition={"timing": HOURLY}, **options)
     assert corrected.status_code == 200 and not corrected.json["schedule"]["is_enabled"]
     assert state(alice, row, True).status_code == 200
-    assert alice.delete(f"/api/schedules/{row.id}").status_code == 200
+    assert alice.delete(f"/api/schedules/{row.id}", json=reviewed_delete(row)).status_code == 200
 
 
 def test_raid_auto_edit_refusal_rolls_back_staged_source(accounts, provider):
@@ -247,7 +248,7 @@ def test_legacy_over_capacity_fires_but_edits_and_resume_require_room(accounts, 
     assert refused.status_code == 409 and refused.json["error_code"] == f"routine_{scope}_limit"
     assert inventory(provider) == before and not row.is_enabled
     other = Schedule.query.filter(Schedule.id != row.id).first()
-    assert alice.delete(f"/api/schedules/{other.id}").status_code == 200
+    assert alice.delete(f"/api/schedules/{other.id}", json=reviewed_delete(other)).status_code == 200
     assert state(alice, row, True).status_code == 200
 
 

@@ -68,6 +68,16 @@ test("a forwarded request continues with the visitor's address and the shared va
   });
 });
 
+test("a routine review preserves the client's date warning capability through the API proxy", () => {
+  withValue(value, () => {
+    const headers = continuedWith(visitor(request("/api/schedules/1/run-context", {
+      "x-run-review-version": "2", "x-spotify-grant-scope": "b".repeat(64),
+    })));
+    assert.equal(headers["x-run-review-version"], "2");
+    assert.equal(headers["x-spotify-grant-scope"], "b".repeat(64));
+  });
+});
+
 test("values the request carried in either header are replaced", () => {
   withValue(value, () => {
     const headers = continuedWith(visitor(request("/login", claimed)));

@@ -1,4 +1,19 @@
 /** Public API wire contracts. JSON field names remain snake_case. */
+import type { Routine as OwnerRoutine } from "./owner.ts";
+
+/** Extra fields on a server-issued saved-run review. Omitted by earlier API versions. */
+export type SavedRunReview = Pick<OwnerRoutine, "revision" | "enabled" | "timing" | "graph_role" | "next_run_at"> & {
+  changes_schedule: false;
+  expires_at: string;
+  pinned_positions: number[];
+  move_count?: number | null;
+  track_count?: number;
+  order_method?: "move" | "no_change" | "replace";
+  date_warning?: string | null;
+  position_mapping?: number[];
+  occurrence_only?: boolean;
+  recovery_warning?: string | null;
+};
 
 /**
  * @asType integer
@@ -172,11 +187,15 @@ export interface UserSettings {
 }
 /** GET and POST /api/settings return this same complete context. */
 export interface SettingsContext extends SuccessEnvelope {
+  /** Opaque preference revision, omitted by older servers. */
+  revision?: string;
   settings: UserSettings;
   algorithms: Algorithm[];
   algorithm_options: AlgorithmOption[];
 }
 export interface SettingsUpdateRequest {
+  /** Send the revision from the context that the owner edited. */
+  expected_revision?: string;
   default_algorithm?: string | null;
   default_algorithm_params?: JsonRecord;
   theme?: Theme;
@@ -305,6 +324,7 @@ export interface ActivityRunContext extends SuccessEnvelope { execution: Activit
 export type AttentionState = 'open' | 'reviewed' | 'resolved';
 export interface FeedEntry {
   id: DatabaseId;
+  source_tasks?: true;
   operation_id?: DatabaseId;
   triggered_by?: TriggeredBy;
   type: string;
@@ -438,6 +458,7 @@ export interface RoutineRow {
   schedule: Schedule;
   definition: RoutineDefinition;
   schedule_revision: string;
+  delete_intent?: { version: number; issued_at: number; signature: string };
   timing: RoutineTiming;
   registration: RoutineRegistration;
   graph?: RoutineGraphLink;

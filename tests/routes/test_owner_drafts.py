@@ -1,0 +1,386 @@
+"""Owner draft transport exercises with a read-only provider and no server-side session writes."""
+
+import json
+
+import pytest
+
+from shuffify.models.agent_preview import AgentPreview
+from shuffify.models.db import WorkshopSession
+from tests.routes.test_owner_selections import EXTERNAL, QUERY, _pair, _read
+from tests.routes.test_owner_selections import choices as choices
+
+
+def _stage(choices, edits=None):
+    base = _read(choices, "get_workshop", playlist_ref=choices.target)
+    return _read(choices, "stage_draft", playlist_ref=choices.target, expected_revision=base["revision"],
+                 edits=[] if edits is None else edits)
+
+
+def _which(page):
+    return {"draft_ref": page["draft_ref"], "expected_revision": page["revision"]}
+
+
+def test_move_duplicate_and_remove_are_revision_bound(choices):
+    opened = _stage(choices)
+    edits = [{"op": "move", "position": 3, "to": 1}, {"op": "remove", "position": 2}]
+    args = {**_which(opened), "playlist_ref": choices.target, "edits": edits}
+    after = _read(choices, "stage_draft", **args)
+    assert [item["source_position"] for item in after["items"]] == [3, 2]
+    _read(choices, "stage_draft", error="review_changed", **args)
+    one = _read(choices, "get_draft", draft_ref=opened["draft_ref"], limit=1)
+    two = _read(choices, "get_draft", draft_ref=opened["draft_ref"], limit=1, cursor=one["next_cursor"])
+    assert one["items"] + two["items"] == after["items"]
+    with choices.app.app_context():
+        sealed = AgentPreview.query.one().plan
+        assert b"spotify:" not in sealed and not WorkshopSession.query.count()
+    assert _read(choices, "discard_draft", **_which(after)) == {"status": "discarded"}
+    _read(choices, "get_draft", draft_ref=opened["draft_ref"], error="not_found")
+
+
+def test_catalog_external_and_archive_picks_are_resolved_by_the_server(choices):
+    catalog = {"query": QUERY}
+    item = _read(choices, "search_tracks", **catalog)["items"][4]
+    external = {"url": EXTERNAL}
+    src = _read(choices, "find_external_playlist", **external)["tracks"]["items"]
+    added = _stage(choices, [
+        {"op": "add", "catalog": catalog, "occurrence_refs": [item["occurrence_ref"]], "position": 1},
+        {"op": "missing", "external": external, "occurrence_refs": [src[0]["occurrence_ref"]]},
+        {"op": "merge", "external": external, "occurrence_refs": [src[1]["occurrence_ref"]]},
+    ])
+    assert [r["source"] for r in added["items"]] == ["catalog", "live", "live", "live", "external"]
+    _pair(choices)
+    archive = _read(choices, "list_archived_tracks", playlist_ref=choices.target)
+    selected = [archive["items"][0]["occurrence_ref"]]
+    page = _read(choices, "stage_archived", **_which(added), archive_revision=archive["revision"],
+                 occurrence_refs=selected)
+    assert page["archive_count"] == 1 and page["items"][-1]["source_position"] == 7
+    _read(choices, "stage_archived", **_which(page), archive_revision=archive["revision"],
+          occurrence_refs=selected, error="invalid_input")
+    _read(choices, "stage_draft", **_which(page), playlist_ref=choices.target,
+          edits=[{"op": "add", "catalog": catalog, "occurrence_refs": selected}], error="not_found")
+
+
+def test_shuffle_uses_original_positions_and_rejects_live_drift(choices):
+    opened = _stage(choices)
+    result = _read(choices, "shuffle_draft", **_which(opened), algorithm_name="NewestFirstShuffle",
+                   algorithm_params={"jitter": 1})
+    assert result["items"][0]["source_position"] == 3
+    assert result["revision"] != opened["revision"]
+    choices.api.snap += "changed"
+    _read(choices, "stage_draft", **_which(result), playlist_ref=choices.target,
+          edits=[{"op": "remove", "position": 1}], error="review_changed")
+    _read(choices, "discard_draft", **_which(result))
+
+
+def test_cli_workshop_has_same_private_grammar(choices, monkeypatch, capsys):
+    from tests.routes.test_owner_routines import cli_for
+
+    cli = cli_for(choices.app, choices.owner, monkeypatch, capsys)
+    from tests.routes.test_owner_selections import URL
+
+    ref = cli("playlist", "resolve", "--url", URL)["playlist_ref"]
+    live = cli("workshop", "get", "--playlist-ref", ref)
+    edits = [{"op": "move", "position": 3, "to": 1}]
+    staged = cli("draft", "stage", "--playlist-ref", ref, "--expected-revision", live["revision"],
+                 "--edits", json.dumps(edits))
+    assert [row["source_position"] for row in staged["items"]] == [3, 1, 2]
+    assert cli("draft", "get", "--draft-ref", staged["draft_ref"]) == staged
+    _read(choices, "get_draft", draft_ref=staged["draft_ref"], error="not_found")
+
+
+def _grant(choices):
+    from tests.routes.test_agent_confirmed_changes import set_write
+
+    set_write(choices.owner, choices.grant, True)
+
+
+def _write(choices, tool, **args):
+    from tests.routes.test_mcp_read_tools import call
+    from tests.routes.test_owner_selections import _private
+
+    reply = call(choices.app, choices.token, tool, args)
+    _private(reply)
+    assert reply["ok"], reply
+    return reply["data"]
+
+
+def _apply(choices, preview):
+    args = {"preview_ref": preview["preview_ref"], "confirmed": True}
+    receipt = _write(choices, "apply_preview", **args)
+    assert receipt == _write(choices, "apply_preview", **args)
+    return receipt
+
+
+def test_session_lifecycle_preserves_exact_preview_and_quota(choices):
+    _grant(choices)
+    draft = _stage(choices, [{"op": "remove", "position": 3}])
+    preview = _write(choices, "preview_saved_draft", **_which(draft), name="Night")
+    listing = {"playlist_ref": choices.target}
+    assert _read(choices, "list_saved_drafts", **listing)["items"] == []
+    created = _apply(choices, preview)
+    assert created["status"] == "applied" and created["track_count"] == 2
+    selected = {"session_ref": created["session_ref"]}
+    first = _read(choices, "get_saved_draft", **selected)
+    assert not first["removed_identity"] and first["track_count"] == 2 and "Night" not in json.dumps(first)
+    assert len(_read(choices, "list_saved_drafts", **listing)["items"]) == 1
+    renamed = _apply(choices, _write(choices, "preview_saved_draft_edit", **selected,
+                                     expected_revision=created["revision"], name="Day"))
+    assert renamed["revision"] != created["revision"]
+    assert _apply(choices, _write(choices, "preview_saved_draft_delete", **selected,
+                                  expected_revision=renamed["revision"]))["status"] == "applied"
+    assert not _read(choices, "list_saved_drafts", **listing)["items"]
+
+
+def test_saved_draft_rechecks_revision_after_last_provider_read(choices, monkeypatch):
+    from uuid import uuid4
+
+    from shuffify.models import db
+    from shuffify.services import agent_grants
+
+    _grant(choices)
+    saved = _apply(choices, _write(choices, "preview_saved_draft", **_which(_stage(choices)), name="Night"))
+    summary = choices.api.get_playlist_summary
+    lock = agent_grants.lock_current_grant
+    events = []
+
+    def concurrent_edit(*args, **kwargs):
+        events.append("provider")
+        metadata = summary(*args, **kwargs)
+        WorkshopSession.query.one().revision = str(uuid4())
+        db.session.flush()
+        return metadata
+
+    def record_lock(*args, **kwargs):
+        events.append("lock")
+        return lock(*args, **kwargs)
+
+    monkeypatch.setattr(choices.api, "get_playlist_summary", concurrent_edit)
+    monkeypatch.setattr(agent_grants, "lock_current_grant", record_lock)
+    monkeypatch.setattr("shuffify.services.agent_playlist_targets.lock_current_grant", record_lock)
+    _read(choices, "get_saved_draft", session_ref=saved["session_ref"], error="review_changed")
+    assert events[:2] == ["provider", "lock"]
+
+
+def test_save_cannot_use_edited_or_discarded_version(choices):
+    from tests.routes.test_mcp_read_tools import call
+
+    _grant(choices)
+    draft = _stage(choices)
+    preview = _write(choices, "preview_saved_draft", **_which(draft), name="Test")
+    newer = _read(choices, "stage_draft", **_which(draft), playlist_ref=choices.target,
+                  edits=[{"op": "move", "position": 2, "to": 3}])
+    result = call(choices.app, choices.token, "apply_preview",
+                  {"preview_ref": preview["preview_ref"], "confirmed": True})
+    assert result["error"]["code"] == "review_changed"
+    _read(choices, "discard_draft", **_which(newer))
+    assert not _read(choices, "list_saved_drafts", playlist_ref=choices.target)["items"]
+
+
+def test_draft_ref_cannot_be_applied_as_a_review(choices):
+    from tests.routes.test_mcp_read_tools import call
+
+    _grant(choices)
+    draft = _stage(choices)
+    result = call(choices.app, choices.token, "apply_preview",
+                  {"preview_ref": draft["draft_ref"], "confirmed": True})
+    assert result["error"]["code"] == "not_found"
+    assert _read(choices, "get_draft", draft_ref=draft["draft_ref"]) == draft
+
+
+def test_editable_picker_rechecks_collaboration_for_live_workshop_and_each_edit(choices):
+    api = choices.api
+    visible = [api.get_playlist_summary(EXTERNAL)]
+    api.get_current_user_playlists = lambda: visible
+    playlist = _read(choices, "list_playlists")["items"][0]["playlist_ref"]
+    live = _read(choices, "get_workshop", playlist_ref=playlist)
+    assert live["total"] == 3
+    draft = _read(choices, "stage_draft", playlist_ref=playlist, expected_revision=live["revision"], edits=[])
+    visible.clear()
+    _read(choices, "get_workshop", playlist_ref=playlist, error="not_found")
+    _read(choices, "stage_draft", playlist_ref=playlist, **_which(draft), edits=[], error="not_found")
+
+
+def test_late_picker_draft_has_its_own_expiry(choices, monkeypatch):
+    from types import SimpleNamespace
+
+    from shuffify.services import agent_playlist_targets as targets
+
+    timestamp = targets.time.time()
+    clock = SimpleNamespace(time=lambda: timestamp)
+    monkeypatch.setattr(targets, "time", clock)
+    timestamp += targets.TTL_SECONDS - 15
+    opened = _stage(choices)
+    timestamp += 25
+    _read(choices, "get_workshop", playlist_ref=choices.target, error="not_found")
+    after = _read(choices, "stage_draft", **_which(opened), playlist_ref=opened["playlist_ref"],
+                  edits=[{"op": "move", "position": 1, "to": 3}])
+    assert after["revision"] != opened["revision"]
+
+
+def test_saved_draft_keeps_the_selected_duplicate_across_rename_and_rejects_a_changed_baseline(choices):
+    _grant(choices)
+    original = _stage(choices, [{"op": "remove", "position": 1}])
+    preview = _write(choices, "preview_saved_draft", **_which(original), name="Night")
+    assert preview["saves_copy_identity"]
+    receipt = _apply(choices, preview)
+    session = WorkshopSession.query.one()
+    mapping = session.occurrence_map
+    assert mapping["sources"] == [1, 2] and mapping["snapshot_id"] is None
+    selected = {"session_ref": receipt["session_ref"], "expected_revision": receipt["revision"]}
+    renamed = _apply(choices, _write(choices, "preview_saved_draft_edit", **selected, name="Day"))
+    assert WorkshopSession.query.one().occurrence_map == mapping
+    edit = {"op": "load", **selected, "expected_revision": renamed["revision"]}
+    loaded = _stage(choices, [edit])
+    assert [item["source_position"] for item in loaded["items"]] == [2, 3]
+    choices.api.rows["target"][2]["added_at"] = "2025-02-21T12:00:00Z"
+    live = _read(choices, "get_workshop", playlist_ref=choices.target)
+    _read(choices, "stage_draft", playlist_ref=choices.target, expected_revision=live["revision"],
+          edits=[edit], error="review_changed")
+
+
+def test_load_legacy_session_matches_only_unambiguous_copies_and_checks_revision(choices):
+    _grant(choices)
+    original = _stage(choices, [{"op": "remove", "position": 3}])
+    receipt = _apply(choices, _write(choices, "preview_saved_draft", **_which(original), name="Night"))
+    from shuffify.models.db import db
+
+    # Simulate a saved browser session from before occurrence maps.
+    WorkshopSession.query.one().occurrence_map = None
+    db.session.commit()
+    item = _read(choices, "list_saved_drafts", playlist_ref=choices.target)["items"][0]
+    receipt = {**receipt, "revision": item["revision"]}
+    edit = {"op": "load", "session_ref": receipt["session_ref"], "expected_revision": receipt["revision"]}
+    workshop = _read(choices, "get_workshop", playlist_ref=choices.target)
+    _read(choices, "stage_draft", playlist_ref=choices.target, expected_revision=workshop["revision"],
+          edits=[edit], error="ambiguous_copy")
+    choices.api.rows["target"].pop()
+    loaded = _stage(choices, [edit])
+    assert [r["source_position"] for r in loaded["items"]] == [1, 2]
+    _apply(choices, _write(choices, "preview_saved_draft_edit", session_ref=receipt["session_ref"],
+                           expected_revision=receipt["revision"], name="Earlier order"))
+    _read(choices, "stage_draft", **_which(loaded), playlist_ref=choices.target, edits=[edit], error="review_changed")
+
+
+def test_repeat_selections_share_one_fresh_page_per_normalized_window_per_draft(choices):
+    catalog = {"query": QUERY}
+    hit = _read(choices, "search_tracks", **catalog)["items"][0]["occurrence_ref"]
+    other = _read(choices, "search_tracks", **catalog, offset=1)["items"][0]["occurrence_ref"]
+    external = {"url": EXTERNAL}
+    picks = _read(choices, "find_external_playlist", **external)["tracks"]["items"]
+    edits = [
+        {"op": "add", "catalog": catalog, "occurrence_refs": [hit]},
+        {"op": "add", "external": external, "occurrence_refs": [picks[0]["occurrence_ref"]]},
+        {"op": "add", "catalog": {"query": f" {QUERY} ", "offset": 0}, "occurrence_refs": [hit, hit]},
+        {"op": "add", "external": {**external, "limit": 20}, "occurrence_refs": [picks[1]["occurrence_ref"]]},
+        {"op": "add", "catalog": {**catalog, "offset": 1}, "occurrence_refs": [other]},
+    ]
+    api = choices.api
+    api.searches.clear()
+    api.pages.clear()
+    draft = _stage(choices, edits)
+    assert [item["source_position"] for item in draft["items"][3:]] == [1, 1, 1, 1, 2, 2]
+    assert api.searches == [(QUERY, 0, 10, True), (QUERY, 1, 10, True)]
+    assert [p for p in api.pages if p[0] == EXTERNAL] == [(EXTERNAL, 0, 3)]
+
+    args = {**_which(draft), "playlist_ref": choices.target}
+    invalid = {**edits[2], "occurrence_refs": [other]}
+    _read(choices, "stage_draft", **args, edits=[edits[0], invalid], error="not_found")
+    assert len(api.searches) == 3
+    api.hits.reverse()
+    _read(choices, "stage_draft", **args, edits=[edits[0]], error="not_found")
+    assert len(api.searches) == 4
+    assert _read(choices, "get_draft", draft_ref=draft["draft_ref"]) == draft
+
+
+@pytest.mark.parametrize("separators", [None, (",", ":")])
+def test_batch_budget_matches_cli_and_mcp_at_full_unicode_boundary(choices, capsys, monkeypatch, tmp_path, separators):
+    from tests.routes.test_owner_routines import cli_for
+    from tests.routes.test_owner_selections import URL
+
+    def compact(body):
+        return json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
+
+    query = {"query": 'café "mix" 🎧', "limit": 2}
+    cli = cli_for(choices.app, choices.owner, monkeypatch, capsys)
+    ref = cli("playlist", "resolve", "--url", URL)["playlist_ref"]
+    revision = cli("workshop", "get", "--playlist-ref", ref)["revision"]
+    cli_items = cli("track", "search", "--query", query["query"], "--limit", "2")["items"]
+    mcp_revision = _read(choices, "get_workshop", playlist_ref=choices.target)["revision"]
+    mcp_items = _read(choices, "search_tracks", **query)["items"]
+    choices.api.searches.clear()
+
+    def batch(target, version, items):
+        refs = [item["occurrence_ref"] for item in items]
+        edits = [{"op": "add", "catalog": dict(query), "occurrence_refs": refs} for _ in range(50)]
+        body = {"playlist_ref": target, "expected_revision": version, "edits": edits}
+        # Harmless trailing spaces exercise the exact byte limit before search normalization.
+        remaining = 8192 - len(compact(body))
+        for i in range(remaining):
+            edits[i % len(edits)]["catalog"]["query"] += " "
+        assert len(compact(body)) == 8192
+        return body
+
+    args = batch(ref, revision, cli_items)
+    path = tmp_path / "edits.json"
+    path.write_bytes(compact(args["edits"]))
+    staged = cli("draft", "stage", "--playlist-ref", ref, "--expected-revision", revision,
+                 "--edits-file", str(path))
+
+    def rpc(arguments):
+        params = {"name": "stage_draft", "arguments": arguments, "_meta": {"progressToken": 123}}
+        # JSON-RPC metadata and escaped Unicode need wire space beyond the normalized arguments.
+        document = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}
+        data = json.dumps(document, ensure_ascii=True, separators=separators).encode()
+        assert len(data) > 8192
+        response = choices.app.test_client().post("/mcp", data=data, content_type="application/json",
+                                                  headers={"Authorization": f"Bearer {choices.token}"})
+        assert response.status_code == 200
+        return response.json["result"]["structuredContent"]
+
+    other = batch(choices.target, mcp_revision, mcp_items)
+    result = rpc(other)["data"]
+    assert staged["track_count"] == result["track_count"] == 103
+    assert staged["items"] == result["items"]
+    other["edits"][0]["catalog"]["query"] += " "
+    assert rpc(other)["error"]["code"] == "invalid_input"
+    assert choices.api.searches == [(query["query"], 0, 2, True)] * 2
+
+
+def test_unframed_request_cannot_exceed_wire_budget(choices):
+    from shuffify.services.agent_read import MAX_WIRE_BYTES
+    from tests.routes.test_cli_oauth import issue
+
+    token = issue(choices.app, choices.owner)["access_token"]
+    for path, bearer in (("/api/owner/v1/playlists/list", token), ("/mcp", choices.token)):
+        response = choices.app.test_client().post(
+            path, data=b"{}" + b" " * (MAX_WIRE_BYTES - 1), content_type="application/json",
+            headers={"Authorization": f"Bearer {bearer}"},
+            environ_overrides={"wsgi.input_terminated": True, "CONTENT_LENGTH": ""},
+        )
+        if path == "/mcp":
+            assert response.status_code == 413 and response.json["error"]["code"] == -32600
+        else:
+            assert response.status_code == 400 and response.json["error"]["code"] == "invalid_input"
+
+
+def test_named_session_copy_map_matches_the_browser_and_rejects_tampered_positions():
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from shuffify.services.workshop_draft_identity import matches_map, occurrence_map
+
+    vectors = Path(__file__).parents[1] / "fixtures/workshop_draft_identity.json"
+    for case in json.loads(vectors.read_text()):
+        observed = SimpleNamespace(
+            track_uris=[f"spotify:track:{i:022d}" for i in (1, 2, 1)],
+            track_added_at=["2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z", case["date"]],
+            snapshot_id="snapshot-2",
+        )
+        order = observed.track_uris[:2]
+        mapping = occurrence_map("p", observed, order, [2, 1])
+        assert mapping["fingerprint"] == case["expected"] and mapping["snapshot_id"] == case["snapshot"]
+        assert matches_map(mapping, "p", observed, order)
+        assert not matches_map({**mapping, "sources": [0, 1]}, "p", observed, order)
+        assert not matches_map({**mapping, "sources": [True, 1]}, "p", observed, order)
+        observed.snapshot_id = "another"
+        assert matches_map(mapping, "p", observed, order) == (case["snapshot"] is None)

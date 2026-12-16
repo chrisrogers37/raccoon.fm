@@ -47,6 +47,7 @@ def stored(schedule_id):
 @pytest.mark.parametrize("reason", ["app_rejected", "access_revoked", "user_not_allowed"])
 def test_a_broken_app_pauses_the_workspace_until_the_fix_for_its_reason(alice, fake, reason):
     schedule_id = create_routine(alice, LONG_HAUL)["id"]
+    review = alice.routine_review(schedule_id)
     redirect_url = alice.ok("get", "/session")["setup"]["redirect_url"]
     if reason == "app_rejected":
         assert requests.delete(f"{FAKE}/_fake/apps/{alice.client_id}", timeout=10).status_code == 200
@@ -56,7 +57,7 @@ def test_a_broken_app_pauses_the_workspace_until_the_fix_for_its_reason(alice, f
         register(alice.client_id, redirect_url, allowed_users=["bob"])
 
     before = fake.uris(LONG_HAUL)
-    run = alice.post(api_path(f"/schedules/{schedule_id}/run"))
+    run = alice.post(api_path(f"/schedules/{schedule_id}/run"), json=review)
     assert run.status_code == 202, run.text
     wait_for_queued_operations()
 

@@ -160,14 +160,14 @@ class PlaylistSnapshotService:
         Returns:
             List of PlaylistSnapshot instances, most recent first.
         """
-        return (
-            PlaylistSnapshot.query.filter_by(
-                workspace_id=workspace_id, playlist_id=playlist_id
-            )
-            .order_by(PlaylistSnapshot.created_at.desc(), PlaylistSnapshot.id.desc())
-            .limit(limit)
-            .all()
-        )
+        return PlaylistSnapshotService.timeline(workspace_id, playlist_id).limit(limit).all()
+
+    @staticmethod
+    def timeline(workspace_id: int, playlist_id: str):
+        """The same scoped, deterministic ordering for the web list and paged owner reads."""
+        return PlaylistSnapshot.query.filter_by(
+            workspace_id=workspace_id, playlist_id=playlist_id,
+        ).order_by(PlaylistSnapshot.created_at.desc(), PlaylistSnapshot.id.desc())
 
     @staticmethod
     def get_snapshot(
@@ -232,7 +232,7 @@ class PlaylistSnapshotService:
 
     @staticmethod
     def delete_snapshot(
-        snapshot_id: int, workspace_id: int
+        snapshot_id: int, workspace_id: int, *, commit: bool = True
     ) -> bool:
         """
         Delete a snapshot with ownership check.
@@ -253,10 +253,13 @@ class PlaylistSnapshotService:
         snapshot = PlaylistSnapshotService.get_snapshot(snapshot_id, workspace_id)
 
         db.session.delete(snapshot)
-        safe_commit(
-            f"delete snapshot {snapshot_id}",
-            PlaylistSnapshotError,
-        )
+        if commit:
+            safe_commit(
+                f"delete snapshot {snapshot_id}",
+                PlaylistSnapshotError,
+            )
+        else:
+            db.session.flush()
         return True
 
     @staticmethod

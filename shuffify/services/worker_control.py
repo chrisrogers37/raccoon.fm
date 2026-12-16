@@ -15,6 +15,13 @@ import requests
 from flask import current_app, has_app_context
 from urllib3.exceptions import HTTPError
 
+
+def review_worker_ready(worker, *versions):
+    """Check a single registration snapshot for every capability a reviewed command needs."""
+    return bool(worker and worker.get("leader") is True and worker.get("scheduler_running") is True
+                and all(type(worker.get(key)) is int and worker[key] == 1 for key in versions))
+
+
 logger = logging.getLogger(__name__)
 MAX_IDS = 5000
 MAX_BODY = 64 * 1024

@@ -357,7 +357,7 @@ def test_activity_and_exact_history_share_composite_results_and_keep_manual_even
     alice.ok("put", f"/playlist/{TARGET}/raid-link", json={"drip_enabled": True, "drip_count": 2})
     sid = _create_schedule(alice, "raid_and_drip", TARGET)["id"]
     fake.arm(operation="DELETE /playlists/{playlist_id}/items", kind="quota", playlist_id=collection)
-    operation = alice.queued(f"/schedules/{sid}/run")
+    operation = alice.queued(f"/schedules/{sid}/run", json=alice.routine_review(sid))
     assert operation["state"] == "rolled_back", operation
     execution_id = operation["id"]
     assert operation["result"]["execution_id"] == execution_id

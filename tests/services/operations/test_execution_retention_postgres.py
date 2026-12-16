@@ -5,10 +5,12 @@ from datetime import datetime, timedelta, timezone
 from threading import Event
 
 import pytest
+from sqlalchemy import String, cast, event, func, select
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import JobExecution
+from shuffify.models.db import JobExecution, PlaylistSnapshot
 from shuffify.services.operations.history import HistoryStore
+from shuffify.services.operations.retention import cleanup_page, report_page
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
 from tests.workspaces import add_owners
 
@@ -16,7 +18,6 @@ from tests.workspaces import add_owners
 @pytest.mark.integration
 def test_stale_pinned_revisions_and_restore_parents_survive_expiry(postgres_repository):
     add_owners(postgres_repository.engine, [7])
-    from shuffify.services.operations.retention import cleanup_page
 
     engine = postgres_repository.engine
     now = datetime.now(timezone.utc)
@@ -51,10 +52,19 @@ def test_stale_pinned_revisions_and_restore_parents_survive_expiry(postgres_repo
         undo_id, parent_id, cutoff_id = undo.id, parent.id, at_cutoff.id
         revisions = [captured.id, staged.id]
 
+    before = report_page(engine, as_of=now)
+    assert before["protected_by"]["current_or_pending_undo"] >= 2
+    assert before["protected_by"]["restoration_parent"] == before["protected_by"]["restoration_child"] == 1
+    assert before["current"]["compact"] == 0
     assert cleanup_page(engine, now=now)["compacted"] == 0
     with Session(engine) as storage, storage.begin():
         storage.get(JobExecution, undo_id).state = "failed"
+    assert report_page(engine, as_of=now)["current"]["compact"] == 2
     assert cleanup_page(engine, now=now)["compacted"] == 2
+    before = report_page(engine, as_of=now)
+    assert before["protected_by"]["current_or_pending_undo"] >= 2
+    assert before["protected_by"]["restoration_parent"] == before["protected_by"]["restoration_child"] == 1
+    assert before["current"]["compact"] == 0
     assert cleanup_page(engine, now=now)["compacted"] == 0
     with Session(engine) as storage:
         assert all(storage.get(JobExecution, revision).journal == {} for revision in revisions)
@@ -65,7 +75,6 @@ def test_stale_pinned_revisions_and_restore_parents_survive_expiry(postgres_repo
 @pytest.mark.integration
 def test_cleanup_preserves_a_captured_revision_before_admission_insert(postgres_repository):
     add_owners(postgres_repository.engine, [7])
-    from shuffify.services.operations.retention import cleanup_page
 
     repo, scope = postgres_repository, "b" * 32
     entry = {"entry": {"states": [["before"], ["after"]], "current_index": 1}}
@@ -107,3 +116,51 @@ def test_cleanup_preserves_a_captured_revision_before_admission_insert(postgres_
     assert cleanup_page(repo.engine)["compacted"] == 0  # Now the queued reference is visible.
     repo.finish(repo.claim(operation_id=undo.id), "failed")
     assert cleanup_page(repo.engine)["compacted"] == 1
+
+
+@pytest.mark.integration
+def test_report_measures_stored_values_without_locks_or_writes_and_cleanup_rechecks(postgres_repository):
+    engine = postgres_repository.engine
+    add_owners(engine, [7])
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(days=90)
+    old = cutoff - timedelta(microseconds=1)
+    journal = {"version": 1, "runtime": {"terminal_finalization": {"state": "succeeded", "done": True}},
+               "plans": [{"batches": [{"state": "acknowledged"}], "before": ["repeated track"] * 1000}]}
+
+    with Session(engine) as storage, storage.begin():
+        candidate = JobExecution(workspace_id=7, kind="shuffle", state="succeeded",
+                                 status="success", journal=journal, completed_at=old)
+        storage.add(candidate)
+        for at in (old, cutoff, cutoff + timedelta(microseconds=1)):
+            storage.add(JobExecution(workspace_id=7, status="success", completed_at=at))
+        storage.flush()
+        candidate_id = candidate.id
+        length, stored = storage.execute(select(func.octet_length(cast(JobExecution.journal, String)),
+                                                 func.pg_column_size(JobExecution.journal))
+                                         .where(JobExecution.id == candidate_id)).one()
+
+    def check_read_only(_connection, cursor, statement, *_args):
+        assert statement.lstrip().upper().startswith("SELECT")
+        assert "FOR UPDATE" not in statement.upper() and "advisory" not in statement
+        with cursor.connection.cursor() as probe:
+            probe.execute("SHOW transaction_read_only")
+            assert probe.fetchone() == ("on",)
+
+    event.listen(engine, "before_cursor_execute", check_read_only)
+    try:
+        report = report_page(engine, as_of=now)
+    finally:
+        event.remove(engine, "before_cursor_execute", check_read_only)
+    assert report["journal_text_bytes"] == length and report["journal_stored_bytes"] == stored < length
+    assert report["current"] == {"compact": 1, "delete_legacy": 1, "protected": 2, "already_compacted": 0}
+    assert report["protected_by"] == {"within_retention": 2}
+
+    # The report does not reserve a decision. A new snapshot must prevent compaction.
+    with Session(engine) as storage, storage.begin():
+        storage.add(PlaylistSnapshot(workspace_id=7, playlist_id="target", playlist_name="Example",
+                                     track_count=0, track_uris_json="[]", job_execution_id=candidate_id))
+    linked = report_page(engine, as_of=now)
+    assert linked["snapshot_linked_durable"]["would_compact"] == 1 and linked["current"]["compact"] == 0
+    assert cleanup_page(engine, now=now) == {"examined": 4, "deleted": 1, "compacted": 0, "next_after_id": None}
+    assert postgres_repository.get(candidate_id).journal == journal

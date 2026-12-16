@@ -51,12 +51,19 @@ def test_only_the_chosen_connection_gains_change_tools(db_app, oauth):
     set_write(client, grant["ref"], True)
     offered = tools(db_app, token)
     assert list(offered) == [*ALL_TOOLS, *agent_writes.TOOLS]
+    assert all("outputSchema" in entry for entry in offered.values())
+    apply_success, error = offered["apply_preview"]["outputSchema"]["oneOf"]
+    variants = apply_success["properties"]["data"]["anyOf"]
+    queued = next(v for v in variants if v["properties"]["status"].get("const") == "accepted")
+    assert set(queued["required"]) == {"status", "run_ref"}
+    assert error == offered["get_run"]["outputSchema"]["oneOf"][1]
     assert offered["apply_preview"]["annotations"]["destructiveHint"]
     assert not offered["preview_reorder"]["annotations"]["readOnlyHint"]
     assert list(tools(db_app, other)) == ALL_TOOLS
     set_write(client, grant["ref"], False)
     assert list(tools(db_app, token)) == ALL_TOOLS
-    assert rpc(db_app, token, "tools/call", {"name": "apply_preview"}).json["error"]["code"] == -32602
+    denied = rpc(db_app, token, "tools/call", {"name": "apply_preview"}).json["result"]
+    assert denied["isError"] and denied["structuredContent"]["error"]["code"] == "scope_denied"
 
 
 def _token(agent):
@@ -68,8 +75,8 @@ def _token(agent):
 
 def _preview(agent, token):
     ctx = agent_grants.authenticate(db.session, f"Bearer {token}")
-    _, _, binding = agent_playlist_targets._begin(ctx)
-    ref = agent_playlist_targets._seal(ctx, binding, PLAYLIST)
+    _, _, binding = agent_playlist_targets.current_binding(ctx)
+    ref = agent_playlist_targets.seal_reference(ctx, binding, PLAYLIST)
     db.session.commit()
     result = call(agent.queued.app, token, "preview_reorder", {"playlist_ref": ref})
     assert result["ok"], result
@@ -244,8 +251,8 @@ def test_withdrawal_between_reorder_read_and_storage_cannot_recreate_preview(age
 
     token = _token(agent)
     context = agent_grants.authenticate(db.session, f"Bearer {token}")
-    _, _, binding = agent_playlist_targets._begin(context)
-    ref = agent_playlist_targets._seal(context, binding, PLAYLIST)
+    _, _, binding = agent_playlist_targets.current_binding(context)
+    ref = agent_playlist_targets.seal_reference(context, binding, PLAYLIST)
     db.session.commit()
     prepare = agent_reorder.prepare
 

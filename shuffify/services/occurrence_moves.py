@@ -1,7 +1,7 @@
 """Plan and check an in-place reorder that keeps every row's ``added_at``.
 
-Spotify's replace write gives every row a new ``added_at``; a positional move
-(``range_start``/``insert_before``) does not. These helpers are pure: they
+Replacement cannot specify the original ``added_at``. Use positional moves
+and verify the dates against readback. These helpers are pure: they
 compute the moves for a permutation given as per-slot source indices, and
 compare what Spotify returns with the rows each slot should hold. Nothing
 here talks to Spotify.
@@ -15,6 +15,9 @@ Fingerprint = Tuple[str, Optional[str]]
 # At 200 ms per request this budgets 150 s of provider I/O within the
 # worker's 240 s attempt, leaving room for checkpoints and latency.
 _POSITIONAL_REQUEST_BUDGET = 750
+# Spotify documents a 100-URI write limit. Range moves use indices, not URIs.
+# Keep each range at most this large until larger ranges have live evidence.
+_MAX_RANGE_ROWS = 100
 
 
 def _stationary_sources(sources: Sequence[Optional[int]]) -> set[int]:
@@ -43,21 +46,21 @@ def _stationary_sources(sources: Sequence[Optional[int]]) -> set[int]:
     return stationary
 
 
-def positional_save_fits_budget(sources: Sequence[int], *, read_page_size: int) -> bool:
-    """Estimate playlist requests for an uninterrupted save with full Spotify pages.
+def positional_save_fits_budget(sources: Sequence[int], *, read_page_size: int, observed_pages: int = 0) -> bool:
+    """Estimate requests using at least as many pages as the latest complete read.
 
     Preparation and service readback each scan once. The journal uses paired
     scans for freezing, opening and closing dispatch, accepting the step,
     preflighting each move, and final worker verification before publication.
     Each scan is bracketed by two metadata reads,
-    and each pair includes a final metadata check. Retries and short pages
-    remain subject to the worker's existing deadlines and retry budgets.
+    and each pair includes a final metadata check. Further changes to page
+    lengths and retries remain subject to the worker's existing deadlines.
     """
     rows = len(sources)
-    pages = max(1, (rows + read_page_size - 1) // read_page_size)
+    pages = max(1, observed_pages, (rows + read_page_size - 1) // read_page_size)
     scan = pages + 2
     paired_scan = 2 * scan + 1
-    moves = rows - len(_stationary_sources(sources))
+    moves = range_move_count(sources)
     requests = 2 * scan + (5 + moves) * paired_scan + moves
     return requests <= _POSITIONAL_REQUEST_BUDGET
 
@@ -85,6 +88,50 @@ def plan_moves(sources: Sequence[Optional[int]]) -> List[Tuple[int, int]]:
         before = len(current) if anchor is None else current.index(anchor)
         moves.append((start, before))
         current.insert(before - 1 if start < before else before, current.pop(start))
+    return moves
+
+
+def _blocks(sources: Sequence[int]) -> tuple[list[int], list[int]]:
+    """Partition the target into contiguous ascending runs of original positions.
+
+    Each run can be moved intact. Number runs in original order so the existing
+    single-item planner can treat a run as one item. Split long runs *before*
+    choosing stationary blocks so the request budget counts actual writes.
+    """
+    if (any(type(source) is not int for source in sources)
+            or sorted(sources) != list(range(len(sources)))):
+        raise ValueError("Only a rearrangement of the existing rows can be moved in place.")
+    lengths = {}
+    slot = 0
+    while slot < len(sources):
+        start = sources[slot]
+        length = 1
+        while (length < _MAX_RANGE_ROWS and slot + length < len(sources)
+               and sources[slot + length] == start + length):
+            length += 1
+        lengths[start] = length
+        slot += length
+
+    by_position = sorted(lengths)
+    rank = {source: index for index, source in enumerate(by_position)}
+    return [rank[source] for source in lengths], [lengths[source] for source in by_position]
+
+
+def range_move_count(sources: Sequence[int]) -> int:
+    """Count block writes without simulating every move of an over-budget permutation."""
+    order, _ = _blocks(sources)
+    return len(order) - len(_stationary_sources(order))
+
+
+def plan_ranges(sources: Sequence[int]) -> list[tuple[int, int, int]]:
+    """Translate block moves to Spotify (start, insert_before, length) on the evolving playlist."""
+    order, lengths = _blocks(sources)
+    moves = []
+    for start, before in plan_moves(order):
+        # Both indices refer to the same pre-move snapshot, including for forward moves.
+        moves.append((sum(lengths[:start]), sum(lengths[:before]), lengths[start]))
+        length = lengths.pop(start)
+        lengths.insert(before - 1 if start < before else before, length)
     return moves
 
 

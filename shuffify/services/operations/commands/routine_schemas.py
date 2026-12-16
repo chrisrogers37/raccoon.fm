@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictBool, Strict
 from shuffify.enums import JOB_STEPS
 from shuffify.schemas.playlist_setup_requests import DripCount
 from shuffify.schemas.workshop_finalize_requests import PlaylistID
+from shuffify.shuffle_algorithms.newest_first import exact_newest_first
 
 from .schemas import ReviewedCommand
 
@@ -33,6 +34,10 @@ class RoutineDefinition(CapturedModel):
     algorithm_name: str | None
     algorithm_params: JsonValue
     source_playlist_ids: JsonValue
+
+    @property
+    def exact_newest_first(self):
+        return exact_newest_first(self.job_type, self.algorithm_name, self.algorithm_params)
 
 
 class CapturedLink(CapturedModel):
@@ -147,14 +152,31 @@ class StarterAttribution(CapturedModel):
     timezone: Identifier
 
 
+def preserves_reviewed_dates(config):
+    """A frozen v1 review was always positional. V2 can explicitly approve replacement."""
+    return bool(config.get("exact_order_digest")) and config.get("exact_order_method") != "replace"
+
+
 class ScheduleRunCommand(RoutineCommand):
     kind = "schedule_run"
     review_kind = "schedule"
     triggered_by: Literal["manual", "scheduler"] = "manual"
+    exact_order_digest: str | None = Field(
+        default=None, pattern="^[0-9a-f]{64}$", exclude_if=lambda value: value is None,
+    )
+    exact_order_method: Literal["move", "no_change", "replace"] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
     starter_attribution: StarterAttribution | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def validate_schedule(self):
+        if self.exact_order_method and self.exact_order_digest is None:
+            raise ValueError("The exact order method requires a reviewed permutation")
+        if self.exact_order_digest is not None and not (
+            self.triggered_by == "manual" and self.definition.exact_newest_first and self.reviewed is not None
+        ):
+            raise ValueError("Exact order requires a reviewed manual Newest First routine")
         if self.definition.schedule_id is None:
             raise ValueError("A saved routine requires its schedule identity")
         if self.starter_attribution is not None and self.starter_attribution.schedule_id != self.definition.schedule_id:

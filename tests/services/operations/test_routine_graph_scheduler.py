@@ -34,6 +34,15 @@ SHAPE = [(1, []), (2, [1])]
 
 
 @pytest.fixture(autouse=True)
+def scheduler_database(tmp_path, monkeypatch):
+    # The scheduler, timer executor and test thread need separate transactions.
+    # A shared in-memory SQLite connection lets a read roll back another thread's admission.
+    from config import TestConfig
+
+    monkeypatch.setattr(TestConfig, "SQLALCHEMY_DATABASE_URI", f"sqlite:///{tmp_path / 'scheduler.db'}")
+
+
+@pytest.fixture(autouse=True)
 def no_provider(monkeypatch):
     monkeypatch.setattr("requests.sessions.Session.request", lambda *a, **kw: pytest.fail("Provider reached"))
 

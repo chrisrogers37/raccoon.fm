@@ -4,6 +4,8 @@ import json
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 
+from sqlalchemy import event
+
 from shuffify.models.db import JobExecution, PlaylistSnapshot, Schedule, WorkspaceSettings, db
 from shuffify.services.operations.repository import OperationRepository
 from shuffify.services.scheduled_admission import admit_scheduled, build_cadence
@@ -64,6 +66,14 @@ def test_bounded_cleanup_cutoff_cursor_snapshot_and_unsettled_evidence(accounts)
     db.session.add(snapshot)
     db.session.commit()
 
+    report = cleanup(app, "--report")
+    assert report["current"] == {"compact": 1, "delete_legacy": 1, "protected": 9, "already_compacted": 0}
+    assert report["protected_by"]["ambiguous_dispatch"] == 2
+    # Unknown dispatch has no decision, pending is unfinished and two markers disagree with the stored state.
+    assert report["protected_by"]["incomplete_finalization"] == 4
+    assert report["protected_by"]["needs_attention"] == 1
+    assert report["protected_by"]["unfinished"] == report["protected_by"]["within_retention"] == 1
+    assert report["snapshot_linked_durable"]["would_compact"] == 1
     first = cleanup(app, "--limit", "2")
     assert first == {"examined": 2, "compacted": 1, "deleted": 0, "next_after_id": recent_id}
     assert db.session.get(JobExecution, legacy_id) is not None
@@ -99,6 +109,7 @@ def test_pending_undo_and_snapshot_restore_replay_survive_compaction(accounts):
     before = OperationRepository().get(op_id)
     assert alice.delete(f"/api/snapshots/{snapshot.id}").status_code == 200
     assert cleanup(alice.application)["compacted"] == 0  # latest confirmed history for this browser scope
+    assert cleanup(alice.application, "--report")["protected_by"]["current_or_pending_undo"] == 1
     undo = alice.post("/api/undo/target")
     assert undo.status_code == 202
     assert cleanup(alice.application)["compacted"] == 0
@@ -127,6 +138,8 @@ def test_review_restore_and_child_replay_after_cleanup(restoration, sample_token
     assert accepted.status_code == 202
     assert cleanup(restoration.app)["compacted"] == 0
     child_id = accepted.json["operation_id"]
+    report = cleanup(restoration.app, "--report")
+    assert report["protected_by"]["restoration_parent"] == report["protected_by"]["restoration_child"] == 1
     done, row = restoration.run_restore(restoration.repository.get(child_id))
     assert done and row.state == "succeeded"
     age(child_id)
@@ -177,6 +190,7 @@ def test_cleanup_keeps_exact_first_skip_for_cold_starter_registration(accounts, 
     db.session.add(skip)
     db.session.commit()
     schedule_id, skip_id = schedule.id, skip.id
+    assert cleanup(app, "--report")["protected_by"] == {"starter_proof": 1}
     assert cleanup(app)["deleted"] == 0
     with runtime(app, OperationRepository(), scheduler_clock) as worker:
         assert worker.ready.wait(2)
@@ -187,3 +201,128 @@ def test_cleanup_keeps_exact_first_skip_for_cold_starter_registration(accounts, 
     schedule.starter_policy_version = schedule.starter_first_due_at = None
     db.session.commit()
     assert cleanup(app)["deleted"] == 1
+
+
+def test_report_is_read_only_and_counts_overlapping_holds_without_identifiers(accounts):
+    owner, alice, _, spotify = accounts
+    app = alice.application
+    marker = {"state": "succeeded", "done": True}
+    journal = {"version": 1, "runtime": {"terminal_finalization": marker}, "result": {"private": "track-secret"}}
+
+    def settled(**changes):
+        defaults = {"workspace_id": owner, "kind": "visibility", "state": "succeeded", "status": "success",
+                    "completed_at": OLD, "journal": journal, "payload": {"command": "payload-secret"}}
+        return JobExecution(**(defaults | changes))
+
+    legacy = JobExecution(workspace_id=owner, status="success", completed_at=OLD)
+    linked = settled()
+    recovery = settled(journal={**journal, "recovery": {"available": True}})
+    unknown = settled(journal={**journal, "version": 9})
+    compacted = settled(journal={"result": {}}, payload={})
+    leased = settled(lease_owner="worker-secret")
+    held = settled()
+    db.session.add_all([legacy, linked, recovery, unknown, compacted, leased, held])
+    db.session.flush()
+    for row in (legacy, linked, recovery, held):
+        db.session.add(PlaylistSnapshot(workspace_id=owner, playlist_id="playlist-secret", playlist_name="Secret",
+                                        track_count=0, track_uris_json="[]", job_execution_id=row.id))
+    child = settled(kind="operation_restore", state="running", completed_at=None,
+                    payload={"command": {"capture": {"operation_id": held.id}}})
+    db.session.add(child)
+    db.session.commit()
+
+    statements = []
+
+    def observe(_connection, _cursor, statement, *_args):
+        statements.append(statement.strip().upper())
+
+    event.listen(db.engine, "before_cursor_execute", observe)
+    try:
+        report = cleanup(app, "--report")
+    finally:
+        event.remove(db.engine, "before_cursor_execute", observe)
+    assert statements[0].startswith("SAVEPOINT ") and statements[-1].startswith("RELEASE SAVEPOINT ")
+    assert all(statement.startswith("SELECT") for statement in statements[1:-1])
+    assert all("FOR UPDATE" not in statement for statement in statements)
+    # IDs, snapshot references, restore references and streamed rows. No per-execution reference round trips.
+    assert sum(statement.startswith("SELECT") for statement in statements) == 4
+    assert "secret" not in json.dumps(report).lower()
+    assert report["examined"] == sum(report["current"].values()) == 8
+    assert report["legacy"] == report["current"]["already_compacted"] == 1
+    assert report["current"]["protected"] == 7
+    assert report["protected_by"]["snapshot"] == 4
+    for reason in ("open_recovery", "restoration_parent", "restoration_child", "unsupported_journal", "leased"):
+        assert report["protected_by"][reason] == 1
+    assert report["snapshot_linked_durable"] == {"would_compact": 1, "other_holds": 2, "already_compacted": 0}
+    assert report["journal_text_bytes"] > 0 and report["journal_stored_bytes"] is None
+    assert report["locks_checked"] is report["date_transfer_checked"] is False
+    assert cleanup(app) == {"examined": 8, "compacted": 0, "deleted": 0, "next_after_id": None}
+    assert unknown.journal["version"] == 9 and linked.journal == journal
+    assert spotify.writes == []
+
+
+def test_snapshot_link_short_circuits_restore_queries_in_writer(accounts):
+    owner, alice, _, _ = accounts
+    for index in range(3):
+        row = JobExecution(workspace_id=owner, status="success", completed_at=OLD)
+        db.session.add(row)
+        db.session.flush()
+        db.session.add(PlaylistSnapshot(workspace_id=owner, playlist_id=f"p{index}", playlist_name="Linked",
+                                        track_count=0, track_uris_json="[]", job_execution_id=row.id))
+    db.session.commit()
+    reads = []
+
+    def observe(_connection, _cursor, statement, *_args):
+        if "SELECT" in statement:
+            reads.append(statement.lower())
+
+    event.listen(db.engine, "before_cursor_execute", observe)
+    try:
+        assert cleanup(alice.application)["deleted"] == 0
+    finally:
+        event.remove(db.engine, "before_cursor_execute", observe)
+    assert sum("from playlist_snapshots" in query for query in reads) == 3
+    assert all("json_extract" not in query for query in reads)
+
+
+def test_report_never_rolls_back_an_open_workspace_transaction(accounts):
+    owner, alice, _, _ = accounts
+    row = JobExecution(workspace_id=owner, status="success", completed_at=OLD)
+    db.session.add(row)
+    db.session.flush()
+    key = row.id
+    connection = db.session.connection().connection.driver_connection
+    assert connection.in_transaction
+    assert cleanup(alice.application, "--report")["current"]["delete_legacy"] == 1
+    assert connection.in_transaction
+    assert db.session.get(JobExecution, key) is not None
+    db.session.rollback()
+    assert db.session.get(JobExecution, key) is None
+
+
+def test_report_freezes_age_only_and_rejects_bad_options_before_cleanup(accounts):
+    owner, alice, _, _ = accounts
+    app = alice.application
+    cutoff = OLD.replace(microsecond=1000)
+    as_of = cutoff + timedelta(days=90)
+    rows = [JobExecution(workspace_id=owner, status="success", completed_at=cutoff + timedelta(microseconds=offset))
+            for offset in (-1, 0, 1)]
+    db.session.add_all(rows)
+    db.session.commit()
+
+    invalid = app.test_cli_runner().invoke(args=["prune-executions", "--report", "--after-id", str(2**63)])
+    assert invalid.exit_code == 2 and "--after-id" in invalid.output
+    for options in (["--as-of", as_of.isoformat()], ["--report", "--as-of", "2026-12-14T01:00:00"],
+                    ["--report", "--as-of", "0001-01-01T00:00:00Z"], ["--report", "--limit", "101"]):
+        result = app.test_cli_runner().invoke(args=["prune-executions", *options])
+        assert result.exit_code == 2, result.output
+    first = cleanup(app, "--report", "--limit", "2", "--as-of",
+                    as_of.astimezone(timezone(timedelta(hours=-5))).isoformat())
+    assert first["as_of"] == as_of.isoformat()
+    assert first["cutoff"] == cutoff.isoformat()
+    assert first["current"]["delete_legacy"] == first["protected_by"]["within_retention"] == 1
+    assert first["examined"] == 2 and first["next_after_id"] == rows[1].id
+    last = cleanup(app, "--report", "--as-of", first["as_of"], "--after-id", str(first["next_after_id"]))
+    assert last["examined"] == last["protected_by"]["within_retention"] == 1
+    assert last["next_after_id"] is None
+    assert JobExecution.query.count() == 3

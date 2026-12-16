@@ -1,4 +1,4 @@
-"""The read-only MCP endpoint, its three local read tools and the always-on lookup and draft tools."""
+"""The read-only MCP endpoint, local reads, provider lookups and draft tools."""
 
 import json
 import struct
@@ -27,9 +27,26 @@ BEARER_CHALLENGE = (
     'scope="workspace:read"'
 )
 SENTINELS = ("Sentinel Playlist Name", "spotify:playlist:SENTINELID", "private-user-label", "37i9dQZF1SENTINEL")
-LOCAL_TOOLS = ["get_setup_status", "list_recent_activity", "get_operation_status"]
+LOCAL_TOOLS = ["get_setup_status", "list_recent_activity", "get_operation_status",
+               "get_activation_receipt", "manage_email_recipient", "start_spotify_setup",
+               "start_spotify_connect", "start_spotify_disconnect", "start_account_change",
+               "manage_connections", "manage_connection_access", "manage_connection_create",
+               "manage_connection_rotate", "manage_connection_write", "manage_connection_revoke",
+               "manage_connection_history", "manage_connection_consent", "get_draft",
+               "discard_draft", "list_saved_drafts",
+               "list_snapshot_tracks", "get_run", "list_routine_latest", "list_routine_history", "list_routines",
+               "get_routine", "get_graph", "list_graph_history",
+               "get_account_status", "get_settings", "get_activity_email",
+               "list_activity", "get_activity", "get_activity_summary",
+               "list_inbox", "get_inbox", "list_snapshots", "get_snapshot", "list_cleanup"]
 LOOKUP_TOOLS = ["resolve_playlist", "get_playlist_setup"]
-READ_TOOLS = [*LOCAL_TOOLS, *LOOKUP_TOOLS]
+READ_TOOLS = [*LOCAL_TOOLS, *LOOKUP_TOOLS,
+               "get_asset_result", "stage_draft", "shuffle_draft",
+               "stage_pending", "stage_archived", "get_saved_draft",
+              "get_workshop", "search_tracks", "find_external_playlist", "list_archived_tracks",
+              "get_playlist_hold", "get_setup", "get_starter", "get_playlist_history",
+              "list_pins", "get_pin", "list_library", "get_playlist", "list_playlists",
+              "inspect_cleanup", "inspect_playlist"]
 DRAFT_TOOLS = ["draft_routine", "draft_routine_graph"]
 ALL_TOOLS = [*READ_TOOLS, *DRAFT_TOOLS, "draft_playlist_setup"]
 
@@ -55,6 +72,14 @@ def call(app, token, tool, arguments=None, **kwargs):
     result = response.json["result"]
     assert result["structuredContent"] == json.loads(result["content"][0]["text"])
     assert result["isError"] is (not result["structuredContent"]["ok"])
+    # Exercise the published lifecycle against real route projections, including replayed receipts.
+    from shuffify.services import agent_writes
+
+    if not result["isError"] and tool in agent_writes.RESULTS:
+        data = result["structuredContent"]["data"]
+        variants = {status: model for model in agent_writes.RESULTS[tool]
+                    for status in agent_writes.outcomes.statuses(model)}
+        variants[data["status"]].model_validate(data)
     return result["structuredContent"]
 
 
@@ -92,9 +117,10 @@ def test_initialize_negotiates_a_version_and_lists_exactly_the_registered_closed
     assert [tool["name"] for tool in tools] == ALL_TOOLS
     for tool in tools:
         assert tool["inputSchema"]["additionalProperties"] is False
-        assert tool["annotations"]["readOnlyHint"] is True
-        assert tool["annotations"]["destructiveHint"] is False
-        # Only the tools that accept playlist targeting reach beyond Raccoon's own records.
+        temporary = {"stage_draft", "shuffle_draft", "stage_pending", "stage_archived", "discard_draft"}
+        assert tool["annotations"]["readOnlyHint"] is (tool["name"] not in temporary)
+        assert tool["annotations"]["destructiveHint"] is (tool["name"] == "discard_draft")
+        # Catalog, playlist and draft tools may read provider data. Saved snapshots are local.
         assert tool["annotations"]["openWorldHint"] is (tool["name"] not in LOCAL_TOOLS)
     unknown = rpc(mcp_app, token, "tools/call", {"name": "reorder_playlist", "arguments": {}})
     assert unknown.json["error"]["code"] == -32602
@@ -117,7 +143,9 @@ def test_notifications_get_202_and_the_http_surface_is_strict(mcp_app):
     assert client.post("/mcp", data="{", content_type="application/json", headers=auth).json["error"]["code"] == -32700
     assert client.post("/mcp", json=[{"jsonrpc": "2.0", "id": 1, "method": "ping"}], headers=auth).status_code == 400
     assert client.post("/mcp", json={"jsonrpc": "2.0", "id": True, "method": "ping"}, headers=auth).status_code == 400
-    big = client.post("/mcp", data=b"{" + b" " * 9000 + b"}", content_type="application/json", headers=auth)
+    # The transport allows escaped JSON and framing. The smaller decoded tool input cap is separate.
+    big = client.post("/mcp", data=b"{" + b" " * (agent_read.MAX_WIRE_BYTES - 1) + b"}",
+                      content_type="application/json", headers=auth)
     assert big.status_code == 413
     assert client.post("/mcp", json={}, headers={**auth, "Accept": "text/html"}).status_code == 406
 
@@ -961,7 +989,7 @@ def test_a_parent_resolved_by_a_completed_restore_reports_restored_without_proof
 @pytest.mark.parametrize("fields", [
     {"child_state": "failed"}, {"child_state": "running"}, {"completed": False},
     {"result": {"success": False}}, {"result": {"parent_resolution": "pending"}}, {"parent_ref": 10**6},
-    {"parent_ref": True}, {"marker": False},
+    {"parent_ref": True}, {"marker": False}, {"result": {"status": "partial"}},
 ])
 def test_an_unconfirmed_or_mismatched_restore_receipt_leaves_attention_open(mcp_app, fields):
     _, a, token = owner_token(mcp_app)
@@ -1091,15 +1119,18 @@ def test_disabling_connections_closes_every_tool_and_preserves_owner_receipts(mc
     assert tools == ALL_TOOLS
     run_ref = op_ref(mcp_app, workspace_id, run)
     arguments = {"get_setup_status": {}, "list_recent_activity": {}, "get_operation_status": {"run_ref": run_ref}}
-    results = {tool: call(mcp_app, token, tool, arguments[tool]) for tool in LOCAL_TOOLS}
+    arguments["list_routines"] = {}
+    results = {tool: call(mcp_app, token, tool, args) for tool, args in arguments.items()}
     assert all(result["ok"] is True for result in results.values())
     assert results["get_setup_status"]["data"]["step"] == "ready"
     assert [i["run_ref"] for i in results["list_recent_activity"]["data"]["items"]] == [run_ref]
     assert results["get_operation_status"]["data"]["effect"] == "target_verified"
     assert client.post(f"{BASE}/disable", json={}).json["enabled"] is False
     assert rpc(mcp_app, token, "tools/list").status_code == 401
-    for tool in tools:
-        refused = rpc(mcp_app, token, "tools/call", {"name": tool, "arguments": arguments.get(tool, {})})
+    for index, tool in enumerate(tools):
+        # Exercise each disabled tool independently of the shared failed-authentication limit.
+        refused = rpc(mcp_app, token, "tools/call", {"name": tool, "arguments": arguments.get(tool, {})},
+                      environ_overrides={"REMOTE_ADDR": f"192.0.2.{index + 1}"})
         assert refused.status_code == 401
     detail = client.get(f"/api/activity/runs/{run_ref}")
     assert detail.status_code == 200 and detail.json["operation"]["state"] == "succeeded"

@@ -1,4 +1,4 @@
-"""Read-only OAuth for agent clients: discovery, authorization, consent, decision and token.
+"""OAuth for agent clients and the CLI: discovery, authorization, consent, decision and token.
 
 Discovery and the token endpoint read no cookie. Authorization, consent and decision belong to the signed-in
 owner's browser session, which holds each pending request until it is decided or expires.
@@ -62,10 +62,13 @@ def _validate(query):
     """OAuthLib's verdict on a stored query, plus the S256 and resource checks: the credentials, or an error."""
     info = agent_oauth.server(db.session).validate_authorization_request(_uri(query))[1]
     values = parse_qs(query, keep_blank_values=True)
-    if values.get("resource") != [agent_oauth.resource_url()] or info.get("code_challenge_method") != "S256" \
-            or values.get("code_challenge_method") != ["S256"]:
+    client_id = info["client_id"]
+    cli = client_id == agent_grants.CLI_CLIENT_ID
+    if (values.get("resource") != [agent_oauth.resource_url(client_id)]
+            or info.get("code_challenge_method") != "S256" or values.get("code_challenge_method") != ["S256"]
+            or (cli and (not info.get("state") or any(len(v) != 1 for v in values.values())))):
         error = errors.InvalidRequestError(
-            description="Use the S256 challenge and this server's MCP resource.", state=info.get("state"),
+            description="Use S256, state and this client's registered resource.", state=info.get("state"),
         )
         error.redirect_uri = info["redirect_uri"]
         raise error
@@ -121,11 +124,12 @@ def _consent_workspace(ref):
     if entry is None:
         return None, None, _expired()
     try:
-        if not agent_grants.switch_open(db.session, workspace.id):
-            return None, None, json_error("Agent access is off for this workspace.", 409)
         query = entry["query"]
+        info = _validate(query)
+        if not agent_grants.switch_open(db.session, workspace.id, audience=agent_oauth.audience_for(info["client_id"])):
+            return None, None, json_error("Agent access is off for this workspace.", 409)
         expires_at = datetime.fromtimestamp(entry["expires"], timezone.utc)
-        return workspace, (query, _validate(query), expires_at), None
+        return workspace, (query, info, expires_at), None
     except errors.OAuth2Error:
         _forget(ref)
         return None, None, json_error("This connection request is not valid.", 400)
@@ -143,7 +147,8 @@ def agent_oauth_consent():
     try:
         if agent_oauth.decision_recorded(db.session, ref):
             return _expired()
-        replaceable = agent_oauth.replaceable(db.session, workspace.id)
+        audience = agent_oauth.audience_for(info["client_id"])
+        replaceable = agent_oauth.replaceable(db.session, workspace.id) if audience == agent_grants.MCP else []
     except SQLAlchemyError:
         return json_error("Agent connections are unavailable. Try again.", 503)
     return jsonify({
@@ -166,8 +171,11 @@ def agent_oauth_decision():
     if error:
         return error
     query, info, expires_at = found
+    audience = agent_oauth.audience_for(info["client_id"])
+    if audience == agent_grants.CLI and body.keys() != {"request", "allow"}:
+        return json_error("Check the decision.", 400)
     try:
-        if not agent_oauth.lock_open_workspace(db.session, workspace.id):
+        if not agent_oauth.lock_open_workspace(db.session, workspace.id, audience=audience):
             db.session.rollback()
             return json_error("Agent access is off for this workspace.", 409)
         now = agent_grants.utcnow()
@@ -182,7 +190,7 @@ def agent_oauth_decision():
                 if agent_oauth.replacement_grant(db.session, workspace.id, replace_ref, now) is None:
                     db.session.rollback()
                     return json_error("The selected connection is no longer available. Choose again.", 409)
-            elif not agent_grants.room_for_grant(db.session, workspace.id, now):
+            elif audience == agent_grants.MCP and not agent_grants.room_for_grant(db.session, workspace.id, now):
                 has_replacement = bool(agent_oauth.replaceable(db.session, workspace.id, now))
                 db.session.rollback()
                 if has_replacement:
@@ -218,7 +226,13 @@ def agent_oauth_token():
     form = request.form
     if request.mimetype != "application/x-www-form-urlencoded":
         return _token_response({"error": "invalid_request"}, 400)
-    if form.get("resource") not in (None, agent_oauth.resource_url()):
+    if any(len(values) != 1 for _, values in form.lists()):
+        return _token_response({"error": "invalid_request"}, 400)
+    client_id = form.get("client_id")
+    # Existing MCP clients can omit the resource at token exchange. The CLI must supply it at every exchange.
+    if (client_id == agent_grants.CLI_CLIENT_ID or "resource" in form) and (
+        form.get("resource") != agent_oauth.resource_url(client_id)
+    ):
         return _token_response({"error": "invalid_target"}, 400)
     try:
         headers, body, status = agent_oauth.server(db.session).create_token_response(

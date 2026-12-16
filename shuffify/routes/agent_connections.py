@@ -66,6 +66,18 @@ def agent_connections():
         return json_error("Agent connections are unavailable. Try again.", 503)
 
 
+@api_bp.get("/cli-sessions")
+@no_store
+def cli_sessions():
+    workspace, error = _owner()
+    if error:
+        return error
+    try:
+        return jsonify(success=True, grants=agent_grants.cli_sessions(db.session, workspace.id))
+    except SQLAlchemyError:
+        return json_error("CLI sessions are unavailable. Try again.", 503)
+
+
 @api_bp.get("/agent-connections/history")
 @no_store
 def agent_connection_history():
@@ -97,7 +109,7 @@ def enable_agent_connections():
 def disable_agent_connections():
     return _mutate(
         lambda workspace, body: _switch(workspace, False),
-        "Agent access is off and every connection is revoked.",
+        "Agent access is off and every agent connection is revoked.",
     )
 
 
@@ -135,11 +147,21 @@ def rotate_agent_grant(ref):
 @api_bp.post("/agent-connections/grants/<ref>/write-access")
 @no_store
 def set_agent_grant_write_access(ref):
+    return _set_write_access(ref, agent_grants.MCP)
+
+
+@api_bp.post("/cli-sessions/grants/<ref>/write-access")
+@no_store
+def set_cli_session_write_access(ref):
+    return _set_write_access(ref, agent_grants.CLI)
+
+
+def _set_write_access(ref, audience):
     def change(workspace, body):
         if body.keys() != {"write_enabled"}:
             raise AgentInputInvalid()
         grant = agent_grants.set_write_enabled(
-            db.session, workspace.user_id, workspace.id, ref, body["write_enabled"],
+            db.session, workspace.user_id, workspace.id, ref, body["write_enabled"], audience=audience,
         )
         return {"grant": agent_grants.grant_view(grant)}
 
@@ -152,9 +174,19 @@ def set_agent_grant_write_access(ref):
 @api_bp.post("/agent-connections/grants/<ref>/revoke")
 @no_store
 def revoke_agent_grant(ref):
+    return _revoke(ref, agent_grants.MCP)
+
+
+@api_bp.post("/cli-sessions/grants/<ref>/revoke")
+@no_store
+def revoke_cli_session(ref):
+    return _revoke(ref, agent_grants.CLI)
+
+
+def _revoke(ref, audience):
     return _mutate(
         lambda workspace, body: {"grant": agent_grants.grant_view(
-            agent_grants.revoke_grant(db.session, workspace.user_id, workspace.id, ref),
+            agent_grants.revoke_grant(db.session, workspace.user_id, workspace.id, ref, audience=audience),
         )},
         "Connection revoked.",
     )

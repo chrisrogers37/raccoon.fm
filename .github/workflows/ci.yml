@@ -68,7 +68,7 @@ jobs:
 
   # The settings page's browser suite, in a job of its own: against the
   # production build with mocked responses and against the fixture build.
-  # Its screens are kept.
+  # Keep its screens and exercise responsive owner flows with the same browser.
   settings-screens:
     name: Settings screens
     runs-on: ubuntu-latest
@@ -94,6 +94,14 @@ jobs:
         run: |
           npm run test:settings-browser
           npm run test:settings-fixtures
+
+      - name: Starter routine exposure and activation on mobile and desktop
+        working-directory: web
+        run: npm run test:routines-browser -- --grep "the first offer enrolls|an expired offscreen offer|weekday and operation filters"
+
+      - name: Restoration across workspaces and screen sizes
+        working-directory: web
+        run: npm run test:restoration-browser
 
       - name: Settings page screens
         if: always()
@@ -162,6 +170,11 @@ jobs:
         # The whole tree, tests included. Local virtualenvs are excluded in
         # pyproject.toml.
         run: ruff check .
+
+      - name: Owner command contracts and standalone CLI
+        run: |
+          python -m scripts.check_owner_contract
+          python -m pytest cli/tests -q
 
       # Two branches can hand-pick the same Alembic revision id and git merges
       # them without a conflict, because the filenames differ. The app
@@ -478,15 +491,25 @@ jobs:
         run: python -m playwright install --with-deps --only-shell chromium
 
       # --fail-on-skip: every behaviour test must run, the browser pass included.
+      - name: Owner parity through web, CLI and MCP
+        timeout-minutes: 25
+        run: |
+          scripts/harness.sh e2e tests/e2e/test_owner_*.py --fail-on-skip \
+            --junitxml="$RUNNER_TEMP/owner-journeys.xml" -o junit_family=xunit1 -o junit_suite_name="owner-$GITHUB_SHA"
+
       - name: Behaviour tests
         timeout-minutes: 35
-        run: scripts/harness.sh e2e -m 'not starter_acceptance' --fail-on-skip
+        run: |
+          scripts/harness.sh e2e -m 'not starter_acceptance' --fail-on-skip \
+            --ignore-glob='*test_owner_*.py' \
+            --junitxml="$RUNNER_TEMP/owner-results.xml" -o junit_family=xunit1 -o junit_suite_name="owner-$GITHUB_SHA"
 
       - name: Scheduled starter acceptance
         timeout-minutes: 8
         run: |
           scripts/harness.sh setup --quick
-          scripts/harness.sh e2e -m starter_acceptance --fail-on-skip
+          scripts/harness.sh e2e -m starter_acceptance --fail-on-skip \
+            --junitxml="$RUNNER_TEMP/owner-starter.xml" -o junit_family=xunit1 -o junit_suite_name="owner-$GITHUB_SHA"
 
       - name: Activity opt-in delivery through loopback SMTP
         timeout-minutes: 8
@@ -495,7 +518,14 @@ jobs:
         run: |
           scripts/harness.sh down
           scripts/harness.sh setup --quick
-          scripts/harness.sh e2e tests/e2e/activity_mail_gate.py --fail-on-skip
+          scripts/harness.sh e2e tests/e2e/activity_mail_gate.py --fail-on-skip \
+            --junitxml="$RUNNER_TEMP/owner-mail.xml" -o junit_family=xunit1 -o junit_suite_name="owner-$GITHUB_SHA"
+
+      - name: Verify executed owner journeys
+        run: |
+          python -m scripts.check_owner_contract --harness-results \
+            "$RUNNER_TEMP/owner-journeys.xml" "$RUNNER_TEMP/owner-results.xml" \
+            "$RUNNER_TEMP/owner-starter.xml" "$RUNNER_TEMP/owner-mail.xml"
 
       - name: Page screenshots
         if: always()

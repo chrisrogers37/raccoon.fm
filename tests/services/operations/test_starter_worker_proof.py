@@ -124,7 +124,10 @@ def started(postgres_app, fake_spotify, monkeypatch, request):
 
     def accept(*, manual=False):
         if manual:
-            return api_request("POST", f"/api/schedules/{schedule_id}/run", status=202, json={})["operation_id"]
+            url = f"/api/schedules/{schedule_id}/run"
+            review = api_request("GET", url + "-context")["context"]
+            body = {"reviewed_scope": review["review_binding"]["scope"]}
+            return api_request("POST", url, status=202, json=body)["operation_id"]
         result = fire()
         assert result.state == "admitted", result
         return result.operation_id

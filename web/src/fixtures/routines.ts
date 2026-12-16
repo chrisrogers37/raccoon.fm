@@ -65,6 +65,9 @@ export function createRoutinesFixtures(scenario: string) {
       string,
       { success: true; operation_id: number; operation: Operation }
     >();
+  for (const row of list.routines) {
+    row.delete_intent = { version: 1, issued_at: 1, signature: "d".repeat(64) };
+  }
   const starter = scenario.startsWith("starter-");
   const starterAvailable = starter && scenario !== "starter-blocked";
   const firstDue = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString();
@@ -292,6 +295,11 @@ export function createRoutinesFixtures(scenario: string) {
             schedule: { id, job_type: row.schedule.job_type },
             target: { id: row.schedule.target_playlist_id, name: row.schedule.target_playlist_name },
             review_binding: { scope: "a".repeat(64) },
+            run_once: {
+              changes_schedule: false, enabled: row.schedule.is_enabled, revision: row.schedule_revision,
+              graph_role: null, timing: row.timing, next_run_at: row.registration.next_run_at,
+              expires_at: new Date(Date.now() + 600_000).toISOString(), pinned_positions: [],
+            },
             resources: [
               {
                 resource: row.schedule.target_playlist_id,
@@ -310,10 +318,12 @@ export function createRoutinesFixtures(scenario: string) {
         return response;
       }
       if (method === "DELETE") {
+        if (body.confirmed !== true || body.expected_revision !== row.schedule_revision)
+          return error("Review this routine again.", "review_changed");
         list.routines = list.routines.filter(
           (value) => value.schedule_id !== id,
         );
-        return json({ success: true, message: "Schedule deleted." });
+        return json({ success: true, schedule_id: id, deleted: true, message: "Schedule deleted." });
       }
     }
     const routine =

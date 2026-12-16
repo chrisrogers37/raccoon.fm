@@ -5,11 +5,8 @@ Extracts resource IDs from various Spotify URL and URI formats.
 Supports web URLs, app URIs, and bare IDs.
 """
 
-import logging
 import re
 from typing import Optional
-
-logger = logging.getLogger(__name__)
 
 # Spotify playlist ID format: 22 alphanumeric characters
 SPOTIFY_ID_PATTERN = re.compile(r"^[a-zA-Z0-9]{22}$")
@@ -66,16 +63,12 @@ def parse_spotify_playlist_url(input_string: str) -> Optional[str]:
 
     # Check if it is already a bare playlist ID
     if SPOTIFY_ID_PATTERN.match(cleaned):
-        logger.debug(f"Parsed bare playlist ID: {cleaned}")
         return cleaned
 
     # Try each URL/URI pattern
     for pattern in _URL_PATTERNS:
         match = pattern.match(cleaned)
         if match:
-            playlist_id = match.group(1)
-            logger.debug(f"Parsed playlist ID from URL/URI: {playlist_id}")
-            return playlist_id
+            return match.group(1)
 
-    logger.debug(f"Could not parse playlist ID from: {cleaned!r}")
     return None
