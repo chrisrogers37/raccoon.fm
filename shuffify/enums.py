@@ -21,12 +21,12 @@ class JobType(StrEnum):
 
 # Executor steps per saved job type, in the order the runner dispatches them.
 JOB_STEPS = {
-    JobType.RAID: ("raid",),
-    JobType.SHUFFLE: ("shuffle",),
-    JobType.RAID_AND_SHUFFLE: ("raid", "shuffle"),
-    JobType.RAID_AND_DRIP: ("raid", "drip"),
-    JobType.ROTATE: ("rotate",),
-    JobType.DRIP: ("drip",),
+    JobType.RAID: (JobType.RAID.value,),
+    JobType.SHUFFLE: (JobType.SHUFFLE.value,),
+    JobType.RAID_AND_SHUFFLE: (JobType.RAID.value, JobType.SHUFFLE.value),
+    JobType.RAID_AND_DRIP: (JobType.RAID.value, JobType.DRIP.value),
+    JobType.ROTATE: (JobType.ROTATE.value,),
+    JobType.DRIP: (JobType.DRIP.value,),
 }
 
 

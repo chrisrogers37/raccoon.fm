@@ -6,7 +6,6 @@ import pytest
 
 from shuffify.services.operations.executors.resources import recover_verification_boundary
 from shuffify.services.operations.journal import DurableJournal
-from shuffify.services.operations.planner import plan
 from tests.services.operations.recovery_faults import after_batches, crash_after_checkpoint
 from tests.services.operations.test_dismiss_commands import inbox  # noqa: F401
 from tests.services.operations.test_finalizer_commands import cleanup  # noqa: F401
@@ -84,15 +83,22 @@ def legacy():
         {"kind": "add", "resource": "target", "track_uris": values, "position": 0},
         {"kind": "remove", "resource": "collection", "track_uris": values},
     ]
-    plans = [{"kind": "add", "resource": "previous"}]  # Outside the active step.
-    for action in actions:
-        kind, resource = action["kind"], action["resource"]
-        before = {"track_uris": values if kind == "remove" else [], "metadata": {}}
-        _, batches = plan(kind, resource, before, uris=values, position=action.get("position"))
-        assert len(batches) == 2
-        for batch in batches:
-            batch["state"] = "acknowledged"
-        plans.append({"kind": kind, "resource": resource, "intent": deepcopy(action), "batches": batches})
+
+    # Pin the historical wire shape independently of today's planner.
+    def batch(method, path, **body):
+        return {"method": method, "path": path, "body": body, "state": "acknowledged"}
+
+    plans = [
+        {"kind": "add", "resource": "previous"},  # Outside the active step.
+        {"kind": "add", "resource": "target", "intent": deepcopy(actions[0]), "batches": [
+            batch("POST", "/playlists/target/items", uris=values[:100], position=0),
+            batch("POST", "/playlists/target/items", uris=values[100:], position=100),
+        ]},
+        {"kind": "remove", "resource": "collection", "intent": deepcopy(actions[1]), "batches": [
+            batch("DELETE", "/playlists/collection/items", items=[{"uri": uri} for uri in values[:100]]),
+            batch("DELETE", "/playlists/collection/items", items=[{"uri": values[100]}]),
+        ]},
+    ]
     return {
         "boundaries": {"current": {"name": "drip", "start": 1}, "revision": 7},
         "runtime": {"prepared": {"routine.drip.plan.v1": {"actions": actions}}},
@@ -151,6 +157,12 @@ def test_remove_guard_must_match_every_batch(legacy):
     pytest.param(lambda d: d["plans"][1]["intent"]["track_uris"].reverse(), id="reordered-tracks"),
     pytest.param(lambda d: d["plans"][1]["intent"].pop("track_uris"), id="missing-tracks"),
     pytest.param(lambda d: d["plans"][2]["batches"][0].update(snapshot_bound=True), id="different-guard"),
+    pytest.param(lambda d: d["plans"][1]["batches"].pop(), id="batch-missing"),
+    pytest.param(lambda d: d["plans"][2]["batches"].reverse(), id="batch-reordered"),
+    pytest.param(lambda d: d["plans"][1]["batches"][0]["body"].update(position=False), id="batch-false"),
+    pytest.param(lambda d: d["plans"][2]["batches"][1].update(method="POST"), id="batch-method"),
+    pytest.param(lambda d: d["plans"][1]["batches"][1].update(path="/playlists/other/items"), id="batch-path"),
+    pytest.param(lambda d: d["plans"][2]["batches"][1].update(body={}), id="batch-payload"),
 ])
 def test_only_an_exact_forward_match_can_fill_a_missing_end(legacy, change):
     change(legacy)

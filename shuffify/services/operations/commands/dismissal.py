@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy.orm import Session
 
 from shuffify.enums import ActivityType
-from shuffify.services.operations.action_plans import DISMISS_CLEANUP_V1
+from shuffify.services.operations.action_plans import DISMISS_CLEANUP, DISMISS_CLEANUP_V1
 from shuffify.services.operations.bookkeeping import OperationBookkeeping
 from shuffify.services.operations.control import propagate_control, propagate_dispatch_refusal
 from shuffify.services.operations.executors.collect_common import apply as apply_cleanup
@@ -153,7 +153,7 @@ class DismissHandler:
                 locks = book.reconcile_prepared_locks(PLAN_KEY, value)
                 return {**value, "locks": locks}
 
-            cleaned = runtime.composite_step("dismiss_cleanup", lambda: _cleanup(runtime, command), cleanup_locks)
+            cleaned = runtime.composite_step(DISMISS_CLEANUP, lambda: _cleanup(runtime, command), cleanup_locks)
             return OperationResult(
                 "succeeded",
                 _result(

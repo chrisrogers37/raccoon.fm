@@ -5,6 +5,17 @@ only once all writers (including rollback versions) persist verification_end
 and no resumable job or restorable backup can supply a boundaryless v1 step.
 """
 
+from itertools import zip_longest
+
+from shuffify.enums import JobType
+from shuffify.services.operations.planner import action_batches_v1
+
+FINALIZE_RAIDS = "finalize_raids"
+ARCHIVE_APPEND = "archive_append"
+FINALIZE_RESTORE = "finalize_restore"
+UNARCHIVE = "unarchive"
+DISMISS_CLEANUP = "dismiss_cleanup"
+
 FINALIZER_PLAN_V1 = "finalizer.plan.v1"
 UNARCHIVE_PLAN_V1 = "unarchive.plan.v1"
 DISMISS_CLEANUP_V1 = "dismiss.cleanup.v1"
@@ -17,14 +28,14 @@ def routine_plan_v1(step):
 # Only these steps persisted an ordered action list. Shuffle has a routine
 # key too, but its frozen data cannot establish a verification boundary.
 _ACTION_KEYS_V1 = {
-    "raid": routine_plan_v1("raid"),
-    "rotate": routine_plan_v1("rotate"),
-    "drip": routine_plan_v1("drip"),
-    "finalize_raids": FINALIZER_PLAN_V1,
-    "archive_append": FINALIZER_PLAN_V1,
-    "finalize_restore": FINALIZER_PLAN_V1,
-    "unarchive": UNARCHIVE_PLAN_V1,
-    "dismiss_cleanup": DISMISS_CLEANUP_V1,
+    JobType.RAID: routine_plan_v1(JobType.RAID),
+    JobType.ROTATE: routine_plan_v1(JobType.ROTATE),
+    JobType.DRIP: routine_plan_v1(JobType.DRIP),
+    FINALIZE_RAIDS: FINALIZER_PLAN_V1,
+    ARCHIVE_APPEND: FINALIZER_PLAN_V1,
+    FINALIZE_RESTORE: FINALIZER_PLAN_V1,
+    UNARCHIVE: UNARCHIVE_PLAN_V1,
+    DISMISS_CLEANUP: DISMISS_CLEANUP_V1,
 }
 
 
@@ -57,9 +68,18 @@ def _matches(action, plan):
 
     batches = plan.get("batches")
     bound = action.get("snapshot_bound", False)
-    return (type(bound) is bool and (not bound or kind == "remove")
-            and isinstance(batches, list) and bool(batches)
-            and all(isinstance(batch, dict) and batch.get("snapshot_bound", False) is bound for batch in batches))
+    if type(bound) is not bool or (bound and kind != "remove") or not isinstance(batches, list):
+        return False
+    requests = action_batches_v1(kind, resource, tracks, action.get("position"))
+    for batch, request in zip_longest(batches, requests):
+        if not isinstance(batch, dict) or request is None or batch.get("snapshot_bound", False) is not bound:
+            return False
+        body = batch.get("body")
+        if (batch.get("method"), batch.get("path"), body) != request:
+            return False
+        if "position" in body and type(body["position"]) is not int:
+            return False
+    return True
 
 
 def matches_frozen_actions(step, prepared, plans):

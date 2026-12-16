@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from shuffify.models.db import PlaylistPair, TrackLock, Workspace
 from shuffify.schemas.workshop_finalize_requests import PlaylistID, TrackURI
 from shuffify.services.live_review_bindings import fingerprint
-from shuffify.services.operations.action_plans import UNARCHIVE_PLAN_V1
+from shuffify.services.operations.action_plans import UNARCHIVE, UNARCHIVE_PLAN_V1
 from shuffify.services.operations.bookkeeping import OperationBookkeeping, verified_lock_rows
 from shuffify.services.operations.control import propagate_control
 from shuffify.services.operations.executors.unarchive import UnarchiveConfig, execute_unarchive, prepare_unarchive
@@ -223,7 +223,7 @@ class UnarchiveHandler:
                     _local_control(error)
                     raise VerifiedLocalError("required_bookkeeping_failed") from error
 
-            accepted = runtime.composite_step("unarchive", apply, commit, after_verify=prepare_history)
+            accepted = runtime.composite_step(UNARCHIVE, apply, commit, after_verify=prepare_history)
             return OperationResult("succeeded", {**accepted["result"], "bookkeeping": accepted["receipt"]})
         except (VerifiedLocalError, VerifiedStepError) as error:
             verified = error.applied if isinstance(error, VerifiedStepError) else applied
