@@ -4,6 +4,7 @@ import pytest
 from sqlalchemy.exc import OperationalError
 
 from shuffify.services.operations.journal import READ_DEADLINE_LIMIT
+from shuffify.services.operations.repository import PlaylistNeedsReview
 from shuffify.spotify.deadline import SpotifyDeadlineError
 from tests.services.operations.test_crash_recovery import Crash, expire_lease
 from tests.services.operations.test_read_deferral_budget import make_due
@@ -51,7 +52,9 @@ def crash_after_checkpoint(case, row, monkeypatch, stop, *, run=None):
         patch.setattr(case.repository, "checkpoint", interrupt)
         (run or case.run)(row)
     expire_lease(case.repository, row.id)
-    return case.repository.get(row.id).journal
+    saved = case.repository.get(row.id).journal
+    assert stop(saved)
+    return saved
 
 
 def fail_journal_read(case, patch, fail_at):
@@ -89,6 +92,7 @@ def crash_after_commit(case, row, monkeypatch, step, run):
         lost = lose_commit_reply(case, patch, step, Crash())
         run(row)
     assert lost == [step]
+    assert step in case.repository.get(row.id).journal["runtime"]["local_steps"]
     expire_lease(case.repository, row.id)
 
 
@@ -102,4 +106,12 @@ def exhaust_recovery_reads(case, row, patch, run):
         make_due(case, row.id)
     completed = run(row)
     assert completed.id == row.id
+    assert completed.journal["abort"]["reason"] == "read_retry_exhausted"
     return completed
+
+
+def assert_both_held(case, row):
+    for playlist in ("target", "archive"):
+        with pytest.raises(PlaylistNeedsReview) as blocked:
+            case.repository.enqueue(kind="shuffle", workspace_id=case.workspace.id, targets=[playlist], payload={})
+        assert blocked.value.operation_id == row.id

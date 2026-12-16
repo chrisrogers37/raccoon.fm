@@ -32,7 +32,7 @@ from shuffify.services.operations.commands.routine_capture import capture_direct
 from shuffify.services.operations.commands.routine_facts import input_key, plan_key
 from shuffify.services.operations.executors import rotate
 from shuffify.services.operations.journal import READ_DEADLINE_LIMIT, READ_DEFERRAL_LIMIT, READ_DEFERRAL_WINDOW_SECONDS
-from shuffify.services.operations.repository import OperationRepository, PlaylistNeedsReview
+from shuffify.services.operations.repository import OperationRepository
 from shuffify.services.operations.runtime import OperationRuntime
 from shuffify.services.source_resolver.base import ResolveResult
 from shuffify.spotify.api import SpotifyAPI
@@ -43,6 +43,7 @@ from shuffify.worker import OperationWorker
 from tests.playlist_setup_fixtures import collect_sources
 from tests.services.operations.recovery_faults import (
     after_batches,
+    assert_both_held,
     crash_after_checkpoint,
     crash_after_commit,
     exhaust_recovery_reads,
@@ -501,8 +502,7 @@ def test_interrupted_swap_only_compensates_a_partial_swap_on_read_exhaustion(rou
     original.remove(outgoing)
     assert routine.world.playlists["target"]["track_uris"] == [*original, uri(6)]
     assert routine.world.playlists["archive"]["track_uris"] == [outgoing]
-    with pytest.raises(PlaylistNeedsReview):
-        routine.enqueue("shuffle")
+    assert_both_held(routine, row)
 
 
 @pytest.mark.parametrize("fail_at", [2, 3, 4], ids=["runtime", "journal", "recovery"])
