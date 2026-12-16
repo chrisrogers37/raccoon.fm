@@ -227,7 +227,7 @@ class DurableJournal:
         if any(item["state"] != "acknowledged" for step in self.doc["plans"][current["start"]:]
                for item in step["batches"]):
             raise JournalError("Unfinished mutation plans cannot be accepted")
-        if self._reconcile(on_verified=on_verified):
+        if self._reconcile(on_verified=on_verified, stage="spotify_verification"):
             raise NeedsAttention(self.doc["recovery"]["reason"])
         proof = self._step_proof(self.doc, current)
         current["verified"] = {"end": len(self.doc["plans"]), "proof": proof}
@@ -543,15 +543,15 @@ class DurableJournal:
                   "retryable": False}
         if self.doc["phase"] == "forward":
             self.doc.setdefault("abort", {"reason": "read_retry_exhausted", "result": deepcopy(result)})
+        error = ReadRetryExhausted("read_retry_exhausted", result)
+        if self.diagnose:
+            self.diagnose("read_retry", error)
         # Final verification precedes the verified step checkpoint. Persist the hold
         # with the abort so a restart cannot mistake it for permission to roll back.
         if self._verifying():
             self._attention("read_retry_exhausted", retry=retry)
         else:
             self._save()
-        error = ReadRetryExhausted("read_retry_exhausted", result)
-        if self.diagnose:
-            self.diagnose("read_retry", error)
         raise error
 
     def read_for_verification(self, resource, label, expected):
@@ -579,12 +579,12 @@ class DurableJournal:
         self._release_read_budget(key)
         return result
 
-    def _settle_lag(self, resource, reason, *, kind="stale"):
+    def _settle_lag(self, resource, reason, *, kind="stale", stage="spotify_read"):
         """Defer, within the read budget, a read that lags an acknowledged write."""
         key = self._read_key(kind, resource)
         if reason == STALE_READ:
             error = SpotifyPlaylistReadUnsettled("The playlist read lags the last acknowledged write")
-            self.defer_read(error, key, stage="spotify_read")
+            self.defer_read(error, key, stage=stage)
         self._release_read_budget(key)
 
     def settle_move_readback(self, resource, observed):
@@ -631,13 +631,13 @@ class DurableJournal:
         self._settle_lag(resource, STALE_READ if verdict == STALE else None)
         return verdict == CURRENT
 
-    def _read(self, resource, *, scope=None):
+    def _read(self, resource, *, scope=None, stage="spotify_read"):
         scope = scope or self.doc["resources"].get(resource, {}).get("scope", "tracks")
         if scope == "metadata":
             if self.read_metadata is None:
                 raise JournalError("No authorized metadata reader is configured")
-            return self._observed({**self._read_call(self.read_metadata, resource), "scope": "metadata"})
-        return self._observed(self._read_call(self.read_resource, resource))
+            return self._observed({**self._read_call(self.read_metadata, resource, stage=stage), "scope": "metadata"})
+        return self._observed(self._read_call(self.read_resource, resource, stage=stage))
 
     def _prior_state(self, step, item):
         """Return the state the next batch starts from, proved against the hashes frozen with it."""
@@ -890,7 +890,7 @@ class DurableJournal:
         expected, snapshot, _, _ = walk(self.doc["resources"][resource], forward)
         return {"baseline": expected, "snapshot_id": snapshot}, []
 
-    def _reconcile(self, *, on_verified=None, final_snapshot_resource=None):
+    def _reconcile(self, *, on_verified=None, final_snapshot_resource=None, stage="spotify_read"):
         observations, updates = {}, []
         for step in self._plans():
             if step["kind"] == "create" and step["batches"][0]["state"] == "dispatched":
@@ -900,9 +900,9 @@ class DurableJournal:
             base, batches = self._resource_ledger(resource)
             ambiguous = any(item["state"] == "dispatched" for item in batches)
             if ambiguous and self.settle_resource and stored.get("scope", "tracks") == "tracks":
-                observed = self._observed(self._read_call(self.settle_resource, resource))
+                observed = self._observed(self._read_call(self.settle_resource, resource, stage=stage))
             else:
-                observed = self._read(resource)
+                observed = self._read(resource, stage=stage)
             observations[resource] = observed
             acknowledgements, reason = reconcile_resource(base, batches, observed)
             if reason is None and resource == final_snapshot_resource:
@@ -911,8 +911,10 @@ class DurableJournal:
                     # The general journal accepts final content under a known earlier
                     # snapshot. Starter proof waits for the acknowledged revision.
                     reason = STALE_READ
-            self._settle_lag(resource, reason)
+            self._settle_lag(resource, reason, stage=stage)
             if reason and reason != "replay_settled":
+                if self.diagnose and stage == "spotify_verification":
+                    self.diagnose(stage, NeedsAttention(reason))
                 return self._attention(reason, observations)
             updates.append((resource, acknowledgements, reason))
         for resource, acknowledgements, reason in updates:
@@ -1048,7 +1050,9 @@ class DurableJournal:
         self._defer_if_needed()
         if self.doc['status'] == 'needs_attention':
             return self.outcome()
-        conflict = self._reconcile(on_verified=on_verified, final_snapshot_resource=final_snapshot_resource)
+        conflict = self._reconcile(
+            on_verified=on_verified, final_snapshot_resource=final_snapshot_resource, stage="spotify_verification",
+        )
         return conflict or self.outcome()
 
     def compensate(self):

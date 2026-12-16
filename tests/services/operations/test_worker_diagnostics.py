@@ -16,11 +16,13 @@ from shuffify.services.operations.journal import (
     OperationDeferred,
 )
 from shuffify.services.operations.repository import Lease, LeaseLost
+from shuffify.spotify.deadline import SpotifyDeadlineError
 from shuffify.spotify.dispatch_guard import SpotifyDispatchBlocked, SpotifyDispatchBusy
 from shuffify.spotify.exceptions import SpotifyQuotaExceededError, SpotifyRateLimitError, SpotifyReadTransientError
 from tests.services.operations.test_read_deferral_budget import make_due
 from tests.services.operations.test_routine_commands import (
     crash_after_checkpoint,
+    defer_until_verification_limit,
     fail_journal_read,
     timeout_verification,
 )
@@ -85,6 +87,61 @@ def test_external_edit_during_verification_reports_a_conflict(swap, monkeypatch,
     monkeypatch.setattr(rotate, "verify_resources", edited)
     assert routine.run(row).state == "needs_attention"
     assert diagnostics(caplog) == [expected(row, "spotify_verification", "needs_attention")]
+
+
+@pytest.mark.parametrize("cause", ["deadline", "needs_attention"])
+def test_ledger_verification_after_the_executor_read_is_distinct(swap, monkeypatch, caplog, cause):
+    routine, row = swap
+    verify = rotate.verify_resources
+
+    def unavailable(resource):
+        raise SpotifyDeadlineError("private deadline")
+
+    def after_read(runtime, desired, label):
+        result = verify(runtime, desired, label)
+        if cause == "deadline":
+            monkeypatch.setattr(routine.world, "read", unavailable)
+        else:
+            routine.world.playlists["target"].update(track_uris=[], snapshot_id="external")
+        return result
+
+    monkeypatch.setattr(rotate, "verify_resources", after_read)
+    outcome = routine.run(row, finished=cause == "needs_attention")
+    assert outcome.state == ("running" if cause == "deadline" else "needs_attention")
+    assert diagnostics(caplog) == [expected(row, "spotify_verification", cause, proof=True)]
+
+
+def test_exhaustion_is_visible_even_when_the_hold_checkpoint_fails(swap, monkeypatch, caplog):
+    routine, row = swap
+    defer_until_verification_limit(routine, row, monkeypatch, elapsed=True)
+    caplog.clear()
+    checkpoint = routine.repository.checkpoint
+
+    def unavailable(lease, document, **options):
+        if document.get("abort"):
+            raise OperationalError("Saving hold", {}, Exception())
+        return checkpoint(lease, document, **options)
+
+    monkeypatch.setattr(routine.repository, "checkpoint", unavailable)
+    assert routine.run(row, finished=False).state == "running"
+    assert diagnostics(caplog) == [
+        expected(row, "read_retry", "exhausted", recovering=True),
+        expected(row, "journal_checkpoint", "database", recovering=True),
+    ]
+
+
+def test_missing_accepted_boundary_is_a_publication_error(swap, monkeypatch, caplog):
+    routine, row = swap
+    local = routine.repository.local_step
+
+    def missing(lease, name, callback, **kwargs):
+        if name == "accept.rotate":
+            return {}
+        return local(lease, name, callback, **kwargs)
+
+    monkeypatch.setattr(routine.repository, "local_step", missing)
+    assert routine.run(row).state == "needs_attention"
+    assert diagnostics(caplog) == [expected(row, "local_publication", "other", proof=True)]
 
 
 def test_verification_deadline_is_distinct_from_publication_even_after_proof(swap, monkeypatch, caplog):

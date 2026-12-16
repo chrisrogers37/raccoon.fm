@@ -290,7 +290,9 @@ class OperationRuntime:
             result = self.local_step("accept." + name, lambda storage: commit(storage, deepcopy(applied)),
                                      journal_update=accept)
             if self.journal.accepted_step(name) is None:
-                raise ValueError("The child step's local receipt has no accepted boundary.")
+                error = ValueError("The child step's local receipt has no accepted boundary.")
+                self._diagnose("local_publication", error)
+                raise error
         except Exception as error:
             from shuffify.services.operations.control import propagate_control
             from shuffify.spotify.observation import observe_mutations
