@@ -957,10 +957,15 @@ test("a playlist hold is reviewed on demand and released only after confirmation
 test("a changed playlist requires a new decision when confirmation expires", async ({ page }) => {
   await start(page);
   const methods: string[] = [];
+  const first = { version: 1, issued_at: 1, signature: "b".repeat(64) };
+  const second = { version: 1, issued_at: 2, signature: "c".repeat(64) };
   await page.route("**/api/playlist/target/operation-review", async (route) => {
     const method = route.request().method();
     methods.push(method);
+    const fresh = methods.length > 2;
     if (method === "POST") {
+      expect(route.request().postDataJSON()).toEqual({ review: fresh ? second : first });
+      if (fresh) return route.fulfill({ json: { success: true, message: "Released." } });
       return route.fulfill({
         status: 409,
         json: { success: false, message: "Review the playlist again.", category: "error" },
@@ -970,8 +975,12 @@ test("a changed playlist requires a new decision when confirmation expires", asy
       json: {
         success: true,
         message: "Playlist review loaded.",
-        review: { version: 1, issued_at: 1, signature: "b".repeat(64) },
-        evidence: { history: "acknowledged", version_matches: false, order_matches: false },
+        review: fresh ? second : first,
+        evidence: {
+          history: "acknowledged",
+          version_matches: false,
+          order_matches: fresh ? null : false,
+        },
       },
     });
   });
@@ -988,7 +997,13 @@ test("a changed playlist requires a new decision when confirmation expires", asy
   await expect(keep).toHaveCount(0);
   await expect(load).toBeEnabled();
   await expect(panel).not.toContainText("differ from the record");
-  expect(methods).toEqual(["GET", "POST"]);
+  await load.click();
+  await expect(panel).toContainText("couldn’t verify the resulting order");
+  await expect(panel).toContainText("The Spotify version has changed.");
+  await expect(panel).toContainText("We couldn’t check the full track order.");
+  await keep.click();
+  await expect(panel).toContainText("Released.");
+  expect(methods).toEqual(["GET", "POST", "GET", "POST"]);
 });
 
 test("acknowledging a playlist hold unblocks a fresh save in the same Workshop", async ({

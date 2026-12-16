@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 from .journal import DurableJournal
-from .planner import state_hash
+from .planner import TRACK_ADDED_AT, state_hash
 
 
 @dataclass(frozen=True)
@@ -13,12 +13,19 @@ class RecordedOrder:
     track_uris: tuple[str, ...]
     snapshot_id: str | None
     verified: bool
+    prior_snapshots: frozenset[str]
+    added_at: tuple[str | None, ...] | None
 
     def compare(self, snapshot_id, current):
+        matches = None
+        if current is not None:
+            matches = self.track_uris == current.track_uris
+            if matches and self.added_at is not None:
+                matches = self.added_at == tuple(current.track_added_at)
         return {
             "history": "verified" if self.verified else "acknowledged",
             "version_matches": None if not self.snapshot_id else self.snapshot_id == snapshot_id,
-            "order_matches": None if current is None else self.track_uris == current.track_uris,
+            "order_matches": matches,
         }
 
 
@@ -40,7 +47,7 @@ def recorded_order(document, playlist_id):
 def _order_for_plan(document, index):
     plan = document["plans"][index]
     batches, desired = plan.get("batches"), plan.get("desired")
-    if plan.get("kind") not in {"add", "remove", "replace", "move"} or not isinstance(desired, dict):
+    if plan.get("kind") not in ("add", "remove", "replace", "move") or not isinstance(desired, dict):
         return None
     if not isinstance(batches, list) or not batches or any(
         not isinstance(item, dict) or item.get("state") != "acknowledged" for item in batches
@@ -52,8 +59,32 @@ def _order_for_plan(document, index):
     last = batches[-1]
     if last.get("after_hash") != state_hash(desired):
         return None
+    stamps = desired.get(TRACK_ADDED_AT)
+    if plan["kind"] == "move" or stamps is not None:
+        if (not isinstance(stamps, list) or len(stamps) != len(tracks)
+                or any(stamp is not None and not isinstance(stamp, str) for stamp in stamps)):
+            return None
     snapshot = last.get("snapshot_id")
-    return RecordedOrder(tuple(tracks), snapshot if isinstance(snapshot, str) else None, _verified(document, index))
+    return RecordedOrder(
+        tuple(tracks), snapshot if isinstance(snapshot, str) else None, _verified(document, index),
+        _prior_snapshots(document, plan["resource"], last), None if stamps is None else tuple(stamps),
+    )
+
+
+def _prior_snapshots(document, playlist_id, last):
+    """Older revisions can still surface during read lag. No need to replay the track lists."""
+    resources = document.get("resources")
+    base = resources.get(playlist_id) if isinstance(resources, dict) else None
+    snapshots = [base.get("snapshot_id")] if isinstance(base, dict) else []
+    for plan in document["plans"]:
+        if plan.get("resource") != playlist_id or not isinstance(plan.get("batches"), list):
+            continue
+        for batch in plan["batches"]:
+            if isinstance(batch, dict):
+                snapshots.append(batch.get("snapshot_before"))
+                if batch is not last:
+                    snapshots.append(batch.get("snapshot_id"))
+    return frozenset(value for value in snapshots if isinstance(value, str) and value)
 
 
 def _verified(document, index):

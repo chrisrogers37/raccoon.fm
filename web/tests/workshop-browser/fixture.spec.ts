@@ -68,3 +68,13 @@ test("one Tools chooser stacks named panels and restores exact keyboard focus", 
       .count(),
   ).toBe(0);
 });
+
+test("playlist hold fixture separates prior verification from a changed order", async ({ page }) => {
+  await page.goto("/workshop/target?scenario=workshop-hold");
+  await page.getByRole("button", { name: "Playlist tools", exact: true }).click();
+  await page.getByRole("button", { name: "Review playlist hold" }).click();
+  const panel = page.getByRole("region", { name: "Playlist hold" });
+  await expect(panel).toContainText("We verified the track order");
+  await expect(panel).toContainText("The Spotify version has changed.");
+  await expect(panel).toContainText("differ from the record");
+});

@@ -283,6 +283,9 @@ def _compare_hold(api, spotify_id, playlist_id, snapshot, recorded):
     )
     from shuffify.spotify.exceptions import SpotifyForbiddenError, SpotifyNotFoundError
 
+    if snapshot != recorded.snapshot_id and snapshot in recorded.prior_snapshots:
+        return None, json_error("Spotify returned an earlier version. Review again shortly.", 409)
+
     # The repository transaction has ended. Compare a complete, stable read
     # with the same revision that was signed, never just its track count.
     try:
@@ -295,4 +298,8 @@ def _compare_hold(api, spotify_id, playlist_id, snapshot, recorded):
         return None, json_error("This playlist is unavailable or you cannot edit it.", 403)
     except (IncompletePlaylistRead, UnsupportedPlaylistItems):
         current = None
-    return recorded.compare(snapshot, current), None
+    evidence = recorded.compare(snapshot, current)
+    # The rows can lag even when both metadata reads show the acknowledged revision.
+    if evidence["version_matches"] and evidence["order_matches"] is False:
+        return None, json_error("Spotify returned inconsistent track data. Review again shortly.", 409)
+    return evidence, None
