@@ -52,6 +52,7 @@ LEASED_STATES = frozenset({"running", "compensating"})
 TERMINAL_STATES = frozenset({"succeeded", "failed", "rolled_back", "needs_attention"})
 _STATUS = {"succeeded": "success", "failed": "failed", "rolled_back": "failed_rolled_back", "needs_attention": "failed"}
 _UNSET = object()
+_HOLD_PURPOSE = "shuffify.playlist.attention.v1"
 _CODE = re.compile(r"[a-z][a-z0-9_]{0,79}\Z")
 _PRIVATE_FIELDS = frozenset({
     "journal", "payload", "lease_owner", "lease_expires_at", "heartbeat_at", "authorization", "client_secret",
@@ -511,27 +512,43 @@ class OperationRepository:
                 return row
         return None
 
+    @staticmethod
+    def _hold_facts(workspace_id, playlist_id, snapshot_id, row, playlist_revision):
+        facts = dict(workspace_id=workspace_id, playlist_id=playlist_id, snapshot_id=snapshot_id, operation_id=row.id)
+        if playlist_revision is not None:
+            facts["playlist_revision"] = playlist_revision
+        return facts
+
+    def attention_hold(self, workspace_id, playlist_id, snapshot_id, *, playlist_revision):
+        """Issue a token and capture private comparison data from the very same blocker."""
+        from shuffify.services import signed_digest
+
+        from .hold_review import recorded_order
+
+        with self._transaction(write=False) as session:
+            row = self._unresolved_attention(session, workspace_id, [playlist_id])
+            if row is None:
+                return None, None
+            facts = self._hold_facts(workspace_id, playlist_id, snapshot_id, row, playlist_revision)
+            order = recorded_order(row.journal, playlist_id) if row.workspace_id == workspace_id else None
+            return signed_digest.issue(_HOLD_PURPOSE, facts), order
+
     def attention_review(self, workspace_id, playlist_id, snapshot_id, *, confirmation=_UNSET, storage=None,
                          playlist_revision=None):
         """Bind a review to one actor, Spotify version and blocking row, without exposing the row ID."""
         from shuffify.services import signed_digest
 
         applying = confirmation is not _UNSET
-        purpose = "shuffify.playlist.attention.v1"
         # Delegated approvals share this transaction with the single-use confirmation receipt.
         transaction = self._transaction(write=applying) if storage is None else nullcontext(storage)
         with transaction as session:
             row = self._unresolved_attention(session, workspace_id, [playlist_id], lock=applying)
             if row is None:
                 return None
-            facts = dict(
-                workspace_id=workspace_id, playlist_id=playlist_id, snapshot_id=snapshot_id, operation_id=row.id,
-            )
-            if playlist_revision is not None:
-                facts["playlist_revision"] = playlist_revision
+            facts = self._hold_facts(workspace_id, playlist_id, snapshot_id, row, playlist_revision)
             if not applying:
-                return signed_digest.issue(purpose, facts)
-            if signed_digest.verify(purpose, facts, confirmation, max_age_s=900) is not None:
+                return signed_digest.issue(_HOLD_PURPOSE, facts)
+            if signed_digest.verify(_HOLD_PURPOSE, facts, confirmation, max_age_s=900) is not None:
                 return None
             journal = deepcopy(row.journal or {})
             acknowledgements = journal.setdefault("runtime", {}).setdefault("acknowledgements", {})

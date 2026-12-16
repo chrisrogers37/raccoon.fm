@@ -271,9 +271,8 @@ def playlist_operation_review(playlist_id, api=None, workspace=None):
         if not isinstance(body, dict) or set(body) != {"review"} or not isinstance(body["review"], dict):
             return json_error("Load a playlist review before acknowledging it.", 400)
 
-    playlist, error = read_editor_playlist(
-        api, playlist_id, workspace.spotify_connection.spotify_id, with_snapshot=True
-    )
+    spotify_id = workspace.spotify_connection.spotify_id
+    playlist, error = read_editor_playlist(api, playlist_id, spotify_id, with_snapshot=True)
     if error:
         return error
     from shuffify.services.owner.holds import playlist_revision
@@ -286,6 +285,49 @@ def playlist_operation_review(playlist_id, api=None, workspace=None):
                                      playlist_revision=revision):
             return json_error("This review has changed or expired. Review the playlist again.", 409)
         return json_success("Released the reviewed hold on this playlist.")
-    review = repo.attention_review(workspace.id, playlist_id, snapshot, playlist_revision=revision)
+    review, recorded = repo.attention_hold(workspace.id, playlist_id, snapshot, playlist_revision=revision)
+    evidence = None
+    if recorded is not None:
+        evidence, error = _compare_hold(api, spotify_id, playlist_id, snapshot, recorded)
+        if error:
+            return error
+        # Metadata and edit access can change during paging without a new track snapshot.
+        latest, error = read_editor_playlist(api, playlist_id, spotify_id, with_snapshot=True)
+        if error:
+            return error
+        if playlist_revision(latest) != revision:
+            return json_error("The playlist changed while loading. Review it again.", 409)
     metadata = {key: playlist.get(key) for key in ("name", "description", "public")} if review else None
-    return json_success("Playlist review loaded.", review=review, current_metadata=metadata)
+    return json_success("Playlist review loaded.", review=review, current_metadata=metadata, evidence=evidence)
+
+
+def _compare_hold(api, spotify_id, playlist_id, snapshot, recorded):
+    from shuffify.services.playlist_service import PlaylistAccessError
+    from shuffify.services.workshop_commit_service import (
+        IncompletePlaylistRead,
+        PlaylistChangedDuringRead,
+        UnsupportedPlaylistItems,
+        WorkshopCommitService,
+    )
+    from shuffify.spotify.exceptions import SpotifyForbiddenError, SpotifyNotFoundError
+
+    if snapshot != recorded.snapshot_id and snapshot in recorded.prior_snapshots:
+        return None, json_error("Spotify returned an earlier version. Review again shortly.", 409)
+
+    # The repository transaction has ended. Compare a complete, stable read
+    # with the same revision that was signed, never just its track count.
+    try:
+        current = WorkshopCommitService(api).read_complete(playlist_id, spotify_id)
+        if current.snapshot_id != snapshot:
+            raise PlaylistChangedDuringRead()
+    except PlaylistChangedDuringRead:
+        return None, json_error("The playlist changed while loading. Review it again.", 409)
+    except (PlaylistAccessError, SpotifyForbiddenError, SpotifyNotFoundError):
+        return None, json_error("This playlist is unavailable or you cannot edit it.", 403)
+    except (IncompletePlaylistRead, UnsupportedPlaylistItems):
+        current = None
+    evidence = recorded.compare(snapshot, current)
+    # The rows can lag even when both metadata reads show the acknowledged revision.
+    if evidence["version_matches"] and evidence["order_matches"] is False:
+        return None, json_error("Spotify returned inconsistent track data. Review again shortly.", 409)
+    return evidence, None

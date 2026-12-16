@@ -510,6 +510,7 @@ def test_acknowledging_a_playlist_hold_checks_the_editor_at_confirmation(store, 
         assert repo.get(parent.id).journal == {"plans": plans}
         return
     assert review.status_code == 200
+    assert review.json["evidence"] is None  # Never expose another workspace’s history.
     token = review.json["review"]
     assert set(token) == {"signature", "version", "issued_at"}
     if actor == "alice":
@@ -525,6 +526,107 @@ def test_acknowledging_a_playlist_hold_checks_the_editor_at_confirmation(store, 
     assert auth_client.get(f"/api/operations/{parent.id}").status_code == 404
     assert playlist.version == initial_version + 1
     assert repo.enqueue(kind="example", workspace_id=editor.id, targets=[playlist.id], payload={}).state == "queued"
+
+
+@pytest.mark.parametrize("case", [
+    "matching", "changed", "same_order", "incomplete", "during_read", "metadata_during_read", "shared",
+    "missing_items", "unsupported", "access_lost",
+])
+def test_hold_review_compares_only_the_editors_playlist_without_writing(
+    store, auth, playlist_client, monkeypatch, case,
+):
+    from shuffify.models.db import db
+    from shuffify.services.operations.planner import plan
+    from shuffify.services.operations.repository import OperationRepository
+    from tests.workspaces import new_workspace, session_values
+
+    playlist = store.playlists[pid("bob-road-trip")]
+    author = new_workspace("original-writer" if case == "shared" else "bob")
+    editor = new_workspace("bob") if case == "shared" else author
+    db.session.add_all([editor, author])
+    db.session.commit()
+    with playlist_client.session_transaction() as session:
+        session.update(session_values(editor))
+    client = SpotifyAPI(log_in(auth, "bob"), auth)
+    monkeypatch.setattr("shuffify.routes.require_auth", lambda: client)
+    path = f"/api/playlist/{playlist.id}/operation-review"
+    repo = OperationRepository()
+    row = repo.enqueue(kind="example", workspace_id=author.id, targets=[playlist.id, "other"], payload={})
+    lease = repo.claim(operation_id=row.id)
+    desired, batches = plan("replace", playlist.id, {"track_uris": [], "metadata": {}}, uris=playlist.uris)
+    for batch in batches:
+        batch.update(state="acknowledged", last_http_status=201, snapshot_id=playlist.snapshot_id)
+    if case == "incomplete":
+        batches[-1]["state"] = "dispatched"
+    document = {
+        "phase": "forward",
+        "plans": [{"resource": playlist.id, "kind": "replace", "desired": desired, "batches": batches},
+                  {"resource": "other", "kind": "add", "batches": [{"state": "dispatched"}]}],
+        "boundaries": {"accepted": [{"start": 0, "end": 1, "state": "accepted"}]},
+    }
+    repo.checkpoint(lease, document)
+    repo.finish(lease, "needs_attention")
+    if case in {"changed", "same_order"}:
+        playlist.version += 1
+    if case == "changed":
+        playlist.entries.reverse()
+        assert playlist.uris != desired["track_uris"]
+    if case in {"during_read", "metadata_during_read"}:
+        items = client.get_playlist_items_raw
+
+        def change(*args, **kwargs):
+            result = items(*args, **kwargs)
+            if case == "metadata_during_read":
+                playlist.description = "Changed while reading items"
+            else:
+                playlist.version += 1
+            return result
+
+        monkeypatch.setattr(client, "get_playlist_items_raw", change)
+
+    if case in {"missing_items", "access_lost", "unsupported", "shared", "incomplete"}:
+        from shuffify.services.workshop_commit_service import (
+            IncompletePlaylistRead,
+            UnsupportedPlaylistItems,
+            WorkshopCommitService,
+        )
+        from shuffify.spotify.exceptions import SpotifyNotFoundError
+
+        def unavailable(*args, **kwargs):
+            if case in {"shared", "incomplete"}:
+                pytest.fail("No full comparison is needed without a private recorded order")
+            if case == "unsupported":
+                raise UnsupportedPlaylistItems()
+            if case == "access_lost":
+                raise SpotifyNotFoundError("private")
+            raise IncompletePlaylistRead()
+
+        monkeypatch.setattr(WorkshopCommitService, "read_complete", unavailable)
+
+    response = playlist_client.get(path)
+    assert not any("attempt_id" in call for call in store.calls)
+    assert not repo.get(row.id).journal.get("runtime", {}).get("acknowledgements")
+    assert playlist.uris[0] not in response.get_data(as_text=True)
+    if case in {"during_read", "metadata_during_read", "access_lost"}:
+        assert response.status_code == (403 if case == "access_lost" else 409)
+        assert "review" not in response.json
+        return
+    assert response.status_code == 200 and response.json["review"]
+    if case in {"incomplete", "shared"}:
+        assert response.json["evidence"] is None
+    else:
+        assert response.json["evidence"] == {
+            "history": "verified", "version_matches": case in {"matching", "missing_items", "unsupported"},
+            "order_matches": None if case in {"missing_items", "unsupported"} else case != "changed",
+        }
+    assert response.json["current_metadata"]["name"] == playlist.name
+    playlist.description = "Edited without a snapshot change"
+    assert playlist_client.post(path, json={"review": response.json["review"]}).status_code == 409
+    renewed = playlist_client.get(path).json
+    assert renewed["current_metadata"]["description"] == playlist.description
+    assert playlist_client.post(path, json={"review": renewed["review"]}).status_code == 200
+    assert not any("attempt_id" in call for call in store.calls)
+    assert repo.attention_review(author.id, "other", "other-version")
 
 
 def sign_in_to_raid(client, auth, actor):

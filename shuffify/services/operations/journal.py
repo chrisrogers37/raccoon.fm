@@ -189,7 +189,7 @@ class DurableJournal:
         return deepcopy(current)
 
     @staticmethod
-    def _step_proof(document, current):
+    def step_proof(document, current):
         return state_hash({"name": current["name"], "start": current["start"], "end": len(document["plans"]),
                            "plans": document["plans"], "resources": document["resources"],
                            "baselines": current["baselines"],
@@ -229,7 +229,7 @@ class DurableJournal:
             raise JournalError("Unfinished mutation plans cannot be accepted")
         if self._reconcile(on_verified=on_verified, stage="spotify_verification"):
             raise NeedsAttention(self.doc["recovery"]["reason"])
-        proof = self._step_proof(self.doc, current)
+        proof = self.step_proof(self.doc, current)
         current["verified"] = {"end": len(self.doc["plans"]), "proof": proof}
         self.doc["boundaries"]["revision"] += 1
         self._save()
@@ -246,7 +246,7 @@ class DurableJournal:
             raise JournalError("The domain step cannot be accepted")
         verified = current.get("verified", {})
         if (verified.get("proof") != proof or verified.get("end") != len(document["plans"])
-                or DurableJournal._step_proof(document, current) != proof
+                or DurableJournal.step_proof(document, current) != proof
                 or any(item["state"] != "acknowledged" for step in document["plans"][current["start"]:]
                        for item in step["batches"])):
             raise JournalError("The domain step's verification is stale")
