@@ -24,7 +24,9 @@ raccoon workspace use --workspace home
 raccoon auth status
 ```
 
-Sign in through the browser and approve the intended workspace within 10 minutes. The browser returns to a local callback. Before you approve, press Ctrl+C in the terminal to cancel. If the request expires, close that tab and repeat the login command. If sign-in stops after approval, check [CLI sessions](https://raccoon.fm/settings#cli-sessions) and revoke any unused session matching the new grant reference.
+Sign in through the browser and approve the intended workspace within 10 minutes. The browser returns to a local callback. Before you approve, press Ctrl+C in the terminal to cancel. If the request expires, close that tab and repeat the login command.
+
+If sign-in stops after approval, check [CLI sessions](https://raccoon.fm/settings#cli-sessions). Match the new session by its `grant_ref` if the CLI returned one. If the reply was lost, check **Signed in** and **Last used** for recent sessions. Select **Sign out** only for a session you recognize as unused.
 
 Other workspaces stay usable while you sign in. A second login returns `sign_in_in_progress` until the first finishes. If an older CLI claims the same alias during sign-in, the first saved workspace keeps it. Raccoon tries to revoke the unused session. If you see `revocation_unknown`, use the returned grant reference to revoke that session in Settings.
 
