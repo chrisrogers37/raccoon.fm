@@ -180,6 +180,9 @@ class OperationRuntime:
         return self._api
 
     def _diagnose(self, stage, error):
+        # A standalone executor can use the journal without a claimed operation.
+        if getattr(self.lease, "operation_id", None) is None:
+            return
         log_failure(self.lease, stage, error, proof_retained=self._verified_step is not None)
 
     @contextmanager
