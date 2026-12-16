@@ -529,7 +529,8 @@ def test_acknowledging_a_playlist_hold_checks_the_editor_at_confirmation(store, 
 
 
 @pytest.mark.parametrize("case", [
-    "matching", "changed", "same_order", "incomplete", "during_read", "shared", "missing_items", "access_lost",
+    "matching", "changed", "same_order", "incomplete", "during_read", "shared",
+    "missing_items", "unsupported", "access_lost",
 ])
 def test_hold_review_compares_only_the_editors_playlist_without_writing(
     store, auth, playlist_client, monkeypatch, case,
@@ -580,11 +581,19 @@ def test_hold_review_compares_only_the_editors_playlist_without_writing(
 
         monkeypatch.setattr(client, "get_playlist_items_raw", change)
 
-    if case in {"missing_items", "access_lost"}:
-        from shuffify.services.workshop_commit_service import IncompletePlaylistRead, WorkshopCommitService
+    if case in {"missing_items", "access_lost", "unsupported", "shared", "incomplete"}:
+        from shuffify.services.workshop_commit_service import (
+            IncompletePlaylistRead,
+            UnsupportedPlaylistItems,
+            WorkshopCommitService,
+        )
         from shuffify.spotify.exceptions import SpotifyNotFoundError
 
         def unavailable(*args, **kwargs):
+            if case in {"shared", "incomplete"}:
+                pytest.fail("No full comparison is needed without a private recorded order")
+            if case == "unsupported":
+                raise UnsupportedPlaylistItems()
             if case == "access_lost":
                 raise SpotifyNotFoundError("private")
             raise IncompletePlaylistRead()
@@ -604,8 +613,8 @@ def test_hold_review_compares_only_the_editors_playlist_without_writing(
         assert response.json["evidence"] is None
     else:
         assert response.json["evidence"] == {
-            "history": "verified", "version_matches": case in {"matching", "missing_items"},
-            "order_matches": None if case == "missing_items" else case != "changed",
+            "history": "verified", "version_matches": case in {"matching", "missing_items", "unsupported"},
+            "order_matches": None if case in {"missing_items", "unsupported"} else case != "changed",
         }
     assert response.json["current_metadata"]["name"] == playlist.name
     playlist.description = "Edited without a snapshot change"

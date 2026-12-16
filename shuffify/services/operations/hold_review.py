@@ -43,14 +43,12 @@ def recorded_order(document, playlist_id):
         return None
     for index in reversed(range(len(plans))):
         plan = plans[index]
-        if plan.get("resource") != playlist_id:
-            continue
-        return _order_for_plan(document, index)
+        if plan.get("resource") == playlist_id:
+            return _order_for_plan(document, index, plan)
     return None
 
 
-def _order_for_plan(document, index):
-    plan = document["plans"][index]
+def _order_for_plan(document, index, plan):
     batches, desired = plan.get("batches"), plan.get("desired")
     if plan.get("kind") not in ("add", "remove", "replace", "move") or not isinstance(desired, dict):
         return None

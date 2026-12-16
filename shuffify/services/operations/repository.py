@@ -519,13 +519,13 @@ class OperationRepository:
             facts["playlist_revision"] = playlist_revision
         return facts
 
-    def attention_hold(self, workspace_id, playlist_id, snapshot_id, *, playlist_revision=None, storage=None):
+    def attention_hold(self, workspace_id, playlist_id, snapshot_id, *, playlist_revision):
         """Issue a token and capture private comparison data from the very same blocker."""
         from shuffify.services import signed_digest
 
         from .hold_review import recorded_order
 
-        with (self._transaction(write=False) if storage is None else nullcontext(storage)) as session:
+        with self._transaction(write=False) as session:
             row = self._unresolved_attention(session, workspace_id, [playlist_id])
             if row is None:
                 return None, None
@@ -538,16 +538,16 @@ class OperationRepository:
         """Bind a review to one actor, Spotify version and blocking row, without exposing the row ID."""
         from shuffify.services import signed_digest
 
-        if confirmation is _UNSET:
-            return self.attention_hold(
-                workspace_id, playlist_id, snapshot_id, playlist_revision=playlist_revision, storage=storage,
-            )[0]
+        applying = confirmation is not _UNSET
         # Delegated approvals share this transaction with the single-use confirmation receipt.
-        with (self._transaction(write=True) if storage is None else nullcontext(storage)) as session:
-            row = self._unresolved_attention(session, workspace_id, [playlist_id], lock=True)
+        transaction = self._transaction(write=applying) if storage is None else nullcontext(storage)
+        with transaction as session:
+            row = self._unresolved_attention(session, workspace_id, [playlist_id], lock=applying)
             if row is None:
                 return None
             facts = self._hold_facts(workspace_id, playlist_id, snapshot_id, row, playlist_revision)
+            if not applying:
+                return signed_digest.issue(_HOLD_PURPOSE, facts)
             if signed_digest.verify(_HOLD_PURPOSE, facts, confirmation, max_age_s=900) is not None:
                 return None
             journal = deepcopy(row.journal or {})

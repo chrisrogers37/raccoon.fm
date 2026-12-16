@@ -954,21 +954,36 @@ test("a playlist hold is reviewed on demand and released only after confirmation
   expect(methods).toEqual(["GET", "POST"]);
 });
 
+test("a lagging playlist hold read cannot be confirmed", async ({ page }) => {
+  await start(page);
+  await page.route("**/api/playlist/target/operation-review", (route) => route.fulfill({
+    status: 409,
+    json: { success: false, error_code: "conflict", message: "Review again shortly.", category: "error" },
+  }));
+  await page.getByRole("button", { name: "Playlist tools", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Playlist hold" });
+  await panel.getByRole("button", { name: "Review playlist hold" }).click();
+  await expect(panel).toContainText("Review again shortly.");
+  await expect(panel.getByRole("button", { name: "Keep current playlist and release hold" })).toHaveCount(0);
+});
+
 test("a changed playlist requires a new decision when confirmation expires", async ({ page }) => {
   await start(page);
   const methods: string[] = [];
+  let reads = 0;
   const first = { version: 1, issued_at: 1, signature: "b".repeat(64) };
   const second = { version: 1, issued_at: 2, signature: "c".repeat(64) };
   await page.route("**/api/playlist/target/operation-review", async (route) => {
     const method = route.request().method();
     methods.push(method);
-    const fresh = methods.length > 2;
+    if (method === "GET") reads++;
+    const fresh = reads > 1;
     if (method === "POST") {
       expect(route.request().postDataJSON()).toEqual({ review: fresh ? second : first });
       if (fresh) return route.fulfill({ json: { success: true, message: "Released." } });
       return route.fulfill({
         status: 409,
-        json: { success: false, message: "Review the playlist again.", category: "error" },
+        json: { success: false, error_code: "conflict", message: "Review the playlist again.", category: "error" },
       });
     }
     return route.fulfill({
@@ -996,6 +1011,7 @@ test("a changed playlist requires a new decision when confirmation expires", asy
   await keep.click();
   await expect(keep).toHaveCount(0);
   await expect(load).toBeEnabled();
+  await expect(panel).toContainText("Review the playlist again.");
   await expect(panel).not.toContainText("differ from the record");
   await load.click();
   await expect(panel).toContainText("couldn’t verify the resulting order");

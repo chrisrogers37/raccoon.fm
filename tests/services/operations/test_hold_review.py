@@ -83,6 +83,25 @@ def test_review_of_a_real_held_rotation_rejects_lag(rotation, monkeypatch, lag):
         assert "review" not in response.json
 
 
+def test_delegated_hold_keeps_a_bare_token_bound_to_the_revision(rotation, monkeypatch):  # noqa: F811
+    from sqlalchemy.orm import Session
+
+    from shuffify.models.db import db
+
+    row, _ = rotation.enqueue("rotate", origin="scheduler", params={"target_size": 3, "rotation_count": 1})
+    crash_after_checkpoint(rotation, row, monkeypatch, after_batches(4))
+    assert exhaust_recovery_reads(rotation, row, monkeypatch, rotation.run).state == "needs_attention"
+    args = rotation.workspace.id, "target", rotation.world.playlists["target"]["snapshot_id"]
+    review = rotation.repository.attention_review
+    with Session(db.engine) as storage:
+        token = review(*args, storage=storage, playlist_revision="original")
+        assert set(token) == {"version", "issued_at", "signature"}
+        assert review(*args, storage=storage, confirmation=token, playlist_revision="edited") is None
+        assert review(*args, storage=storage, confirmation=token, playlist_revision="original") is True
+    # The caller rolled back the transaction, so the hold must still exist.
+    assert review(*args, playlist_revision="original")
+
+
 def test_move_compares_duplicate_occurrences_and_requires_their_dates():
     from shuffify.services.operations.planner import state_hash
     from shuffify.services.workshop_commit_service import ObservedPlaylist

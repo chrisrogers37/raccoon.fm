@@ -120,22 +120,19 @@ function HoldDecision({ playlistId, refreshHolds }: Props) {
         review ? { method: "POST", json: { review } } : {},
       );
       if (result.status !== "completed") throw new Error("Reload this review.");
-      if (review) {
-        setHold(null);
-        setMessage(result.data.message);
-      } else {
-        const { review: next, evidence = null } = result.data;
-        setHold(next ? { review: next, evidence, current: result.data.current_metadata ?? null } : null);
-        setMessage(next ? "" : "This playlist has no hold to review.");
+      const { review: next, evidence = null, current_metadata: current = null, message } = result.data;
+      if (!review && next) {
+        setHold({ review: next, evidence, current });
+        return;
       }
-      if (review || !result.data.review) {
-        try {
-          await refreshHolds?.();
-        } catch {
-          setMessage(review
-            ? "The hold was released. Review again to refresh the Workshop receipt."
-            : "This playlist has no hold. Review again to refresh the Workshop receipt.");
-        }
+      setHold(null);
+      setMessage(review ? message : "This playlist has no hold to review.");
+      try {
+        await refreshHolds?.();
+      } catch {
+        setMessage(review
+          ? "The hold was released. Review again to refresh the Workshop receipt."
+          : "This playlist has no hold. Review again to refresh the Workshop receipt.");
       }
     } catch (error) {
       setHold(null);
