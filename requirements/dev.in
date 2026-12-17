@@ -14,7 +14,7 @@ playwright==1.65.1
 
 # Code Quality
 # ruff handles lint and import sorting; config in pyproject.toml.
-ruff==0.17.5
+ruff==0.17.6
 
 # scripts/extract-spotify-shapes.py
 PyYAML>=6.0.3
