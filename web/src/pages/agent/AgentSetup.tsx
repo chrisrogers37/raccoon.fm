@@ -79,7 +79,7 @@ function ClientSteps({ client, endpoint }: { client: OauthClient; endpoint: stri
           {client === "claude" && <p>In a new Claude Code session, check that the connector is active under claude.ai in <code>/mcp</code>. If it’s still starting, wait until it connects before asking Claude to find Raccoon’s tools.</p>}
         </>
       ) : client !== "claude-desktop" && <DirectSteps client={client} endpoint={endpoint} />}
-      <CheckAgentRead connector={account ? "Raccoon" : oauthEntry} clientName={name} sharedClaude={account} />
+      <CheckAgentRead connector={account ? "Raccoon" : oauthEntry} client={client} sharedClaude={account} />
       {(client === "codex" || client === "codex-desktop") && (
         <p className="sh-field-help">
           {client === "codex" && "Use an interactive Codex session for previews. "}
@@ -129,13 +129,24 @@ function DirectSteps({ client, endpoint }: { client: Exclude<OauthClient, "claud
   );
 }
 
-export function CheckAgentRead({ connector, clientName = "agent", sharedClaude = false }: {
-  connector: string; clientName?: string; sharedClaude?: boolean;
+export function CheckAgentRead({ connector, client, sharedClaude = false }: {
+  connector: string; client?: OauthClient; sharedClaude?: boolean;
 }) {
+  const clientName = client ? oauthClients[client].name : "agent";
   return (
     <>
       <h3>Check access</h3>
-      <p>In a new {clientName} session, ask “Use {connector} to check whether my Raccoon workspace is set up.”</p>
+      {client === "codex" || client === "codex-desktop" ? (
+        <>
+          <p>Paste this into a new {clientName} session. The server mention asks Codex to wait for Raccoon to connect.</p>
+          <CopyValue
+            label={`${clientName} setup prompt`}
+            value={`Use [$${connector}](mcp://${connector}) to call get_setup_status. Report only whether my Raccoon workspace is ready.`}
+          />
+        </>
+      ) : (
+        <p>In a new {clientName} session, ask “Use {connector} to check whether my Raccoon workspace is set up.”</p>
+      )}
       <p className="sh-field-help">
         In that session, check that the agent called <code>get_setup_status</code> on {connector} and got a successful result.
         Then select Refresh under Connections and look for a new successful setup read{sharedClaude ? " from Claude" : ""} in History at the time of your request.

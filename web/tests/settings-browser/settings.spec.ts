@@ -1100,6 +1100,12 @@ test("Activity email lets a signed-out owner sign in and paste the verification 
 });
 
 test("agent setup offers four clients and shows Connected after the first read", async ({ page }) => {
+  await page.addInitScript(() => {
+    let copied = "";
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: async (text: string) => { copied = text; }, readText: async () => copied },
+    });
+  });
   let mcp = "https://raccoon.fm/mcp";
   const ref = "AbCdEf0123456789abcdEF";
   let verified: string | null = null;
@@ -1184,6 +1190,11 @@ test("agent setup offers four clients and shows Connected after the first read",
   const discovery = setup.getByText(/type \/mcp/i);
   await expect(discovery).toContainText("raccoon-web is connected and its tools are available");
   await expect(discovery).toContainText("“Connected” after a Codex CLI read");
+  // A plain server name can miss a slow optional server on the first turn.
+  const prompt = "Use [$raccoon-web](mcp://raccoon-web) to call get_setup_status. Report only whether my Raccoon workspace is ready.";
+  await expect(setup.getByLabel("Codex Desktop setup prompt", { exact: true })).toHaveText(prompt);
+  await setup.getByRole("button", { name: "Copy Codex Desktop setup prompt" }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(prompt);
   const sessionCheck = setup.getByText(/in that session, check that the agent called/i);
   await expect(sessionCheck).toContainText("get_setup_status on raccoon-web");
   await expect(sessionCheck).toContainText("new successful setup read in History");
@@ -1195,6 +1206,7 @@ test("agent setup offers four clients and shows Connected after the first read",
   await expect(page.getByText("Use a token instead")).toBeVisible();
 
   await client.selectOption("claude");
+  await expect(setup.getByText(/mcp:\/\/raccoon-web/)).toHaveCount(0);
   // Public endpoint: the account connector is the primary Claude Code path, with one check prompt.
   await expect(discovery).toHaveCount(0);
   await expect(sessionCheck).toContainText("get_setup_status on Raccoon");
@@ -1264,9 +1276,8 @@ test("agent setup offers four clients and shows Connected after the first read",
   await expect(connection.getByText("First successful read", { exact: true })).toBeVisible();
   await expect(connection.getByText("2026-12-04 11:00 UTC", { exact: true })).toBeVisible();
   await expect(page.getByText(/Read setup status: Succeeded/)).toBeVisible();
-  await expect(setup.getByText(
-    "In a new Codex CLI session, ask “Use raccoon-web to check whether my Raccoon workspace is set up.”",
-  )).toBeVisible();
+  await expect(setup.getByLabel("Codex CLI setup prompt", { exact: true })).toHaveText(prompt);
+  await expect(setup.getByText(/new Codex CLI session/)).toBeVisible();
   await expect(setup.getByText(/go to sign-in only if its URL matches/)).toBeVisible();
 
   // Returning from the agent updates connection status without discarding older history.
