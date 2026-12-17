@@ -99,6 +99,9 @@ function DirectSteps({ client, endpoint }: { client: Exclude<OauthClient, "claud
         <p>If the entry is missing, select <strong>Add server → Streamable HTTP</strong>. Enter <code>{oauthEntry}</code> and this URL, select <strong>Save</strong>, then <strong>Restart</strong>.</p>
         <CopyValue label="Codex Desktop MCP endpoint" value={endpoint} />
         <p>Select <strong>Authenticate</strong> if prompted, then review access in Raccoon.</p>
+        <p>Type <code>/mcp</code> in your Desktop chat. Check that <code>{oauthEntry}</code> is connected
+          and its tools are available in the chat. Raccoon can show “Connected” after a Codex CLI read
+          even if Desktop can’t find the server.</p>
       </>
     );
   }
@@ -134,9 +137,8 @@ export function CheckAgentRead({ connector, clientName = "agent", sharedClaude =
       <h3>Check access</h3>
       <p>In a new {clientName} session, ask “Use {connector} to check whether my Raccoon workspace is set up.”</p>
       <p className="sh-field-help">
-        {sharedClaude
-          ? "Select Refresh under Connections and look for a new successful setup read from Claude in History."
-          : "Then select Refresh under Connections to check for a first successful read."}
+        In that session, check that the agent called <code>get_setup_status</code> on {connector} and got a successful result.
+        Then select Refresh under Connections and look for a new successful setup read{sharedClaude ? " from Claude" : ""} in History at the time of your request.
       </p>
     </>
   );
