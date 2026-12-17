@@ -98,6 +98,11 @@ RESULTS = {
     CANCEL: (outcomes.Cancelled,),
     VISIT: (outcomes.VisitReceipt,),
 }
+# Like the input schemas, these are static. Tool availability is still checked per request.
+_OUTPUT = {
+    name: output_schema({"anyOf": [_inline_schema(model) for model in models]})
+    for name, models in RESULTS.items()
+}
 
 
 def definitions():
@@ -107,7 +112,7 @@ def definitions():
     guidance = {GET: f" {_KEEP_REVIEW}", APPLY: f" {_RECOVER}"}
     return [{
         "name": name, "description": _DESCRIPTION[name] + guidance.get(name, ""), "inputSchema": _INPUT[name],
-        "outputSchema": output_schema({"anyOf": [_inline_schema(model) for model in RESULTS[name]]}),
+        "outputSchema": _OUTPUT[name],
         "annotations": {
             "readOnlyHint": name == GET, "destructiveHint": name == APPLY,
             "idempotentHint": name in (APPLY, CANCEL, GET, VISIT),

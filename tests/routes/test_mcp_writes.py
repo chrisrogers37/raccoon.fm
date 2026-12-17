@@ -1,5 +1,6 @@
 """Exercise confirmation through /mcp and the real Workshop queue with offline Spotify data."""
 
+import gzip
 import json
 from datetime import timedelta
 
@@ -35,6 +36,25 @@ def worker(monkeypatch):
 
 def tools(app, token):
     return {row["name"]: row for row in rpc(app, token, "tools/list").json["result"]["tools"]}
+
+
+def test_compressed_catalog_tracks_current_permission_per_connection(db_app):
+    client, *_ = sign_in(db_app)
+    grant, token = create(client)
+    _, other = create(client)
+
+    def listed(credential):
+        response = rpc(db_app, credential, "tools/list", headers={"Accept-Encoding": "gzip"})
+        assert response.headers["Content-Encoding"] == "gzip"
+        return json.loads(gzip.decompress(response.data))["result"]["tools"]
+
+    initial = listed(token)
+    set_write(client, grant["ref"], True)
+    assert listed(token) == rpc(db_app, token, "tools/list").json["result"]["tools"]
+    assert listed(token) == initial + agent_writes.definitions()
+    assert listed(other) == initial
+    set_write(client, grant["ref"], False)
+    assert listed(token) == initial
 
 
 @pytest.mark.parametrize("oauth", [False, True])

@@ -1,5 +1,6 @@
 """The read-only MCP endpoint, local reads, provider lookups and draft tools."""
 
+import gzip
 import json
 import struct
 from datetime import datetime, timedelta, timezone
@@ -148,6 +149,30 @@ def test_notifications_get_202_and_the_http_surface_is_strict(mcp_app):
                       content_type="application/json", headers=auth)
     assert big.status_code == 413
     assert client.post("/mcp", json={}, headers={**auth, "Accept": "text/html"}).status_code == 406
+
+
+def test_compression_is_negotiated_only_for_tool_catalogs(mcp_app):
+    _, _, token = owner_token(mcp_app)
+    plain = rpc(mcp_app, token, "tools/list", id_="catalog<1>")
+    assert "Content-Encoding" not in plain.headers
+    headers = {"Accept-Encoding": "zstd, gzip"}
+    packed = rpc(mcp_app, token, "tools/list", id_="catalog<1>", headers=headers)
+    assert packed.headers["Content-Encoding"] == "gzip"
+    assert gzip.decompress(packed.data) == plain.data
+    assert len(packed.data) < len(plain.data) // 2
+    assert packed.content_length == len(packed.data)
+    for response in (plain, packed):
+        assert {"Authorization", "Origin", "Accept-Encoding"} <= set(response.vary)
+        assert response.headers["Cache-Control"] == "private, no-store"
+    for encoding in ("br", "gzip;q=0, *;q=1", "identity, gzip;q=0.2"):
+        response = rpc(mcp_app, token, "tools/list", headers={"Accept-Encoding": encoding})
+        assert "Content-Encoding" not in response.headers
+        assert response.json["result"] == plain.json["result"]
+    for method, params in (("tools/list", {"cursor": "bad"}), ("initialize", {}),
+                           ("tools/call", {"name": "get_setup_status"})):
+        response = rpc(mcp_app, token, method, params, headers=headers)
+        assert "Content-Encoding" not in response.headers
+        assert response.is_json
 
 
 def test_responses_are_private_cookieless_and_cross_origin_browsers_are_refused(mcp_app):
