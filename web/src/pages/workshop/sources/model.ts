@@ -1,4 +1,5 @@
 import { reviewSourceRemoval } from "../core/source-review.ts";
+import type { Occurrence } from "../core/types.ts";
 import type { JsonRecord, WorkshopTrack } from "../../../api/contracts.ts";
 import { ProtocolError } from "../../../api/errors.ts";
 import { count, id as positive, record } from "../../../api/guards.ts";
@@ -9,6 +10,7 @@ import type {
   SourceResult,
   SourceTask,
   SourceWork,
+  StagedPendingRow,
   Staging,
   PendingTrack,
 } from "./types.ts";
@@ -270,6 +272,26 @@ export function matchPendingRows<T extends PendingIdentity>(
     matches.push(row);
   }
   return matches.length === expected.size ? matches : null;
+}
+
+export function describePendingDraft(
+  reviewed: readonly StagedPendingRow[],
+  draft: readonly Occurrence[],
+): string {
+  const byKey = new Map(draft.map((row) => [row.key, row.uri]));
+  const present = new Set(byKey.values());
+  let added = 0, alreadyPresent = 0;
+  for (const row of reviewed) {
+    const key = row.draft_occurrence_key;
+    if (key && byKey.get(key) === row.track_uri)
+      added++;
+    else if (present.has(row.track_uri)) alreadyPresent++;
+  }
+  const missing = reviewed.length - added - alreadyPresent;
+  const finds = reviewed.length === 1 ? "find" : "finds";
+  const songs = added === 1 ? "song" : "songs";
+  const summary = `${reviewed.length} ${finds} reviewed · ${added} ${songs} added to draft · ${alreadyPresent} already present`;
+  return missing ? `${summary} · ${missing} missing from draft` : summary;
 }
 
 export function pendingTrack(track: PendingTrack): WorkshopTrack {

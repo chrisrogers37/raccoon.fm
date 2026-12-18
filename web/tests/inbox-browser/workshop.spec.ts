@@ -9,9 +9,11 @@ import {
   error,
   inboxPanel,
   morning,
+  pending,
   test,
 } from "./fixtures";
 import type { Page } from "@playwright/test";
+import { workshopContext, workshopTrack } from "../../src/fixtures/workshop";
 
 const heading = (page: Page, name: string) =>
   page.getByRole("heading", { name, exact: true });
@@ -162,9 +164,9 @@ test("same-target history handoff refreshes a surviving controller and preserves
   await page.evaluate(() => history.go(-2));
   await expect(page).toHaveURL(/\/workshop\/target\?tool=inbox$/);
   await expect(
-    panel.getByRole("heading", { name: "Pending tracks (2)" }),
+    panel.getByRole("heading", { name: "Left to review (2)" }),
   ).toBeVisible();
-  await expect(panel.getByText(/1 pending IDs staged/)).toBeVisible();
+  await expect(panel).toContainText("1 find reviewed · 1 song added to draft · 0 already present");
   await expect(
     panel.locator('[data-pending-id="14"],[data-pending-id="13"]'),
   ).toHaveCount(0);
@@ -175,6 +177,55 @@ test("same-target history handoff refreshes a surviving controller and preserves
   );
   await expect(draft.getByText("Night Drive", { exact: true })).toHaveCount(0);
 });
+
+for (const added of [6, 0]) {
+  test(`review keeps seven finds pending with ${added} draft additions and separate collection cleanup`, async ({
+    page,
+    backend,
+  }) => {
+    const songs = [1, 3, 4, 5, 6, 7, 8];
+    backend.rows = songs.map((id) => pending("target", id, workshopTrack(id).name));
+    if (!added) {
+      const target = workshopContext();
+      target.tracks.push(...songs.slice(1).map((id) => workshopTrack(id)));
+      target.playlist.total_tracks = target.tracks.length;
+      await page.route("**/api/workshop/target", (route) => route.fulfill({ json: target }));
+    }
+    await page.route("**/api/workshop/target/source-context?*", (route) =>
+      route.fulfill({
+        json: {
+          success: true,
+          target: { id: "target", name: evening },
+          raid: {
+            id: "collection",
+            name: "Collected discoveries",
+            snapshot_id: "collection-1",
+            baseline_track_uris: [workshopTrack(1).uri, workshopTrack(4).uri],
+          },
+          archive: null,
+        },
+      }),
+    );
+    await page.goto("/workshop/target?tool=inbox");
+    const panel = inboxPanel(page);
+    await panel.getByRole("button", { name: "Add all to draft" }).click();
+    const counts = `7 finds reviewed · ${added} songs added to draft · ${7 - added} already present`;
+    await expect(panel).toContainText(counts);
+    await expect(panel.getByRole("heading", { name: "Left to review (0)" })).toBeVisible();
+    await expect(panel).toContainText("Reviewed finds stay pending");
+    await expect(panel.locator("[data-pending-id]")).toHaveCount(0);
+    await closeInbox(page);
+    await expect(page.locator("[data-occurrence]")).toHaveCount(9);
+    await page.getByRole("button", { name: "Review changes", exact: true }).click();
+    const sources = page.getByRole("region", { name: "Source changes after target save" });
+    await expect(sources).toContainText(counts);
+    await expect(sources).toContainText("All 7 stay pending until the save and collection cleanup both succeed.");
+    await expect(sources).toContainText("2 tracks will be removed from Collected discoveries.");
+    await sources.getByText("Tracks leaving this source").click();
+    await expect(sources.locator("details li")).toHaveText([/First Light/, /Example Track 4/]);
+    await expect(page.getByRole("button", { name: "Save to Spotify", exact: true })).toBeEnabled();
+  });
+}
 
 for (const timing of [
   "immediately after editing",

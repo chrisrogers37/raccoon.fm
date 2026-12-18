@@ -21,6 +21,7 @@ import { remap, sameObservedRows } from "./core/occurrences";
 import { OperationRestoration } from "../../components/results/OperationRestoration";
 import { useClock } from "../library/hooks";
 import { PlaylistHold } from "./PlaylistHold";
+import { describePendingDraft } from "./sources/model";
 export function ActorTask({
   actor,
   children,
@@ -556,14 +557,37 @@ export function ReviewPanel({
                           task.kind === "archive_append"
                             ? []
                             : task.body.source_review?.track_uris ?? [];
+                        const inbox = task.kind === "raid_promotion"
+                          ? r.staging.find(
+                              (entry) =>
+                                entry.kind === "raid_promotion" &&
+                                entry.pending_rows.length === task.body.track_ids.length &&
+                                entry.pending_rows.every((row, i) => row.id === task.body.track_ids[i]),
+                            )
+                          : undefined;
                         return (
                           <li key={task.id}>
                             <strong>{task.label}</strong>
-                            <p>
-                              {task.selectedCount} selected{" "}
-                              {task.selectedCount === 1 ? "track" : "tracks"} ·{" "}
-                              {task.source?.name ?? "Pending inbox only"}
-                            </p>
+                            {inbox?.kind === "raid_promotion" ? (
+                              <>
+                                <p>{describePendingDraft(inbox.pending_rows, r.desired)}</p>
+                                <p>
+                                  {task.selectedCount === 1
+                                    ? "This find stays"
+                                    : `All ${task.selectedCount} stay`}{" "}
+                                  pending until {removed.length
+                                    ? "the save and collection cleanup both succeed."
+                                    : "the save succeeds."}
+                                  {!task.source && " No linked collection."}
+                                </p>
+                              </>
+                            ) : (
+                              <p>
+                                {task.selectedCount} selected{" "}
+                                {task.selectedCount === 1 ? "track" : "tracks"} ·{" "}
+                                {task.source?.name ?? "Pending inbox only"}
+                              </p>
+                            )}
                             {task.kind !== "archive_append" && task.source && (
                               <p>
                                 {removed.length

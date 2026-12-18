@@ -5,7 +5,7 @@ import type {
   RoutineRow,
   JobExecution,
 } from "../../../api/contracts.ts";
-import type { DeepReadonly, SourceStagingSnapshot } from "../core/types.ts";
+import type { SourceStagingSnapshot } from "../core/types.ts";
 import type { CountRange } from "../../../api/guards.ts";
 export interface PendingTrack {
   id: number;
@@ -128,6 +128,11 @@ export interface ReadState<T> {
   error: string;
   retryUntil: number;
 }
+export type StagedPendingRow = Extract<
+  SourceStagingSnapshot,
+  { kind: "raid_promotion" }
+>["pending_rows"][number];
+
 export interface SourceState {
   pair: ReadState<ArchivePair | null>;
   status: ReadState<RaidStatus | null>;
@@ -137,7 +142,7 @@ export interface SourceState {
     total: number;
   }>;
   owned: ReadState<PlaylistChoice[]>;
-  stagedPending: readonly PendingTrack[];
+  stagedPending: readonly StagedPendingRow[];
   stagedRestore: readonly WorkshopTrack[];
   archiveQueue: readonly string[];
   pendingSource: {
