@@ -102,6 +102,15 @@ function DirectSteps({ client, endpoint }: { client: Exclude<OauthClient, "claud
         <p>Type <code>/mcp</code> in your Desktop chat. Check that <code>{oauthEntry}</code> is connected
           and its tools are available in the chat. Raccoon can show “Connected” after a Codex CLI read
           even if Desktop can’t find the server.</p>
+        <p className="sh-field-help">
+          Desktop and the CLI can store sign-ins separately. If the CLI works but Desktop shows no tools
+          after startup, check the server URL and authenticate in Desktop if prompted.
+          To keep the CLI working, choose <strong>Add as a new connection</strong>{" "}
+          if offered. At the connection limit, select <strong>Decline</strong>. Replacing a connection ends its access.
+          Leave the new connection read-only for the check below.{" "}
+          <a href="https://github.com/chrisrogers37/shuffify/blob/main/documentation/guides/owner-interfaces.md#codex-desktop-sign-in"
+            target="_blank" rel="noopener noreferrer">Troubleshoot Codex Desktop sign-in on Mac</a>
+        </p>
       </>
     );
   }

@@ -1190,6 +1190,12 @@ test("agent setup offers four clients and shows Connected after the first read",
   const discovery = setup.getByText(/type \/mcp/i);
   await expect(discovery).toContainText("raccoon-web is connected and its tools are available");
   await expect(discovery).toContainText("“Connected” after a Codex CLI read");
+  const desktopLogin = setup.getByText(/Desktop and the CLI can store sign-ins separately/);
+  await expect(desktopLogin).toContainText("Desktop shows no tools after startup");
+  await expect(desktopLogin).toContainText("authenticate in Desktop");
+  await expect(desktopLogin).toContainText("Add as a new connection");
+  await expect(desktopLogin).toContainText("At the connection limit, select Decline");
+  await expect(desktopLogin).toContainText("read-only");
   // A plain server name can miss a slow optional server on the first turn.
   const prompt = "Use [$raccoon-web](mcp://raccoon-web) to call get_setup_status. Report only whether my Raccoon workspace is ready.";
   await expect(setup.getByLabel("Codex Desktop setup prompt", { exact: true })).toHaveText(prompt);
@@ -1202,11 +1208,17 @@ test("agent setup offers four clients and shows Connected after the first read",
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await expect(setup.getByText(/Approving a preview tool call/)).toContainText("reply “yes” in the same Codex conversation");
   await expect(setup.getByText(/interactive Codex session/)).toHaveCount(0);
-  await expect(setup.getByRole("link")).toHaveCount(0);
+  const macGuide = setup.getByRole("link");
+  await expect(macGuide).toHaveCount(1);
+  await expect(macGuide).toHaveAccessibleName("Troubleshoot Codex Desktop sign-in on Mac");
+  await expect(macGuide).toHaveAttribute("href",
+    "https://github.com/chrisrogers37/shuffify/blob/main/documentation/guides/owner-interfaces.md#codex-desktop-sign-in");
+  await expect(macGuide).toHaveAttribute("rel", /noreferrer/);
   await expect(page.getByText("Use a token instead")).toBeVisible();
 
   await client.selectOption("claude");
   await expect(setup.getByText(/mcp:\/\/raccoon-web/)).toHaveCount(0);
+  await expect(desktopLogin).toHaveCount(0);
   // Public endpoint: the account connector is the primary Claude Code path, with one check prompt.
   await expect(discovery).toHaveCount(0);
   await expect(sessionCheck).toContainText("get_setup_status on Raccoon");
@@ -1254,6 +1266,7 @@ test("agent setup offers four clients and shows Connected after the first read",
   await expect(note).not.toBeEmpty();
   await client.selectOption("codex");
   await expect(page.getByLabel("Codex CLI add command", { exact: true })).toHaveText(`codex mcp add raccoon-web --url ${mcp}`);
+  await expect(desktopLogin).toHaveCount(0);
   await expect(page.getByLabel("Codex CLI sign-in command", { exact: true })).toHaveText("codex mcp login raccoon-web");
   await expect(setup.getByText(/interactive Codex session/)).toContainText("reply “yes” in the same Codex conversation");
   await expect(sessionCheck).toContainText("get_setup_status on raccoon-web");
