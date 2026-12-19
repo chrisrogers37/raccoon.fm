@@ -52,7 +52,7 @@
     "@vitejs/plugin-react": "6.3.0",
     "ajv": "8.20.0",
     "tailwindcss": "4.3.5",
-    "ts-json-schema-generator": "2.9.0",
+    "ts-json-schema-generator": "2.10.0",
     "typescript": "7.0.2",
     "vite": "8.3.8"
   },
