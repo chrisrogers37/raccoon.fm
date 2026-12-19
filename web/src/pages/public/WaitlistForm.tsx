@@ -106,7 +106,7 @@ export function WaitlistForm({
     }
   }
 
-  const heading = variant === "hero" ? "Join the waitlist" : "Get an invitation";
+  const heading = variant === "hero" ? "Join the waitlist" : "Start digging";
   const message = state === "busy" ? "The waitlist is busy. Please try again in a minute."
     : state === "error" ? "We couldn’t confirm your request. Check your email address and try again." : null;
   return (

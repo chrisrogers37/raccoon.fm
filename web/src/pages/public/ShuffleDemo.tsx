@@ -149,7 +149,7 @@ export function ShuffleDemo() {
   return (
     <div className="sh-landing-stage">
       <p className="sh-landing-demo-label">
-        <span>Bring buried favorites back to the top</span>
+        <span>Dig up buried favorites</span>
         <span>Sample playlist</span>
       </p>
       <div
@@ -235,7 +235,7 @@ export function ShuffleDemo() {
             aria-disabled={busy || shuffled}
             onClick={() => reorder(true)}
           >
-            Preview Shuffle
+            Shuffle the crate
           </Button>
           <Button
             id="demo-undo"
@@ -245,7 +245,7 @@ export function ShuffleDemo() {
             aria-disabled={busy || !shuffled}
             onClick={() => reorder(false)}
           >
-            Undo Changes
+            Put it back
           </Button>
         </div>
         <p id="shuffle-demo-description" className="sh-landing-demo-foot">

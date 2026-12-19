@@ -1,8 +1,8 @@
 export const publicPages = {
   "/": {
-    title: "raccoon.fm: Evolve your collection.",
+    title: "raccoon.fm: Let’s go diggin’.",
     description:
-      "Find new songs, keep favorites in rotation, and choose how your playlists refresh on your schedule.",
+      "raccoon.fm digs through the playlists you trust, brings buried favorites back to the top, and keeps your mix fresh on your schedule.",
   },
   "/signin": {
     title: "Sign in - raccoon.fm",

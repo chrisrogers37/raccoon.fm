@@ -127,14 +127,14 @@ test("landing is prerendered, hydrates without replacing content and keeps the p
     return route.fulfill({ json: signedOut });
   });
   const response = await stable(page);
-  expect(await response?.text()).toContain("Evolve your");
+  expect(await response?.text()).toContain("diggin’.");
   expect(response?.headers()["content-security-policy"]).toContain(
     "script-src 'self'",
   );
   expect(response?.headers()["content-security-policy"]).not.toContain(
     "unsafe-inline",
   );
-  await expect(page).toHaveTitle("raccoon.fm: Evolve your collection.");
+  await expect(page).toHaveTitle("raccoon.fm: Let’s go diggin’.");
   await expect(page.locator("#hero-title")).toBeFocused();
   expect(
     await page
@@ -148,7 +148,7 @@ test("landing is prerendered, hydrates without replacing content and keeps the p
     page.getByRole("navigation", { name: "Main navigation" }),
   ).toHaveCount(0);
   await expect(
-    page.getByRole("button", { name: "Preview Shuffle", exact: true }),
+    page.getByRole("button", { name: "Shuffle the crate", exact: true }),
   ).toBeVisible();
   expect(sessions).toBe(1);
   await targets(page);
@@ -289,7 +289,7 @@ test("shuffle preview and undo preserve fictional occurrences, focus and reduced
     names = page.locator(".sh-landing-track-name"),
     before = await names.allTextContents();
   const shuffle = page.getByRole("button", {
-    name: "Preview Shuffle",
+    name: "Shuffle the crate",
     exact: true,
   });
   await shuffle.click();
@@ -313,7 +313,7 @@ test("shuffle preview and undo preserve fictional occurrences, focus and reduced
   await expect(page.locator('[aria-live="polite"]')).toContainText(
     "Sample playlist reordered.",
   );
-  const undo = page.getByRole("button", { name: "Undo Changes", exact: true });
+  const undo = page.getByRole("button", { name: "Put it back", exact: true });
   await undo.click();
   await expect(page.locator("#shuffle-demo")).toHaveAttribute(
     "data-demo-state",
@@ -335,7 +335,7 @@ test("native jump links target the named section and restore the hero", async ({
   page,
 }) => {
   await stable(page);
-  await page.getByRole("link", { name: "Find new songs", exact: true }).click();
+  await page.getByRole("link", { name: "New finds", exact: true }).click();
   await expect(page).toHaveURL("/#raid");
   await expect(page.locator("#raid")).toBeFocused();
   await page.getByRole("link", { name: "Back to top", exact: false }).click();
@@ -399,7 +399,7 @@ test("all public pages retain useful content, native links and consent with Java
   try {
     await page.goto("http://127.0.0.1:4174/");
     await expect(page.locator("#hero-title")).toHaveText(
-      "Evolve yourcollection.",
+      "Let’s godiggin’.",
     );
     await expect(page.locator("#shuffle-demo-controls")).toBeHidden();
     await expect(page.locator("[data-demo-track]")).toHaveCount(5);
@@ -498,7 +498,7 @@ test("normal-motion demo animates the existing rows once and leaves no inline st
   await stable(page);
   const list = page.locator("#shuffle-track-list"),
     shuffle = page.getByRole("button", {
-      name: "Preview Shuffle",
+      name: "Shuffle the crate",
       exact: true,
     });
   await shuffle.click();
@@ -564,7 +564,7 @@ test("returning to the landing announces a new identical demo outcome once", asy
     });
   });
   await page
-    .getByRole("button", { name: "Preview Shuffle", exact: true })
+    .getByRole("button", { name: "Shuffle the crate", exact: true })
     .click();
   await expect
     .poll(() => page.evaluate(() => window.__publicLiveUpdates.length))
@@ -577,7 +577,7 @@ test("returning to the landing announces a new identical demo outcome once", asy
     .getByRole("link", { name: "← Back to raccoon.fm", exact: true })
     .click();
   await page
-    .getByRole("button", { name: "Preview Shuffle", exact: true })
+    .getByRole("button", { name: "Shuffle the crate", exact: true })
     .click();
   await expect
     .poll(() => page.evaluate(() => window.__publicLiveUpdates.length))

@@ -26,13 +26,14 @@ export function LandingPage() {
             Playlist tools for Spotify
           </p>
           <h1 id="hero-title" tabIndex={-1}>
-            Evolve your
+            Let’s go
             <br />
-            <span>collection.</span>
+            <span>diggin’.</span>
           </h1>
           <p className="sh-landing-description">
-            Find new songs, keep favorites in rotation, and choose how your
-            playlists refresh on your schedule.
+            raccoon.fm digs through the playlists you trust, brings buried
+            favorites back to the top, and keeps your mix fresh on your
+            schedule.
           </p>
           <div id="request-access" tabIndex={-1}>
             <section className="sh-invitation-return" aria-labelledby="access-result-title">
@@ -49,21 +50,21 @@ export function LandingPage() {
         className="sh-container sh-landing-jump-nav"
         aria-label="Explore playlist tools"
       >
-        <p className="sh-landing-caption">More ways to update your playlists</p>
+        <p className="sh-landing-caption">More ways to dig</p>
         <a className="sh-button-secondary sh-landing-jump-link" href="#raid">
-          Find new songs <span aria-hidden="true">↓</span>
+          New finds <span aria-hidden="true">↓</span>
         </a>
         <a
           className="sh-button-secondary sh-landing-jump-link"
           href="#drip-rotation"
         >
-          Add new music <span aria-hidden="true">↓</span>
+          New arrivals <span aria-hidden="true">↓</span>
         </a>
         <a
           className="sh-button-secondary sh-landing-jump-link"
           href="#schedules"
         >
-          Schedule updates <span aria-hidden="true">↓</span>
+          On a schedule <span aria-hidden="true">↓</span>
         </a>
         <a
           className="sh-button-secondary sh-landing-jump-link"
@@ -74,8 +75,8 @@ export function LandingPage() {
       </nav>
       <Showcase
         id="raid"
-        eyebrow="Find new songs · Raid"
-        title="New songs from playlists you trust."
+        eyebrow="New finds · Raid"
+        title="Dig around. Find songs."
         description="Watch Spotify playlists from friends and curators. Raid copies new songs into a playlist you choose, ready to listen to or add automatically to your everyday mix with Drip."
         steps={[
           [
@@ -131,8 +132,8 @@ export function LandingPage() {
       </Showcase>
       <Showcase
         id="drip-rotation"
-        eyebrow="Add new music · Drip"
-        title="Keep fresh music coming."
+        eyebrow="New arrivals · Drip"
+        title="Put a few new finds on top."
         description="Drip moves a few random songs from another playlist to the top of your everyday mix. Pair it with Raid to collect new finds and keep your playlist refreshed."
         steps={[
           [
@@ -160,8 +161,8 @@ export function LandingPage() {
       </Showcase>
       <Showcase
         id="rotation"
-        eyebrow="Revisit your archive · Rotate"
-        title="Get old favorites back in the mix."
+        eyebrow="Deep cuts · Rotate"
+        title="Old favorites, back in rotation."
         description="Swap songs between your everyday playlist and your archive, a second Spotify playlist for music saved for later. Keep more of your collection in the mix."
         steps={[
           [
@@ -198,8 +199,8 @@ export function LandingPage() {
       </Showcase>
       <Showcase
         id="schedules"
-        eyebrow="Schedule updates"
-        title="Make playlist updates automatic."
+        eyebrow="On a schedule"
+        title="Keep digging while you're away."
         description="Give your playlists a rhythm of their own. Pair Raid with Drip to bring in new music, schedule Rotate to revisit old favorites, and use Shuffle to change the order. Choose when each runs and how often."
         steps={[
           [

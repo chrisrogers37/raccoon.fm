@@ -47,7 +47,7 @@ async function endpoints(page: Page, signed: boolean) {
 }
 
 const pages = [
-  { id: "landing", path: "/", heading: "Evolve your", signed: false },
+  { id: "landing", path: "/", heading: "diggin’.", signed: false },
   { id: "terms", path: "/terms", heading: "Terms of Service", signed: false },
   { id: "privacy", path: "/privacy", heading: "Privacy Policy", signed: false },
   { id: "library", path: "/library", heading: "Your playlists", signed: true },

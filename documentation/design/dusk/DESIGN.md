@@ -376,9 +376,9 @@ prerendered output deterministic across calendar years.
 
 The illustrative playlist shows five fictional tracks from positions 753–757
 of an 800-track example. Its original order is rendered by the page and clearly
-labeled. JavaScript reveals Preview Shuffle and Undo Changes, reorders those
+labeled. JavaScript reveals "Shuffle the crate" and "Put it back", reorders those
 same track elements into one illustrative order at positions 1–5, and restores
-the exact original order on Undo. The demo makes no Spotify requests and has
+the exact original order on undo. The demo makes no Spotify requests and has
 no autoplay. Controls keep keyboard focus and state changes are announced.
 Reduced motion skips the movement and changes the order immediately; without
 JavaScript the original excerpt stays visible and controls stay hidden. Preserve
@@ -399,10 +399,10 @@ sits beside the consent form.
 The examples show supported job types, without suggesting a configurable
 dependency graph.
 
-The landing leads with "Evolve your collection." under
+The landing leads with "Let’s go diggin’." under
 the "Playlist tools for Spotify" category. It sells discovery, familiar music
-in rotation and scheduled updates together. Bringing buried favorites back to
-the top is a supporting label on the Shuffle/Undo example, rather than the
+in rotation and scheduled updates together. "Dig up buried favorites" is a
+supporting label on the Shuffle example, rather than the
 whole-product promise.
 Public headings, jump links and example rows describe actions first; Raid,
 Drip and Rotation are secondary feature labels. The archive is defined as a
