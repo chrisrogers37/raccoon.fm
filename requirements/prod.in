@@ -18,7 +18,7 @@ oauthlib>=4.0.1
 # The locks never pin them below these floors.
 werkzeug>=3.1.9
 urllib3>=2.8.0
-certifi>=2026.10.23
+certifi>=2026.11.20
 MarkupSafe>=3.0.4
 
 # Production
@@ -26,6 +26,6 @@ gunicorn==27.0.1
 sentry-sdk>=2.75.0,<3.0
 
 # pip, setuptools and wheel, at patched releases
-pip>=26.0
+pip>=26.3.1
 setuptools>=78.1.1
 wheel>=0.46.2
