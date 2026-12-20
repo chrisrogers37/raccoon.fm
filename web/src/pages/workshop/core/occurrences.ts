@@ -43,6 +43,8 @@ export function freeze<T>(value: T): DeepReadonly<T> {
   }
   return value as DeepReadonly<T>;
 }
+export const artistLine = ({ artists }: { readonly artists: readonly (string | null)[] }) =>
+  artists.filter(Boolean).join(", ") || "Artist unavailable";
 export function placeholder(uri: string): WorkshopTrack {
   const id = uri.split(":")[2] ?? "";
   return {

@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { findKeys } from "./core/find";
-import type { ReactNode, RefObject } from "react";
+import type { KeyboardEvent, ReactNode, RefObject } from "react";
 import { attachTrackDragging } from "./trackDragging";
-import { GroupActions, type GroupView } from "./GroupActions";
+import { GroupActions, tabsBackOut, type GroupView } from "./GroupActions";
+import { artistLine } from "./core/occurrences";
 import { duration } from "./tools/model";
 import { Artwork } from "../../components/Artwork";
 import { Button, Input } from "../../components/ui/controls";
@@ -372,6 +373,11 @@ export function TrackList({
       return total.get(uri)! > 1 ? `copy ${n} of ${total.get(uri)}` : "";
     });
   }, [s.working]);
+  function focusBar() {
+    requestAnimationFrame(() => focusControl(
+      dock.current?.querySelector(".sh-group-actions button:enabled, .sh-group-actions input:enabled"),
+    ));
+  }
   function focusCheck(key: string | null) {
     requestAnimationFrame(() => {
       const row = key && rowFor(key);
@@ -381,13 +387,10 @@ export function TrackList({
   }
   function startGroup(key?: string) {
     if (!c.beginSelection(key)) return;
-    setActive(null);
-    setView("choose");
     focusCheck(c.getSnapshot().selection!.active);
   }
   function clearGroup() {
     c.clearSelection();
-    setView("choose");
     focus(group?.active ?? null);
   }
   function check(key: string, extend: boolean) {
@@ -402,9 +405,11 @@ export function TrackList({
     c.focusTrack(key);
     const selection = c.getSnapshot().selection;
     if (selection) setView({ selection, end: key });
-    requestAnimationFrame(() => focusControl(dock.current?.querySelector(".sh-group-actions button:enabled")));
+    focusBar();
   }
-  function groupEscape() {
+  function onGroupKeyDown(event: KeyboardEvent) {
+    if (!group || event.key !== "Escape") return;
+    event.preventDefault();
     if (view === "choose") clearGroup();
     else {
       setView("choose");
@@ -476,12 +481,7 @@ export function TrackList({
           className="sh-workshop-track-list"
           aria-label="Draft tracks"
           aria-describedby="workshop-track-help"
-          onKeyDown={(event) => {
-            if (group && event.key === "Escape") {
-              event.preventDefault();
-              groupEscape();
-            }
-          }}
+          onKeyDown={onGroupKeyDown}
         >
           {s.working.map((row, i) => (
             <TrackRow
@@ -497,9 +497,7 @@ export function TrackList({
               onOpen={() => {
                 if (!group) return setActive(active === row.key ? null : row.key);
                 c.focusTrack(row.key);
-                requestAnimationFrame(() => focusControl(
-                  dock.current?.querySelector(".sh-group-actions button:enabled, .sh-group-actions input:enabled"),
-                ));
+                focusBar();
               }}
               onClose={close}
             />
@@ -511,12 +509,7 @@ export function TrackList({
         data-finder-jump={active && jumped === active ? true : undefined}
         className="sh-workshop-draft-footer"
         onFocusCapture={scheduleReveal}
-        onKeyDown={(event) => {
-          if (group && event.key === "Escape") {
-            event.preventDefault();
-            groupEscape();
-          }
-        }}
+        onKeyDown={onGroupKeyDown}
       >
         {group ? (
           <GroupActions
@@ -527,6 +520,7 @@ export function TrackList({
             copies={copies}
             clear={clearGroup}
             focusCheck={focusCheck}
+            reveal={(key) => key && rowFor(key)?.scrollIntoView({ block: "center", behavior: "instant" })}
             returnToFind={jumped ? () => focusControl(input.current) : undefined}
             focus={focusControl}
           />
@@ -698,8 +692,7 @@ function TrackRow({
             {title} {held && <span className="sh-workshop-held">Held</span>}
           </h3>
           <p>
-            {row.track.artists.filter(Boolean).join(", ") ||
-              "Artist unavailable"}
+            {artistLine(row.track)}
             <span data-duration="inline"> · {time}</span>
           </p>
         </div>
@@ -711,7 +704,7 @@ function TrackRow({
           <label className="sh-workshop-check">
             <input
               type="checkbox"
-              aria-label={`Select ${title}, ${row.track.artists.join(", ") || "Artist unavailable"}, ${copy ? copy + ", " : ""}position ${position}${held ? ", held" : ""}`}
+              aria-label={`Select ${title}, ${artistLine(row.track)}, ${copy ? copy + ", " : ""}position ${position}${held ? ", held" : ""}`}
               disabled={!permitted || held}
               checked={marked}
               onChange={(event) => onCheck((event.nativeEvent as MouseEvent).shiftKey)}
@@ -792,13 +785,8 @@ function TrackActions({
       id="workshop-selection"
       aria-label={`${row.track.name} occurrence ${position} actions`}
       onKeyDown={(e) => {
-        // The shared controls follow the entire list in DOM order. Step back
-        // to the invoking row instead of the final song.
-        const reverseOut =
-          e.key === "Tab" &&
-          e.shiftKey &&
-          e.target === e.currentTarget.querySelector("button:enabled, input:enabled");
-        if (e.key === "Escape" || reverseOut) {
+        // Step back to the invoking row instead of the final song.
+        if (e.key === "Escape" || tabsBackOut(e)) {
           e.preventDefault();
           onClose();
         }

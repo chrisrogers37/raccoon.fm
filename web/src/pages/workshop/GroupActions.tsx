@@ -1,6 +1,7 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Button, Input } from "../../components/ui/controls";
 import { useAnnouncer } from "../../a11y/Announcer";
+import { artistLine } from "./core/occurrences";
 import { selectTrack } from "./core/selection";
 import type { WorkshopController } from "./core/controller";
 import type { TrackSelection } from "./core/types";
@@ -10,8 +11,13 @@ export type GroupView = "choose" | "through" | "place" | "list" |
 type Preview = ReturnType<WorkshopController["previewMove"]>;
 type Move = Exclude<Preview, { error: string }>;
 
+// The shared controls follow the entire list in DOM order.
+export const tabsBackOut = (event: KeyboardEvent<HTMLElement>) =>
+  event.key === "Tab" && event.shiftKey &&
+  event.target === event.currentTarget.querySelector("button:enabled, input:enabled");
+
 export function GroupActions({
-  controller: c, selection, view, setView, copies, clear, focusCheck, returnToFind, focus,
+  controller: c, selection, view, setView, copies, clear, focusCheck, reveal, returnToFind, focus,
 }: {
   controller: WorkshopController;
   selection: TrackSelection;
@@ -20,6 +26,7 @@ export function GroupActions({
   copies: readonly string[];
   clear: () => void;
   focusCheck: (key: string | null) => void;
+  reveal: (key: string | null) => void;
   returnToFind: (() => void) | undefined;
   focus: (target?: HTMLElement | null) => void;
 }) {
@@ -40,11 +47,6 @@ export function GroupActions({
     : null;
   const moved = movement?.keys === selection.keys ? movement : null;
   const showEnd = selection.active !== selection.keys.at(-1);
-  function revealEdge() {
-    bar.current?.closest(".sh-workshop-content")?.querySelector(
-      "[data-occurrence][data-selected]",
-    )?.scrollIntoView({ block: "center", behavior: "instant" });
-  }
   function choose() {
     setView("choose");
     requestAnimationFrame(() => focus(bar.current?.querySelector("[data-group-move]")));
@@ -55,7 +57,7 @@ export function GroupActions({
     if (after) setMovement({ keys: after.keys, text });
     announce(`${text} ${count} selected.`, `group-move-${revision}`);
     choose();
-    requestAnimationFrame(revealEdge);
+    if (after) requestAnimationFrame(() => reveal(after.active));
   }
   function confirmRange() {
     if (typeof view === "object" && view.selection === c.getSnapshot().selection &&
@@ -76,8 +78,7 @@ export function GroupActions({
       role="region"
       aria-label="Selected tracks"
       onKeyDown={(event) => {
-        if (event.key === "Tab" && event.shiftKey &&
-            event.target === event.currentTarget.querySelector("button:enabled, input:enabled")) {
+        if (tabsBackOut(event)) {
           event.preventDefault();
           focusCheck(selection.active);
         }
@@ -96,7 +97,7 @@ export function GroupActions({
                   setView("choose");
                   focusCheck(row.key);
                 }}>
-                  #{i + 1} · {row.track.name} {copies[i]} · {row.track.artists.join(", ")}
+                  #{i + 1} · {row.track.name} {copies[i]} · {artistLine(row.track)}
                 </Button>
               </li>
             ))}
@@ -138,8 +139,9 @@ export function GroupActions({
               <span>{moved.text}</span>
               {count > 1 && (
                 <Button variant="secondary" onClick={() => {
-                  c.focusTrack(showEnd ? moved.keys.at(-1)! : moved.keys[0]!);
-                  requestAnimationFrame(revealEdge);
+                  const edge = (showEnd ? selection.keys.at(-1) : selection.keys[0])!;
+                  c.focusTrack(edge);
+                  requestAnimationFrame(() => reveal(edge));
                 }}>
                   {showEnd ? "Show end" : "Show start"}
                 </Button>

@@ -157,19 +157,17 @@ export function createWorkshopController(
   // without advancing the draft revision used to reconcile its receipt.
   let history: DraftHistory = emptyHistory;
   let previewGeneration = 0;
-  let publishingInbox = false;
-  let publishingMove = false;
-  const publishingEdit = () => publishingInbox || publishingMove;
+  let publishing: "Inbox" | "move" | null = null;
   function notify() {
-    if (publishingEdit()) notifyInboxListeners(listeners, publishingInbox ? "Inbox" : "move");
+    if (publishing) notifyInboxListeners(listeners, publishing);
     else listeners.forEach((fn) => fn());
   }
-  function publishMove(run: () => void) {
-    publishingMove = true;
+  function publish(label: "Inbox" | "move", run: () => void) {
+    publishing = label;
     try {
       run();
     } finally {
-      publishingMove = false;
+      publishing = null;
     }
   }
   const update = (patch: Partial<WorkshopState>, replacement?: DraftHistory) => {
@@ -320,7 +318,7 @@ export function createWorkshopController(
     } else update({});
   });
   const refuse = (group: PermissionGroup) => {
-    if (publishingEdit()) return true;
+    if (publishing) return true;
     const p = permission(group);
     if (!p.allowed) update({ notice: p.reason });
     return !p.allowed;
@@ -343,7 +341,7 @@ export function createWorkshopController(
   const hasRetainedWork = () =>
     hasDraft() || hasRetainedSourceWork() || hasUnresolvedReceipt();
   function clearOrderUndo() {
-    if (publishingEdit()) return;
+    if (publishing) return;
     previewGeneration++;
     if (state.orderUndo || state.orderRedo) update({}, emptyHistory);
   }
@@ -359,30 +357,25 @@ export function createWorkshopController(
   const canUndoOrder = () => !!state.orderUndo && canStep();
   const canRedoOrder = () => !!state.orderRedo && canStep();
   function applyInbox(edit: InboxEdit, undo: boolean, next: DraftHistory, notice: string) {
-    if (publishingEdit() || !canStep() || state.working !== (undo ? edit.after : edit.before))
+    if (publishing || !canStep() || state.working !== (undo ? edit.after : edit.before))
       return false;
     const prepared = source?.prepareInbox?.(edit, undo);
     if (!prepared) {
       update({ notice: "The Inbox is unavailable or changed. Refresh it before trying this edit again." });
       return false;
     }
-    publishingInbox = true;
-    try {
-      atomic(() => {
-        update({
-          working: undo ? edit.before : edit.after,
-          revision: state.revision + 1,
-          staging: prepared.staging,
-          sourceRevision: state.sourceRevision + 1,
-          review: null,
-          notice,
-        }, next);
-        prepared.install();
-        prepared.notify();
-      });
-    } finally {
-      publishingInbox = false;
-    }
+    publish("Inbox", () => atomic(() => {
+      update({
+        working: undo ? edit.before : edit.after,
+        revision: state.revision + 1,
+        staging: prepared.staging,
+        sourceRevision: state.sourceRevision + 1,
+        review: null,
+        notice,
+      }, next);
+      prepared.install();
+      prepared.notify();
+    }));
     return true;
   }
   function commitInbox(owner: SourceCoordinator, edit: InboxEdit) {
@@ -393,7 +386,7 @@ export function createWorkshopController(
         : "Inbox finds staged locally. Review and save to apply them.");
   }
   function step(direction: "undo" | "redo") {
-    if (publishingEdit() || !canStep()) return false;
+    if (publishing || !canStep()) return false;
     if ("kind" in history) {
       if (direction === "redo") return false;
       const removal = history;
@@ -436,7 +429,7 @@ export function createWorkshopController(
       );
       if (!undo && edit.kind === "shuffle") warnAboutShuffle(action);
     });
-    if (edit.beforeSelection || edit.afterSelection) publishMove(install);
+    if (edit.beforeSelection || edit.afterSelection) publish("move", install);
     else install();
     return true;
   }
@@ -464,7 +457,7 @@ export function createWorkshopController(
     );
   }
   function beginSelection(key?: string) {
-    if (publishingEdit() || !canStep() || state.selection || !state.working.length) return false;
+    if (publishing || !canStep() || state.selection || !state.working.length) return false;
     if (key && (state.locks[key] || !state.working.some((row) => row.key === key))) return false;
     const active = key ?? state.working.find((row) => !state.locks[row.key])?.key;
     if (!active) return false;
@@ -472,17 +465,17 @@ export function createWorkshopController(
     return true;
   }
   function clearSelection() {
-    if (!publishingEdit() && state.selection) update({ selection: null });
+    if (!publishing && state.selection) update({ selection: null });
   }
   function toggleTrack(key: string, extend = false) {
-    if (publishingEdit() || !canStep() || !state.selection) return false;
+    if (publishing || !canStep() || !state.selection) return false;
     const selection = selectTrack(state, state.selection, key, extend);
     if ("error" in selection) return false;
     update({ selection });
     return true;
   }
   function focusTrack(key: string) {
-    if (publishingEdit() || !state.selection || state.selection.active === key || !accessConfirmed() ||
+    if (publishing || !state.selection || state.selection.active === key || !accessConfirmed() ||
         !state.working.some((row) => row.key === key)) return;
     update({ selection: { ...state.selection, active: key } });
   }
@@ -491,7 +484,9 @@ export function createWorkshopController(
     if (!selection || !canStep()) return { error: "The draft is not ready to move tracks." };
     const plan = planMove(state.working, selection.keys, start, state.locks);
     if ("error" in plan) return plan;
-    return freeze({
+    Object.freeze(plan.rows);
+    Object.freeze(plan.moved);
+    return Object.freeze({
       ...plan,
       selection,
       generation: previewGeneration,
@@ -506,11 +501,11 @@ export function createWorkshopController(
       expected.selection === state.selection && reviewMatches(state, expected);
   }
   function moveSelection(expected: ReturnType<typeof previewMove>) {
-    if (publishingEdit() || !canStep() || "error" in expected || !isMoveCurrent(expected)) return false;
+    if (publishing || !canStep() || "error" in expected || !isMoveCurrent(expected)) return false;
     const plan = planMove(state.working, expected.selection.keys, expected.start, state.locks);
     if ("error" in plan || !plan.changed || !sameRows(plan.rows, expected.rows)) return false;
     const first = plan.moved[0]!.key;
-    publishMove(() => changed(plan.rows, "move", {
+    publish("move", () => changed(plan.rows, "move", {
       keys: plan.moved.map((row) => row.key), active: first, anchor: first,
     }));
     return true;
@@ -1491,7 +1486,7 @@ export function createWorkshopController(
     return true;
   }
   function discardLocal() {
-    if (publishingEdit() || !authenticated()) return false;
+    if (publishing || !authenticated()) return false;
     if (
       state.receipt?.review.kind !== "privacy" &&
       (state.receipt?.status === "submitting" ||
@@ -1823,7 +1818,7 @@ export function createWorkshopController(
     removeOccurrence: (key: string) => !source?.requestRemoval && remove(key),
     appendTracks: append,
     commitInbox,
-    isPublishingInbox: () => publishingInbox,
+    isPublishingInbox: () => publishing === "Inbox",
     replaceDraftOrder: replace,
     getPreviewInput,
     applyPreview,
