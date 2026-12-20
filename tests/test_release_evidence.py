@@ -51,6 +51,10 @@ def _check(scenario, evidence, *, length=10, now=None, expected="HELD"):
     return report
 
 
+def _serving(evidence, role):
+    return next(row for row in evidence["inventory"]["serving"] if row["role"] == role)
+
+
 def _bind_snapshot(scenario, evidence, length):
     latest = scenario["timeline"][length - 1]["observation"]
     evidence["observation"] = {key: latest[key] for key in evidence["observation"]}
@@ -68,7 +72,7 @@ def test_staged_build_matches_without_releasing_the_live_hold(scenario, evidence
 def test_live_alias_needs_fresh_candidate_inventory(scenario, evidence, length, holds):
     _bind_snapshot(scenario, evidence, length)
     _check(scenario, evidence, length=length)
-    serving = next(row for row in evidence["inventory"]["serving"] if row["role"] == "web")
+    serving = _serving(evidence, "web")
     for key in ("deployment_id", "digest", "build_id"):
         serving[key] = evidence["artifacts"]["web"][key]
     _check(scenario, evidence, length=length)
@@ -111,7 +115,7 @@ def test_each_role_needs_matching_build_provenance(scenario, evidence, role, fie
 @pytest.mark.parametrize("change", ["missing", "duplicate", "unexpected_deployment"])
 def test_complete_inventory_excludes_extra_consumers_and_drift(scenario, evidence, role, change):
     rows = evidence["inventory"]["serving"]
-    row = next(entry for entry in rows if entry["role"] == role)
+    row = _serving(evidence, role)
     if change == "missing":
         rows.remove(row)
     elif change == "duplicate":
@@ -178,20 +182,19 @@ def test_rebuild_for_different_api_origin_fails_even_when_web_records_agree(scen
 
 def test_old_worker_alongside_current_leader_is_still_a_consumer(scenario, evidence):
     rows = evidence["inventory"]["serving"]
-    current = next(row for row in rows if row["role"] == "worker")
-    rows.append({**current, "deployment_id": "old-worker", "boot_id": "standby"})
+    rows.append({**_serving(evidence, "worker"), "deployment_id": "old-worker", "boot_id": "standby"})
     _check(scenario, evidence)
 
 
 def test_serving_and_build_records_cannot_retarget_the_planned_digest(scenario, evidence):
-    worker = next(row for row in evidence["inventory"]["serving"] if row["role"] == "worker")
+    worker = _serving(evidence, "worker")
     for record in (worker, evidence["artifacts"]["worker"], evidence["worker"]):
         record["digest"] = "sha256:" + "f" * 64
     _check(scenario, evidence)
 
 
 def test_shared_image_still_requires_distinct_role_deployments(scenario, evidence):
-    api = next(row for row in evidence["inventory"]["serving"] if row["role"] == "api")
+    api = _serving(evidence, "api")
     target = scenario["target"]["artifacts"]
     api_records = (target["api"], evidence["artifacts"]["api"], api, evidence["api"])
     for record in api_records:
@@ -205,7 +208,7 @@ def test_shared_image_still_requires_distinct_role_deployments(scenario, evidenc
 
 @pytest.mark.parametrize("placeholder", ["unknown", "main", "latest"])
 def test_matching_placeholder_build_ids_are_not_provenance(scenario, evidence, placeholder):
-    api = next(row for row in evidence["inventory"]["serving"] if row["role"] == "api")
+    api = _serving(evidence, "api")
     api["build_id"] = evidence["api"]["build_id"] = evidence["artifacts"]["api"]["build_id"] = placeholder
     _check(scenario, evidence)
 

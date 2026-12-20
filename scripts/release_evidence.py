@@ -6,7 +6,7 @@ from pathlib import Path
 
 from scripts import release_status as status
 
-_OBSERVATION_KEYS = (*status.IDENTITY, "source", "sequence", "observed_at")
+_OBSERVATION_KEYS = (*status.IDENTITY, "source", "sequence")
 _ARTIFACT_KEYS = ("deployment_id", "digest", "build_id")
 _BOOT_KEYS = (*_ARTIFACT_KEYS, "boot_id")
 _WEB_KEYS = ("api_origin_id", "asset_digest")
@@ -40,12 +40,12 @@ def _timestamp(value):
 
 
 def _bound_observation(binding, observation):
-    status._fields(binding, _OBSERVATION_KEYS)
+    status._fields(binding, (*_OBSERVATION_KEYS, "observed_at"))
     status._number(binding["sequence"])
     for key in (*status.IDENTITY, "source"):
         _identifier(binding[key])
     _require(
-        _same_fields(binding, observation, _OBSERVATION_KEYS[:-1])
+        _same_fields(binding, observation, _OBSERVATION_KEYS)
         and _timestamp(binding["observed_at"]) == _timestamp(observation["observed_at"]),
         "the proof identifies a different ledger observation",
     )
@@ -205,13 +205,13 @@ def _web_ready(web, web_artifact, live_web):
     )
 
 
-def _report(reason=None, *, revision=None, p1=None):
+def _report(reason=None, p1=None):
     return {
         "state": "MATCHED" if reason is None else "HELD",
         "reasons": [] if reason is None else [reason],
         "advisory": True,
         "effects": [],
-        "ledger_revision": revision,
+        "ledger_revision": p1["revision"] if p1 else None,
         "ledger_state": p1["state"] if p1 else None,
         "retained_hold_count": len(p1["retained_holds"]) if p1 else None,
     }
@@ -222,16 +222,16 @@ def evaluate(ledger, evidence, now):
     now = _timestamp(now)
     target = ledger["target"]
     p1 = status._evaluate(target, ledger["observations"], now)
-    revision = ledger["revision"]
+    p1["revision"] = ledger["revision"]
     before_promotion = p1["next_action"] == "review_promotion"
     if p1["evidence"] != "current":
-        return _report("The latest matching ledger observation must be current.", revision=revision, p1=p1)
+        return _report("The latest matching ledger observation must be current.", p1)
     if not before_promotion and p1["state"] not in ("LIVE_HOLD_RETAINED", "COMPLETE"):
-        return _report("The ledger has not reached an eligible handoff.", revision=revision, p1=p1)
+        return _report("The ledger has not reached an eligible handoff.", p1)
 
     observation = p1["latest_observation"]
-    if not before_promotion and observation["checks"].get("previous_route_verified") is True:
-        return _report("The ledger claims both web routes are live.", revision=revision, p1=p1)
+    if not before_promotion and status._has(observation, "previous_route_verified"):
+        return _report("The ledger claims both web routes are live.", p1)
     section = "Evidence bundle"
     try:
         status._fields(evidence, (
@@ -256,8 +256,8 @@ def evaluate(ledger, evidence, now):
         section = "Web"
         _web_ready(evidence["web"], evidence["artifacts"]["web"], serving["web"])
     except ValueError as error:
-        return _report(f"{section}: {error}.", revision=revision, p1=p1)
-    return _report(revision=revision, p1=p1)
+        return _report(f"{section}: {error}.", p1)
+    return _report(p1=p1)
 
 
 def main(argv=None):
