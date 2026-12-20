@@ -219,7 +219,7 @@ for (const added of [6, 0]) {
     await page.getByRole("button", { name: "Review changes", exact: true }).click();
     const sources = page.getByRole("region", { name: "Source changes after target save" });
     await expect(sources).toContainText(counts);
-    await expect(sources).toContainText("All 7 stay pending until the save and collection cleanup both succeed.");
+    await expect(sources).toContainText("All 7 stay pending until Workshop saves the playlist, cleans up the collection and updates the Inbox.");
     await expect(sources).toContainText("2 tracks will be removed from Collected discoveries.");
     await sources.getByText("Tracks leaving this source").click();
     await expect(sources.locator("details li")).toHaveText([/First Light/, /Example Track 4/]);

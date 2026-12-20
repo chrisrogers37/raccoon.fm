@@ -445,7 +445,8 @@ def test_dismiss_all_asks_first_and_dismisses_only_the_unstaged_rows(alice, fake
     ).to_be_visible()
     expect(
         inbox.get_by_text(
-            "Reviewed finds stay pending until the playlist is saved and any required collection cleanup succeeds.",
+            "Reviewed finds stay pending until Workshop saves the playlist, "
+            "finishes any collection cleanup and updates the Inbox.",
             exact=True,
         )
     ).to_be_visible()

@@ -181,7 +181,7 @@ async function start(page: Page) {
     page.getByRole("heading", { name: "Source changes after target save" }),
   ).toBeVisible();
   await expect(page.getByText("1 find reviewed · 0 songs added to draft · 1 already present")).toBeVisible();
-  await expect(page.getByText("This find stays pending until the save succeeds.")).toBeVisible();
+  await expect(page.getByText("This find stays pending until Workshop saves the playlist and updates the Inbox.")).toBeVisible();
   await expect(page.getByText("No tracks will be removed from Holding room.")).toBeVisible();
   await page.getByRole("button", {name:"Save to Spotify", exact:true}).scrollIntoViewIfNeeded();
   await mkdir(test.info().outputDir, { recursive: true });

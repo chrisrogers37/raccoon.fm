@@ -571,9 +571,9 @@ export function ReviewPanel({
                                   {task.selectedCount === 1
                                     ? "This find stays"
                                     : `All ${task.selectedCount} stay`}{" "}
-                                  pending until {removed.length
-                                    ? "the save and collection cleanup both succeed."
-                                    : "the save succeeds."}
+                                  pending until Workshop {removed.length
+                                    ? "saves the playlist, cleans up the collection and updates the Inbox."
+                                    : "saves the playlist and updates the Inbox."}
                                   {!task.source && " No linked collection."}
                                 </p>
                               </>

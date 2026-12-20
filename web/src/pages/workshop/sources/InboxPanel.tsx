@@ -79,7 +79,7 @@ export function InboxPanel(context: WorkshopToolContext) {
           </p>
           <p>
             {staged
-              ? "Reviewed finds stay pending until the playlist is saved and any required collection cleanup succeeds."
+              ? "Reviewed finds stay pending until Workshop saves the playlist, finishes any collection cleanup and updates the Inbox."
               : "Add to draft is local until Review & save."}
             {(!staged || pending.length > 0) &&
               " Dismiss now confirms inbox removal first, then attempts cleanup of its captured collection."}
