@@ -55,7 +55,7 @@ def _bounds(request, source, revision, count):
 
 
 def _choices(context, source, revision, uris, *, offset=0, start=0, end=None, pinned=None, dates=None):
-    """One-based source positions, including gaps from unsupported catalog hits."""
+    """One-based source positions, including gaps in catalog and external results."""
     positions = {}
     items = []
     for index, uri in enumerate(uris[:end]):
@@ -199,7 +199,19 @@ def _summary(api, playlist, required_owner):
     return owner, snapshot, total
 
 
-def _window(api, playlist, offset, end, total, *, foreign):
+def _external_gap(entry):
+    """Workshop cannot import a missing, local or non-track slot. Keep its position without offering a choice."""
+    if not isinstance(entry, dict) or not ("item" in entry or "track" in entry):
+        return False  # Leave malformed pages to the strict reader.
+    track = entry.get("item", entry.get("track"))
+    return track is None or entry.get("is_local") is True or (
+        isinstance(track, dict) and (
+            track.get("is_local") is True or track.get("type") == "episode" or not track.get("id")
+        )
+    )
+
+
+def _window(api, playlist, offset, end, total, *, foreign, external):
     if offset == end:
         return []
     page = api.get_playlist_items_raw(playlist, limit=end - offset, offset=offset)
@@ -211,7 +223,10 @@ def _window(api, playlist, offset, end, total, *, foreign):
         return None
     if page["total"] != total or len(page["items"]) != end - offset:
         raise IncompletePlaylistRead()
-    return [(_track_uri(entry), entry.get("added_at")) for entry in page["items"]]
+    return [
+        (None, None) if external and _external_gap(entry) else (_track_uri(entry), entry.get("added_at"))
+        for entry in page["items"]
+    ]
 
 
 def _inspect(context, binding, api, request, playlist, owner, *, archive=None, selected=None):
@@ -230,7 +245,7 @@ def _inspect(context, binding, api, request, playlist, owner, *, archive=None, s
     else:
         start, end, cursor = _bounds(request, source, version, total)
     try:
-        rows = _window(api, playlist, start, end, total, foreign=meta[0] != owner)
+        rows = _window(api, playlist, start, end, total, foreign=meta[0] != owner, external=not archive)
     except SpotifyForbiddenError as error:
         if archive or spotify_failure_of(error):
             raise
