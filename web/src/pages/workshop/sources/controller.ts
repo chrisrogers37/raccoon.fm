@@ -1751,7 +1751,25 @@ export function createSourcesController(
     });
     return submit(action.id);
   }
-  async function dismiss(ids: readonly number[]) {
+  function dismissalBody(ids: number[], shown: SourceState) {
+    const link = shown.status.value?.raid_link;
+    const uris = new Map(shown.pending.value.map((row) => [row.id, row.track_uri]));
+    return {
+      track_ids: ids,
+      reviewed_selection: {
+        track_uris: ids.map((id) => uris.get(id)!),
+        collection: link ? { id: link.id, playlist_id: link.raid_playlist_id } : null,
+      },
+    };
+  }
+  function dismissalCurrent(shown: SourceState) {
+    if (shown.pending.value === state.pending.value && shown.status.value === state.status.value)
+      return true;
+    update({ error: "The Inbox or its collection changed. Review the pending tracks again." });
+    return false;
+  }
+  async function dismiss(ids: readonly number[], shown = state) {
+    if (!dismissalCurrent(shown)) return false;
     if (state.pendingSelection || c.isPublishingInbox()) return false;
     const visible = new Set(visiblePending().map((x) => x.id)),
       selected = [...new Set(ids)];
@@ -1771,7 +1789,7 @@ export function createSourcesController(
         label: `Dismiss ${selected.length} pending tracks`,
         kind: "pending_dismiss",
         path: `/api/playlist/${c.playlistId}/pending-raids/dismiss`,
-        body: { track_ids: selected },
+        body: dismissalBody(selected, shown),
         requestedIds: selected,
         resources: actionResources(
           state.status.value?.raid_link?.raid_playlist_id ?? null,
@@ -1781,7 +1799,8 @@ export function createSourcesController(
     );
     return submit(action.id);
   }
-  async function dismissMany(ids: readonly number[]) {
+  async function dismissMany(ids: readonly number[], shown = state) {
+    if (!dismissalCurrent(shown)) return false;
     if (state.pendingSelection || c.isPublishingInbox()) return false;
     const visible = new Set(visiblePending().map((x) => x.id)),
       selected = [...new Set(ids)];
@@ -1801,7 +1820,7 @@ export function createSourcesController(
           label: `Dismiss ${rows.length} pending tracks`,
           kind: "pending_dismiss",
           path: `/api/playlist/${c.playlistId}/pending-raids/dismiss`,
-          body: { track_ids: rows },
+          body: dismissalBody(rows, shown),
           requestedIds: rows,
           resources: actionResources(
             state.status.value?.raid_link?.raid_playlist_id ?? null,

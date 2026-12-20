@@ -68,7 +68,7 @@ export function InboxPanel(context: WorkshopToolContext) {
         danger: true,
       })
     ) {
-      void t.dismissMany(ids);
+      void t.dismissMany(ids, state);
       rowReturn.fallback.current?.focus();
     }
   };
@@ -247,7 +247,7 @@ export function InboxPanel(context: WorkshopToolContext) {
                           "data-pending-id",
                           "button",
                         );
-                        void t.dismiss([track.id]).then(back);
+                        void t.dismiss([track.id], state).then(back);
                       }}
                     >
                       Dismiss now

@@ -120,11 +120,16 @@ def _capture(storage, workspace_id, target, selection, ids):
 
 
 @_read_errors
-def capture_dismiss(storage, workspace_id, playlist_id, *, track_ids):
-    """Capture only owned pending intersection, ignoring foreign/nonpending IDs."""
+def capture_dismiss(storage, workspace_id, playlist_id, *, track_ids, expected_uris=None):
+    """Reviewed dismissals require the entire selection. Legacy IDs alone use the owned intersection."""
     if not isinstance(track_ids, (list, tuple)) or any(type(value) is not int or value < 1 for value in track_ids):
         raise _invalid()
-    return _capture(storage, workspace_id, playlist_id, "selected", sorted(set(track_ids)))
+    command = _capture(storage, workspace_id, playlist_id, "selected", sorted(set(track_ids)))
+    if expected_uris is not None:
+        expected = sorted(zip(track_ids, expected_uris, strict=True))
+        if expected != [(row.id, row.track_uri) for row in command.pending_rows]:
+            raise _selection_changed()
+    return command
 
 
 @_read_errors

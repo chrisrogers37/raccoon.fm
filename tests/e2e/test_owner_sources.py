@@ -117,7 +117,15 @@ def test_inbox(alice, fake, owner, surface, request, record_property):
     for journey in ("S17", "S18", "S20"):
         record_property("owner." + journey, "verified_result")
     if web:
-        complete(alice, "/api" + pending + "/dismiss", key="dismiss", json={"track_ids": [tracks[0]["id"]]})
+        link = alice.ok("get", BASE + "/raid-status")["raid_status"]["raid_link"]
+        path = "/api" + pending + "/dismiss"
+        review = {"track_uris": [tracks[0]["track_uri"]], "collection": {"id": link["id"], "playlist_id": collection}}
+        body = {"track_ids": [tracks[0]["id"]], "reviewed_selection": review}
+        previous = _executions()
+        stale = {**body, "reviewed_selection": {**review, "track_uris": [tracks[1]["track_uri"]]}}
+        assert alice.post(path, headers={"Idempotency-Key": "stale"}, json=stale).status_code == 409
+        assert _executions() == previous and alice.ok("get", pending)["tracks"] == tracks
+        complete(alice, path, key="dismiss", json=body)
         assert alice.ok("get", pending)["tracks"] == tracks[1:]
     else:
         chosen = [rows[0]["pending_ref"]]

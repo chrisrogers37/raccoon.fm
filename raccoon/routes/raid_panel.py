@@ -624,13 +624,13 @@ def pending_raids_list(
 )
 @require_session_and_db
 def pending_raids_dismiss(playlist_id, workspace=None):
-    """Accept the owned pending intersection without Spotify authentication."""
+    """Check the reviewed selection locally, preserving the older IDs-only request."""
     req, err = validate_json(DismissTracksRequest)
     if err:
         return err
     from raccoon.routes.pending_dismiss_queue import admit_pending_dismiss
 
-    return admit_pending_dismiss(workspace, playlist_id, track_ids=req.track_ids)
+    return admit_pending_dismiss(workspace, playlist_id, track_ids=req.track_ids, review=req.reviewed_selection)
 
 
 @api_bp.route(

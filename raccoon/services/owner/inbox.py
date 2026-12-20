@@ -112,14 +112,10 @@ def prepare(context, arguments):
     if any(key not in current for key in ids):
         raise ToolError("not_found")
     try:
-        command = capture_dismiss(db.session, context.workspace_id, target, track_ids=ids)
+        command = capture_dismiss(db.session, context.workspace_id, target, track_ids=ids,
+                                  expected_uris=[current[key].track_uri for key in ids])
     except DismissRejected as error:
         raise _refusal(error) from None
-    # Unlike the legacy route's pending intersection, a review must include the entire requested set.
-    if command.track_ids != sorted(ids) or any(
-        current[row.id].track_uri != row.track_uri for row in command.pending_rows
-    ):
-        raise ToolError("review_changed")
     for playlist_id in command.reserved_targets:
         direct_order.check_available(context, playlist_id)
     plan = {
