@@ -77,10 +77,17 @@ def test_one_unrelated_fixture_cannot_verify_every_journey():
         contract.check(rows, release=True)
 
 
+@pytest.fixture
+def general_cases(monkeypatch):
+    nodes = {("tests.e2e.test_behavior", "test_general")}
+    monkeypatch.setattr("scripts.owner_acceptance._general_cases", lambda: nodes)
+    return nodes
+
+
 @pytest.mark.parametrize("fault", [
     "absent", "wrong_sha", "skipped", "unrelated", "duplicate", "failed", "queued", "red_suite", "orphan", None,
 ])
-def test_release_requires_effect_for_each_exact_case(tmp_path, fault):
+def test_release_requires_effect_for_each_exact_case(tmp_path, fault, general_cases):
     from scripts.owner_acceptance import check_harness
 
     reports = _write_reports(tmp_path, fault)
@@ -138,7 +145,7 @@ def _supporting_reports(tmp_path):
 
 
 @pytest.mark.parametrize("fault", ["mail", "alternate", "starter", "swapped", "journeys", "missing"])
-def test_dedicated_acceptance_cases_must_run_in_their_own_suites(tmp_path, fault):
+def test_dedicated_acceptance_cases_must_run_in_their_own_suites(tmp_path, fault, general_cases):
     from xml.etree.ElementTree import parse
 
     from scripts.owner_acceptance import check_harness
@@ -165,6 +172,35 @@ def test_dedicated_acceptance_cases_must_run_in_their_own_suites(tmp_path, fault
         check_harness({"R03": contract.inventory()["R03"]}, reports, "head")
 
 
+@pytest.mark.parametrize("substitute", [True, False])
+def test_general_report_requires_all_collected_cases_even_if_green(tmp_path, general_cases, substitute):
+    from scripts.owner_acceptance import check_harness
+
+    if substitute:
+        general_cases.clear()
+    general_cases.add(("tests.e2e.test_behavior", "test_general[phone]"))
+    with pytest.raises(ValueError, match="General harness cases differ"):
+        check_harness({"R03": contract.inventory()["R03"]}, _write_reports(tmp_path), "head")
+
+
+def test_general_collection_retains_parameters_and_rejects_truncation(monkeypatch):
+    from scripts import owner_acceptance
+
+    output = "tests/e2e/test_behavior.py::test_general[phone]\n1/2 tests collected (1 deselected)"
+
+    def collect(command, *, cwd, env, text):
+        assert "--collect-only" in command and "PYTEST_ADDOPTS" not in env
+        assert command[-len(owner_acceptance.GENERAL_SELECTION):] == owner_acceptance.GENERAL_SELECTION
+        return output
+
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-k phone")
+    monkeypatch.setattr(owner_acceptance.subprocess, "check_output", collect)
+    assert owner_acceptance._general_cases() == {("tests.e2e.test_behavior", "test_general[phone]")}
+    output = output.replace("1/2", "2/3")
+    with pytest.raises(ValueError, match="complete general"):
+        owner_acceptance._general_cases()
+
+
 def test_private_review_requires_current_revision_and_each_client_and_journey():
     from scripts.owner_acceptance import CLIENTS, check_review
 
@@ -189,7 +225,7 @@ def test_every_review_binding_projects_public_lifecycle_and_retains_field_help()
     assert "email update" in setting["description"]
 
 
-def test_release_review_is_bound_to_all_four_actual_reports(tmp_path, monkeypatch):
+def test_release_review_is_bound_to_all_four_actual_reports(tmp_path, monkeypatch, general_cases):
     import hashlib
     import json
     from pathlib import Path
@@ -228,7 +264,7 @@ def test_release_review_is_bound_to_all_four_actual_reports(tmp_path, monkeypatc
 
 
 @pytest.mark.parametrize("failure", ["post_pytest", "final_down", "both", "changed_head", "invalid_reports", None])
-def test_private_harness_receipt_requires_every_wrapper_and_stable_revision(tmp_path, monkeypatch, failure):
+def test_private_receipt_requires_all_wrappers_and_stable_revision(tmp_path, monkeypatch, failure, general_cases):
     import hashlib
     import json
     import subprocess

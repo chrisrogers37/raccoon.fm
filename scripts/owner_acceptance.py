@@ -2,13 +2,17 @@
 
 import hashlib
 import json
+import os
+import re
 import subprocess
+import sys
 from pathlib import Path
 from xml.etree import ElementTree
 
 CLIENTS = {"claude-desktop", "claude-code", "codex-desktop", "codex-cli", "raccoon-cli"}
 SURFACES = ("web", "cli", "mcp")
 REPORTS = {"owner-journeys.xml", "owner-results.xml", "owner-starter.xml", "owner-mail.xml"}
+GENERAL_SELECTION = ["-m", "not starter_acceptance", "--ignore-glob=*test_owner_*.py"]
 # The isolated suites prove worker behavior that carries no owner.* marker.
 DEDICATED_CASES = {
     "owner-starter.xml": {
@@ -55,6 +59,29 @@ def _passing_cases(content, revision):
         yield case
 
 
+def _general_cases():
+    """Collect the revision's general suite independently of the supplied JUnit report."""
+    # conftest excludes harness cases unless all three loopback endpoints are set.
+    # Collect only, in a fresh interpreter so the caller's pytest state cannot filter the suite.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_")}
+    env.update(RACCOON_E2E_APP_URL="http://127.0.0.1:8000", RACCOON_E2E_FAKE_URL="http://127.0.0.1:8901",
+               RACCOON_E2E_FAKE_GOOGLE_URL="http://127.0.0.1:8902", FLASK_SKIP_DOTENV="1")
+    output = subprocess.check_output(
+        [sys.executable, "-m", "pytest", "--collect-only", "-q", "--color=no", "-p", "no:cacheprovider",
+         "-o", "addopts=", "-o", "testpaths=tests/e2e", *GENERAL_SELECTION],
+        cwd=Path(__file__).resolve().parents[1], env=env, text=True,
+    )
+    nodes = set()
+    for line in output.splitlines():
+        if line.startswith("tests/e2e/") and ".py::" in line:
+            path, name = line.split(".py::", 1)
+            nodes.add((path.replace("/", "."), name))
+    count = re.search(r"^(\d+)(?:/\d+)? tests? collected\b", output, re.MULTILINE)
+    if not nodes or not count or len(nodes) != int(count[1]):
+        raise ValueError("Could not identify the complete general harness collection")
+    return nodes
+
+
 def check_harness(rows, reports, revision, *, review=None):
     """Correlate every declared assertion and hash the same bytes that passed validation."""
     _check_report_names(reports)
@@ -70,6 +97,7 @@ def check_harness(rows, reports, revision, *, review=None):
     if not expected:
         raise ValueError("Owner harness has no declared cases")
     seen = set()
+    general = set()
     hashes = {}
     for report in reports:
         required = set(DEDICATED_CASES.get(report.name, ()))
@@ -77,6 +105,8 @@ def check_harness(rows, reports, revision, *, review=None):
         hashes[report.name] = hashlib.sha256(content).hexdigest()
         for case in _passing_cases(content, revision):
             node = case.get("classname"), case.get("name")
+            if report.name == "owner-results.xml":
+                general.add(node)
             required.discard(node)
             if node in seen:
                 raise ValueError(f"Duplicate owner harness result {node}")
@@ -94,6 +124,10 @@ def check_harness(rows, reports, revision, *, review=None):
             raise ValueError(f"Missing dedicated acceptance case in {report.name}: {sorted(required)}")
     if expected:
         raise ValueError(f"Missing passing owner assertion {next(iter(expected))}")
+    collected = _general_cases()
+    if general != collected:
+        raise ValueError(f"General harness cases differ from collection: {len(collected - general)} missing, "
+                         f"{len(general - collected)} unexpected")
     if review is not None:
         _check_release_reports(review, reports, hashes)
     return hashes

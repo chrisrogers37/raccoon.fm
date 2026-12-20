@@ -9,12 +9,12 @@ import tempfile
 from pathlib import Path
 
 from scripts.check_owner_contract import ROOT, check, check_generated, inventory
-from scripts.owner_acceptance import candidate_revision, check_harness
+from scripts.owner_acceptance import GENERAL_SELECTION, candidate_revision, check_harness
 
 # Keep the same selection, restarts and mail isolation as the Harness job.
 SUITES = {
     "journeys": ["tests/e2e/test_owner_*.py"],
-    "results": ["-m", "not starter_acceptance", "--ignore-glob=*test_owner_*.py"],
+    "results": GENERAL_SELECTION,
     "starter": ["-m", "starter_acceptance"],
     "mail": ["tests/e2e/activity_mail_gate.py"],
 }
