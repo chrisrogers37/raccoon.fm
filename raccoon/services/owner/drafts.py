@@ -107,11 +107,30 @@ def items(rows, start, end, pins=()):
     return result
 
 
+def staged_sources(body):
+    # Older drafts stored every source choice as an added row. A find already
+    # present in the target still needs its own, separately reviewed cleanup.
+    if "staged_sources" in body:
+        return body["staged_sources"]
+    return [r for r in body["rows"] if r["source"] in ("archive", "inbox")]
+
+
+def _stage_missing(body, choices):
+    staged = staged_sources(body)
+    present = {r["uri"] for r in body["rows"]}
+    for choice in choices:
+        staged.append(choice)
+        if choice["uri"] not in present:
+            body["rows"].append(choice)
+            present.add(choice["uri"])
+    body["staged_sources"] = staged
+
+
 def _page(row, body, request):
     key = body["revision"].encode()
     start, total = _page_bounds(request, key, len(body["rows"]))
     end = min(start + request.limit, total)
-    counts = Counter(r["source"] for r in body["rows"])
+    counts = Counter(r["source"] for r in staged_sources(body))
     return schema.DraftPage(
         draft_ref=request.draft_ref, playlist_ref=body["playlist_ref"], revision=body["revision"],
         expires_at=utc_text(row.expires_at), track_count=total,
@@ -206,14 +225,18 @@ def _edit(context, body, edit, observed, pages, api):
         removed = rows.pop(edit.position - 1)
         if edit.op == "move":
             rows.insert(edit.to - 1, removed)
+        elif "staged_sources" in body and not any(r["uri"] == removed["uri"] for r in rows):
+            body["staged_sources"] = [r for r in body["staged_sources"] if r["uri"] != removed["uri"]]
     elif edit.op == "load":
         from raccoon.services.owner import saved_drafts
 
         rows[:] = saved_drafts.restore_rows(context, edit, body["playlist"], observed)
+        body.pop("staged_sources", None)
     else:
         additions = _selected(context, edit, pages, api)
         if edit.op == "replace":
             rows.clear()
+            body.pop("staged_sources", None)
         if edit.op == "missing":
             present = {row["uri"] for row in rows}
             for row in additions:
@@ -310,10 +333,10 @@ def stage_pending(context, arguments):
     selected = request.pending_refs or list(available)
     if not selected or len(set(selected)) != len(selected) or not set(selected) <= available.keys():
         raise ToolError("invalid_input")
-    used = {r["pending_id"] for r in body["rows"] if r["source"] == "inbox"}
+    used = {r["pending_id"] for r in staged_sources(body) if r["source"] == "inbox"}
     if any(available[p]["pending_id"] in used for p in selected):
         raise ToolError("invalid_input")
-    body["rows"].extend(available[p] for p in selected)
+    _stage_missing(body, (available[p] for p in selected))
     _check(body)
     return _store(context, binding, body, request, observed)
 
@@ -333,11 +356,16 @@ def stage_archived(context, arguments):
     observed, body, page = targets.guarded_read(context, workspace, binding, read)
     if request.archive_revision != page["revision"]:
         raise ToolError("review_changed")
-    used = {r["ref"] for r in body["rows"] if r["source"] == "archive"}
+    used = {r["ref"] for r in staged_sources(body) if r["source"] == "archive"}
     refs = request.occurrence_refs
     if len(set(refs)) != len(refs) or used.intersection(refs):
         raise ToolError("invalid_input")
-    for row in _from_page(page, positions, refs, "archive"):
-        body["rows"].append({**row, "archive_revision": request.archive_revision})
+    chosen = _from_page(page, positions, refs, "archive")
+    copies = Counter(positions.values())
+    if any(copies[r["uri"]] != 1 for r in chosen):
+        raise ToolError("unsupported_change")
+    if len(chosen) == 1 and any(r["uri"] == chosen[0]["uri"] for r in body["rows"]):
+        raise ToolError("unsupported_change")
+    _stage_missing(body, ({**r, "archive_revision": request.archive_revision} for r in chosen))
     _check(body)
     return _store(context, binding, body, request, observed)

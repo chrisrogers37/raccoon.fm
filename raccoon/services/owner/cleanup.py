@@ -13,7 +13,7 @@ from raccoon.services.agent_reorder_reader import read_preview_baseline
 from raccoon.services.live_review_bindings import fingerprint
 from raccoon.services.operations.commands import finalizer_capture as finalizers
 from raccoon.services.operations.commands.schemas import WorkshopCommitCommand, WorkshopTask
-from raccoon.services.owner import direct_order, selections
+from raccoon.services.owner import direct_order, drafts, selections
 from raccoon.services.owner.routines import parse
 from raccoon.services.workspace_control import pause_cancellation
 from raccoon.spotify.api import MAX_PLAYLIST_TRACKS
@@ -138,8 +138,9 @@ def build(context, body, observed, *, archive_removed, guarded_api):
     """No source effects at Save. No new copy of the target in each linked task."""
     workspace, playlist, rows = context.workspace_id, body["playlist"], body["rows"]
     desired = [r["uri"] for r in rows]
-    pending = {r["pending_id"]: r for r in rows if r["source"] == "inbox"}
-    returning = [r for r in rows if r["source"] == "archive"]
+    staged = drafts.staged_sources(body)
+    pending = {r["pending_id"]: r for r in staged if r["source"] == "inbox"}
+    returning = [r for r in staged if r["source"] == "archive"]
     proposed, summaries = [], []
     if pending:
         source = db.session.scalar(select(RaidPlaylistLink.raid_playlist_id).filter_by(

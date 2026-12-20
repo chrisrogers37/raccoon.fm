@@ -78,7 +78,7 @@ def _review(context, request):
         public["cleanup_notice"] = (
             "This only saves the target. After verification use list_cleanup and review each source task separately."
         )
-    if not changes:
+    if not changes and not tasks:
         return None, {**public, "status": "no_changes"}, None
     if membership and mode == "replace":
         public["warning"] = "Replacing membership can reset Spotify add dates. Null positions are new draft rows."
@@ -121,9 +121,13 @@ def apply(context, plan, digest, *, on_admit):
                 raise ToolError("review_changed")
             try:
                 if not plan["membership"] and not plan.get("replace_order"):
-                    return agent_reorder.capture_reorder(
+                    command, history = agent_reorder.capture_reorder(
                         storage, context, playlist, observed, sources, plan["pin_revision"],
                     )
+                    if tasks:
+                        command = command.model_copy(update={"cleanup": tasks})
+                        cleanup.validate_tasks(storage, context.workspace_id, command)
+                    return command, history
                 command = WorkshopCommitCommand(
                     playlist_id=playlist, baseline_track_uris=list(observed.track_uris), sources=sources,
                     baseline_added_at=observed.track_added_at, track_uris=[r["uri"] for r in body["rows"]],

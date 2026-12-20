@@ -6,7 +6,7 @@ import pytest
 
 from raccoon.models.agent_preview import AgentPreview
 from raccoon.models.db import WorkshopSession
-from tests.routes.test_owner_selections import EXTERNAL, QUERY, _pair, _read
+from tests.routes.test_owner_selections import ARCHIVE, EXTERNAL, QUERY, _pair, _read
 from tests.routes.test_owner_selections import choices as choices
 
 
@@ -50,20 +50,35 @@ def test_catalog_external_and_archive_picks_are_resolved_by_the_server(choices):
     assert [r["source"] for r in added["items"]] == ["catalog", "live", "live", "live", "external"]
     _pair(choices)
     archive = _read(choices, "list_archived_tracks", playlist_ref=choices.target)
-    selected = [archive["items"][0]["occurrence_ref"]]
+    selected = [archive["items"][1]["occurrence_ref"]]
     page = _read(choices, "stage_archived", **_which(added), archive_revision=archive["revision"],
                  occurrence_refs=selected)
-    assert page["archive_count"] == 1 and page["items"][-1]["source_position"] == 7
+    assert page["archive_count"] == 1 and page["items"][-1]["source_position"] == 8
     ordered = _read(choices, "shuffle_draft", **_which(page), algorithm_name="NewestFirstShuffle",
                     algorithm_params={"jitter": 1})
     assert [(r["source"], r["source_position"]) for r in ordered["items"]] == [
-        ("live", 3), ("live", 1), ("live", 2), ("external", 2), ("catalog", 5), ("archive", 7),
+        ("live", 3), ("live", 1), ("live", 2), ("external", 2), ("catalog", 5), ("archive", 8),
     ]
     assert "added_at" not in json.dumps(ordered)
     _read(choices, "stage_archived", **_which(ordered), archive_revision=archive["revision"],
           occurrence_refs=selected, error="invalid_input")
     _read(choices, "stage_draft", **_which(ordered), playlist_ref=choices.target,
           edits=[{"op": "add", "catalog": catalog, "occurrence_refs": selected}], error="not_found")
+
+
+def test_archive_staging_refuses_ambiguous_or_already_present_individual_picks(choices):
+    _pair(choices)
+    draft = _stage(choices)
+    page = _read(choices, "list_archived_tracks", playlist_ref=choices.target)
+    assert page["items"][-1]["duplicate_of"] == page["items"][0]["position"]
+    for selected in (page["items"][0], page["items"][-1]):
+        _read(choices, "stage_archived", **_which(draft), archive_revision=page["revision"],
+              occurrence_refs=[selected["occurrence_ref"]], error="unsupported_change")
+    choices.api.rows[ARCHIVE] = [choices.api.rows["target"][0]]
+    fresh = _read(choices, "list_archived_tracks", playlist_ref=choices.target)
+    _read(choices, "stage_archived", **_which(draft), archive_revision=fresh["revision"],
+          occurrence_refs=[fresh["items"][0]["occurrence_ref"]], error="unsupported_change")
+    assert _read(choices, "get_draft", draft_ref=draft["draft_ref"]) == draft
 
 
 def test_newest_first_keeps_undated_catalog_additions_after_dated_copies(choices):

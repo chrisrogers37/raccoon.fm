@@ -25,7 +25,7 @@ def stage_in_browser(browser, alice, title, before, selected):
         _panel(page).get_by_role("button", name="Add all to draft", exact=True).click()
         _close_tool(page)
         expect(_rows(page)).to_have_count(len(before) + len(selected))
-        assert sorted(_uris(page)) == sorted(before + selected)
+        assert _uris(page) == before + selected
         assert not view.problems
     finally:
         view.close()
@@ -99,7 +99,8 @@ def test_inbox(alice, fake, owner, surface, request, record_property):
         assert group["target_playlist_id"] == TARGET and group["pending_count"] == len(tracks)
         assert [row["id"] for row in group["tracks"]] == [row["id"] for row in tracks[:3]]
         assert alice.ok("get", pending)["tracks"] == tracks
-        stage_in_browser(request.getfixturevalue("browser"), alice, "Inbox", before, collected)
+        stage_in_browser(request.getfixturevalue("browser"), alice, "Inbox", before,
+                         [track["track_uri"] for track in tracks])
     else:
         group, = owner("inbox list")["items"]
         assert group["pending_count"] == len(tracks) and len(group["newest"]) == 3

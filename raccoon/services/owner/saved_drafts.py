@@ -136,7 +136,7 @@ def _plan(context, tool, args, *, lock=False):
         draft, body = drafts.load(context, request.draft_ref, expected, lock=lock, binding=binding)
         if session is not None and session.playlist_id != body["playlist"]:
             raise ToolError("invalid_input")
-        if any(item["source"] in ("archive", "inbox") for item in body["rows"]):
+        if drafts.staged_sources(body):
             raise ToolError("unsupported_change")
         uris = [item["uri"] for item in body["rows"]]
         playlist = body["playlist"]
