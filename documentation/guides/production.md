@@ -417,7 +417,8 @@ serving API and worker boots, queue and scheduler evidence and live web route.
 Use provider-qualified build IDs. A shared build ID must refer to the same
 digest. Record a redacted database identity for the API, worker queue and
 scheduler's direct connection. Each must match the inspected database. The
-latest successful queue check must come from the currently serving worker boot.
+latest successful queue check must come from the currently serving worker boot
+and be at most 300 seconds old at evaluation.
 Confirm that the connected leader is running the scheduler after it refreshes
 registrations for the current generation.
 Before promotion the previous web deployment still serves traffic.

@@ -109,8 +109,21 @@ def test_fresh_wrapper_cannot_reuse_earlier_runtime_evidence(scenario, evidence,
 
 
 def test_matching_artifacts_cannot_override_an_unknown_promotion(scenario, evidence):
+    observation = scenario["timeline"][10]["observation"]
+    candidate = evidence["artifacts"]["web"]
+    observation["serving"]["web"] = candidate["deployment_id"]
+    del observation["checks"]["previous_route_verified"]
+    observation["checks"]["routing_verified"] = True
+    _serving(evidence, "web").update({key: candidate[key] for key in ("deployment_id", "digest", "build_id")})
+    evidence["web"]["live_deployment_id"] = candidate["deployment_id"]
     _bind_snapshot(scenario, evidence, 11)
-    _check(scenario, evidence, length=11)
+
+    report = _check(scenario, evidence, length=11)
+    assert report["ledger_state"] == "PROMOTION_UNKNOWN"
+    assert report["reasons"] == ["The ledger has not reached an eligible handoff."]
+
+    del observation["action"]
+    _check(scenario, evidence, length=11, expected="MATCHED")
 
 
 @pytest.mark.parametrize("record, field", [("checks", "tested_sha"), ("target", "tested_merge_sha")])
@@ -192,7 +205,6 @@ def test_complete_inventory_excludes_extra_consumers_and_drift(scenario, evidenc
     ("worker.commands_compatible", False),
     ("worker.backlog_compatible", False),
     ("worker.queue_healthy", False),
-    ("worker.last_queue_success_at", "2026-12-15T14:20:59Z"),
     ("worker.last_queue_success_at", "2026-12-15T14:25:04Z"),
     ("worker.last_queue_success_boot_id", "previous-boot"),
     ("worker.boot_started_at", "2026-12-15T14:25:10Z"),
@@ -291,6 +303,20 @@ def test_placeholder_generations_cannot_prove_registration(scenario, evidence):
     scheduler = evidence["worker"]["scheduler"]
     scheduler["connected_generation"] = scheduler["registered_generation"] = "unknown"
     _check(scenario, evidence)
+
+
+@pytest.mark.parametrize(("age", "state", "reasons"), [
+    (300, "MATCHED", []),
+    (301, "HELD", ["Worker: the queue success must be recent and occur during the current serving boot."]),
+])
+def test_queue_success_age_is_measured_at_evaluation(scenario, evidence, age, state, reasons):
+    now = datetime.fromisoformat(scenario["now"])
+    worker = evidence["worker"]
+    worker["boot_started_at"] = (now - timedelta(seconds=302)).isoformat()
+    worker["last_queue_success_at"] = (now - timedelta(seconds=age)).isoformat()
+
+    report = _check(scenario, evidence, now=now, expected=state)
+    assert report["reasons"] == reasons
 
 
 def test_stale_or_future_snapshot_holds(scenario, evidence):
