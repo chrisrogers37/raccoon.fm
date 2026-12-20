@@ -37,8 +37,9 @@ export function OverviewTool({ controller, overview }: WorkshopToolContext) {
       const button = resumeButton.current;
       const panel = button?.closest(".sh-task-panel");
       if (!button || !panel || panel.matches("[hidden],[inert]")) return;
-      if (document.activeElement === panel.querySelector("h2"))
-        button.focus({ preventScroll: true });
+      if (document.activeElement !== panel.querySelector("h2")) return;
+      button.focus({ preventScroll: true });
+      button.scrollIntoView({ block: "nearest", behavior: "instant" });
     });
     return () => cancelAnimationFrame(frame);
   }, [overview]);
@@ -79,6 +80,15 @@ export function OverviewTool({ controller, overview }: WorkshopToolContext) {
 
   if (!working.length) return <p>This draft is empty.</p>;
 
+  const cursorPosition = view.cursor
+    ? working.findIndex((row) => row.key === view.cursor) + 1
+    : 0;
+  // A move can change the run's first row while the inspected track stays in it.
+  const cursorRun = view.section === "runs" && groups.runs.find(
+    ({ start, count }) => cursorPosition >= start && cursorPosition < start + count,
+  );
+  const openGroup = cursorRun ? cursorRun.id : view.group;
+
   return (
     <div className="sh-overview">
       <div>
@@ -93,7 +103,7 @@ export function OverviewTool({ controller, overview }: WorkshopToolContext) {
         const first = entries[0];
         const sectionOpen = view.section === id;
         const description = `${previewId}-${id}`;
-        const openIndex = entries.findIndex((group) => group.id === view.group);
+        const openIndex = entries.findIndex((group) => group.id === openGroup);
         const page = openIndex < 0
           ? Math.min(view.groupPage, Math.max(0, Math.ceil(entries.length / pageSize) - 1))
           : Math.floor(openIndex / pageSize);
@@ -146,16 +156,15 @@ export function OverviewTool({ controller, overview }: WorkshopToolContext) {
                   </label>
                 )}
                 {entries.slice(page * pageSize, (page + 1) * pageSize).map((group) => {
-                  const expanded = view.group === group.id;
+                  const expanded = openGroup === group.id;
                   const positionAt = (index: number) => "positions" in group
                     ? group.positions[index]!
                     : group.start + index;
                   let cursor = 0;
-                  if (expanded && view.cursor) {
-                    const position = working.findIndex((row) => row.key === view.cursor) + 1;
+                  if (expanded && cursorPosition) {
                     const index = "positions" in group
-                      ? group.positions.indexOf(position)
-                      : position - group.start;
+                      ? group.positions.indexOf(cursorPosition)
+                      : cursorPosition - group.start;
                     if (index >= 0 && index < group.count) cursor = index;
                   }
                   const position = positionAt(cursor);

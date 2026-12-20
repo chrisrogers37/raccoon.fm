@@ -1915,8 +1915,19 @@ test("Playlist overview finds exact copies, preserves Find and selection, and ma
 });
 
 test("Playlist overview follows a run through a local move and Undo", async ({ page }) => {
-  const calls = await start(page, "workshop-overview");
+  const calls: string[] = [];
+  page.on("request", (request) => {
+    const { pathname } = new URL(request.url());
+    if (pathname.startsWith("/api/")) calls.push(pathname);
+  });
+  await start(page, "workshop-overview");
+  const context = workshopContext("target", "workshop-overview");
+  const longTitle = "A long song title alongside the start of the run. ".repeat(5).trim();
+  context.tracks[246]!.name = longTitle;
+  await page.route("**/api/workshop/target", (route) => route.fulfill({ json: context }));
+  await page.reload();
   const rows = page.locator("[data-occurrence]");
+  await expect(rows).toHaveCount(555);
   const tools = page.getByRole("button", { name: "Playlist tools" });
   const panel = page.getByRole("region", { name: "Playlist overview" });
   const initialCalls = [...calls];
@@ -1926,15 +1937,30 @@ test("Playlist overview follows a run through a local move and Undo", async ({ p
   await panel.getByRole("button", { name: "Lumen · Tracks 248–250" }).click();
   await panel.getByRole("button", { name: "Next track" }).click();
   await panel.getByRole("button", { name: "Show track #249 in draft" }).click();
-  await rows.nth(248).locator("[data-row-actions]").click();
-  await page.getByRole("spinbutton", { name: "Move to position" }).fill("260");
-  await page.getByRole("button", { name: "Move", exact: true }).click();
+  const inspectedKey = (await rows.nth(248).getAttribute("data-occurrence"))!;
+  const move = async (from: number, to: number) => {
+    await rows.nth(from - 1).locator("[data-row-actions]").click();
+    await page.getByRole("spinbutton", { name: "Move to position" }).fill(String(to));
+    await page.getByRole("button", { name: "Move", exact: true }).click();
+  };
+  await move(249, 248);
+  await page.setViewportSize({ ...page.viewportSize()!, height: 540 });
+  await page.getByRole("button", { name: "Back to overview" }).click();
+  const resumed = panel.getByRole("button", { name: "Show track #248 in draft" });
+  await expect(panel).toContainText(longTitle);
+  await expect(resumed).toBeFocused();
+  await expect(resumed).toBeInViewport({ ratio: 1 });
+  await resumed.click();
+  await expect(rows.nth(247)).toHaveAttribute("data-occurrence", inspectedKey);
+  await expect(rows.nth(247).locator("[data-row-actions]")).toBeFocused();
+  await move(248, 260);
   await page.getByRole("button", { name: "Back to overview" }).click();
   await expect(panel.getByRole("button", { name: "Consecutive tracks · 0" })).toBeVisible();
   await panel.getByRole("button", { name: "Close", exact: true }).click();
   await page.getByRole("button", { name: "Undo move", exact: true }).click();
   await page.getByRole("button", { name: "Back to overview" }).click();
   await expect(panel.getByRole("button", { name: "Lumen · Tracks 248–250" })).toBeVisible();
-  await expect(panel.getByRole("button", { name: "Show track #249 in draft" })).toBeFocused();
+  await expect(resumed).toBeFocused();
+  await expect(resumed).toBeInViewport({ ratio: 1 });
   expect(calls).toEqual(initialCalls);
 });
