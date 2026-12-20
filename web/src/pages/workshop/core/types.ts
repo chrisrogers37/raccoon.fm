@@ -24,9 +24,11 @@ export type DeepReadonly<T> = T extends readonly (infer E)[]
 export interface Occurrence {
   /** Order-only storage cannot prove the original added date, album or full artist list. */
   readonly restoredAddition?: true;
+  readonly exactPrimary?: true;
   readonly key: string;
   readonly uri: string;
-  readonly track: DeepReadonly<WorkshopTrack>;
+  /** A flattened Inbox display label cannot prove primary artist boundaries. */
+  readonly track: DeepReadonly<WorkshopTrack> & { readonly ambiguousPrimary?: true };
 }
 export type SourceStagingSnapshot =
   | {
@@ -236,6 +238,7 @@ export interface Receipt {
   readonly retryUntil: number;
 }
 export interface DraftTrackLabel {
+  primary_exact?: true;
   name: string;
   artists: string[];
 }

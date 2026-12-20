@@ -437,6 +437,15 @@ test("handoff after a confirmed dismissal supersedes a pending read started befo
   assert.deepEqual(h.t.getSnapshot().pending.value.map((row) => row.id), [9]);
   assert.equal(h.t.getSnapshot().actions[0].operationId, 305);
 });
+test("a pending refresh during the dismissal dialog requires a new review", async () => {
+  const h = await harness(() => null);
+  await h.t.initialize();
+  const shown = h.t.getSnapshot();
+  await h.t.loadPending();
+  assert.equal(await h.t.dismissMany([7], shown), false);
+  assert.match(h.t.getSnapshot().error, /review the pending tracks/i);
+  assert.equal(h.calls.filter((x) => x.path.endsWith("/dismiss")).length, 0);
+});
 test("dismissal cannot stage rows while an unknown admission is retained; no automatic replay", async () => {
   const h = await harness((path) =>
     path.endsWith("/dismiss") ? Promise.reject(Error("lost")) : null,
@@ -671,6 +680,10 @@ test("shown-only dismissal freezes 200-ID batches; failed cleanup retains confir
   const posts = h.calls.filter((x) => x.path.endsWith("/dismiss"));
   assert.equal(posts.length, 1);
   assert.equal(JSON.parse(posts[0].init.body).track_ids.length, 200);
+  assert.deepEqual(JSON.parse(posts[0].init.body).reviewed_selection, {
+    track_uris: rows.slice(0, 200).map((row) => row.track_uri),
+    collection: null,
+  });
   assert.deepEqual(
     h.t.visiblePending().map((x) => x.id),
     [201],

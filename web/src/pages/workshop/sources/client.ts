@@ -148,6 +148,8 @@ export function createSourcesClient(api: ApiClient, target: string) {
           x.target_playlist_id !== target ||
           !uri(x.track_uri) ||
           typeof x.track_name !== "string" ||
+          (x.track_artist_names != null && (!Array.isArray(x.track_artist_names) ||
+            !x.track_artist_names.every(name => typeof name === "string"))) ||
           ![
             x.track_artists,
             x.track_album,

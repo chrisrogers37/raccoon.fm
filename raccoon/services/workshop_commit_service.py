@@ -50,6 +50,21 @@ def _owner_id(playlist):
     return owner.get("id") if isinstance(owner, dict) else None
 
 
+def require_library_access(api, playlist_id, metadata, owner):
+    """Readable collaborative metadata alone does not establish membership."""
+    if _owner_id(metadata) == owner:
+        return
+    from raccoon.services.agent_read import ToolError
+    from raccoon.services.owner.library import require_collaboration
+
+    try:
+        require_collaboration(api, owner, playlist_id)
+    except ToolError as error:
+        if error.code == "not_found":
+            raise PlaylistAccessError("This playlist is no longer editable.") from None
+        raise IncompletePlaylistRead("Could not verify Library access.") from None
+
+
 class IncompletePlaylistRead(Exception):
     """The response cannot establish one complete, consistent track order."""
 
@@ -446,14 +461,16 @@ class WorkshopCommitService:
             self._log_failure("read", playlist_id, error)
             return None, self._read_failed()
 
-    def read_complete(self, playlist_id: str, user_spotify_id: str, *, require_owner=False) -> ObservedPlaylist:
+    def read_complete(self, playlist_id: str, user_spotify_id: str, *, require_owner=False,
+                      require_membership=False) -> ObservedPlaylist:
         """Read and authorize a complete fresh order, without acquiring a lock.
 
         Source finalizers need this reader without nesting the nonreentrant
         target lock. This method does not promise coordination with writers.
         Exceptions preserve whether observation or authorization failed.
         """
-        return self._read_current(playlist_id, user_spotify_id, require_owner=require_owner)
+        return self._read_current(playlist_id, user_spotify_id, require_owner=require_owner,
+                                  require_membership=require_membership)
 
     def read_track_at(self, playlist_id: str, user_spotify_id: str, position: int, snapshot_id: str) -> dict:
         """Authorize and read one Spotify row within the supplied stable revision."""
@@ -479,7 +496,8 @@ class WorkshopCommitService:
                 raise PlaylistChangedDuringRead()
         return self._represent_track(items[0])
 
-    def _read_current(self, playlist_id: str, user_spotify_id: str, *, require_owner=False) -> ObservedPlaylist:
+    def _read_current(self, playlist_id: str, user_spotify_id: str, *, require_owner=False,
+                      require_membership=False) -> ObservedPlaylist:
         before = self.playlists.validate_user_can_edit(
             playlist_id,
             user_spotify_id,
@@ -487,6 +505,8 @@ class WorkshopCommitService:
         )
         if require_owner and _owner_id(before) != user_spotify_id:
             raise PlaylistAccessError("Choose a playlist you own.")
+        if require_membership:
+            require_library_access(self.api, playlist_id, before, user_spotify_id)
         tracks, total, offset, read_pages = [], None, 0, 0
         while True:
             read_pages += 1
@@ -535,6 +555,8 @@ class WorkshopCommitService:
             raise IncompletePlaylistRead()
         if require_owner and _owner_id(after) != user_spotify_id:
             raise PlaylistAccessError("Choose a playlist you own.")
+        if require_membership and _owner_id(after) != _owner_id(before):
+            raise PlaylistChangedDuringRead()
         # A stable count alone misses order-only changes between pages. Fail
         # closed when Spotify omits the revision needed to bracket this read.
         snapshot_id = before.get("snapshot_id")

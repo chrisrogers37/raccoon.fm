@@ -48,6 +48,7 @@ def stage_pending(storage, workspace_id, target_id, tracks):
             workspace_id=workspace_id, target_playlist_id=target_id, track_uri=value,
             track_name=track.get('name', 'Unknown'),
             track_artists=', '.join(artists) if isinstance(artists, list) else artists,
+            track_artist_names=artists if isinstance(artists, list) else None,
             track_album=track.get('album_name', ''), track_image_url=track.get('album_image_url', ''),
             track_duration_ms=track.get('duration_ms'), source_playlist_id=track.get('source_playlist_id'),
             source_name=track.get('source_name'), status=PendingRaidStatus.PENDING,

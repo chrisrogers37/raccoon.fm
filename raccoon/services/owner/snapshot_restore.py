@@ -12,7 +12,7 @@ from raccoon.services.live_action_context_service import LiveActionContextServic
 from raccoon.services.live_review_bindings import fingerprint
 from raccoon.services.operations.commands.schemas import SnapshotRestoreCommand
 from raccoon.services.operations.history import HistoryStore
-from raccoon.services.owner import direct_order, snapshots
+from raccoon.services.owner import direct_order, library, snapshots
 from raccoon.services.owner.routines import parse
 from raccoon.services.state_service import StateError
 
@@ -25,9 +25,12 @@ def _owned(storage, context, binding, snapshot_id, version):
     return row
 
 
-def _review(context, workspace, binding, snapshot_id, version):
+def _review(context, workspace, binding, snapshot_id, version, *, owned):
     def read(api):
-        payload, status = LiveActionContextService(api).snapshot_restore(snapshot_id, workspace, require_owner=True)
+        if not owned:
+            target = _owned(db.session, context, binding, snapshot_id, version).playlist_id
+            library.require_collaboration(api, workspace.spotify_connection.spotify_id, target)
+        payload, status = LiveActionContextService(api).snapshot_restore(snapshot_id, workspace, require_owner=owned)
         if status in (403, 404):
             raise ToolError("not_found")
         if status == 429:
@@ -48,16 +51,18 @@ def _review(context, workspace, binding, snapshot_id, version):
         "connection": fingerprint(_connection_scope(db.session, context.workspace_id)),
         "reviewed": {"reviewed_scope": proof["scope"], "reviewed_before_order": proof["before_order"]},
     }
+    if not owned:
+        plan["collaborative"] = True
     return plan, row, review
 
 
 def prepare(context, args):
     request = parse(SnapshotRestore, args)
     workspace, _, binding = targets.current_binding(context)
-    row, version = snapshots.resolve_snapshot(context, binding, request.snapshot_ref)
+    row, version, owned = snapshots.resolve_snapshot(context, binding, request.snapshot_ref)
     if version != request.expected_revision:
         raise ToolError("review_changed")
-    plan, row, review = _review(context, workspace, binding, row.id, version)
+    plan, row, review = _review(context, workspace, binding, row.id, version, owned=owned)
     direct_order.check_available(context, row.playlist_id)
     summary = {
         **snapshots._view(context, binding, row, request.snapshot_ref).model_dump(mode="json"),
@@ -86,7 +91,8 @@ def apply(context, plan, digest, *, on_admit):
     """Reject order drift before admission. The existing worker checks again inside its target lock."""
     workspace, _, binding = targets.current_binding(context)
     _owned(db.session, context, binding, plan["id"], plan["revision"])
-    fresh, _, _ = _review(context, workspace, binding, plan["id"], plan["revision"])
+    fresh, _, _ = _review(context, workspace, binding, plan["id"], plan["revision"],
+                          owned=not plan.get("collaborative"))
     if fresh != plan:
         raise ToolError("review_changed")
     return direct_order.admit(

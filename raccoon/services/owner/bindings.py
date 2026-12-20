@@ -72,7 +72,8 @@ READS = (
               "Stage the selected pending tracks on a private draft. Inbox entries remain pending.",
               drafts.DraftPage, provider_read=True),
     Operation("archive stage", "/archive/stage", "stage_archived", "drafts", drafts.StageArchive,
-              "Add selected recent archive copies to a private draft without removing the originals.",
+              "Stage selected recent archive tracks or all remaining visible rows. Bulk staging skips existing copies "
+              "but retains their cleanup for separate review. The originals do not change.",
               drafts.DraftPage, provider_read=True),
     Operation("session list", "/sessions/list", "list_saved_drafts", "saved_drafts", drafts.SessionList,
               "List saved Workshop sessions by revision and size. Names remain private.", drafts.SessionPage),

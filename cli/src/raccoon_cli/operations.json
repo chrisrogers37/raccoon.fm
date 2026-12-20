@@ -345,10 +345,14 @@
       "expected_revision",
       "occurrence_refs"
     ],
-    "description": "Add selected recent archive copies to a private draft without removing the originals.",
+    "description": "Stage selected recent archive tracks or all remaining visible rows. Bulk staging skips existing copies but retains their cleanup for separate review. The originals do not change.",
     "input": {
       "additionalProperties": false,
       "properties": {
+        "all": {
+          "const": true,
+          "type": "boolean"
+        },
         "archive_revision": {
           "pattern": "^[0-9a-f]{64}$",
           "type": "string"
@@ -374,7 +378,6 @@
       "required": [
         "draft_ref",
         "expected_revision",
-        "occurrence_refs",
         "archive_revision"
       ],
       "type": "object"

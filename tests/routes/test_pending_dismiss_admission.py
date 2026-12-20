@@ -11,7 +11,39 @@ from tests.services.operations.test_routine_commands import routine as routine
 from tests.workspaces import session_values, workspace_of
 
 
-@pytest.mark.parametrize("suffix", ["dismiss", "dismiss-all"])
+@pytest.mark.parametrize("change", ["missing", "replaced", "relinked", "unlinked", "new_link"])
+def test_reviewed_dismissal_refuses_a_changed_find_or_source_before_admission(auth_client, change):
+    workspace = workspace_of("user123")
+    tracks = [
+        PendingRaidTrack(workspace_id=workspace.id, target_playlist_id="target",
+                         track_uri=f"spotify:track:{index:022d}", track_name="Track", status="pending")
+        for index in (1, 2)
+    ]
+    link = RaidPlaylistLink(workspace_id=workspace.id, target_playlist_id="target", raid_playlist_id="source")
+    db.session.add_all([*tracks, link])
+    db.session.commit()
+    review = {"track_uris": [row.track_uri for row in tracks],
+              "collection": {"id": link.id, "playlist_id": link.raid_playlist_id}}
+    body = {"track_ids": [row.id for row in tracks], "reviewed_selection": review}
+    if change == "missing":
+        tracks[1].status = "dismissed"
+    elif change == "replaced":
+        tracks[1].track_uri = f"spotify:track:{99:022d}"
+    elif change == "relinked":
+        link.raid_playlist_id = "replacement"
+    elif change == "unlinked":
+        db.session.delete(link)
+    else:
+        review["collection"] = None
+    db.session.commit()
+    reply = auth_client.post("/api/playlist/target/pending-raids/dismiss", json=body,
+                             headers={"Idempotency-Key": "reviewed-dismiss"})
+    assert reply.status_code == 409
+    assert not JobExecution.query.count()
+    assert tracks[0].status == "pending"
+
+
+@pytest.mark.parametrize("suffix", ["dismiss", "dismiss-all", "reviewed"])
 def test_dismiss_admission_is_local_and_same_key_replays_before_pending_or_binding_changes(
     auth_client, monkeypatch, suffix
 ):
@@ -38,6 +70,12 @@ def test_dismiss_admission_is_local_and_same_key_replays_before_pending_or_bindi
     monkeypatch.setattr("raccoon.routes.require_auth", forbidden)
     monkeypatch.setattr("raccoon.spotify.api.SpotifyAPI.__init__", forbidden)
     body = {"track_ids": [ids[1], ids[0], ids[0], 9999]} if suffix == "dismiss" else None
+    if suffix == "reviewed":
+        suffix = "dismiss"
+        body = {"track_ids": ids[::-1], "reviewed_selection": {
+            "track_uris": [row.track_uri for row in reversed(rows)],
+            "collection": {"id": RaidPlaylistLink.query.one().id, "playlist_id": "source"},
+        }}
     path = f"/api/playlist/target/pending-raids/{suffix}"
     accepted = auth_client.post(path, json=body, headers={"Idempotency-Key": "one-dismiss"})
     assert accepted.status_code == 202

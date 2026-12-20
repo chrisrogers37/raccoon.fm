@@ -1,6 +1,7 @@
 """Read-only, source-bound Workshop choices. A position never confers write access."""
 
 import hmac
+from typing import NamedTuple
 
 from raccoon.schemas.owner.selections import (
     ArchiveList,
@@ -104,11 +105,9 @@ def workshop_target(context, binding, playlist_ref):
 def workshop_baseline(api, playlist, owner, owned):
     if owned:
         return read_preview_baseline(api, playlist, owner)
-    from raccoon.services.owner.library import _inventory
+    from raccoon.services.owner.library import require_collaboration
 
-    row = _inventory(api, owner).get(playlist)
-    if not row or row["owned"] or not row["collaborative"]:
-        raise ToolError("not_found")
+    require_collaboration(api, owner, playlist)
     return read_preview_baseline(api, playlist, owner, require_owner=False)
 
 
@@ -134,7 +133,7 @@ def get_workshop(context, arguments):
 
 def list_snapshot_tracks(context, arguments):
     request = parse(SnapshotTracks, arguments)
-    row, revision = snapshots.resolve_snapshot(context, snapshots._locked_binding(context), request.snapshot_ref)
+    row, revision, _ = snapshots.resolve_snapshot(context, snapshots._locked_binding(context), request.snapshot_ref)
     uris = row.track_uris
     if (not isinstance(uris, list) or len(uris) != row.track_count or len(uris) > MAX_PLAYLIST_TRACKS
             or any(not isinstance(uri, str) or not TRACK_URI_RE.fullmatch(uri) for uri in uris)):
@@ -142,14 +141,31 @@ def list_snapshot_tracks(context, arguments):
     return _page(context, request, "snapshot", revision, uris).model_dump(mode="json")
 
 
-def _track_uri(entry):
+class _Pick(NamedTuple):
+    uri: str
+    added_at: str | None
+    album_group: str
+    artist_group: str
+
+
+def album_group(name):
+    # Match Album Sequence's fallback without retaining provider labels in the draft.
+    return fingerprint(name or "Unknown Album")
+
+
+def artist_group(artists):
+    # Artist Spacing uses only the first artist. Keep labels out of delegated drafts.
+    return fingerprint(str(artists[0]) if artists else "Unknown")
+
+
+def _pick(entry):
     track = entry.get("item", entry.get("track")) if isinstance(entry, dict) else None
     if unsupported_item(entry) or unsupported_item(track):
         raise UnsupportedPlaylistItems()
     row = WorkshopCommitService._represent_track(entry)
     if row["id"] != row["uri"].rsplit(":", 1)[-1]:
         raise UnsupportedPlaylistItems()
-    return row["uri"]
+    return _Pick(row["uri"], row["added_at"], album_group(row["album_name"]), artist_group(row["artists"]))
 
 
 def search_tracks(context, arguments, *, selected=None, guarded_api=None):
@@ -160,22 +176,23 @@ def search_tracks(context, arguments, *, selected=None, guarded_api=None):
         raw = api.search_tracks(**request.model_dump(), skip_cache=True)
         if not isinstance(raw, list) or len(raw) > request.limit:
             raise IncompletePlaylistRead()
-        uris = []
+        picks = []
         for track in raw:
             try:
-                uris.append(_track_uri({"item": track}) if track and track.get("id") else None)
+                picks.append(_pick({"item": track}) if track and track.get("id") else None)
             except UnsupportedPlaylistItems:
-                uris.append(None)
-        return uris
+                picks.append(None)
+        return picks
 
     # Composite Workshop edits share one guarded provider read. Only its
     # outer boundary takes the final workspace lock after the last page.
-    uris = read(guarded_api) if guarded_api is not None else targets.guarded_read(context, workspace, binding, read)
+    picks = read(guarded_api) if guarded_api is not None else targets.guarded_read(context, workspace, binding, read)
+    uris = [pick.uri if pick else None for pick in picks]
     revision = _revision(context, binding, "catalog", request.model_dump(), uris)
     items = _choices(context, "catalog", revision, uris, offset=request.offset)
     if selected is not None:
         for item in items:
-            selected[item.occurrence_ref] = (uris[item.position - request.offset - 1], item.position)
+            selected[item.occurrence_ref] = (picks[item.position - request.offset - 1], item.position)
     next_offset = request.offset + request.limit
     more = len(uris) == request.limit and search_page_fits(next_offset, request.limit)
     return SearchPage(revision=revision, items=items, next_offset=next_offset if more else None).model_dump(mode="json")
@@ -203,9 +220,16 @@ def _window(api, playlist, offset, end, total, *, foreign, external):
     if rows is None:
         return None
     return [
-        (None, None) if external and external_gap(entry) else (_track_uri(entry), entry.get("added_at"))
+        None if external and external_gap(entry) else _pick(entry)
         for entry in rows
     ]
+
+
+def _archive_revision(context, binding, archive, meta, uris, dates):
+    """The same selection proof for a window listing and a complete source read."""
+    version = _revision(context, binding, "archive", archive["archive_playlist_id"], archive, meta)
+    window = list(zip(uris[-_ARCHIVE_WINDOW:], dates[-_ARCHIVE_WINDOW:], strict=True))
+    return _revision(context, binding, "archive", version, window)
 
 
 def _inspect(context, binding, api, request, playlist, owner, *, archive=None, selected=None):
@@ -218,10 +242,10 @@ def _inspect(context, binding, api, request, playlist, owner, *, archive=None, s
     total = meta[2]
     if total > MAX_PLAYLIST_TRACKS:
         return _unavailable(source)
-    version = _revision(context, binding, source, playlist, archive, meta)
     if archive:
         start, end = max(0, total - _ARCHIVE_WINDOW), total
     else:
+        version = _revision(context, binding, source, playlist, archive, meta)
         start, end, cursor = _bounds(request, source, version, total)
     try:
         rows = _window(api, playlist, start, end, total, foreign=meta[0] != owner, external=not archive)
@@ -235,15 +259,14 @@ def _inspect(context, binding, api, request, playlist, owner, *, archive=None, s
         raise IncompletePlaylistRead()
     if rows is None:
         return _unavailable(source, "restricted")
-    uris = [uri for uri, _ in rows]
+    uris = [row.uri if row else None for row in rows]
+    dates = [row.added_at if row else None for row in rows]
     if selected is not None:
-        # External draft additions keep their source dates privately. Archive returns
-        # are new additions, just like the rows the browser stages from its archive.
-        selected.update(enumerate(uris if archive else rows, start + 1))
+        selected.update(enumerate(rows, start + 1))
     if archive:
-        revision = _revision(context, binding, source, version, rows)
+        revision = _archive_revision(context, binding, archive, meta, uris, dates)
         return _page(context, request, source, revision, uris, offset=start)
-    items = _choices(context, source, version, uris, offset=start, dates=[added for _, added in rows])
+    items = _choices(context, source, version, uris, offset=start, dates=dates)
     return OccurrencePage(source=source, status="ready", revision=version, total=total,
                           pin_state="not_applicable", items=items, next_cursor=cursor)
 

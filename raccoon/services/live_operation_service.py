@@ -185,7 +185,10 @@ class LiveOperation:
         self.locked_target = None
 
     def read(self, playlist_id):
-        observed = self.reader.read_complete(playlist_id, self.workspace.spotify_connection.spotify_id)
+        observed = self.reader.read_complete(
+            playlist_id, self.workspace.spotify_connection.spotify_id,
+            require_membership=self.kind == "snapshot_restore",
+        )
         self.observed[playlist_id] = observed
         return observed
 

@@ -71,7 +71,8 @@ def api_for(world):
 
     def items(target, limit=50, offset=0):
         values = world.playlists[target]['track_uris']
-        return {'offset': offset, 'total': len(values), 'next': None,
+        return {'offset': offset, 'total': len(values),
+                'next': f'?offset={offset + limit}' if offset + limit < len(values) else None,
                 'items': [{'added_at': '2026-01-01T00:00:00Z',
                            'track': {'uri': value, 'name': value, 'artists': [], 'type': 'track'}}
                           for value in values[offset:offset + limit]]}

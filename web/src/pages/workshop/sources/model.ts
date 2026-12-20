@@ -304,12 +304,13 @@ export function describePendingDraft(
   return missing ? `${summary} · ${missing} missing from draft` : summary;
 }
 
-export function pendingTrack(track: PendingTrack): WorkshopTrack {
+export function pendingTrack(track: PendingTrack): WorkshopTrack & { ambiguousPrimary?: true } {
   return {
     id: track.track_uri.split(":").pop()!,
     uri: track.track_uri,
     name: track.track_name,
-    artists: (track.track_artists ?? "").split(", ").filter(Boolean),
+    artists: track.track_artist_names ? [...track.track_artist_names] : [track.track_artists].filter(Boolean),
+    ...(track.track_artist_names == null && track.track_artists?.includes(", ") && { ambiguousPrimary: true }),
     album_name: track.track_album ?? "",
     album_image_url: track.track_image_url,
     duration_ms: track.track_duration_ms ?? 0,
@@ -317,7 +318,7 @@ export function pendingTrack(track: PendingTrack): WorkshopTrack {
     added_at: null,
     artist_urls: [],
     track_url: `https://open.spotify.com/track/${track.track_uri.split(":").pop()}`,
-  } as WorkshopTrack;
+  };
 }
 export const taskPath = (target: string, kind: SourceTask["kind"]) =>
   `/api/playlist/${encodeURIComponent(target)}` +

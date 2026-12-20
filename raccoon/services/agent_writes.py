@@ -251,7 +251,8 @@ def _decide(context, tool, args):
         required = ["agent_command_version"]
         if row.tool in DURABLE:
             domain = DURABLE[row.tool].domain
-            if domain == "draft_commit" and (plan.get("membership") or plan.get("replace_order")):
+            if domain == "draft_commit" and (plan.get("membership") or plan.get("replace_order")
+                                             or plan.get("order_method") == "unchanged"):
                 required.append("workshop_review_version")
             if domain == "cleanup" or (domain == "draft_commit" and plan.get("tasks")):
                 required.append("cleanup_review_version")

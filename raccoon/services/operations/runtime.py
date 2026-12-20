@@ -458,6 +458,14 @@ class OperationRuntime:
             "metadata": {name: metadata.get(name) for name in ("name", "public", "description")},
         }
 
+    def _authorize_restore_batch(self, playlist_id):
+        from raccoon.services.playlist_service import PlaylistService
+        from raccoon.services.workshop_commit_service import require_library_access
+
+        owner = self.workspace.spotify_connection.spotify_id
+        metadata = PlaylistService(self.api).validate_user_can_edit(playlist_id, owner, skip_cache=True)
+        require_library_access(self.api, playlist_id, metadata, owner)
+
     def dispatch(self, method, path, body):
         """Send a journaled batch through the authenticated transport."""
         self.ensure_lease()
@@ -473,6 +481,7 @@ class OperationRuntime:
             self._journal = DurableJournal(
                 self.get_journal, self.checkpoint, self.read_resource, self.dispatch,
                 read_metadata=self.read_metadata_resource, read_snapshot=self.read_snapshot, diagnose=self._diagnose,
+                authorize_batch=self._authorize_restore_batch if self.operation.kind == "snapshot_restore" else None,
             )
             if self._journal.doc.get("boundaries", {}).get("current"):
                 from raccoon.services.operations.executors.resources import recover_verification_boundary

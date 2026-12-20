@@ -4,7 +4,6 @@ from collections import defaultdict
 from typing import Any, Dict, List
 
 from . import ShuffleAlgorithm
-from .utils import extract_uris
 
 
 class ArtistSpacingShuffle(ShuffleAlgorithm):
@@ -48,6 +47,9 @@ class ArtistSpacingShuffle(ShuffleAlgorithm):
         tracks: List[Dict[str, Any]],
         **kwargs,
     ) -> List[str]:
+        return [tracks[i]["uri"] for i in self.shuffle_indices(tracks, **kwargs)]
+
+    def shuffle_indices(self, tracks: List[Dict[str, Any]], **kwargs) -> List[int]:
         """
         Shuffle tracks ensuring minimum spacing between same artist.
 
@@ -62,7 +64,7 @@ class ArtistSpacingShuffle(ShuffleAlgorithm):
                 - min_spacing: Minimum tracks between same artist.
 
         Returns:
-            List of shuffled track URIs.
+            Input positions, preserving each occurrence even when URIs repeat.
         """
         min_spacing = kwargs.get("min_spacing", 1)
 
@@ -73,21 +75,10 @@ class ArtistSpacingShuffle(ShuffleAlgorithm):
         if min_spacing < 1:
             raise ValueError(f"min_spacing must be >= 1, got {min_spacing}")
 
-        uris = extract_uris(tracks)
-        if len(uris) <= 1:
-            return uris
-
-        # Build a mapping from URI to artist name
-        uri_to_artist = {}
-        for t in tracks:
-            uri = t.get("uri")
-            if uri:
-                uri_to_artist[uri] = self._get_artist_name(t)
-
-        # Group URIs by artist and shuffle within each group
         artist_tracks = defaultdict(list)
-        for uri in uris:
-            artist_tracks[uri_to_artist[uri]].append(uri)
+        for index, track in enumerate(tracks):
+            if track.get("uri"):
+                artist_tracks[self._get_artist_name(track)].append(index)
         for group in artist_tracks.values():
             random.shuffle(group)
 
@@ -100,7 +91,6 @@ class ArtistSpacingShuffle(ShuffleAlgorithm):
             heapq.heappush(heap, (-len(tracks_list), random.random(), artist))
 
         result = []
-        recent_artists = []  # Sliding window of recent artist names
         cooldown = []  # Artists waiting out their spacing cooldown
 
         while heap or cooldown:
@@ -125,7 +115,6 @@ class ArtistSpacingShuffle(ShuffleAlgorithm):
             # Take one track from this artist
             chosen = artist_tracks[artist].pop()
             result.append(chosen)
-            recent_artists.append(artist)
 
             # Put artist back on cooldown if they have remaining tracks
             remaining_count = -neg_count - 1

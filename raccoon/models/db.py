@@ -1600,6 +1600,7 @@ class PendingRaidTrack(db.Model):
     track_uri = db.Column(db.String(255), nullable=False)
     track_name = db.Column(db.String(500), nullable=False)
     track_artists = db.Column(db.String(1000), nullable=True)
+    track_artist_names = db.Column(db.JSON(none_as_null=True), nullable=True)
     track_album = db.Column(db.String(500), nullable=True)
     track_image_url = db.Column(db.String(1024), nullable=True)
     track_duration_ms = db.Column(db.Integer, nullable=True)
@@ -1654,6 +1655,7 @@ class PendingRaidTrack(db.Model):
             "track_uri": self.track_uri,
             "track_name": self.track_name,
             "track_artists": self.track_artists,
+            "track_artist_names": self.track_artist_names,
             "track_album": self.track_album,
             "track_image_url": self.track_image_url,
             "track_duration_ms": self.track_duration_ms,

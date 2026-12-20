@@ -337,3 +337,18 @@ def test_metadata_and_create_crashes_never_duplicate_effects(kind):
             else:
                 assert world.saved["plans"][0]["result"]["id"] == "created-1"
         assert len(world.writes) <= 1
+
+
+def test_revision_is_rechecked_after_restore_access_pagination():
+    world = World([uri(1)])
+    journal, _ = prepare(world, "replace", 101)
+
+    def authorize(playlist_id):
+        # A collaborator edits during the paginated Library access check.
+        world.playlists[playlist_id].update(track_uris=[uri(45)], snapshot_id="external-edit")
+
+    journal.authorize_batch = authorize
+    assert journal.resume()["state"] == "needs_attention"
+    assert journal.doc["recovery"]["reason"] == "external_edit"
+    assert world.playlists["target"]["track_uris"] == [uri(45)]
+    assert world.writes == []

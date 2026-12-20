@@ -58,8 +58,9 @@ export function isDraftMap(
     if (!record(value.additions)) return false;
     for (const [key, track] of Object.entries(value.additions)) {
       if (!/^(0|[1-9][0-9]{0,3})$/u.test(key) || value.sources[Number(key)] !== null ||
-          !record(track) || Object.keys(track).length !== 2 ||
+          !record(track) || !Object.keys(track).every(k => ["name", "artists", "primary_exact"].includes(k)) ||
           !labelText(track.name, 256) || !Array.isArray(track.artists) ||
+          ("primary_exact" in track && (track.primary_exact !== true || !track.artists.length)) ||
           track.artists.length > 5 || !track.artists.every((name) => labelText(name, 128)))
         return false;
     }
@@ -88,7 +89,12 @@ function addedLabels(working: Rows, sources: readonly (number | null)[]) {
       .map((artist) => boundedLabel(artist ?? "", 128))
       .filter(Boolean)
       .slice(0, 5);
-    const label = { name, artists };
+    // A display label may be truncated or have lost a blank primary. Never give
+    // a legacy display string more authority merely because it was saved again.
+    const label: DraftTrackLabel = { name, artists };
+    if (!row.track.ambiguousPrimary && (!row.restoredAddition || row.exactPrimary) &&
+        artists.length && artists[0] === row.track.artists[0])
+      label.primary_exact = true;
     size += JSON.stringify(label).length + 8;
     if (size > 250_000) break;
     labels[index] = label;
@@ -221,7 +227,7 @@ function fresh(uri: string, label?: DeepReadonly<DraftTrackLabel>) {
     name: label?.name ?? fallbackLabel(uri),
     artists: label?.artists ?? [],
   }]);
-  return { ...row!, restoredAddition: true as const };
+  return { ...row!, restoredAddition: true as const, ...(label?.primary_exact && { exactPrimary: true as const }) };
 }
 function legacy(order: readonly string[], baseline: Rows) {
   const byUri = new Map<string, Occurrence | null>();

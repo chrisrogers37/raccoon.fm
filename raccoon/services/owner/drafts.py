@@ -107,11 +107,55 @@ def items(rows, start, end, pins=()):
     return result
 
 
+def staged_sources(body):
+    # Older drafts stored every source choice as an added row. A find already
+    # present in the target still needs its own, separately reviewed cleanup.
+    if "staged_sources" in body:
+        return body["staged_sources"]
+    return [r for r in body["rows"] if r["source"] in ("archive", "inbox")]
+
+
+def _stage_missing(body, choices):
+    staged = staged_sources(body)
+    present = {r["uri"] for r in body["rows"]}
+    for choice in choices:
+        staged.append(choice)
+        if choice["uri"] not in present:
+            body["rows"].append(choice)
+            present.add(choice["uri"])
+    body["staged_sources"] = staged
+
+
+def _removed_source(body, removed):
+    """Mirror Workshop's manual removal and pendingAfterRemoval rules."""
+    uri = removed["uri"]
+    staged = staged_sources(body)
+    if not staged:
+        return
+    remaining = [row for row in body["rows"] if row["uri"] == uri]
+    related = [r for r in staged if r["uri"] == uri]
+    inbox = any(r["source"] == "inbox" for r in related)
+    if any(r["source"] == "archive" for r in related) and (remaining or inbox):
+        raise ToolError("unsupported_change")
+    additions = [r for r in [removed, *remaining] if r["source"] != "live"]
+    if inbox and remaining and additions and sum(r["source"] == "inbox" for r in additions) != 1:
+        raise ToolError("unsupported_change")
+    # An Inbox addition owns its occurrence. Repeated finds that were staged
+    # without adding another copy use membership as long as one copy remains.
+    bound = {r["pending_id"] for r in [removed, *remaining] if r["source"] == "inbox"}
+    overlap = any(r["source"] == "inbox" and r["uri"] == uri and r["pending_id"] not in bound for r in staged)
+    body["staged_sources"] = [
+        row for row in staged if row["uri"] != uri or (
+            row["source"] == "inbox" and remaining and (overlap or row["pending_id"] != removed.get("pending_id"))
+        )
+    ]
+
+
 def _page(row, body, request):
     key = body["revision"].encode()
     start, total = _page_bounds(request, key, len(body["rows"]))
     end = min(start + request.limit, total)
-    counts = Counter(r["source"] for r in body["rows"])
+    counts = Counter(r["source"] for r in staged_sources(body))
     return schema.DraftPage(
         draft_ref=request.draft_ref, playlist_ref=body["playlist_ref"], revision=body["revision"],
         expires_at=utc_text(row.expires_at), track_count=total,
@@ -173,11 +217,10 @@ def _from_page(page, positions, refs, source):
     rows = []
     for ref in refs:
         position = choices[ref]
-        if source == "external":
-            uri, added_at = positions[position]
-            rows.append(_row(source, position, uri, ref=ref, added_at=added_at))
-        else:
-            rows.append(_row(source, position, positions[position], ref=ref))
+        pick = positions[position]
+        rows.append(_row(source, position, pick.uri, ref=ref, album_group=pick.album_group,
+                         artist_group=pick.artist_group,
+                         added_at=pick.added_at if source == "external" else None))
     return rows
 
 
@@ -194,7 +237,9 @@ def _selected(context, edit, pages, api):
     if edit.catalog:
         if not set(edit.occurrence_refs) <= selected.keys():
             raise ToolError("not_found")
-        return [_row("catalog", selected[ref][1], selected[ref][0], ref=ref) for ref in edit.occurrence_refs]
+        return [_row("catalog", selected[ref][1], selected[ref][0].uri, ref=ref,
+                     album_group=selected[ref][0].album_group, artist_group=selected[ref][0].artist_group)
+                for ref in edit.occurrence_refs]
     return _from_page(page["tracks"], selected, edit.occurrence_refs, "external")
 
 
@@ -203,17 +248,23 @@ def _edit(context, body, edit, observed, pages, api):
     if edit.op in ("move", "remove"):
         if edit.position > len(rows) or (edit.op == "move" and edit.to > len(rows)):
             raise ToolError("invalid_input")
+        if edit.op == "remove" and "staged_sources" not in body:
+            body["staged_sources"] = staged_sources(body)
         removed = rows.pop(edit.position - 1)
         if edit.op == "move":
             rows.insert(edit.to - 1, removed)
+        else:
+            _removed_source(body, removed)
     elif edit.op == "load":
         from raccoon.services.owner import saved_drafts
 
         rows[:] = saved_drafts.restore_rows(context, edit, body["playlist"], observed)
+        body.pop("staged_sources", None)
     else:
         additions = _selected(context, edit, pages, api)
         if edit.op == "replace":
             rows.clear()
+            body.pop("staged_sources", None)
         if edit.op == "missing":
             present = {row["uri"] for row in rows}
             for row in additions:
@@ -278,15 +329,28 @@ def shuffle_draft(context, arguments):
         "algorithm_params": request.algorithm_params.model_dump(exclude_unset=True),
     })
     rows = body["rows"]
-    # As in Workshop, catalog, Inbox and Archive additions have no playlist date.
-    # Older external drafts predate source-date capture. Do not guess their order.
-    if not rows or (request.algorithm_name == "NewestFirstShuffle"
-                    and any(row["source"] == "external" and "added_at" not in row for row in rows)):
+    if not rows:
         raise ToolError("unsupported_order")
-    tracks = [observed.tracks[r["position"] - 1] if r["source"] == "live"
-              else {"uri": r["uri"], "added_at": r.get("added_at")} for r in rows]
-    if request.algorithm_name == "AlbumSequenceShuffle" and any(row["source"] != "live" for row in rows):
-        raise ToolError("unsupported_order")
+    tracks = []
+    for row in rows:
+        live = row["source"] == "live"
+        track = (dict(observed.tracks[row["position"] - 1]) if live
+                 else {"uri": row["uri"], "added_at": row.get("added_at")})
+        # Order-only restores and drafts created before source details were captured
+        # must not silently substitute a different sort. Fresh catalog/Inbox/archive
+        # choices, like their browser equivalents, have no date on the target yet.
+        if request.algorithm_name == "NewestFirstShuffle":
+            if row["source"] == "saved" or (row["source"] == "external" and "added_at" not in row):
+                raise ToolError("unsupported_order")
+        elif request.algorithm_name == "AlbumSequenceShuffle":
+            if not live and "album_group" not in row:
+                raise ToolError("unsupported_order")
+            track["album_name"] = selections.album_group(track.get("album_name")) if live else row["album_group"]
+        elif request.algorithm_name == "ArtistSpacingShuffle":
+            if not live and not row.get("artist_group"):
+                raise ToolError("unsupported_order")
+            track["artists"] = [selections.artist_group(track.get("artists")) if live else row["artist_group"]]
+        tracks.append(track)
     locks = {pos - 1: rows[pos - 1]["uri"] for pos in body["pins"]}
     try:
         result = ShuffleService.execute_occurrences(request.algorithm_name, tracks, validated.normalized_params(),
@@ -298,46 +362,127 @@ def shuffle_draft(context, arguments):
     return _store(context, binding, body, request, observed)
 
 
-def stage_pending(context, arguments):
-    request = parse(schema.StagePending, arguments)
-    binding, observed, body = _open(context, request)
-    _, _, pending, revision = inbox._selection(context, InboxGet(playlist_ref=body["playlist_ref"]))
-    if revision != request.inbox_revision:
+def _check_joint_sources(context, body, owner, binding, api):
+    """Check overlapping songs or a shared source against complete orders."""
+    staged = staged_sources(body)
+    pending = [r["uri"] for r in staged if r["source"] == "inbox"]
+    returning = [r["uri"] for r in staged if r["source"] == "archive"]
+    if not returning:
+        return
+    # Use the link captured at selection time. A relink must not make
+    # a previously shared source look independent and bypass review.
+    pair = selections._archive(context.workspace_id, body["playlist"])
+    if body.get("archive_pair") != pair:
         raise ToolError("review_changed")
-    available = {make_ref("pending", context.workspace_id, r.id): _row("inbox", i, r.track_uri, pending_id=r.id,
-                                                            created_at=utc_text(r.created_at))
-                 for i, r in enumerate(pending, 1)}
-    selected = request.pending_refs or list(available)
-    if not selected or len(set(selected)) != len(selected) or not set(selected) <= available.keys():
-        raise ToolError("invalid_input")
-    used = {r["pending_id"] for r in body["rows"] if r["source"] == "inbox"}
-    if any(available[p]["pending_id"] in used for p in selected):
-        raise ToolError("invalid_input")
-    body["rows"].extend(available[p] for p in selected)
-    _check(body)
-    return _store(context, binding, body, request, observed)
+    collection = body.get("pending_collection")
+    source = collection["playlist_id"] if collection else None
+    archive = pair["archive_playlist_id"]
+    if not pending or (source != archive and set(pending).isdisjoint(returning)):
+        return pair
+    observed = selections.workshop_baseline(api, archive, owner, True)
+    meta = (owner, observed.snapshot_id, len(observed.track_uris))
+    revision = selections._archive_revision(context, binding, pair, meta, observed.track_uris, observed.track_added_at)
+    if any(row.get("archive_revision") != revision for row in staged if row["source"] == "archive"):
+        raise ToolError("review_changed")
+    copies = Counter(observed.track_uris)
+    if len(set(returning)) != len(returning) or any(copies[uri] != 1 for uri in returning):
+        raise ToolError("unsupported_change")
+    if source:
+        if source != archive:
+            copies = Counter(selections.workshop_baseline(api, source, owner, True).track_uris)
+        # A shared Archive allows local-only promotion. A distinct collection
+        # can remove one matching copy of each selected track.
+        allowed = 0 if source == archive else 1
+        if len(set(pending)) != len(pending) or any(copies[uri] > allowed for uri in pending):
+            raise ToolError("unsupported_change")
+    return pair
 
 
-def stage_archived(context, arguments):
-    request = parse(schema.StageArchive, arguments)
-    workspace, _, binding = targets.current_binding(context)
-    positions = {}
+def _stage_source(context, request):
+    workspace, owner, binding = targets.current_binding(context)
 
     def read(api):
         _, observed, body = _open(context, request, guarded_api=api)
-        page = selections.list_archived_tracks(
-            context, {"playlist_ref": body["playlist_ref"]}, selected=positions, guarded_api=api,
-        )
-        return observed, body, page
+        if isinstance(request, schema.StagePending):
+            query = InboxGet(playlist_ref=body["playlist_ref"])
+            selection = inbox._selection(context, query, draft_binding=binding)
+            _add_pending(context, request, body, selection)
+        else:
+            selection = None
+            _add_archived(context, request, body, api)
+        pair = _check_joint_sources(context, body, owner, binding, api)
+        return observed, body, selection, pair
 
-    observed, body, page = targets.guarded_read(context, workspace, binding, read)
-    if request.archive_revision != page["revision"]:
+    observed, body, selection, pair = targets.guarded_read(context, workspace, binding, read)
+    if pair is not None and pair != selections._archive(context.workspace_id, body["playlist"]):
         raise ToolError("review_changed")
-    used = {r["ref"] for r in body["rows"] if r["source"] == "archive"}
-    refs = request.occurrence_refs
-    if len(set(refs)) != len(refs) or used.intersection(refs):
-        raise ToolError("invalid_input")
-    for row in _from_page(page, positions, refs, "archive"):
-        body["rows"].append({**row, "archive_revision": request.archive_revision})
+    if selection is not None:
+        query = InboxGet(playlist_ref=body["playlist_ref"])
+        if inbox._selection(context, query, draft_binding=binding) != selection:
+            raise ToolError("review_changed")
+    elif any(row["source"] == "inbox" for row in staged_sources(body)):
+        if inbox.collection_binding(context.workspace_id, body["playlist"]) != body.get("pending_collection"):
+            raise ToolError("review_changed")
     _check(body)
     return _store(context, binding, body, request, observed)
+
+
+def stage_pending(context, arguments):
+    return _stage_source(context, parse(schema.StagePending, arguments))
+
+
+def stage_archived(context, arguments):
+    return _stage_source(context, parse(schema.StageArchive, arguments))
+
+
+def _add_pending(context, request, body, selection):
+    _, _, pending, revision, collection = selection
+    if revision != request.inbox_revision:
+        raise ToolError("review_changed")
+    available = {}
+    for i, r in enumerate(pending, 1):
+        artists = r.track_artist_names
+        if artists is None and ", " not in (r.track_artists or ""):
+            artists = [r.track_artists] if r.track_artists else []
+        available[make_ref("pending", context.workspace_id, r.id)] = _row(
+            "inbox", i, r.track_uri, pending_id=r.id, created_at=utc_text(r.created_at),
+            album_group=selections.album_group(r.track_album),
+            artist_group=selections.artist_group(artists) if artists is not None else None,
+        )
+    used = {r["pending_id"] for r in staged_sources(body) if r["source"] == "inbox"}
+    if used and ("pending_collection" not in body or body["pending_collection"] != collection):
+        raise ToolError("review_changed")
+    selected = request.pending_refs or [key for key, row in available.items() if row["pending_id"] not in used]
+    if not selected or len(set(selected)) != len(selected) or not set(selected) <= available.keys():
+        raise ToolError("invalid_input")
+    if any(available[p]["pending_id"] in used for p in selected):
+        raise ToolError("invalid_input")
+    body["pending_collection"] = collection
+    _stage_missing(body, (available[p] for p in selected))
+
+
+def _add_archived(context, request, body, api):
+    pair = selections._archive(context.workspace_id, body["playlist"])
+    positions = {}
+    page = selections.list_archived_tracks(
+        context, {"playlist_ref": body["playlist_ref"]}, selected=positions, guarded_api=api,
+    )
+    if request.archive_revision != page["revision"]:
+        raise ToolError("review_changed")
+    prior = [r for r in staged_sources(body) if r["source"] == "archive"]
+    if any(r["archive_revision"] != request.archive_revision for r in prior):
+        raise ToolError("review_changed")
+    used = {r["ref"] for r in prior}
+    refs = request.occurrence_refs or [
+        item["occurrence_ref"] for item in reversed(page["items"]) if item["occurrence_ref"] not in used
+    ]
+    if not refs or len(set(refs)) != len(refs) or used.intersection(refs):
+        raise ToolError("invalid_input")
+    chosen = _from_page(page, positions, refs, "archive")
+    copies = Counter(pick.uri for pick in positions.values())
+    if any(copies[r["uri"]] != 1 for r in chosen):
+        raise ToolError("unsupported_change")
+    if not request.all and len(chosen) == 1 and any(r["uri"] == chosen[0]["uri"] for r in body["rows"]):
+        raise ToolError("unsupported_change")
+    body["archive_pair"] = pair
+    _stage_missing(body, ({**r, "archive_revision": request.archive_revision} for r in chosen))

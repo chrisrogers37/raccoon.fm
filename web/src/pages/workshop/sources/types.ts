@@ -13,6 +13,7 @@ export interface PendingTrack {
   track_uri: string;
   track_name: string;
   track_artists: string | null;
+  track_artist_names?: readonly string[] | null;
   track_album: string | null;
   track_image_url: string | null;
   track_duration_ms: number | null;

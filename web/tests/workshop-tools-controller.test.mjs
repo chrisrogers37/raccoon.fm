@@ -1381,6 +1381,39 @@ test("resuming an order cannot silently re-sort an imported copy as undated", as
   assert.match(tools.getSnapshot().algorithm.error, /add.*again/i);
   assert.equal(requests, 1);
 });
+test("Inbox primary artist boundaries survive staging and only proven names can be saved as exact", async () => {
+  const { pendingTrack } = await import("../src/pages/workshop/sources/model.ts");
+  const { encodeDraft } = await import("../src/pages/workshop/core/draft-identity.ts");
+  const { createToolsController } = await import("../src/pages/workshop/tools/controller.ts");
+  const h = await harness();
+  await h.t.initialize();
+  const names = ["Private, Artist", "Guest"];
+  const inbox = { track_name: "Track", track_uri: uri(3), track_artists: names.join(", ") };
+  for (const current of [true, false]) {
+    const track = pendingTrack({ ...inbox, track_artist_names: current ? names : null });
+    const { baseline, working } = h.c.getSnapshot();
+    const rows = [...working, { key: "pending", uri: track.uri, track }];
+    const map = await encodeDraft("target", baseline, rows, "s1");
+    assert.equal(map.additions[rows.length - 1].primary_exact, current ? true : undefined);
+    let calls = 0;
+    const tools = createToolsController({
+      ...h.c, getSnapshot: () => ({ ...h.c.getSnapshot(), working: rows }), applyPreview: () => true,
+    }, {
+      preview: async body => {
+        calls++;
+        if (current) assert.deepEqual(body.tracks.at(-1).artists, names);
+        assert.ok(!("ambiguousPrimary" in body.tracks.at(-1)));
+        return { uris: rows.map(r => r.uri), sources: rows.map((_, i) => i) };
+      },
+    });
+    tools.selectAlgorithm("ArtistSpacingShuffle");
+    assert.equal(await tools.preview(), current);
+    assert.equal(calls, Number(current));
+    tools.selectAlgorithm("BasicShuffle");
+    assert.equal(await tools.preview(), true);
+    assert.equal(calls, Number(current) + 1);
+  }
+});
 test("Artist Spacing can use a named draft addition with a primary artist", async () => {
   const { encodeDraft, restoreMappedDraft } = await import("../src/pages/workshop/core/draft-identity.ts");
   const { createToolsController } = await import("../src/pages/workshop/tools/controller.ts");
@@ -1407,6 +1440,24 @@ test("Artist Spacing can use a named draft addition with a primary artist", asyn
     assert.equal(await tools.preview(), withArtist);
   }
   assert.equal(requests, 1);
+});
+test("a shortened or missing primary artist cannot become an exact label after a second save", async () => {
+  const { encodeDraft, restoreMappedDraft } = await import("../src/pages/workshop/core/draft-identity.ts");
+  const h = await harness();
+  await h.t.initialize();
+  h.c.appendTracks([
+    { ...track(3), artists: [null, "Guest artist"] },
+    { ...track(4), artists: ["a".repeat(129)] },
+    { ...track(5), artists: ["Full artist"] },
+  ], { mode: "append", origin: "catalog" });
+  const { working, baseline } = h.c.getSnapshot();
+  const order = working.map(row => row.uri);
+  const map = await encodeDraft("target", baseline, working, "s1");
+  assert.equal(map.additions[5].primary_exact, true);
+  delete map.additions[5].primary_exact; // Legacy display labels carry no provenance.
+  const restored = await restoreMappedDraft("target", order, map, baseline, "s1");
+  const next = await encodeDraft("target", baseline, restored, "s1");
+  for (const label of Object.values(next.additions)) assert.equal(label.primary_exact, undefined);
 });
 test("single adds recheck only the original raw slot, bulk adds still recheck the full source", async () => {
   const selected = { ...track(3, "2026-02-02T00:00:00Z"), source_position: 4 };

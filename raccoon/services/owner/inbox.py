@@ -4,8 +4,9 @@ import hmac
 from datetime import datetime
 
 from pydantic import ValidationError
+from sqlalchemy import select
 
-from raccoon.models.db import db
+from raccoon.models.db import RaidPlaylistLink, db
 from raccoon.schemas.owner.inbox import (
     InboxDetail,
     InboxDismiss,
@@ -68,24 +69,36 @@ def list_inbox(context, arguments):
                      if cursor else None).model_dump(mode="json")
 
 
-def _selection(context, request):
-    binding = _binding(context)
+def collection_binding(workspace_id, target):
+    links = db.session.execute(select(RaidPlaylistLink.id, RaidPlaylistLink.raid_playlist_id).filter_by(
+        workspace_id=workspace_id, target_playlist_id=target,
+    )).all()
+    if len(links) > 1:
+        raise ToolError("review_changed")
+    return {"id": links[0].id, "playlist_id": links[0].raid_playlist_id} if links else None
+
+
+def _selection(context, request, *, draft_binding=None):
+    # Staging reads the linked providers under a single dispatch guard. Its
+    # final grant lock and local selection recheck follow the last network read.
+    binding = _binding(context) if draft_binding is None else draft_binding
     if request.inbox_ref:
         target = targets.open_reference(context, binding, request.inbox_ref, role=_DESTINATION)
     else:
         target = targets.open_reference(context, binding, request.playlist_ref)
-    rows = PendingRaidService.pending_identities(context.workspace_id, target)
+    rows = PendingRaidService.pending_identities(context.workspace_id, target, for_draft=draft_binding is not None)
+    collection = collection_binding(context.workspace_id, target)
     digest = fingerprint([
-        targets.binding_bytes(context, binding, _DESTINATION).hex(), target,
+        targets.binding_bytes(context, binding, _DESTINATION).hex(), target, collection,
         [(row.id, row.track_uri, utc_text(row.created_at)) for row in rows],
     ])
     revision = hmac.digest(signed_digest.key("raccoon.owner.inbox.v1"), digest.encode(), "sha256").hex()
-    return target, binding, rows, revision
+    return target, binding, rows, revision, collection
 
 
 def get_inbox(context, arguments):
     request = parse(InboxGet, arguments)
-    target, binding, rows, revision = _selection(context, request)
+    target, binding, rows, revision, _ = _selection(context, request)
     start, total = _page_bounds(request, revision.encode(), len(rows))
     items = [_item(context.workspace_id, row.id, row.created_at) for row in rows[start:start + request.limit]]
     end = start + len(items)
@@ -104,7 +117,7 @@ def _refusal(error):
 
 def prepare(context, arguments):
     request = parse(InboxDismiss, arguments)
-    target, _, rows, revision = _selection(context, request)
+    target, _, rows, revision, collection = _selection(context, request)
     if request.expected_revision != revision:
         raise ToolError("review_changed")
     ids = [parse_ref("pending", context.workspace_id, ref) for ref in request.pending_refs]
@@ -112,13 +125,11 @@ def prepare(context, arguments):
     if any(key not in current for key in ids):
         raise ToolError("not_found")
     try:
-        command = capture_dismiss(db.session, context.workspace_id, target, track_ids=ids)
+        command = capture_dismiss(db.session, context.workspace_id, target, track_ids=ids,
+                                  expected_uris=[current[key].track_uri for key in ids])
     except DismissRejected as error:
         raise _refusal(error) from None
-    # Unlike the legacy route's pending intersection, a review must include the entire requested set.
-    if command.track_ids != sorted(ids) or any(
-        current[row.id].track_uri != row.track_uri for row in command.pending_rows
-    ):
+    if command.model_dump()["source_binding"] != collection:
         raise ToolError("review_changed")
     for playlist_id in command.reserved_targets:
         direct_order.check_available(context, playlist_id)
