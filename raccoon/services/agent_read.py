@@ -807,7 +807,7 @@ def owned_run_detail(workspace, run_ref, *, expanded=False):
         next_action = "none"
     extra = {}
     if expanded:
-        from raccoon.services.owner.routines import _trigger
+        from raccoon.services.scheduler_service import routine_origin
 
         routine_id = row.schedule_id if visible and row.kind == "schedule_run" else None
         if order_only:
@@ -815,7 +815,7 @@ def owned_run_detail(workspace, run_ref, *, expanded=False):
         extra.update({
             "changed_positions": positions,
             "routine_detail": detail,
-            "trigger": _trigger(row.scheduled_for, row.origin) if visible else "unknown",
+            "trigger": (routine_origin(row, row.origin) or "unknown") if visible else "unknown",
             "routine_ref": make_ref("routine", workspace.id, routine_id) if routine_id else None,
         })
     return operation, {

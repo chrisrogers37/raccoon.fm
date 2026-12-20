@@ -1307,8 +1307,9 @@ test("catalog stale response cannot replace newer input, load-more failure retai
   assert.equal(h.t.getSnapshot().catalog.tracks[0].uri, uri(3));
   await h.t.search(true);
   assert.equal(h.t.getSnapshot().catalog.tracks.length, 1);
-  assert.equal(h.t.addTrack(uri(3)), true);
-  assert.equal(h.t.addTrack(uri(3)), false);
+  const selected = h.t.getSnapshot().catalog.tracks[0];
+  assert.equal(h.t.addTrack(selected), true);
+  assert.equal(h.t.addTrack(selected), false);
   assert.equal(
     h.c.getSnapshot().working.filter((o) => o.uri === uri(3)).length,
     1,
@@ -1342,6 +1343,28 @@ test("load more is offered only while the reply says another page follows; the l
   assert.equal(catalog.more, false);
   assert.equal(catalog.tracks.length, 20);
   assert.deepEqual(offsets, [0, 10]);
+});
+test("adding a dated external copy keeps its own date even after a catalog match", async () => {
+  const date = "2026-02-02T00:00:00Z";
+  const h = await harness(path => {
+    if (path === "/api/workshop/search")
+      return json({ success: true, query: "same", offset: 0, limit: 10, tracks: [track(3, null)], more: false });
+    if (path.endsWith("load-external-playlist"))
+      return json({
+        success: true, mode: "tracks",
+        playlist: { id: "sourceA", name: "Same", owner_id: "A", description: null, track_count: 2 },
+        tracks: [track(3), track(3, date)],
+      });
+    return null;
+  });
+  await h.t.initialize();
+  h.t.setQuery("same");
+  await h.t.search();
+  await h.t.loadExternal("sourceA");
+  const selected = h.t.getSnapshot().external.result.tracks[1];
+  assert.equal(h.t.addTrack(selected), false);
+  assert.equal(h.t.addTrack(selected, "external"), true);
+  assert.equal(h.c.getSnapshot().working.at(-1).track.added_at, date);
 });
 test("external restricted source keeps null count and never appends; selected exact identity loads only that source", async () => {
   const h = await harness((path, init) =>
@@ -1467,7 +1490,7 @@ test("actor switch blocks tool mutation and late results cannot install another 
   await action;
   assert.equal(h.c.getSnapshot().locks[h.c.getSnapshot().working[0].key], undefined);
   assert.equal(h.c.permission("draft").allowed, false);
-  assert.equal(h.t.addTrack(uri(3)), false);
+  assert.equal(h.t.addTrack(track(3)), false);
 });
 test("authored 5xx after unsafe local writes remains unknown and cannot automatically repeat the POST", async () => {
   const h = await harness((path, init) =>

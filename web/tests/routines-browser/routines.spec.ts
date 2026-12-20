@@ -1178,15 +1178,23 @@ test("history shows the reason and original time of a skipped fire", async ({ pa
   const reason = "Another operation was using this playlist until the retry window ended.";
   await page.route("**/api/schedules/2/history", (route) =>
     route.fulfill({ json: { success: true, history: [{
-      id: 17, status: "skipped",
+      id: 17, status: "skipped", operation_available: false, triggered_by: "scheduler",
       result_detail: { detail_status: "unavailable", version: null, steps: null },
       scheduled_skip: { scheduled_for: scheduled, reason },
+    }, {
+      id: 16, status: "skipped", operation_available: false,
+      result_detail: { detail_status: "unavailable", version: null, steps: null },
+    }, {
+      id: 15, status: "success", operation_available: true, triggered_by: "manual",
+      result_detail: { detail_status: "unavailable", version: null, steps: null },
     }] } }),
   );
   await card(page, 2).getByRole("button", { name: "History", exact: true }).click();
-  const row = card(page, 2).locator(".sh-routine-history-row");
-  await expect(row).toContainText(reason);
-  await expect(row.locator("time")).toHaveAttribute("datetime", scheduled);
+  const rows = card(page, 2).locator(".sh-routine-history-row");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.first()).toContainText(reason);
+  await expect(rows.first().locator("time")).toHaveAttribute("datetime", scheduled);
+  await expect(rows.getByRole("button", { name: /^View operation #/ })).toHaveText("View operation #15");
 });
 
 test("restored Edit reviews a new target for the same routine and leaves Resume explicit", async ({ page }) => {

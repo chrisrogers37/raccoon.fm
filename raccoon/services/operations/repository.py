@@ -409,7 +409,14 @@ class OperationRepository:
                 )
             return self._detach(session, row)
 
-    def playlist_blocked_reason(self, session, workspace_id, playlist_id, *, local=False, deleting=None, lock=False):
+    def playlist_blocked_reason(self, session, workspace_id, playlist_id):
+        return self._blocked_reason(session, workspace_id, playlist_id, local=False)
+
+    def snapshot_blocked_reason(self, session, workspace_id, playlist_id, *, deleting=None, lock=False):
+        """Saving or deleting a local snapshot cannot affect any other workspace."""
+        return self._blocked_reason(session, workspace_id, playlist_id, local=True, deleting=deleting, lock=lock)
+
+    def _blocked_reason(self, session, workspace_id, playlist_id, *, local, deleting=None, lock=False):
         """Protect recovery options while a target is held or actively changing."""
         targets = [playlist_id]
         if lock:

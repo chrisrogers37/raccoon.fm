@@ -55,8 +55,8 @@ def _snapshot_failure(error, message):
 
 
 def _snapshot_blocker(workspace_id, playlist_id, *, deleting=None):
-    reason = OperationRepository().playlist_blocked_reason(
-        db.session, workspace_id, playlist_id, local=True, deleting=deleting, lock=True,
+    reason = OperationRepository().snapshot_blocked_reason(
+        db.session, workspace_id, playlist_id, deleting=deleting, lock=True,
     )
     if reason:
         message = ("Review this playlist in Activity before changing its snapshots." if reason == "check_playlist"

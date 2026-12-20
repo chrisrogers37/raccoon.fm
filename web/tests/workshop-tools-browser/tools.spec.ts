@@ -747,6 +747,35 @@ test("snapshot cache keeps duplicate occurrences, manual form retains focus, exa
     ).track_uris,
   ).toHaveLength(3);
 });
+test("only the captured snapshot can be deleted while its restore is queued", async ({ page }) => {
+  const calls = await start(page);
+  await page.route("**/api/operations/3001", route => route.fulfill({
+    json: {
+      success: true,
+      operation: {
+        id: 3001, kind: "snapshot_restore", state: "queued", targets: ["target"],
+        started_at: null, completed_at: null, progress: {}, result: null,
+        recovery: { available: false, action: null, reason: null },
+      },
+    },
+  }));
+  await open(page, "Snapshots");
+  const source = panel(page).locator('[data-snapshot-id="31"]');
+  const other = panel(page).locator('[data-snapshot-id="30"]');
+  await source.getByRole("button", { name: "Restore now", exact: true }).click();
+  await page.getByRole("button", { name: "Restore snapshot now", exact: true }).click();
+  await expect(panel(page)).toContainText("3001 · queued");
+  await close(page);
+  await open(page, "Snapshots");
+  await expect(page.getByRole("button", { name: "Take snapshot", exact: true })).toBeDisabled();
+  await expect(other.getByRole("button", { name: "Delete", exact: true })).toBeDisabled();
+  await source.getByRole("button", { name: "Delete", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete snapshot" }).click();
+  await expect(source).toHaveCount(0);
+  await expect(other).toBeVisible();
+  expect(calls.filter(c => c.method === "DELETE").map(c => c.path)).toEqual(["/api/snapshots/31"]);
+  expect(calls.filter(c => c.path.endsWith("/restore"))).toHaveLength(1);
+});
 test("unknown snapshot create retains description and never repeats POST when timeline is refreshed", async ({
   page,
 }) => {

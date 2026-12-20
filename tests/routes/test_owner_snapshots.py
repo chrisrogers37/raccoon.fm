@@ -244,6 +244,8 @@ def test_local_snapshot_storage_does_not_reveal_foreign_writes_or_attention(db_a
     from tests.routes.live_review_helpers import serving
 
     with connected(db_app) as (owner, workspace, token, world, playlist):
+        cli = device(db_app, owner)
+        cli_ref = device_call(db_app, cli, "/playlists/resolve", {"url": URL})["data"]["playlist_ref"]
         _, foreign, _ = sign_in(db_app, "foreign")
         repo = OperationRepository()
         job = repo.enqueue(kind="shuffle", workspace_id=foreign, targets=["target"], payload={})
@@ -258,6 +260,16 @@ def test_local_snapshot_storage_does_not_reveal_foreign_writes_or_attention(db_a
                 assert created.status_code == 200
                 snapshot_id = created.json["snapshot"]["id"]
                 assert owner.delete(f"/api/snapshots/{snapshot_id}").status_code == 200
+                approval = reviewed(db_app, token, "preview_snapshot_create", {"playlist_ref": playlist})
+                assert call(db_app, token, "apply_preview", approval)["data"]["status"] == "applied"
+                assert PlaylistSnapshot.query.one().track_uris == CURRENT
+                removal = reviewed(db_app, token, "preview_snapshot_delete", selected(db_app, token, playlist))
+                assert call(db_app, token, "apply_preview", removal)["data"]["deleted_count"] == 1
+                assert not PlaylistSnapshot.query.count()
+                plan = device_call(db_app, cli, "/snapshots/create/preview", {"playlist_ref": cli_ref})["data"]
+                change = {"preview_ref": plan["preview_ref"], "confirmed": True}
+                assert device_call(db_app, cli, "/previews/apply", change)["data"]["status"] == "applied"
+                assert owner.delete(f"/api/snapshots/{PlaylistSnapshot.query.one().id}").status_code == 200
                 if reason == "playlist_busy":
                     repo.finish(lease, "needs_attention")
         assert not world.writes

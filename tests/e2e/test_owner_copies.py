@@ -16,9 +16,28 @@ from tests.e2e.test_queued_routine_operations import _executions
 DUP = pid("alice-on-repeat")
 URL = f"https://open.spotify.com/playlist/{DUP}"
 PATH = f"/workshop/{DUP}"
+IMPORT = pid("alice-morning-mix")
+IMPORT_URL = f"https://open.spotify.com/playlist/{IMPORT}"
 
 
-def _browser_draft(browser, alice, before):
+def _newest_first(page):
+    _open_tool(page, "Shuffle options")
+    page.get_by_label("Shuffle algorithm", exact=True).select_option("NewestFirstShuffle")
+    page.locator("#tools-param-jitter").fill("1")
+    with page.expect_response(APP + "/api" + PATH + "/preview-shuffle"):
+        _panel(page).get_by_role("button", name="Preview shuffle", exact=True).click()
+    _close_tool(page)
+
+
+def _discard(page, start):
+    page.get_by_role("button", name="Discard draft changes", exact=True).click()
+    page.get_by_role("button", name="Discard draft", exact=True).click()
+    expect(_rows(page)).to_have_count(len(start))
+    expect(_rows(page).first).to_have_attribute("data-occurrence", start[0][0])
+    assert _shown(page) == start
+
+
+def _browser_draft(browser, alice, before, catalog, external):
     view = Visit(browser, "desktop")
     try:
         view.context.add_cookies([{"name": c.name, "value": c.value, "url": APP} for c in alice.http.cookies])
@@ -31,18 +50,31 @@ def _browser_draft(browser, alice, before):
         page.get_by_role("button", name="Move up", exact=True).click()
         expect(_rows(page).nth(5)).to_have_attribute("data-occurrence", start[6][0])
         assert _shown(page)[1] == start[1]
-        _open_tool(page, "Shuffle options")
-        page.get_by_label("Shuffle algorithm", exact=True).select_option("NewestFirstShuffle")
-        page.locator("#tools-param-jitter").fill("1")
-        with page.expect_response(APP + "/api" + PATH + "/preview-shuffle"):
-            _panel(page).get_by_role("button", name="Preview shuffle", exact=True).click()
-        _close_tool(page)
+        _newest_first(page)
         expect(_rows(page).first).to_have_attribute("data-occurrence", start[-1][0])
         assert _shown(page) == start[::-1]
-        page.get_by_role("button", name="Discard draft changes", exact=True).click()
-        page.get_by_role("button", name="Discard draft", exact=True).click()
-        expect(_rows(page).first).to_have_attribute("data-occurrence", start[0][0])
-        assert _shown(page) == start and not view.problems
+        _discard(page, start)
+
+        # The first catalog hit is also on the imported playlist. Only the latter has a date.
+        _open_tool(page, "Add tracks")
+        page.get_by_role("searchbox", name="Track, artist or album").fill("Velvet")
+        page.get_by_role("button", name="Search tracks", exact=True).click()
+        results = _panel(page).locator(".sh-tools-track")
+        results.nth(1).get_by_role("button", name="Add to draft", exact=True).click()
+        _close_tool(page)
+        _open_tool(page, "Import playlist")
+        page.get_by_label("Playlist link, ID or name", exact=True).fill(IMPORT_URL)
+        page.get_by_role("button", name="Load playlist", exact=True).click()
+        results.nth(11).get_by_role("button", name="Add to draft", exact=True).click()
+        _close_tool(page)
+        expect(_rows(page)).to_have_count(len(start) + 2)
+        *live, song, imported = _shown(page)
+        assert live == start and (song[1], imported[1]) == (catalog, external)
+        _newest_first(page)
+        expect(_rows(page).first).to_have_attribute("data-occurrence", imported[0])
+        assert _shown(page) == [imported, *reversed(start), song]
+        _discard(page, start)
+        assert not view.problems
     finally:
         view.close()
 
@@ -71,6 +103,8 @@ def test_private_draft(alice, fake, owner, surface, request, record_property):
     })
     assert mixed["shuffled_sources"] == [1, *range(11, 1, -1), 0]
     assert mixed["shuffled_uris"] == [before[-1], *reversed(before), web_tracks[0]["uri"]]
+    assert fake.uris(IMPORT)[11] == web_tracks[0]["uri"]
+    assert not set(before).intersection(row["uri"] for row in web_tracks[:2])
     copies = [before.index(uri) + 1 if uri in before[:i] else None for i, uri in enumerate(before)]
     for read in (owner.cli, owner.mcp):
         ref = read("playlist resolve", url=URL)["playlist_ref"]
@@ -91,7 +125,7 @@ def test_private_draft(alice, fake, owner, surface, request, record_property):
         record_property("owner." + journey, "verified_result")
 
     if surface == "web":
-        _browser_draft(request.getfixturevalue("browser"), alice, before)
+        _browser_draft(request.getfixturevalue("browser"), alice, before, web_tracks[1]["uri"], web_tracks[0]["uri"])
     else:
         ref = owner.playlist(DUP)
         current = owner("workshop get", playlist_ref=ref)
@@ -124,6 +158,18 @@ def test_private_draft(alice, fake, owner, surface, request, record_property):
             ("external", 10), *(("live", i) for i in range(10, 0, -1)), ("catalog", 1),
         ]
         assert owner("draft discard", **_draft_version(ordered)) == {"status": "discarded"}
+        pick = owner("track search", **picks)["items"][1]
+        imported = owner("playlist external", url=IMPORT_URL)["tracks"]["items"][11]
+        staged = owner("draft stage", **start, edits=[
+            {"op": "add", "catalog": picks, "occurrence_refs": [pick["occurrence_ref"]]},
+            {"op": "add", "external": {"url": IMPORT_URL}, "occurrence_refs": [imported["occurrence_ref"]]},
+        ])
+        sorted_draft = owner("draft shuffle", **_draft_version(staged), algorithm_name="NewestFirstShuffle",
+                             algorithm_params={"jitter": 1})
+        assert [(row["source"], row["source_position"]) for row in sorted_draft["items"]] == [
+            ("external", 12), *(("live", i) for i in range(10, 0, -1)), ("catalog", 2),
+        ]
+        assert owner("draft discard", **_draft_version(sorted_draft)) == {"status": "discarded"}
         assert owner("draft get", draft_ref=first["draft_ref"]) == first
     assert fake.uris(DUP) == before and not _executions() and not alice.ok("get", PATH + "/sessions")["sessions"]
     for journey in ("W04", "W05", "W06", "W07"):

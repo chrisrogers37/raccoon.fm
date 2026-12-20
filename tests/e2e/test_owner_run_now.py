@@ -79,6 +79,7 @@ def test_saved_friday_run_keeps_registration(alice, fake, owner, surface, record
             latest = alice.ok("get", "/schedules/latest-results")["results"][str(sid)]
             assert len(browser_history) == len(history)
             assert latest == browser_history[0] and latest["id"] == operation_id
+            assert latest["operation_available"] and latest["triggered_by"] == "manual"
             _check_activity(alice, owner.run, owner.call, run, operation_id, len(history))
             assert _registration(sid) == timer
             assert owner.mcp("routine get", routine_ref=saved["routine_ref"]) == saved

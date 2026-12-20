@@ -27,14 +27,12 @@ VISIBILITY = "playlist.visibility"
 SHUFFLE = "playlist.shuffle"
 
 
-def blocked_reason(context, playlist_id, *, deleting=None, lock=False):
-    return OperationRepository().playlist_blocked_reason(
-        db.session, context.workspace_id, playlist_id, local=deleting is not None, deleting=deleting, lock=lock,
-    )
+def blocked_reason(context, playlist_id):
+    return OperationRepository().playlist_blocked_reason(db.session, context.workspace_id, playlist_id)
 
 
-def check_available(context, playlist_id, *, deleting=None, lock=False):
-    if reason := blocked_reason(context, playlist_id, deleting=deleting, lock=lock):
+def check_available(context, playlist_id):
+    if reason := blocked_reason(context, playlist_id):
         raise ToolError(reason, retryable=reason == "playlist_busy")
 
 

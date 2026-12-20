@@ -61,25 +61,17 @@ export function workshopPermission(
     (["submitting", "accepted"].includes(receipt.status) ||
       receiptNeedsAttention(receipt));
   if (unresolved) {
-    const kind = receipt.review.kind;
-    const blocked =
-      kind === "privacy"
+    const { review } = receipt;
+    // A queued restore already holds an independent copy of this exact snapshot.
+    const captured = group === "snapshot-delete" &&
+      review.kind === "snapshot_restore" && subject === String(review.snapshotId) &&
+      receipt.status === "accepted" && receipt.operation?.state === "queued";
+    const blocked = group === "snapshot-create" || group === "snapshot-delete"
+      ? !captured
+      : review.kind === "privacy"
         ? ["metadata", "save", "review", "snapshot"].includes(group)
-        : kind === "snapshot_restore"
-          ? ![
-              "collect",
-              "routine",
-              "snapshot-read",
-              "snapshot-create",
-              "snapshot-delete",
-            ].includes(group) ||
-            (group === "snapshot-delete" &&
-              subject ===
-                String(
-                  receipt.review.kind === "snapshot_restore"
-                    ? receipt.review.snapshotId
-                    : "",
-                ))
+        : review.kind === "snapshot_restore"
+          ? !["collect", "routine", "snapshot-read"].includes(group)
           : group !== "snapshot-read";
     if (blocked)
       return no(

@@ -108,7 +108,7 @@ export function CatalogTool(context: WorkshopToolContext) {
             allowed={p.allowed}
             reason={p.reason}
             onAdd={() => {
-              t.addTrack(track.uri);
+              t.addTrack(track);
             }}
           />
         ))}
@@ -294,7 +294,7 @@ export function ExternalTool(context: WorkshopToolContext) {
                     allowed={p.allowed}
                     reason={p.reason}
                     onAdd={() => {
-                      t.addTrack(track.uri, "external");
+                      t.addTrack(track, "external");
                     }}
                   />
                 ))}

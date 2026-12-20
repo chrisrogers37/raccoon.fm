@@ -280,6 +280,10 @@ export interface JobExecution {
   result_detail: ExecutionDetail;
   scheduled_skip?: { scheduled_for: Timestamp; reason: string };
 }
+export interface RoutineHistoryEntry extends JobExecution {
+  operation_available?: boolean;
+  triggered_by?: TriggeredBy;
+}
 export interface ActivityExecution extends JobExecution {
   schedule_name: string | null;
   job_type: JobType | 'unknown';

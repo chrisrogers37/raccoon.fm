@@ -612,11 +612,14 @@ export function createToolsController(
         : []),
     ];
   }
-  function addTrack(uri: string, origin = "catalog") {
-    const t = allTracks().find((t) => t.uri === uri);
-    if (!t || core.getSnapshot().working.some((o) => o.uri === uri))
+  function addTrack(track: DeepReadonly<WorkshopTrack>, origin: "catalog" | "external" = "catalog") {
+    // Equal URIs can represent distinct playlist additions, each with its own date.
+    const external = state.external.result;
+    const source: readonly DeepReadonly<WorkshopTrack>[] = origin === "catalog"
+      ? state.catalog.tracks : external?.mode === "tracks" ? external.tracks : [];
+    if (!source.includes(track) || core.getSnapshot().working.some((o) => o.uri === track.uri))
       return false;
-    return core.appendTracks([t], { mode: "append-missing", origin });
+    return core.appendTracks([track], { mode: "append-missing", origin });
   }
   function setExternalInput(input: string) {
     externalTicket++;

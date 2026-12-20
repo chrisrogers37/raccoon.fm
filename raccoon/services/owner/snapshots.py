@@ -19,8 +19,8 @@ from raccoon.services import agent_grants, signed_digest
 from raccoon.services import agent_playlist_targets as targets
 from raccoon.services.agent_read import ToolError, utc_text
 from raccoon.services.live_review_bindings import fingerprint
+from raccoon.services.operations.repository import OperationRepository
 from raccoon.services.owner import drafts
-from raccoon.services.owner.direct_order import check_available
 from raccoon.services.owner.routines import _next_cursor, _page_bounds, parse
 from raccoon.services.playlist_snapshot_service import PlaylistSnapshotNotFoundError, PlaylistSnapshotService
 from raccoon.services.storage_limits import StorageLimitReached, check_storage_growth
@@ -93,6 +93,14 @@ def get_snapshot(context, arguments):
     return _view(context, binding, row, request.snapshot_ref).model_dump(mode="json")
 
 
+def _check_storage(context, playlist_id, *, deleting=None, lock=False):
+    reason = OperationRepository().snapshot_blocked_reason(
+        db.session, context.workspace_id, playlist_id, deleting=deleting, lock=lock,
+    )
+    if reason:
+        raise ToolError(reason, retryable=reason == "playlist_busy")
+
+
 def _retention(workspace_id, playlist_id):
     """Predict exactly the rotation when the new save takes one slot, including lowered limits."""
     limit = PlaylistSnapshotService._get_max_snapshots(workspace_id, session=db.session)
@@ -138,7 +146,7 @@ def _creation(context, playlist_id, workspace, owner, binding, *, options=None, 
     except ValidationError:
         raise ToolError("unsupported_order") from None
     provider_version = observed.snapshot_id
-    check_available(context, playlist_id, lock=prior_receipt is not None)
+    _check_storage(context, playlist_id, lock=prior_receipt is not None)
     limit, expiring = _retention(context.workspace_id, playlist_id)
     scope = targets.binding_bytes(context, binding, "snapshot_create").hex()
     digest = fingerprint([scope, playlist_id, provider_version,
@@ -180,7 +188,7 @@ def prepare(context, tool, args):
     row, version = resolve_snapshot(context, binding, request.snapshot_ref)
     if version != request.expected_revision:
         raise ToolError("review_changed")
-    check_available(context, row.playlist_id, deleting=row.id)
+    _check_storage(context, row.playlist_id, deleting=row.id)
     plan = {"tool": DELETE, "id": row.id, "revision": version}
     return plan, {
         "action": "snapshot.delete", "permanent": True, "changes_spotify": False,
@@ -212,7 +220,7 @@ def apply(context, plan, *, prior_receipt=None):
         row = PlaylistSnapshotService.get_snapshot(plan["id"], context.workspace_id)
         if revision(context, targets.current_binding(context)[2], row) != plan["revision"]:
             raise ToolError("review_changed")
-        check_available(context, row.playlist_id, deleting=row.id, lock=True)
+        _check_storage(context, row.playlist_id, deleting=row.id, lock=True)
         PlaylistSnapshotService.delete_snapshot(row.id, context.workspace_id, commit=False)
     except PlaylistSnapshotNotFoundError:
         raise ToolError("review_changed") from None

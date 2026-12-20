@@ -136,6 +136,7 @@ def test_late_skip_preserves_due_order_and_safe_reason_across_clients(agent, bro
         web = browser.get(f"/api/schedules/{routine.id}/history").json["history"]
         latest = browser.get("/api/schedules/latest-results").json["results"]
     assert [item["id"] for item in web] == [newest.id, first.id, old.id]
+    assert all(not item["operation_available"] and item["triggered_by"] == "scheduler" for item in web)
     assert latest[str(routine.id)] == web[0]
     args = ("routine", "history", "--routine-ref", ref)
     history = cli(*args)
