@@ -9,10 +9,10 @@ from unittest.mock import patch
 import jsonschema
 import pytest
 
-from shuffify.models.agent_grant import AgentHistory
-from shuffify.models.db import ActivityLog, JobExecution, RoutineActivationReceipt, Schedule
-from shuffify.services import agent_read, routine_draft, routine_graph
-from shuffify.spotify.exceptions import SpotifyForbiddenError
+from raccoon.models.agent_grant import AgentHistory
+from raccoon.models.db import ActivityLog, JobExecution, RoutineActivationReceipt, Schedule
+from raccoon.services import agent_read, routine_draft, routine_graph
+from raccoon.spotify.exceptions import SpotifyForbiddenError
 from tests.paths import api_path
 from tests.playlist_setup_fixtures import SetupSpotify, add_link, add_source
 from tests.routes.test_agent_connections import BASE as CONNECTIONS
@@ -176,7 +176,7 @@ def test_published_schemas_validate_the_diamond_request_and_its_result(mcp_app):
 def test_four_node_diamond_is_drafted_through_mcp_with_all_parents_and_no_writes(mcp_app):
     _, _, token = owner_token(mcp_app)
     before = write_counts()
-    with patch("shuffify.routes.require_auth") as spotify:
+    with patch("raccoon.routes.require_auth") as spotify:
         result = call(mcp_app, token, "draft_routine_graph", DIAMOND)
     assert not spotify.called and result["ok"] is True
     data = result["data"]
@@ -232,7 +232,7 @@ def test_graph_input_size_is_bounded_and_the_largest_graph_fits(mcp_app):
 def test_friday_three_step_draft_is_exact_unsupported_and_writes_nothing(mcp_app):
     client, workspace_id, token = owner_token(mcp_app)
     before = write_counts()
-    with patch("shuffify.routes.require_auth") as spotify:
+    with patch("raccoon.routes.require_auth") as spotify:
         result = call(mcp_app, token, "draft_routine", FRIDAY)
     assert not spotify.called
     assert result["ok"] is True
@@ -267,7 +267,7 @@ def test_collect_review_needs_no_link_but_any_linked_collection_must_be_accessib
     workspace = workspace_of("user123")
     add_source(workspace, query="late night jazz")
     api = SetupSpotify()
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         assert auth_client.post(api_path(f"{BASE}/review"), json=request).status_code == 200
         add_link(workspace, "col1")
         assert auth_client.post(api_path(f"{BASE}/review"), json=request).status_code == 200
@@ -359,7 +359,7 @@ def test_a_supported_weekly_draft_flows_through_the_shared_definition_into_web_r
     assert drafted["execution"] == {"support": "supported", "job_type": "shuffle", "reasons": []}
     definition = routine_draft.routine_definition(arguments)
     before = write_counts()
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         review = auth_client.post(api_path(f"{BASE}/review"), json={
             "request_key": "draft-weekly", "definition": definition,
         })
@@ -382,7 +382,7 @@ def test_a_collect_and_add_draft_reviews_with_a_prepared_source_and_collection(m
     add_source(workspace, "ext1")
     add_link(workspace, enabled=True)
     definition = routine_draft.routine_definition(arguments)
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         review = auth_client.post(api_path(f"{BASE}/review"), json={
             "request_key": "draft-pair", "definition": definition,
         })

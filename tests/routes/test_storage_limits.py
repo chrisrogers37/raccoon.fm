@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import text
 
-from shuffify.models.db import (
+from raccoon.models.db import (
     ActivityLog,
     JobExecution,
     PlaylistSnapshot,
@@ -15,7 +15,7 @@ from shuffify.models.db import (
     WorkspaceSettings,
     db,
 )
-from shuffify.services.workshop_commit_service import WorkshopCommitService
+from raccoon.services.workshop_commit_service import WorkshopCommitService
 from tests.mutable_spotify import MutableSpotify, uri
 from tests.queued_operations import post_and_run
 from tests.routes.test_routine_policy import sign_in
@@ -57,7 +57,7 @@ def delete_record(client, model, row_id):
 @pytest.fixture
 def accounts(limiter_app, sample_token, monkeypatch):
     spotify = MutableSpotify(SimpleNamespace(spotify_id="alice"), target=[uri(2)])
-    monkeypatch.setattr("shuffify.routes.require_auth", lambda: spotify)
+    monkeypatch.setattr("raccoon.routes.require_auth", lambda: spotify)
     with limiter_app.app_context():
         alice, bob = (new_workspace(spotify_id=name, display_name=name) for name in ("alice", "bob"))
         db.session.add_all([alice, bob])

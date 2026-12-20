@@ -2,7 +2,7 @@
 
 import pytest
 
-from shuffify.services.agent_playlist_match import ERROR_CODES, MatchError, resolve
+from raccoon.services.agent_playlist_match import ERROR_CODES, MatchError, resolve
 
 OWNER = "owner1"
 ID_A, ID_B = "AaAaAaAaAaAaAaAaAaAaA1", "BbBbBbBbBbBbBbBbBbBbB2"

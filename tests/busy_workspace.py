@@ -3,7 +3,7 @@
 from functools import wraps
 from unittest.mock import patch
 
-from shuffify.spotify.dispatch_guard import SpotifyDispatchBusy, authorize_spotify_wire
+from raccoon.spotify.dispatch_guard import SpotifyDispatchBusy, authorize_spotify_wire
 
 # The app's one answer to a busy workspace, with Retry-After: 10.
 BUSY_ANSWER = {
@@ -20,7 +20,7 @@ def _gives_up(*args, **kwargs):
 
 def busy_workspace():
     """Every reservation a view takes finds the workspace row locked past its wait."""
-    return patch("shuffify.services.workspace_control.reserve_grant_dispatch", _gives_up)
+    return patch("raccoon.services.workspace_control.reserve_grant_dispatch", _gives_up)
 
 
 def over_the_wire(read):

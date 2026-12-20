@@ -8,8 +8,8 @@ from alembic.operations import Operations
 from alembic.script import ScriptDirectory
 from sqlalchemy import event, inspect
 
-from shuffify.models.db import JobExecution
-from shuffify.services.operations.repository import BusyOperation, PlaylistNeedsReview
+from raccoon.models.db import JobExecution
+from raccoon.services.operations.repository import BusyOperation, PlaylistNeedsReview
 from tests.services.operations.test_repository import (
     postgres_repository as postgres_repository,
 )

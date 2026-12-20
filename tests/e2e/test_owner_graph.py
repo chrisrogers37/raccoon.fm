@@ -1,10 +1,11 @@
 """Activate a shared graph, inject one timer slot and observe each node through the live worker."""
 
+import time
 from datetime import datetime, timedelta, timezone
 
 from tests.e2e.owner_clients import SURFACES
 from tests.e2e.test_activity_incident_journey import database as database
-from tests.e2e.test_activity_incident_journey import eventually, run
+from tests.e2e.test_activity_incident_journey import run
 from tests.e2e.test_agent_writes import TARGET
 from tests.e2e.test_live_operation_outcomes import _collection, _registration
 from tests.e2e.test_owner_schedules import BASE
@@ -54,6 +55,18 @@ def test_graph(alice, fake, owner, surface, database, record_property):
     assert [(m["node_id"], m["depends_on"], m["anchor"]) for m in detail["members"]] == [
         (1, [], True), (2, [1], False), (3, [2], False),
     ]
+    schedules = {}
+    for member in detail["members"]:
+        lookup = {"routine_ref": member["routine_ref"]}
+        if web:
+            row = alice.ok("post", "/owner/web/v1/routines/get", json=lookup)["data"]
+            graph = alice.ok("post", "/owner/web/v1/graphs/get", json=lookup)["data"]
+        else:
+            row = owner("routine get", **lookup)
+            graph = owner("graph get", **lookup)
+        assert graph == detail
+        assert row["blocked_reason"] == (None if member["anchor"] else "routine_graph_linked")
+        schedules[member["node_id"]] = row["schedule_id"]
     rows = alice.ok("get", "/routines")["routines"]
     anchor, = [r["schedule_id"] for r in rows if r["schedule"]["job_type"] == "raid"]
     assert len(rows) == 3 and _registration(anchor)
@@ -62,14 +75,25 @@ def test_graph(alice, fake, owner, surface, database, record_property):
 
     assert run(alice, database, anchor, due)["state"] == "succeeded"
 
-    def settled():
+    # Leave room for discovery and confirmation within the per-grant read budget.
+    deadline = time.monotonic() + 90
+    while True:
         items = read("history")["items"]
-        return items if items and items[0]["state"] != "running" else None
-
-    slot, = eventually(settled)
+        if items and items[0]["state"] != "running":
+            break
+        assert time.monotonic() < deadline, "Graph did not settle"
+        time.sleep(2)
+    slot, = items
     assert slot["state"] == "succeeded", slot
     assert datetime.fromisoformat(slot["scheduled_for"]) == due
     assert [n["state"] for n in slot["nodes"]] == ["succeeded"] * 3
     assert len({n["run_ref"] for n in slot["nodes"] if n["run_ref"]}) == 3
-    assert len(_executions().keys() - existing.keys()) == 3 and len(fake.uris(TARGET)) == len(before) + 4
+    executions = _executions()
+    remaining = executions.keys() - existing.keys()
+    for node in slot["nodes"]:
+        operation = alice.ok("get", f"/activity/runs/{node['run_ref']}")["operation"]
+        remaining.remove(operation["id"])
+        executed = executions[operation["id"]]
+        assert executed["kind"] == "schedule_run" and executed["schedule_id"] == schedules[node["node_id"]]
+    assert not remaining and len(fake.uris(TARGET)) == len(before) + 4
     record_property("owner.R19", "verified_result")

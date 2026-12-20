@@ -6,8 +6,8 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from shuffify.services.operations.journal import OperationAborted
-from shuffify.spotify.http_client import SpotifyHTTPClient
+from raccoon.services.operations.journal import OperationAborted
+from raccoon.spotify.http_client import SpotifyHTTPClient
 from tests.services.operations.test_composite_journal import api
 from tests.services.operations.test_crash_recovery import Crash, World, uri
 

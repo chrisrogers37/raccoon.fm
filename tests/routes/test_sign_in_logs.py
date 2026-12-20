@@ -11,9 +11,9 @@ from unittest.mock import patch
 import pytest
 from cryptography.fernet import Fernet
 
-from shuffify.models.db import ActivityLog, LoginHistory
-from shuffify.services.token_service import TokenService
-from shuffify.spotify.auth import SpotifyAuthManager, TokenInfo
+from raccoon.models.db import ActivityLog, LoginHistory
+from raccoon.services.token_service import TokenService
+from raccoon.spotify.auth import SpotifyAuthManager, TokenInfo
 from tests.google_sign_in import unsigned_id_token
 from tests.routes.test_core_routes import start_connect
 
@@ -45,7 +45,7 @@ def spotify():
     )
     with (
         patch.object(SpotifyAuthManager, "exchange_code", autospec=True, return_value=token),
-        patch("shuffify.spotify.api.SpotifyHTTPClient", autospec=True) as http,
+        patch("raccoon.spotify.api.SpotifyHTTPClient", autospec=True) as http,
     ):
         http.return_value.get.return_value = {
             "id": SPOTIFY_ID,
@@ -59,7 +59,7 @@ def _sign_in(client):
     with client.session_transaction() as sess:
         sess["google_state"] = "state-5d41"
     token = unsigned_id_token("state-5d41", sub=GOOGLE_SUB, email=EMAIL, name=DISPLAY_NAME)
-    with patch("shuffify.services.google_oidc.exchange_code", return_value=token):
+    with patch("raccoon.services.google_oidc.exchange_code", return_value=token):
         return client.get(
             "/auth/google/callback?code=code-5d41&state=state-5d41",
             environ_base={"REMOTE_ADDR": CLIENT_IP},
@@ -77,7 +77,7 @@ def _connect_spotify(client):
 
 
 def test_a_sign_in_logs_no_ip_address_email_google_subject_or_display_name(
-    db_app, token_encryption, spotify, shuffify_logs, monkeypatch
+    db_app, token_encryption, spotify, raccoon_logs, monkeypatch
 ):
     monkeypatch.setitem(db_app.config, "PUBLIC_ORIGIN", "http://127.0.0.1:5000")
     with db_app.test_client() as client:
@@ -97,9 +97,9 @@ def test_a_sign_in_logs_no_ip_address_email_google_subject_or_display_name(
         "Stored encrypted refresh token for connection",
         "Connected Spotify to workspace",
     ):
-        assert line in shuffify_logs.text
+        assert line in raccoon_logs.text
     for value in (CLIENT_IP, EMAIL, GOOGLE_SUB, SPOTIFY_ID, DISPLAY_NAME, APP):
-        assert value not in shuffify_logs.text
+        assert value not in raccoon_logs.text
     # Login history keeps the address in its table.
     assert [row.ip_address for row in LoginHistory.query.all()] == [CLIENT_IP, CLIENT_IP]
     # The activity names no one either.

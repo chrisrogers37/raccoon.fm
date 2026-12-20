@@ -5,8 +5,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from shuffify.models.db import JobExecution, Schedule, db
-from shuffify.services.operations.repository import OperationRepository
+from raccoon.models.db import JobExecution, Schedule, db
+from raccoon.services.operations.repository import OperationRepository
 from tests.workspaces import new_workspace
 
 # Nine hours behind the real clock, on the minute. The code under test reads
@@ -16,7 +16,7 @@ NOW = (datetime.now(timezone.utc) - timedelta(hours=9)).replace(second=0, micros
 
 
 def module():
-    return importlib.import_module("shuffify.services.scheduled_admission")
+    return importlib.import_module("raccoon.services.scheduled_admission")
 
 
 @pytest.fixture
@@ -47,8 +47,8 @@ def test_fire_admits_existing_closed_command_without_auth_or_legacy_executor(sch
     def forbidden(*args, **kwargs):
         raise AssertionError("No provider or legacy executor inside admission")
 
-    monkeypatch.setattr("shuffify.spotify.api.SpotifyAPI.__init__", forbidden)
-    monkeypatch.setattr("shuffify.services.auth_service.AuthService._auth_manager", forbidden)
+    monkeypatch.setattr("raccoon.spotify.api.SpotifyAPI.__init__", forbidden)
+    monkeypatch.setattr("raccoon.services.auth_service.AuthService._auth_manager", forbidden)
     monkeypatch.setattr("requests.sessions.Session.request", forbidden)
     repository = OperationRepository()
     result = submit(repository, schedule)

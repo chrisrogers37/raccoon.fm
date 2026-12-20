@@ -9,9 +9,9 @@ from flask import request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from shuffify import routes
-from shuffify.models.db import PlaylistPreference, PlaylistSnapshot, db
-from shuffify.services import account_closure
+from raccoon import routes
+from raccoon.models.db import PlaylistPreference, PlaylistSnapshot, db
+from raccoon.services import account_closure
 from tests.routes.test_core_routes import spotify_callback
 from tests.routes.test_spotify_app import APP, dashboard, signed_in
 from tests.routes.test_spotify_app import postgres_app as postgres_app
@@ -48,7 +48,7 @@ def test_authorized_playlist_write_cannot_resume_after_grant_erasure(
         pytest.fail("Playlist persistence test attempted provider HTTP")
 
     monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", unexpected_http)
-    monkeypatch.setattr("shuffify.routes.AuthService.get_authenticated_api", lambda *args, **kwargs: object())
+    monkeypatch.setattr("raccoon.routes.AuthService.get_authenticated_api", lambda *args, **kwargs: object())
 
     current = signed_in(app)
 

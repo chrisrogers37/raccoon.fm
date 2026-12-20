@@ -7,15 +7,15 @@ from threading import Event
 
 import pytest
 
-from shuffify.models import RoutineGraphRun, Schedule, db
-from shuffify.models.db import DeferredScheduleFire, JobExecution
-from shuffify.services import schedule_notifications
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.routine_graph_activation import accept_reviewed_graph, review_graph
-from shuffify.services.routine_graph_runtime import advance_graphs
-from shuffify.services.schedule_fire_outcomes import process_scheduled_fire
-from shuffify.services.scheduled_admission import build_cadence
-from shuffify.services.worker_scheduler import WorkerScheduler
+from raccoon.models import RoutineGraphRun, Schedule, db
+from raccoon.models.db import DeferredScheduleFire, JobExecution
+from raccoon.services import schedule_notifications
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.routine_graph_activation import accept_reviewed_graph, review_graph
+from raccoon.services.routine_graph_runtime import advance_graphs
+from raccoon.services.schedule_fire_outcomes import process_scheduled_fire
+from raccoon.services.scheduled_admission import build_cadence
+from raccoon.services.worker_scheduler import WorkerScheduler
 from tests.services.operations.test_routine_graph_runtime import (
     done,
     job_for,
@@ -168,7 +168,7 @@ def test_graph_failures_back_off_quietly_and_recover(world, db_app, scheduler_cl
 
     # Never started: a live worker thread would also advance graphs and reset the backoff.
     runner = worker(db_app, OperationRepository(), scheduler_clock)
-    monkeypatch.setattr("shuffify.services.worker_scheduler.advance_graphs", broken)
+    monkeypatch.setattr("raccoon.services.worker_scheduler.advance_graphs", broken)
     with caplog.at_level(logging.WARNING):
         runner._advance_graphs()
         runner._advance_graphs()
@@ -176,7 +176,7 @@ def test_graph_failures_back_off_quietly_and_recover(world, db_app, scheduler_cl
     reconcile = [r for r in caplog.records if "reconcile" in r.getMessage()]
     assert len(reconcile) == 1 and "secret" not in reconcile[0].getMessage()
     assert runner._graph_next > time.monotonic()
-    monkeypatch.setattr("shuffify.services.worker_scheduler.advance_graphs", lambda *a, **k: 0)
+    monkeypatch.setattr("raccoon.services.worker_scheduler.advance_graphs", lambda *a, **k: 0)
     runner._advance_graphs()
     assert runner._graph_failures == 0
 

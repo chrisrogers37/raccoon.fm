@@ -7,10 +7,10 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pytest
 
-from shuffify.models.agent_grant import AgentCredential, AgentGrant
-from shuffify.models.agent_oauth import AgentOAuthArtifact
-from shuffify.models.db import db
-from shuffify.services import agent_grants
+from raccoon.models.agent_grant import AgentCredential, AgentGrant
+from raccoon.models.agent_oauth import AgentOAuthArtifact
+from raccoon.models.db import db
+from raccoon.services import agent_grants
 from tests.routes.test_agent_connections import BASE, sign_in
 from tests.routes.test_mcp_read_tools import call
 

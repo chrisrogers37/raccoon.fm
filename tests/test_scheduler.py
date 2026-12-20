@@ -9,10 +9,10 @@ from types import SimpleNamespace
 
 import pytest
 
-import shuffify.scheduler as scheduler_module
-from shuffify.enums import IntervalValue
-from shuffify.scheduler import InvalidSchedule, _parse_schedule
-from shuffify.services.scheduled_admission import build_cadence
+import raccoon.scheduler as scheduler_module
+from raccoon.enums import IntervalValue
+from raccoon.scheduler import InvalidSchedule, _parse_schedule
+from raccoon.services.scheduled_admission import build_cadence
 
 # Each interval's trigger options; a new IntervalValue member needs its row here.
 INTERVAL_OPTIONS = {
@@ -33,7 +33,7 @@ def assert_runs_daily(caplog, schedule_type, schedule_value, reason, trigger):
         id=7, schedule_type=schedule_type, schedule_value=schedule_value, timezone="UTC",
         created_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
     )
-    with caplog.at_level("WARNING", logger="shuffify.services.scheduled_admission"):
+    with caplog.at_level("WARNING", logger="raccoon.services.scheduled_admission"):
         cadence = build_cadence(row)
     assert str(cadence.trigger) == trigger
     assert [record.getMessage() for record in caplog.records] == [f"Schedule runs daily: {reason} (schedule_id=7)"]

@@ -1,5 +1,7 @@
 """Correlate declared journeys to completed pytest cases and independent owner sign-off."""
 
+import hashlib
+import json
 import subprocess
 from pathlib import Path
 from xml.etree import ElementTree
@@ -80,3 +82,25 @@ def check_review(rows, review, revision):
             isinstance(value, str) and value.strip() for value in refs.values()
         ):
             raise ValueError(f"Incomplete private review for {field}")
+
+
+def report_hashes(reports):
+    """Bind the private review to the exact four reports, regardless of their argument order."""
+    names = {"owner-journeys.xml", "owner-results.xml", "owner-starter.xml", "owner-mail.xml"}
+    if len(reports) != len(names) or {report.name for report in reports} != names:
+        raise ValueError("Owner release requires all four harness reports")
+    return {report.name: hashlib.sha256(report.read_bytes()).hexdigest() for report in reports}
+
+
+def check_release_reports(review, reports):
+    hashes = report_hashes(reports)
+    if review.get("harness") != hashes:
+        raise ValueError("Harness reports differ from the private review")
+    folders = {report.resolve().parent for report in reports}
+    if len(folders) != 1:
+        raise ValueError("Use a single private harness run")
+    receipt = folders.pop() / "harness.json"
+    if not receipt.is_file() or receipt.is_symlink():
+        raise ValueError("Missing successful owner harness receipt")
+    if json.loads(receipt.read_text()) != {"revision": review["revision"], "harness": hashes}:
+        raise ValueError("Owner harness receipt differs from the private review")

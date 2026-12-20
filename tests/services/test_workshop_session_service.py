@@ -6,7 +6,7 @@ Tests cover save, list, get, update, delete, and limit enforcement.
 
 import pytest
 
-from shuffify.services.workshop_session_service import (
+from raccoon.services.workshop_session_service import (
     MAX_SESSIONS_PER_PLAYLIST,
     WorkshopSessionError,
     WorkshopSessionLimitError,
@@ -311,9 +311,9 @@ def test_racing_writers_compare_the_fresh_revision_under_lock(
 ):
     """The losing writer has a stale ORM object from its own DB connection."""
     from config import TestConfig
-    from shuffify import create_app
-    from shuffify.models.db import WorkshopSession, db
-    from shuffify.services import workshop_session_service as service_module
+    from raccoon import create_app
+    from raccoon.models.db import WorkshopSession, db
+    from raccoon.services import workshop_session_service as service_module
 
     if backend == "postgres":
         engine = request.getfixturevalue("postgres_repository").engine

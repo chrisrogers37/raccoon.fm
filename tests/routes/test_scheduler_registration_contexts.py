@@ -1,7 +1,7 @@
 """Routine JSON contexts read registration once, never inferring it from enabled rows."""
 
-from shuffify.models.db import Schedule, db
-from shuffify.services.routine_activation_service import RoutineActivationService
+from raccoon.models.db import Schedule, db
+from raccoon.services.routine_activation_service import RoutineActivationService
 from tests.playlist_setup_fixtures import SetupSpotify
 from tests.routes.test_page_contexts import context_api as context_api
 from tests.workspaces import workspace_of
@@ -36,7 +36,7 @@ def test_routine_list_batches_worker_memory_once(auth_client, context_api, db_ap
         calls.append(ids)
         return None
 
-    monkeypatch.setattr("shuffify.services.worker_control.WorkerControlClient.registrations", unavailable)
+    monkeypatch.setattr("raccoon.services.worker_control.WorkerControlClient.registrations", unavailable)
     response = auth_client.get("/api/routines")
     assert response.status_code == 200
     assert len(calls) == 1 and set(calls[0]) == {row.id for row in schedules}
@@ -50,13 +50,13 @@ def test_setup_context_batches_and_activation_direct_writes_emit_postcommit_hint
     db_app,
     monkeypatch,
 ):
-    import shuffify.services.schedule_notifications as notifications
+    import raccoon.services.schedule_notifications as notifications
     import tests.test_routine_activation as activation
 
     workspace, schedules = rows()
     calls, sent, poked = [], [], []
     monkeypatch.setattr(
-        "shuffify.services.worker_control.WorkerControlClient.registrations", lambda self, ids: calls.append(ids)
+        "raccoon.services.worker_control.WorkerControlClient.registrations", lambda self, ids: calls.append(ids)
     )
     monkeypatch.setattr(notifications, "publish", lambda session: sent.append(session.in_transaction()))
     monkeypatch.setattr(notifications, "poke", lambda app: poked.append(True))
@@ -84,12 +84,12 @@ def test_setup_context_batches_and_activation_direct_writes_emit_postcommit_hint
 def test_workspace_pause_masks_stale_worker_registration(auth_client, context_api, db_app, monkeypatch):
     from datetime import datetime, timedelta, timezone
 
-    from shuffify.services.schedule_utils import schedule_revision
+    from raccoon.services.schedule_utils import schedule_revision
 
     context_api.get_user_playlists.return_value = []
     _, (enabled, disabled) = rows()
     next_run = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
-    monkeypatch.setattr("shuffify.services.worker_control.WorkerControlClient.registrations", lambda self, ids: {
+    monkeypatch.setattr("raccoon.services.worker_control.WorkerControlClient.registrations", lambda self, ids: {
         "leader": True, "scheduler_running": True, "generation": "stale-worker",
         "effective_timezone": "UTC", "registrations": {str(enabled.id): {
             "installed_revision": schedule_revision(enabled), "effective_timezone": "UTC",

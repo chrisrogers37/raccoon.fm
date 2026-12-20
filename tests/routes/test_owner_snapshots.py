@@ -5,13 +5,13 @@ from contextlib import contextmanager
 
 import pytest
 
-from shuffify.enums import SnapshotType
-from shuffify.models.db import JobExecution, PlaylistSnapshot, db
-from shuffify.services import agent_read, agent_writes
-from shuffify.services.operations.history import HistoryStore
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.playlist_snapshot_service import PlaylistSnapshotService
-from shuffify.services.user_settings_service import UserSettingsService
+from raccoon.enums import SnapshotType
+from raccoon.models.db import JobExecution, PlaylistSnapshot, db
+from raccoon.services import agent_read, agent_writes
+from raccoon.services.operations.history import HistoryStore
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.playlist_snapshot_service import PlaylistSnapshotService
+from raccoon.services.user_settings_service import UserSettingsService
 from tests.routes.test_agent_confirmed_changes import set_write
 from tests.routes.test_agent_connections import create, sign_in
 from tests.routes.test_agent_oauth import ORIGIN

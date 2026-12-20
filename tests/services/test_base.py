@@ -10,19 +10,19 @@ from unittest.mock import Mock, patch
 import pytest
 from sqlalchemy.exc import IntegrityError
 
-from shuffify.models.db import (
+from raccoon.models.db import (
     SpotifyConnection,
     WorkshopSession,
     db,
 )
-from shuffify.services.base import (
+from raccoon.services.base import (
     commit_or_stage,
     ensure_private,
     get_owned_entity,
     get_workspace_or_raise,
     safe_commit,
 )
-from shuffify.spotify.api import SpotifyAPI
+from raccoon.spotify.api import SpotifyAPI
 from tests.workspaces import new_workspace, workspace_of, workspace_or_none
 
 
@@ -302,7 +302,7 @@ class TestCommitFailureText:
         return failure, patch.object(db.session, "commit", side_effect=failure)
 
     def test_message_has_no_driver_text_and_chains_the_cause(self, app_ctx):
-        from shuffify.services.base import is_commit_failure
+        from raccoon.services.base import is_commit_failure
 
         failure, armed = self._fail()
         with armed, pytest.raises(FakeError) as raised:
@@ -315,18 +315,18 @@ class TestCommitFailureText:
         failure, armed = self._fail()
         with armed, caplog.at_level("ERROR"), pytest.raises(FakeError):
             safe_commit("create a thing", FakeError)
-        record = next(r for r in caplog.records if r.name == "shuffify.services.base")
+        record = next(r for r in caplog.records if r.name == "raccoon.services.base")
         assert record.exc_info[1] is failure
         assert "SENTINEL-VALUE" in record.getMessage() or "db.sentinel.invalid" in record.getMessage()
 
     def test_deliberate_errors_are_not_commit_failures(self):
-        from shuffify.services.base import is_commit_failure
+        from raccoon.services.base import is_commit_failure
 
         assert not is_commit_failure(FakeError("Invalid theme"))
 
     def test_delete_schedule_message_and_cause(self, app_ctx):
-        from shuffify.models.db import Schedule
-        from shuffify.services import ScheduleError, SchedulerService
+        from raccoon.models.db import Schedule
+        from raccoon.services import ScheduleError, SchedulerService
 
         workspace = new_workspace(spotify_id="sched_owner", display_name="Owner")
         db.session.add(workspace)

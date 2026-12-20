@@ -9,7 +9,7 @@ import requests
 
 
 def module():
-    return importlib.import_module("shuffify.services.worker_control")
+    return importlib.import_module("raccoon.services.worker_control")
 
 
 class Controller:

@@ -17,8 +17,8 @@ from tests.paths import api_path
         ("?raid=0&archive=0", False, False),
     ],
 )
-@patch("shuffify.routes.workshop.WorkshopFinalizeService")
-@patch("shuffify.routes.require_auth")
+@patch("raccoon.routes.workshop.WorkshopFinalizeService")
+@patch("raccoon.routes.require_auth")
 def test_requested_context_scopes(auth, service, auth_client, query, raid, archive):
     body = {
         "success": True,
@@ -37,8 +37,8 @@ def test_requested_context_scopes(auth, service, auth_client, query, raid, archi
 
 
 @pytest.mark.parametrize("status", [409, 502])
-@patch("shuffify.routes.workshop.WorkshopFinalizeService")
-@patch("shuffify.routes.require_auth")
+@patch("raccoon.routes.workshop.WorkshopFinalizeService")
+@patch("raccoon.routes.require_auth")
 def test_context_failure_preserves_status(auth, service, auth_client, status):
     body = {
         "success": False,
@@ -52,7 +52,7 @@ def test_context_failure_preserves_status(auth, service, auth_client, status):
     assert response.json == body
 
 
-@patch("shuffify.routes.require_auth", return_value=None)
+@patch("raccoon.routes.require_auth", return_value=None)
 def test_context_requires_authentication(auth, db_app):
     with db_app.test_client() as client:
         response = client.get(api_path("/workshop/p1/source-context"))

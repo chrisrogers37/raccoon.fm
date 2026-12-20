@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "raccoon-fm"
 version = "0.1.0"
-description = "Owner terminal client for the hosted Raccoon workspace API"
+description = "Owner terminal client for the hosted raccoon.fm workspace API"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = ["keyring>=25.6,<26"]

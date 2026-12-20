@@ -11,13 +11,13 @@ from unittest.mock import Mock, patch
 import pytest
 from sqlalchemy.exc import OperationalError
 
-from shuffify.spotify.api import SpotifyAPI
-from shuffify.spotify.auth import SpotifyAuthManager, TokenInfo
-from shuffify.spotify.cache import SpotifyCache
-from shuffify.spotify.credentials import SpotifyCredentials
-from shuffify.spotify.dispatch_guard import guard_spotify_dispatch, raised_by_dispatch_guard
-from shuffify.spotify.error_handling import api_error_handler
-from shuffify.spotify.exceptions import (
+from raccoon.spotify.api import SpotifyAPI
+from raccoon.spotify.auth import SpotifyAuthManager, TokenInfo
+from raccoon.spotify.cache import SpotifyCache
+from raccoon.spotify.credentials import SpotifyCredentials
+from raccoon.spotify.dispatch_guard import guard_spotify_dispatch, raised_by_dispatch_guard
+from raccoon.spotify.error_handling import api_error_handler
+from raccoon.spotify.exceptions import (
     SpotifyAPIError,
     SpotifyForbiddenError,
     SpotifyNotFoundError,
@@ -183,7 +183,7 @@ class TestSpotifyAPIInit:
         self, valid_token_info, auth_manager
     ):
         """Should initialize with valid token."""
-        with patch('shuffify.spotify.api.SpotifyHTTPClient'):
+        with patch('raccoon.spotify.api.SpotifyHTTPClient'):
             api = SpotifyAPI(valid_token_info, auth_manager)
 
             assert api._token_info == valid_token_info
@@ -204,7 +204,7 @@ class TestSpotifyAPIInit:
             auth_manager, 'ensure_valid_token',
             return_value=new_token,
         ):
-            with patch('shuffify.spotify.api.SpotifyHTTPClient'):
+            with patch('raccoon.spotify.api.SpotifyHTTPClient'):
                 api = SpotifyAPI(
                     expired_token_info, auth_manager,
                     auto_refresh=True,
@@ -238,7 +238,7 @@ class TestSpotifyAPIInit:
             auth_manager, 'ensure_valid_token',
             return_value=new_token,
         ):
-            with patch('shuffify.spotify.api.SpotifyHTTPClient'):
+            with patch('raccoon.spotify.api.SpotifyHTTPClient'):
                 SpotifyAPI(
                     expired_token_info, auth_manager,
                     auto_refresh=True,
@@ -265,7 +265,7 @@ class TestSpotifyAPIInit:
             refresh_token='new_refresh',
         )
         received = []
-        with patch('shuffify.spotify.api.SpotifyHTTPClient'):
+        with patch('raccoon.spotify.api.SpotifyHTTPClient'):
             api = SpotifyAPI(
                 valid_token_info, auth_manager,
                 auto_refresh=True,
@@ -287,7 +287,7 @@ class TestSpotifyAPIInit:
         self, valid_token_info, auth_manager
     ):
         """Should expose token_info property."""
-        with patch('shuffify.spotify.api.SpotifyHTTPClient'):
+        with patch('raccoon.spotify.api.SpotifyHTTPClient'):
             api = SpotifyAPI(valid_token_info, auth_manager)
 
             assert api.token_info == valid_token_info
@@ -305,7 +305,7 @@ class TestSpotifyAPIUserOperations:
     ):
         """Should return current user data."""
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient'
+            'raccoon.spotify.api.SpotifyHTTPClient'
         ) as MockHTTP:
             mock_http = MockHTTP.return_value
             mock_http.get.return_value = sample_user
@@ -330,7 +330,7 @@ class TestSpotifyAPIPlaylistOperations:
     ):
         """Should return user's editable playlists."""
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient'
+            'raccoon.spotify.api.SpotifyHTTPClient'
         ) as MockHTTP:
             mock_http = MockHTTP.return_value
             mock_http.get.return_value = sample_user
@@ -365,7 +365,7 @@ class TestSpotifyAPIPlaylistOperations:
         ]
 
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient'
+            'raccoon.spotify.api.SpotifyHTTPClient'
         ) as MockHTTP:
             mock_http = MockHTTP.return_value
             mock_http.get.return_value = sample_user
@@ -389,7 +389,7 @@ class TestSpotifyAPIPlaylistOperations:
         }
 
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient'
+            'raccoon.spotify.api.SpotifyHTTPClient'
         ) as MockHTTP:
             mock_http = MockHTTP.return_value
             mock_http.get.return_value = playlist
@@ -407,7 +407,7 @@ class TestSpotifyAPIPlaylistOperations:
     ):
         """Should return all playlist tracks."""
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient'
+            'raccoon.spotify.api.SpotifyHTTPClient'
         ) as MockHTTP:
             mock_http = MockHTTP.return_value
             mock_http.get_all_pages.return_value = [
@@ -431,7 +431,7 @@ class TestSpotifyAPIPlaylistOperations:
         ]
 
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient'
+            'raccoon.spotify.api.SpotifyHTTPClient'
         ) as MockHTTP:
             mock_http = MockHTTP.return_value
             mock_http.get_all_pages.return_value = items
@@ -457,7 +457,7 @@ class TestSpotifyAPIPlaylistOperations:
         ]
 
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient'
+            'raccoon.spotify.api.SpotifyHTTPClient'
         ) as MockHTTP:
             mock_http = MockHTTP.return_value
             mock_http.get_all_pages.return_value = items
@@ -478,7 +478,7 @@ class TestSpotifyAPIPlaylistOperations:
         ]
 
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient'
+            'raccoon.spotify.api.SpotifyHTTPClient'
         ) as MockHTTP:
             mock_http = MockHTTP.return_value
             mock_http.get_all_pages.return_value = items
@@ -496,7 +496,7 @@ class TestSpotifyAPIPlaylistOperations:
         track_uris = ['spotify:track:1', 'spotify:track:2']
 
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient'
+            'raccoon.spotify.api.SpotifyHTTPClient'
         ) as MockHTTP:
             mock_http = MockHTTP.return_value
             mock_http.put.return_value = None
@@ -514,7 +514,7 @@ class TestSpotifyAPIPlaylistOperations:
     ):
         """Should clear playlist when given empty list."""
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient'
+            'raccoon.spotify.api.SpotifyHTTPClient'
         ) as MockHTTP:
             mock_http = MockHTTP.return_value
             mock_http.put.return_value = None
@@ -539,7 +539,7 @@ class TestSpotifyAPIPlaylistOperations:
         ]
 
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient'
+            'raccoon.spotify.api.SpotifyHTTPClient'
         ) as MockHTTP:
             mock_http = MockHTTP.return_value
             mock_http.put.return_value = None
@@ -567,7 +567,7 @@ class TestPlaylistAddItems:
     ):
         """Should return immediately for empty list."""
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient'
+            'raccoon.spotify.api.SpotifyHTTPClient'
         ) as MockHTTP:
             mock_http = MockHTTP.return_value
 
@@ -583,7 +583,7 @@ class TestPlaylistAddItems:
         uris = ['spotify:track:1', 'spotify:track:2']
 
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient'
+            'raccoon.spotify.api.SpotifyHTTPClient'
         ) as MockHTTP:
             mock_http = MockHTTP.return_value
             mock_http.post.return_value = None
@@ -601,7 +601,7 @@ class TestPlaylistAddItems:
     ):
         """Should wrap errors via api_error_handler."""
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient'
+            'raccoon.spotify.api.SpotifyHTTPClient'
         ) as MockHTTP:
             mock_http = MockHTTP.return_value
             mock_http.post.side_effect = SpotifyAPIError(
@@ -624,7 +624,7 @@ class TestPlaylistAddItems:
         ]
 
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient'
+            'raccoon.spotify.api.SpotifyHTTPClient'
         ) as MockHTTP:
             mock_http = MockHTTP.return_value
             mock_http.post.return_value = None
@@ -660,7 +660,7 @@ class TestPlaylistRemoveItems:
         uris = ['spotify:track:1', 'spotify:track:2']
 
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient'
+            'raccoon.spotify.api.SpotifyHTTPClient'
         ) as MockHTTP:
             mock_http = MockHTTP.return_value
             mock_http.delete.return_value = None
@@ -686,7 +686,7 @@ class TestPlaylistRemoveItems:
     ):
         """Should return True immediately for empty list."""
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient'
+            'raccoon.spotify.api.SpotifyHTTPClient'
         ) as MockHTTP:
             mock_http = MockHTTP.return_value
 
@@ -707,7 +707,7 @@ class TestPlaylistRemoveItems:
         ]
 
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient'
+            'raccoon.spotify.api.SpotifyHTTPClient'
         ) as MockHTTP:
             mock_http = MockHTTP.return_value
             mock_http.delete.return_value = None
@@ -760,7 +760,7 @@ class TestSpotifyAPIPlaylistSummary:
         self, valid_token_info, auth_manager, mock_cache, summary
     ):
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient', autospec=True
+            'raccoon.spotify.api.SpotifyHTTPClient', autospec=True
         ) as MockHTTP:
             mock_http = MockHTTP.return_value
             mock_http.get.return_value = summary
@@ -784,7 +784,7 @@ class TestSpotifyAPIPlaylistSummary:
         self, valid_token_info, auth_manager, mock_cache, failure
     ):
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient', autospec=True
+            'raccoon.spotify.api.SpotifyHTTPClient', autospec=True
         ) as MockHTTP:
             mock_http = MockHTTP.return_value
             mock_http.get.side_effect = failure
@@ -805,7 +805,7 @@ class TestSpotifyAPICaching:
         self, valid_token_info, auth_manager, mock_cache
     ):
         """Should initialize with cache enabled."""
-        with patch('shuffify.spotify.api.SpotifyHTTPClient'):
+        with patch('raccoon.spotify.api.SpotifyHTTPClient'):
             api = SpotifyAPI(
                 valid_token_info, auth_manager,
                 cache=mock_cache,
@@ -824,7 +824,7 @@ class TestSpotifyAPICaching:
         )
 
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient'
+            'raccoon.spotify.api.SpotifyHTTPClient'
         ) as MockHTTP:
             mock_http = MockHTTP.return_value
             mock_http.get.return_value = {'id': 'user123'}
@@ -844,7 +844,7 @@ class TestSpotifyAPICaching:
     ):
         """Should cache playlists on API fetch."""
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient'
+            'raccoon.spotify.api.SpotifyHTTPClient'
         ) as MockHTTP:
             mock_http = MockHTTP.return_value
             mock_http.get.return_value = sample_user
@@ -870,7 +870,7 @@ class TestSpotifyAPICaching:
         )
 
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient'
+            'raccoon.spotify.api.SpotifyHTTPClient'
         ) as MockHTTP:
             mock_http = MockHTTP.return_value
             mock_http.get.return_value = sample_user
@@ -910,7 +910,7 @@ class TestSpotifyAPICaching:
         library = list(sample_playlists) + [followed]
 
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient', autospec=True,
+            'raccoon.spotify.api.SpotifyHTTPClient', autospec=True,
         ) as MockHTTP:
             mock_http = MockHTTP.return_value
             mock_http.get_all_pages.return_value = library
@@ -933,7 +933,7 @@ class TestSpotifyAPICaching:
         self, valid_token_info, auth_manager, mock_cache,
     ):
         """A followed playlist sharing an owned one's name is not a unique match."""
-        from shuffify.services.agent_playlist_match import (
+        from raccoon.services.agent_playlist_match import (
             MatchError,
             resolve,
         )
@@ -950,7 +950,7 @@ class TestSpotifyAPICaching:
         }
 
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient', autospec=True,
+            'raccoon.spotify.api.SpotifyHTTPClient', autospec=True,
         ) as MockHTTP:
             mock_http = MockHTTP.return_value
             mock_http.get_all_pages.return_value = [owned, followed]
@@ -983,7 +983,7 @@ class TestSpotifyAPICaching:
         }
 
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient', autospec=True,
+            'raccoon.spotify.api.SpotifyHTTPClient', autospec=True,
         ) as MockHTTP:
             mock_http = MockHTTP.return_value
             mock_http.get.return_value = sample_user
@@ -1013,7 +1013,7 @@ class TestSpotifyAPICaching:
         mock_cache.get_playlist.return_value = cached_playlist
 
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient'
+            'raccoon.spotify.api.SpotifyHTTPClient'
         ) as MockHTTP:
             mock_http = MockHTTP.return_value
             mock_http.get.return_value = {'id': 'user123'}
@@ -1041,7 +1041,7 @@ class TestSpotifyAPICaching:
         )
 
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient'
+            'raccoon.spotify.api.SpotifyHTTPClient'
         ) as MockHTTP:
             mock_http = MockHTTP.return_value
             mock_http.get.return_value = {'id': 'user123'}
@@ -1060,7 +1060,7 @@ class TestSpotifyAPICaching:
     ):
         """Should invalidate cache after updating playlist."""
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient'
+            'raccoon.spotify.api.SpotifyHTTPClient'
         ) as MockHTTP:
             mock_http = MockHTTP.return_value
             mock_http.put.return_value = None
@@ -1094,7 +1094,7 @@ class TestCurrentEndpointsOnly:
         self, valid_token_info, auth_manager
     ):
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient', autospec=True
+            'raccoon.spotify.api.SpotifyHTTPClient', autospec=True
         ) as MockHTTP:
             mock_http = MockHTTP.return_value
             mock_http.post.return_value = {'id': 'new'}
@@ -1133,7 +1133,7 @@ class TestCurrentEndpointsOnly:
     ):
         a, c, gone = 'A' * 22, 'C' * 22, 'G' * 22
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient', autospec=True
+            'raccoon.spotify.api.SpotifyHTTPClient', autospec=True
         ) as MockHTTP:
             mock_http = self._http_with_tracks(MockHTTP, {a: 'A', c: 'C'})
 
@@ -1158,7 +1158,7 @@ class TestCurrentEndpointsOnly:
         ids = [ch * 22 for ch in 'ABCD']
         limited = SpotifyRateLimitError('Rate limited', retry_after=30)
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient', autospec=True
+            'raccoon.spotify.api.SpotifyHTTPClient', autospec=True
         ) as MockHTTP:
             mock_http = self._http_with_tracks(
                 MockHTTP, {i: i[0] for i in ids}, fail=({ids[2]}, limited)
@@ -1175,7 +1175,7 @@ class TestCurrentEndpointsOnly:
     ):
         down = SpotifyAPIError('Server error 503 after 5 attempts')
         with patch(
-            'shuffify.spotify.api.SpotifyHTTPClient', autospec=True
+            'raccoon.spotify.api.SpotifyHTTPClient', autospec=True
         ) as MockHTTP:
             self._http_with_tracks(MockHTTP, {}, fail=({'A' * 22}, down))
 
@@ -1205,7 +1205,7 @@ class TestPlaylistItemCount:
         ],
     )
     def test_reads_either_shape(self, playlist, expected):
-        from shuffify.spotify.api import playlist_item_count
+        from raccoon.spotify.api import playlist_item_count
 
         assert playlist_item_count(playlist) == expected
 

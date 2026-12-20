@@ -4,12 +4,12 @@ from unittest.mock import Mock
 
 import pytest
 
-from shuffify.services.source_resolver.search_pathway import (
+from raccoon.services.source_resolver.search_pathway import (
     MAX_PAGES,
     PAGE_SIZE,
     SearchPathway,
 )
-from shuffify.spotify.api import SpotifyAPI
+from raccoon.spotify.api import SpotifyAPI
 
 
 @pytest.fixture

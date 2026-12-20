@@ -7,11 +7,11 @@ import pytest
 from sqlalchemy import create_engine, update
 from sqlalchemy.orm import Session, joinedload
 
-from shuffify.enums import ConnectionStatus
-from shuffify.models.db import JobExecution, SpotifyConnection, User, Workspace, db
-from shuffify.models.workspace_control import WorkspaceControl
-from shuffify.services.operations.repository import OperationRepository, RequestKeyConflict
-from shuffify.services.workshop_request_status import (
+from raccoon.enums import ConnectionStatus
+from raccoon.models.db import JobExecution, SpotifyConnection, User, Workspace, db
+from raccoon.models.workspace_control import WorkspaceControl
+from raccoon.services.operations.repository import OperationRepository, RequestKeyConflict
+from raccoon.services.workshop_request_status import (
     REQUEST_PROOF_FIELD,
     build_request_proof,
     lookup_request_status,

@@ -1,14 +1,14 @@
-# Raccoon CLI
+# raccoon.fm CLI
 
-Use `raccoon` to inspect your Raccoon workspace and confirm a change from a terminal. The hosted service validates requests, manages schedules, performs playlist work and verifies results. The client needs Python 3.12 or later, a browser for sign-in and a working macOS Keychain, Windows Credential Manager or Linux Secret Service.
+Use `raccoon` to inspect your raccoon.fm workspace and confirm a change from a terminal. The hosted service validates requests, manages schedules, performs playlist work and verifies results. The client needs Python 3.12 or later, a browser for sign-in and a working macOS Keychain, Windows Credential Manager or Linux Secret Service.
 
 ## Install from a checkout
 
 Clone the repository and install the CLI in its own environment with uv. If you already have the source, start from the repository root and run the install command.
 
 ```sh
-git clone https://github.com/chrisrogers37/shuffify.git
-cd shuffify
+git clone https://github.com/chrisrogers37/raccoon.fm.git
+cd raccoon.fm
 uv tool install ./cli
 raccoon --help
 ```
@@ -28,7 +28,7 @@ Sign in through the browser and approve the intended workspace within 10 minutes
 
 If sign-in stops after approval, check [CLI sessions](https://raccoon.fm/settings#cli-sessions). Match the new session by its `grant_ref` if the CLI returned one. If the reply was lost, check **Signed in** and **Last used** for recent sessions. Select **Sign out** only for a session you recognize as unused.
 
-Other workspaces stay usable while you sign in. A second login returns `sign_in_in_progress` until the first finishes. If an older CLI claims the same alias during sign-in, the first saved workspace keeps it. Raccoon tries to revoke the unused session. If you see `revocation_unknown`, use the returned grant reference to revoke that session in Settings.
+Other workspaces stay usable while you sign in. A second login returns `sign_in_in_progress` until the first finishes. If an older CLI claims the same alias during sign-in, the first saved workspace keeps it. raccoon.fm tries to revoke the unused session. If you see `revocation_unknown`, use the returned grant reference to revoke that session in Settings.
 
 Each sign-in starts a separate read-only session. To allow confirmed changes, match the `grant_ref` from `raccoon auth status --json` to the session in [Settings](https://raccoon.fm/settings#cli-sessions) and enable that permission. Every change still needs its own review and confirmation. Never paste a token into a command.
 
@@ -60,8 +60,8 @@ A saved exact Newest First review shows the proposed order by original position.
 | Method | What happens |
 |---|---|
 | `no_change` | The worker checks the playlist and records a run without changing tracks. |
-| `move` | Raccoon preserves Date Added and checks the final order and dates. One range move can shift many positions. |
-| `replace` | Raccoon rebuilds the playlist in batches. Spotify resets Date Added. Undo and snapshots cannot restore those dates. |
+| `move` | raccoon.fm preserves Date Added and checks the final order and dates. One range move can shift many positions. |
+| `replace` | raccoon.fm rebuilds the playlist in batches. Spotify resets Date Added. Undo and snapshots cannot restore those dates. |
 
 Through 100 tracks, an over-budget move plan is refused. Larger lists can still use one safe range move. A replacement requires a reviewed warning and is refused if any pin or duplicate would lose its identity. In JSON a replacement has `move_count: null`. If compensation restored only the track order, `rollback_scope` is `track_order_only`. Check the latest run before retrying. This manual review does not authorize any future scheduled change.
 
@@ -178,7 +178,7 @@ Run `raccoon <resource> <verb> --help` for the installed schema. Use one quoted 
 | 8 | Outcome or response uncertain. Inspect the same receipt before proceeding |
 | 130 | Interrupted |
 
-When a restore needs private metadata or covers too many resources for a complete terminal review, the server may return `data.status=owner_review_required`. Exit 4 preserves the run reference and web link. The review must continue in Raccoon and no restore has been queued. An `ok` response only confirms that the server handled the request.
+When a restore needs private metadata or covers too many resources for a complete terminal review, the server may return `data.status=owner_review_required`. Exit 4 preserves the run reference and web link. The review must continue in raccoon.fm and no restore has been queued. An `ok` response only confirms that the server handled the request.
 
 ## Local checks
 

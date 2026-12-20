@@ -8,15 +8,15 @@ import pytest
 from requests import Response
 from sqlalchemy import func, select
 
-from shuffify.models.db import JobExecution, TrackLock, db
-from shuffify.services import agent_grants, agent_reorder
-from shuffify.services.agent_read import MAX_RESPONSE_BYTES, ToolError, operation_status, parse_ref, recent_activity
-from shuffify.services.agent_reorder_preview import ReorderRejected
-from shuffify.services.operations.commands.registry import COMMAND_HANDLERS
-from shuffify.services.track_lock_service import mutate_pins
-from shuffify.services.workspace_control import set_workspace_paused
-from shuffify.spotify.api import PLAYLIST_REVISION_FIELDS
-from shuffify.worker import OperationWorker
+from raccoon.models.db import JobExecution, TrackLock, db
+from raccoon.services import agent_grants, agent_reorder
+from raccoon.services.agent_read import MAX_RESPONSE_BYTES, ToolError, operation_status, parse_ref, recent_activity
+from raccoon.services.agent_reorder_preview import ReorderRejected
+from raccoon.services.operations.commands.registry import COMMAND_HANDLERS
+from raccoon.services.track_lock_service import mutate_pins
+from raccoon.services.workspace_control import set_workspace_paused
+from raccoon.spotify.api import PLAYLIST_REVISION_FIELDS
+from raccoon.worker import OperationWorker
 from tests.services.operations.test_workshop_positional_save import FOURTH, STAMPS, H, K, X
 from tests.services.operations.test_workshop_positional_save import queued as queued
 

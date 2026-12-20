@@ -9,19 +9,19 @@ import pytest
 from sqlalchemy import event, false, text
 from sqlalchemy.orm import Session
 
-from shuffify.models.activity_feed import WorkspaceFeedEvent
-from shuffify.models.db import JobExecution, RoutineStarterVisit, db
-from shuffify.services import account_closure, routine_starter_report, signed_digest
-from shuffify.services.routine_starter_eligibility import (
+from raccoon.models.activity_feed import WorkspaceFeedEvent
+from raccoon.models.db import JobExecution, RoutineStarterVisit, db
+from raccoon.services import account_closure, routine_starter_report, signed_digest
+from raccoon.services.routine_starter_eligibility import (
     VISIT_PURPOSE,
     _visit_binding,
     record_starter_visit,
     starter_grant,
 )
-from shuffify.services.routine_starter_proof_queries import select_starter_executions
-from shuffify.services.routine_starter_report import starter_cohort_report
-from shuffify.services.user_service import UserService, connection_version
-from shuffify.services.workspace_control import read_control, set_workspace_paused, withdraw_workspace
+from raccoon.services.routine_starter_proof_queries import select_starter_executions
+from raccoon.services.routine_starter_report import starter_cohort_report
+from raccoon.services.user_service import UserService, connection_version
+from raccoon.services.workspace_control import read_control, set_workspace_paused, withdraw_workspace
 from tests.routes.test_spotify_app import backend_app as backend_app
 from tests.routes.test_spotify_app import postgres_app as postgres_app
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
@@ -132,7 +132,7 @@ def test_report_counts_once_across_incarnations_and_checks_exact_utc_bounds(star
 
 def test_grant_withdrawal_excludes_retained_rows_through_scrub_and_reconnect(starter_app, monkeypatch):
     starter_app.config.update(SCHEDULER_ENABLED=True)
-    monkeypatch.setattr("shuffify.get_spotify_cache", lambda: None)
+    monkeypatch.setattr("raccoon.get_spotify_cache", lambda: None)
     owner = make_workspace("starter-withdrawal")
     other = make_workspace("unaffected-workspace")
     retired_visit, retired_proof = _visit(owner), _run(owner)

@@ -23,7 +23,7 @@ class TestCreateApp:
                 "REDIS_URL": "",
             },
         ):
-            from shuffify import create_app
+            from raccoon import create_app
 
             app = create_app("development")
 
@@ -39,7 +39,7 @@ class TestCreateApp:
                 "REDIS_URL": "",
             },
         ):
-            from shuffify import create_app
+            from raccoon import create_app
 
             app = create_app()
 
@@ -59,8 +59,8 @@ class TestCreateApp:
                 "REDIS_URL": "redis://localhost:6379/0",
             },
         ):
-            with patch("shuffify.redis.from_url", return_value=mock_redis):
-                from shuffify import create_app
+            with patch("raccoon.redis.from_url", return_value=mock_redis):
+                from raccoon import create_app
 
                 app = create_app("development")
 
@@ -76,14 +76,14 @@ class TestCreateApp:
                 "REDIS_URL": "redis://localhost:6379/0",
             },
         ):
-            with patch("shuffify.redis.from_url") as mock_from_url:
+            with patch("raccoon.redis.from_url") as mock_from_url:
                 mock_redis = Mock()
                 mock_redis.ping.side_effect = redis.ConnectionError(
                     "Connection refused"
                 )
                 mock_from_url.return_value = mock_redis
 
-                from shuffify import create_app
+                from raccoon import create_app
 
                 app = create_app("development")
 
@@ -99,7 +99,7 @@ class TestCreateApp:
             # Force no REDIS_URL
             import os
 
-            from shuffify import create_app
+            from raccoon import create_app
 
             os.environ.pop("REDIS_URL", None)
 
@@ -115,7 +115,7 @@ class TestCreateApp:
                 "REDIS_URL": "",
             },
         ):
-            from shuffify import create_app
+            from raccoon import create_app
 
             app = create_app("development")
 
@@ -134,7 +134,7 @@ class TestCreateApp:
                 "REDIS_URL": "",
             },
         ):
-            from shuffify import create_app
+            from raccoon import create_app
 
             app = create_app("development")
 
@@ -147,13 +147,13 @@ class TestCreateApp:
         must fail the boot, not warn and run with token encryption
         silently disabled (scheduled jobs would die quietly)."""
         from config import TestConfig
-        from shuffify.services.token_service import (
+        from raccoon.services.token_service import (
             TokenEncryptionError,
             TokenService,
         )
 
         monkeypatch.setattr(TestConfig, "TOKEN_ENCRYPTION_KEY", "not-a-key")
-        from shuffify import create_app
+        from raccoon import create_app
 
         with pytest.raises(TokenEncryptionError, match="Fernet"):
             create_app("testing")
@@ -172,7 +172,7 @@ class TestCreateApp:
         # "import pytest" first: config.py then skips load_dotenv. A minimal
         # environment, with Redis off, so nothing is contacted.
         result = subprocess.run(
-            [sys.executable, "-c", "import pytest; from shuffify import create_app; create_app('testing')"],
+            [sys.executable, "-c", "import pytest; from raccoon import create_app; create_app('testing')"],
             cwd=Path(__file__).resolve().parent.parent,
             env={"PATH": os.environ.get("PATH", ""), "HOME": os.environ.get("HOME", "/tmp"), "REDIS_URL": ""},
             capture_output=True,
@@ -188,38 +188,38 @@ class TestGetSpotifyCache:
 
     def test_get_spotify_cache_returns_none_when_redis_not_configured(self):
         """Should return None when Redis not configured."""
-        import shuffify
+        import raccoon
 
-        shuffify._redis_client = None
+        raccoon._redis_client = None
 
-        result = shuffify.get_spotify_cache()
+        result = raccoon.get_spotify_cache()
         assert result is None
 
     def test_get_spotify_cache_returns_cache_with_defaults(self):
         """Should return SpotifyCache with default settings outside Flask context."""
-        import shuffify
-        from shuffify.spotify.cache import SpotifyCache
+        import raccoon
+        from raccoon.spotify.cache import SpotifyCache
 
         mock_redis = Mock(spec=redis.Redis)
-        shuffify._redis_client = mock_redis
+        raccoon._redis_client = mock_redis
 
-        result = shuffify.get_spotify_cache()
+        result = raccoon.get_spotify_cache()
 
         assert isinstance(result, SpotifyCache)
         assert result._redis is mock_redis
 
         # Clean up
-        shuffify._redis_client = None
+        raccoon._redis_client = None
 
     def test_get_spotify_cache_uses_flask_config(self):
         """Should use Flask config settings when in app context."""
         from flask import Flask
 
-        import shuffify
-        from shuffify.spotify.cache import SpotifyCache
+        import raccoon
+        from raccoon.spotify.cache import SpotifyCache
 
         mock_redis = Mock(spec=redis.Redis)
-        shuffify._redis_client = mock_redis
+        raccoon._redis_client = mock_redis
 
         # Create a minimal Flask app for the test to avoid Redis connection
         app = Flask(__name__)
@@ -229,13 +229,13 @@ class TestGetSpotifyCache:
         app.config["CACHE_USER_TTL"] = 600
 
         with app.app_context():
-            result = shuffify.get_spotify_cache()
+            result = raccoon.get_spotify_cache()
 
             assert isinstance(result, SpotifyCache)
             assert result._playlist_ttl == 120
 
         # Clean up
-        shuffify._redis_client = None
+        raccoon._redis_client = None
 
 
 class TestRedisClientCreation:
@@ -243,9 +243,9 @@ class TestRedisClientCreation:
 
     def test_create_redis_client_success(self):
         """Should create Redis client from URL."""
-        from shuffify import _create_redis_client
+        from raccoon import _create_redis_client
 
-        with patch("shuffify.redis.from_url") as mock_from_url:
+        with patch("raccoon.redis.from_url") as mock_from_url:
             mock_client = Mock(spec=redis.Redis)
             mock_from_url.return_value = mock_client
 
@@ -371,7 +371,7 @@ class TestRedisProductionRequirement:
         self, monkeypatch, production_boot_env, no_schema_check, redis_url
     ):
         from config import ProdConfig
-        from shuffify import create_app
+        from raccoon import create_app
 
         monkeypatch.setattr(ProdConfig, "REDIS_URL", redis_url)
         with pytest.raises(RuntimeError, match="REDIS_URL"):
@@ -381,7 +381,7 @@ class TestRedisProductionRequirement:
     def test_production_refuses_to_boot_when_redis_is_unreachable(
         self, production_boot_env, no_schema_check, production_redis, failure
     ):
-        from shuffify import create_app
+        from raccoon import create_app
 
         production_redis.ping.side_effect = failure("Redis unavailable")
         with pytest.raises(RuntimeError, match="unreachable") as excinfo:
@@ -396,14 +396,14 @@ class TestRedisProductionRequirement:
                 "REDIS_URL": "redis://localhost:6379/0",
             },
         ):
-            with patch("shuffify.redis.from_url") as mock_from_url:
+            with patch("raccoon.redis.from_url") as mock_from_url:
                 mock_redis_client = Mock()
                 mock_redis_client.ping.side_effect = redis.ConnectionError(
                     "Connection refused"
                 )
                 mock_from_url.return_value = mock_redis_client
 
-                from shuffify import create_app
+                from raccoon import create_app
 
                 app = create_app("development")
                 assert app.config["SESSION_TYPE"] == "filesystem"
@@ -428,7 +428,7 @@ class TestLoginSessionStore:
 
     @pytest.fixture
     def production_app(self, production_boot_env, no_schema_check, stored):
-        from shuffify import create_app
+        from raccoon import create_app
 
         return create_app("production")
 
@@ -469,16 +469,16 @@ class TestLimiterProductionRequirement:
     def test_production_refuses_to_boot_when_the_limiter_fails(
         self, production_boot_env, no_schema_check, production_redis
     ):
-        from shuffify import create_app
+        from raccoon import create_app
 
-        with patch("shuffify.Limiter", autospec=True, side_effect=RuntimeError("storage unavailable")):
+        with patch("raccoon.Limiter", autospec=True, side_effect=RuntimeError("storage unavailable")):
             with pytest.raises(RuntimeError, match="storage unavailable"):
                 create_app("production")
 
     def test_production_refuses_a_redis_that_cannot_count_requests(
         self, production_boot_env, production_redis, no_schema_check
     ):
-        from shuffify import create_app
+        from raccoon import create_app
 
         production_redis.register_script.return_value.side_effect = redis.exceptions.ReadOnlyError("read-only")
         with pytest.raises(RuntimeError, match="rate-limit counter") as exc:
@@ -489,8 +489,8 @@ class TestLimiterProductionRequirement:
     def test_development_boots_without_a_limiter_when_it_fails(self):
         env = {"REDIS_URL": ""}
         with patch.dict("os.environ", env):
-            with patch("shuffify.Limiter", autospec=True, side_effect=RuntimeError("storage unavailable")):
-                from shuffify import create_app
+            with patch("raccoon.Limiter", autospec=True, side_effect=RuntimeError("storage unavailable")):
+                from raccoon import create_app
 
                 app = create_app("development")
         assert "limiter" not in app.extensions
@@ -527,7 +527,7 @@ class TestSecurityHeaders:
             "os.environ",
             {},
         ):
-            from shuffify import create_app
+            from raccoon import create_app
 
             app = create_app("development")
             app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///:memory:"
@@ -537,7 +537,7 @@ class TestSecurityHeaders:
                 assert "Strict-Transport-Security" not in response.headers
 
     def test_hsts_present_in_production_mode(self, production_boot_env, production_redis, no_schema_check):
-        from shuffify import create_app
+        from raccoon import create_app
 
         response = create_app("production").test_client().get("/health")
         hsts = response.headers["Strict-Transport-Security"]
@@ -668,10 +668,10 @@ class TestSecurityHeaders:
 
 def test_factory_never_starts_scheduler_even_when_enabled(monkeypatch):
     from config import TestConfig
-    from shuffify import create_app
+    from raccoon import create_app
 
     monkeypatch.setattr(TestConfig, "SCHEDULER_ENABLED", True)
-    monkeypatch.setattr("shuffify.services.worker_scheduler.WorkerScheduler.start",
+    monkeypatch.setattr("raccoon.services.worker_scheduler.WorkerScheduler.start",
                         lambda *args: pytest.fail("API started worker scheduler"))
     app = create_app("testing")
     assert "scheduler" not in app.extensions

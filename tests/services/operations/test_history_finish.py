@@ -2,14 +2,14 @@
 
 from unittest.mock import patch
 
-from shuffify.models.db import db
-from shuffify.services.operations.history import HistoryStore, get_history_scope
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.operations.runtime import OperationRuntime
-from shuffify.services.state_service import StateService
-from shuffify.spotify.api import SpotifyAPI
-from shuffify.spotify.auth import TokenInfo
-from shuffify.worker import OperationWorker
+from raccoon.models.db import db
+from raccoon.services.operations.history import HistoryStore, get_history_scope
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.operations.runtime import OperationRuntime
+from raccoon.services.state_service import StateService
+from raccoon.spotify.api import SpotifyAPI
+from raccoon.spotify.auth import TokenInfo
+from raccoon.worker import OperationWorker
 from tests.services.operations.test_worker_journal_integration import PLAYLIST, SpotifyWorld
 from tests.workspaces import new_workspace
 

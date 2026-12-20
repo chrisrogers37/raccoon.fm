@@ -9,15 +9,15 @@ import pytest
 from sqlalchemy import select
 
 from config import HARNESS_FAKE_CLIENT_ID
-from shuffify.models.activity_feed import WorkspaceFeedEvent as Event
-from shuffify.models.db import Schedule, SpotifyConnection, db
-from shuffify.services import account_closure, activity_feed, connection_incidents, grant_probe
-from shuffify.services.auth_service import AuthenticationError
-from shuffify.services.scheduler_service import SchedulerService
-from shuffify.services.spotify_connection_health import SpotifyConnectionHealth
-from shuffify.services.user_service import UserService, connection_version
-from shuffify.services.workspace_control import disconnect_workspace, read_control, set_workspace_paused
-from shuffify.spotify.exceptions import SpotifyGrantRevoked
+from raccoon.models.activity_feed import WorkspaceFeedEvent as Event
+from raccoon.models.db import Schedule, SpotifyConnection, db
+from raccoon.services import account_closure, activity_feed, connection_incidents, grant_probe
+from raccoon.services.auth_service import AuthenticationError
+from raccoon.services.scheduler_service import SchedulerService
+from raccoon.services.spotify_connection_health import SpotifyConnectionHealth
+from raccoon.services.user_service import UserService, connection_version
+from raccoon.services.workspace_control import disconnect_workspace, read_control, set_workspace_paused
+from raccoon.spotify.exceptions import SpotifyGrantRevoked
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
 from tests.services.test_credential_refresher import add_workspace
 from tests.services.test_credential_refresher import fake_spotify as fake_spotify

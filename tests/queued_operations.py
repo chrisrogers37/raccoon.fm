@@ -7,10 +7,10 @@ from urllib.parse import urlsplit
 
 import requests
 
-from shuffify.services.operations.commands.registry import COMMAND_HANDLERS
-from shuffify.spotify.api import SpotifyAPI
-from shuffify.spotify.auth import TokenInfo
-from shuffify.spotify.exceptions import (
+from raccoon.services.operations.commands.registry import COMMAND_HANDLERS
+from raccoon.spotify.api import SpotifyAPI
+from raccoon.spotify.auth import TokenInfo
+from raccoon.spotify.exceptions import (
     SpotifyForbiddenError,
     SpotifyNotFoundError,
     SpotifyPartialBatchError,
@@ -19,7 +19,7 @@ from shuffify.spotify.exceptions import (
     SpotifyTokenExpiredError,
     SpotifyWriteRejectedError,
 )
-from shuffify.worker import OperationWorker
+from raccoon.worker import OperationWorker
 
 
 @dataclass
@@ -177,7 +177,7 @@ def run_operation(client, provider, operation_id, accepted_response):
 
 
 def scoped_history(client, playlist_id):
-    from shuffify.services.operations.history import HistoryStore
+    from raccoon.services.operations.history import HistoryStore
 
     with client.session_transaction() as session:
         scope = session.get("history_scope")

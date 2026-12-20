@@ -4,9 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from shuffify.routes.queue import enqueue_command
-from shuffify.services.operations.repository import BusyOperation, PlaylistNeedsReview
-from shuffify.services.workspace_control import WorkspaceAdmissionBlocked
+from raccoon.routes.queue import enqueue_command
+from raccoon.services.operations.repository import BusyOperation, PlaylistNeedsReview
+from raccoon.services.workspace_control import WorkspaceAdmissionBlocked
 
 # Each workspace state that takes no new commands, and the words its 409 shows.
 WORKSPACE_STATE_WORDS = {
@@ -22,7 +22,7 @@ def reply(app, monkeypatch, error):
         def enqueue(self, **kwargs):
             raise error
 
-    monkeypatch.setattr("shuffify.routes.queue.OperationRepository", Repository)
+    monkeypatch.setattr("raccoon.routes.queue.OperationRepository", Repository)
     connection = SimpleNamespace(id=1, credential_generation=1, control_generation=1)
     workspace = SimpleNamespace(id=1, spotify_connection=connection)
     with app.test_request_context("/api/example", method="POST"):

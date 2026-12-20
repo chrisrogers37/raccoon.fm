@@ -20,7 +20,7 @@ import ast
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCES = (ROOT / "shuffify" / "models", ROOT / "migrations" / "versions")
+SOURCES = (ROOT / "raccoon" / "models", ROOT / "migrations" / "versions")
 
 BOOLEAN_TEXT_OK = {"true", "false"}
 

@@ -7,7 +7,7 @@ Tests cover artist spacing enforcement, edge cases, and fallback behavior.
 
 import pytest
 
-from shuffify.shuffle_algorithms.artist_spacing import ArtistSpacingShuffle
+from raccoon.shuffle_algorithms.artist_spacing import ArtistSpacingShuffle
 
 
 class TestArtistSpacingShuffleProperties:

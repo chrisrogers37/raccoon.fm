@@ -3,7 +3,7 @@
 import pytest
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import PlaylistPair, db
+from raccoon.models.db import PlaylistPair, db
 from tests.workspaces import new_workspace
 
 A = "spotify:track:" + "a" * 22
@@ -21,12 +21,12 @@ def pair(db_app):
 
 
 def test_capture_is_local_strict_and_retains_duplicate_occurrences(pair, monkeypatch):
-    from shuffify.services.operations.commands.archive_move import capture_unarchive
+    from raccoon.services.operations.commands.archive_move import capture_unarchive
 
     def forbidden(*args, **kwargs):
         pytest.fail("Local archive move capture must not construct credentials or contact Spotify")
 
-    monkeypatch.setattr("shuffify.spotify.api.SpotifyAPI.__init__", forbidden)
+    monkeypatch.setattr("raccoon.spotify.api.SpotifyAPI.__init__", forbidden)
     monkeypatch.setattr("requests.sessions.Session.request", forbidden)
     workspace, row = pair
     with Session(db.engine) as storage:
@@ -38,7 +38,7 @@ def test_capture_is_local_strict_and_retains_duplicate_occurrences(pair, monkeyp
 
 
 def test_relinked_pair_refuses_captured_identity(pair):
-    from shuffify.services.operations.commands.archive_move import ArchiveMoveRejected, capture_unarchive, recapture
+    from raccoon.services.operations.commands.archive_move import ArchiveMoveRejected, capture_unarchive, recapture
 
     workspace, row = pair
     with Session(db.engine) as storage:
@@ -63,7 +63,7 @@ def test_relinked_pair_refuses_captured_identity(pair):
 def test_private_archive_move_schema_rejects_malformed_intent(changes):
     from pydantic import ValidationError
 
-    from shuffify.services.operations.commands.archive_move import UnarchiveCommand
+    from raccoon.services.operations.commands.archive_move import UnarchiveCommand
 
     values = {"pair_id": 1, "playlist_id": "target", "archive_playlist_id": "archive", "track_uris": [A]}
     values.update(changes)
@@ -73,7 +73,7 @@ def test_private_archive_move_schema_rejects_malformed_intent(changes):
 
 @pytest.mark.parametrize("owner,target", [(999, "target"), (1, "other")])
 def test_foreign_or_missing_owned_pair_never_grants_access(pair, owner, target):
-    from shuffify.services.operations.commands.archive_move import ArchiveMoveRejected, capture_unarchive
+    from raccoon.services.operations.commands.archive_move import ArchiveMoveRejected, capture_unarchive
 
     with Session(db.engine) as storage, pytest.raises(ArchiveMoveRejected):
         capture_unarchive(storage, owner, target, [A])

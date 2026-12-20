@@ -5,10 +5,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from shuffify.services.operations.executors.shuffle import ShuffleConfig, execute_shuffle
-from shuffify.services.operations.runtime import OperationRuntime
-from shuffify.services.workshop_commit_service import ObservedPlaylist, WorkshopCommitService
-from shuffify.shuffle_algorithms.registry import ShuffleRegistry
+from raccoon.services.operations.executors.shuffle import ShuffleConfig, execute_shuffle
+from raccoon.services.operations.runtime import OperationRuntime
+from raccoon.services.workshop_commit_service import ObservedPlaylist, WorkshopCommitService
+from raccoon.shuffle_algorithms.registry import ShuffleRegistry
 from tests.services.operations.test_worker_journal_integration import (
     PLAYLIST,
     ProcessStopped,

@@ -4,7 +4,7 @@ from copy import deepcopy
 
 import pytest
 
-from shuffify.services.operations.hold_review import recorded_order
+from raccoon.services.operations.hold_review import recorded_order
 from tests.services.operations.recovery_faults import (
     after_batches,
     crash_after_checkpoint,
@@ -69,7 +69,7 @@ def test_review_of_a_real_held_rotation_rejects_lag(rotation, monkeypatch, lag):
     with client.session_transaction() as session:
         session.update(session_values(rotation.workspace))
     api = rotation.factory(rotation.workspace)
-    monkeypatch.setattr("shuffify.routes.require_auth", lambda: api)
+    monkeypatch.setattr("raccoon.routes.require_auth", lambda: api)
     response = client.get("/api/playlist/target/operation-review")
     assert len(rotation.world.writes) == 4
     if lag == "none":
@@ -86,7 +86,7 @@ def test_review_of_a_real_held_rotation_rejects_lag(rotation, monkeypatch, lag):
 def test_delegated_hold_keeps_a_bare_token_bound_to_the_revision(rotation, monkeypatch):  # noqa: F811
     from sqlalchemy.orm import Session
 
-    from shuffify.models.db import db
+    from raccoon.models.db import db
 
     row, _ = rotation.enqueue("rotate", origin="scheduler", params={"target_size": 3, "rotation_count": 1})
     crash_after_checkpoint(rotation, row, monkeypatch, after_batches(4))
@@ -103,8 +103,8 @@ def test_delegated_hold_keeps_a_bare_token_bound_to_the_revision(rotation, monke
 
 
 def test_move_compares_duplicate_occurrences_and_requires_their_dates():
-    from shuffify.services.operations.planner import state_hash
-    from shuffify.services.workshop_commit_service import ObservedPlaylist
+    from raccoon.services.operations.planner import state_hash
+    from raccoon.services.workshop_commit_service import ObservedPlaylist
 
     desired = {"track_uris": ["repeat", "repeat"], "track_added_at": ["first", "second"]}
     batch = {"state": "acknowledged", "snapshot_id": "old", "after_hash": state_hash(desired)}

@@ -7,9 +7,9 @@ from sqlalchemy import select, text, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import JobExecution, PendingRaidTrack, RaidPlaylistLink
-from shuffify.services.operations.commands.finalizer_capture import capture_raids
-from shuffify.services.operations.commands.finalizers import _commit
+from raccoon.models.db import JobExecution, PendingRaidTrack, RaidPlaylistLink
+from raccoon.services.operations.commands.finalizer_capture import capture_raids
+from raccoon.services.operations.commands.finalizers import _commit
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
 from tests.workspaces import new_workspace
 
@@ -64,7 +64,7 @@ def test_postgres_exact_promotion_locks_selected_rows_and_accepts_the_same_recei
         "result": {"status": "not_required", "affected_count": 0, "promoted_count": 1, "database_status": "pending"},
         "local_actions": {"pending_promotion": {"rows": [{"id": selected_id, "track_uri": uri, "status": "pending"}]}},
     }
-    from shuffify.services.operations.commands import finalizers
+    from raccoon.services.operations.commands import finalizers
 
     promote = finalizers.promote_pending
 

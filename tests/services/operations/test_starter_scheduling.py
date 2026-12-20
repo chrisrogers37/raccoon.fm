@@ -9,23 +9,23 @@ from apscheduler.events import EVENT_JOB_EXECUTED
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.orm import Session
 
-from shuffify.enums import BrokenReason, ConnectionStatus
-from shuffify.models.db import DeferredScheduleFire, Schedule, db
-from shuffify.scheduler import get_schedule_registration
-from shuffify.services.operations.commands.routine_capture import capture_schedule, recapture
-from shuffify.services.operations.commands.routine_schemas import ScheduleRunCommand
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.schedule_fire_outcomes import process_scheduled_fire
-from shuffify.services.schedule_utils import schedule_revision, stored_definition
-from shuffify.services.scheduled_admission import (
+from raccoon.enums import BrokenReason, ConnectionStatus
+from raccoon.models.db import DeferredScheduleFire, Schedule, db
+from raccoon.scheduler import get_schedule_registration
+from raccoon.services.operations.commands.routine_capture import capture_schedule, recapture
+from raccoon.services.operations.commands.routine_schemas import ScheduleRunCommand
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.schedule_fire_outcomes import process_scheduled_fire
+from raccoon.services.schedule_utils import schedule_revision, stored_definition
+from raccoon.services.scheduled_admission import (
     GRACE_SECONDS,
     AdmissionResult,
     build_cadence,
     starter_first_outcomes,
     starter_next_due,
 )
-from shuffify.services.scheduler_service import SchedulerService
-from shuffify.services.worker_control import WorkerControlClient
+from raccoon.services.scheduler_service import SchedulerService
+from raccoon.services.worker_control import WorkerControlClient
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
 from tests.services.operations.test_scheduled_admission import NOW
 from tests.services.operations.test_scheduled_admission import schedule as schedule
@@ -225,7 +225,7 @@ def test_expired_first_slots_and_history_retry_leave_live_capacity(schedule, db_
         if name == "history_retries":
             retry_armed.set()
 
-    monkeypatch.setattr("shuffify.services.worker_scheduler.process_scheduled_fire", history)
+    monkeypatch.setattr("raccoon.services.worker_scheduler.process_scheduled_fire", history)
     scheduler_clock[0] = NOW
     with runtime(db_app, repository, scheduler_clock, admission_callback=admit, event_callback=observe) as worker:
         try:
@@ -312,8 +312,8 @@ def test_long_outage_records_one_history_skip_and_exposes_next_future(schedule, 
     def forbidden(*args, **kwargs):
         pytest.fail("The expired first occurrence must remain history-only")
 
-    monkeypatch.setattr("shuffify.services.scheduled_admission.capture_schedule", forbidden)
-    monkeypatch.setattr("shuffify.spotify.api.SpotifyAPI.__init__", forbidden)
+    monkeypatch.setattr("raccoon.services.scheduled_admission.capture_schedule", forbidden)
+    monkeypatch.setattr("raccoon.spotify.api.SpotifyAPI.__init__", forbidden)
     with runtime(db_app, repository, scheduler_clock, event_callback=on_event) as worker:
         assert worker.ready.wait(2) and missed.wait(2)
         assert worker.wait_applied(worker.request_refresh(), 2)

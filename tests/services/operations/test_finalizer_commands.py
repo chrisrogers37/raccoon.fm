@@ -8,16 +8,16 @@ import requests
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import ActivityLog, JobExecution, PendingRaidTrack, RaidPlaylistLink, TrackLock, db
-from shuffify.services.operations.commands.finalizer_capture import capture_append, capture_raids, capture_restore
-from shuffify.worker import OperationWorker
+from raccoon.models.db import ActivityLog, JobExecution, PendingRaidTrack, RaidPlaylistLink, TrackLock, db
+from raccoon.services.operations.commands.finalizer_capture import capture_append, capture_raids, capture_restore
+from raccoon.worker import OperationWorker
 from tests.services.operations.test_crash_recovery import Crash, uri
 from tests.services.operations.test_routine_commands import routine  # noqa: F401
 
 
 @pytest.fixture
 def cleanup(routine):  # noqa: F811
-    from shuffify.services.operations.commands import finalizers
+    from raccoon.services.operations.commands import finalizers
 
     pending = [
         PendingRaidTrack(
@@ -102,7 +102,7 @@ def test_finalizer_accepts_one_source_step_without_changing_saved_target(cleanup
     assert cleanup.world.playlists["target"] == target
     assert all(item[1] != "/playlists/target/items" for item in cleanup.world.writes)
     assert len(completed.journal["boundaries"]["accepted"]) == 1
-    from shuffify.services.owner.cleanup import effect
+    from raccoon.services.owner.cleanup import effect
 
     assert effect(completed.kind, completed.state, completed.journal, completed.targets) == "target_verified"
     damaged = deepcopy(completed.journal)
@@ -172,7 +172,7 @@ def test_owned_binding_change_after_admission_refuses_before_authentication(clea
     ],
 )
 def test_confirmed_finalizer_rollback_reports_restored_source_and_no_database_transition(cleanup, kind, count_key):
-    from shuffify.spotify.exceptions import SpotifyWriteRejectedError
+    from raccoon.spotify.exceptions import SpotifyWriteRejectedError
 
     PendingRaidTrack.query.delete()
     selected = [uri(index) for index in range(101)]
@@ -225,8 +225,8 @@ def test_confirmed_finalizer_rollback_reports_restored_source_and_no_database_tr
     assert completed.state == "rolled_back", completed.journal["result"]
     result = completed.journal["result"]
     assert result["source_status"] == "restored"
-    from shuffify.services.operations.commands.finalizers import HANDLERS
-    from shuffify.services.owner.cleanup import _status
+    from raccoon.services.operations.commands.finalizers import HANDLERS
+    from raccoon.services.owner.cleanup import _status
 
     captured = HANDLERS[completed.kind].schema.model_validate(completed.payload["command"])
     assert _status(captured, completed, source["track_uris"], selected) == "ready"
@@ -305,7 +305,7 @@ def test_required_promotion_failure_preserves_verified_source_without_compensati
     def unavailable(*args, **kwargs):
         raise ValueError("private database failure")
 
-    monkeypatch.setattr("shuffify.services.operations.commands.finalizers.promote_pending", unavailable)
+    monkeypatch.setattr("raccoon.services.operations.commands.finalizers.promote_pending", unavailable)
     row = cleanup.enqueue_cleanup()
     completed = cleanup.run_cleanup(row)
     result = completed.journal["result"]
@@ -334,7 +334,7 @@ def _expire(cleanup, row):
 
 
 def test_crash_after_atomic_promotion_resumes_same_receipt_and_frozen_statuses(cleanup, monkeypatch):
-    from shuffify.services.operations.runtime import OperationRuntime
+    from raccoon.services.operations.runtime import OperationRuntime
 
     local, cut = OperationRuntime.local_step, []
 
@@ -387,7 +387,7 @@ def test_optional_activity_failure_does_not_undo_verified_source_or_promotion(cl
     def unavailable(*args, **kwargs):
         raise ValueError("private optional record failure")
 
-    monkeypatch.setattr("shuffify.services.operations.bookkeeping.OperationBookkeeping.activity", unavailable)
+    monkeypatch.setattr("raccoon.services.operations.bookkeeping.OperationBookkeeping.activity", unavailable)
     completed = cleanup.run_cleanup(cleanup.enqueue_cleanup())
     assert completed.state == "succeeded"
     assert completed.journal["result"]["bookkeeping"]["activity"]["status"] == "failed"
@@ -396,8 +396,8 @@ def test_optional_activity_failure_does_not_undo_verified_source_or_promotion(cl
 
 
 def test_lease_loss_during_promotion_remains_recoverable_without_repeating_source_write(cleanup, monkeypatch):
-    from shuffify.services.operations.commands import finalizers
-    from shuffify.services.operations.repository import LeaseLost
+    from raccoon.services.operations.commands import finalizers
+    from raccoon.services.operations.repository import LeaseLost
 
     promote, cut = finalizers.promote_pending, []
 
@@ -440,7 +440,7 @@ def test_external_edit_after_accepted_receipt_downgrades_terminal_publication_wi
         return finish(*args, **kwargs)
 
     monkeypatch.setattr(cleanup.repository, "finish", unavailable)
-    from shuffify.services.operations.commands import finalizers
+    from raccoon.services.operations.commands import finalizers
 
     row = cleanup.enqueue_cleanup()
     runner = OperationWorker(
@@ -477,9 +477,9 @@ def test_external_edit_after_accepted_receipt_downgrades_terminal_publication_wi
     ],
 )
 def test_initial_provider_read_rejection_preserves_authored_source_contract(cleanup, failure, code, status, retryable):
-    from shuffify.services.playlist_service import PlaylistAccessError
-    from shuffify.services.workshop_commit_service import IncompletePlaylistRead, UnsupportedPlaylistItems
-    from shuffify.spotify.exceptions import SpotifyAuthError
+    from raccoon.services.playlist_service import PlaylistAccessError
+    from raccoon.services.workshop_commit_service import IncompletePlaylistRead, UnsupportedPlaylistItems
+    from raccoon.spotify.exceptions import SpotifyAuthError
 
     def factory(workspace):
         api = cleanup.factory(workspace)
@@ -520,7 +520,7 @@ def test_external_edit_after_acknowledged_crash_keeps_source_identity_and_unknow
     resource,
     count_key,
 ):
-    from shuffify.services.operations.runtime import OperationRuntime
+    from raccoon.services.operations.runtime import OperationRuntime
 
     checkpoint, cut = OperationRuntime.checkpoint, []
 
@@ -554,7 +554,7 @@ def test_external_edit_after_acknowledged_crash_keeps_source_identity_and_unknow
 
 
 def test_attention_candidate_recovery_invalidates_source_fact_after_external_edit(cleanup, monkeypatch):
-    from shuffify.services.operations.commands import finalizers
+    from raccoon.services.operations.commands import finalizers
 
     finish, cut, promotions = cleanup.repository.finish, [], []
 
@@ -681,9 +681,9 @@ def test_first_quota_refusal_with_external_source_edit_keeps_unknown_facts(clean
 
 @pytest.mark.parametrize("changed", ["target", "collection"])
 def test_reviewed_source_rejects_same_order_after_replacement_and_allows_fresh_review(cleanup, changed):
-    from shuffify.services.live_review_bindings import fingerprint
-    from shuffify.services.operations.commands.finalizer_schemas import FinalizeRaidsCommand
-    from shuffify.services.owner.cleanup import _status
+    from raccoon.services.live_review_bindings import fingerprint
+    from raccoon.services.operations.commands.finalizer_schemas import FinalizeRaidsCommand
+    from raccoon.services.owner.cleanup import _status
 
     source = cleanup.world.playlists["collection"]
     target = cleanup.world.playlists["target"]

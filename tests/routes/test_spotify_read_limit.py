@@ -13,10 +13,10 @@ import pytest
 import redis
 import requests
 
-from shuffify.models.db import JobExecution, PlaylistPair, db
-from shuffify.services.operations.restore_review import read_metadata
-from shuffify.spotify import SpotifyAPI, SpotifyCache, TokenInfo
-from shuffify.spotify.http_client import BASE_URL
+from raccoon.models.db import JobExecution, PlaylistPair, db
+from raccoon.services.operations.restore_review import read_metadata
+from raccoon.spotify import SpotifyAPI, SpotifyCache, TokenInfo
+from raccoon.spotify.http_client import BASE_URL
 from tests.services.operations.test_crash_recovery import World, uri
 from tests.spotify.test_private_playlist_cache import MemoryRedis
 from tests.workspaces import workspace_of
@@ -88,7 +88,7 @@ def fake_transport(monkeypatch):
 @pytest.fixture
 def spotify(monkeypatch, limiter_app, fake_transport):
     cache = SpotifyCache(MemoryRedis())
-    monkeypatch.setattr("shuffify.get_spotify_cache", lambda: cache)
+    monkeypatch.setattr("raccoon.get_spotify_cache", lambda: cache)
     return fake_transport
 
 
@@ -140,7 +140,7 @@ def test_shared_account_capacity_cache_and_reset(spotify, signed_in_limiter_clie
     assert second.get("/api/user-playlists").status_code == 200  # Warm, including an empty list
     assert second.get("/api/activity").status_code == 200
     with alice.application.app_context():
-        from shuffify import get_spotify_cache
+        from raccoon import get_spotify_cache
 
         get_spotify_cache().invalidate_user_playlists("alice")
     assert_limited(second.get("/api/user-playlists"))  # Same ordinary GET, now cold
@@ -167,7 +167,7 @@ def test_last_unit_covers_pagination_or_retry(spotify, signed_in_limiter_client,
         expected = "/me/playlists"
     else:
         spotify.fail_search_once = True
-        monkeypatch.setattr("shuffify.spotify.http_client.time.sleep", lambda _: None)
+        monkeypatch.setattr("raccoon.spotify.http_client.time.sleep", lambda _: None)
         response = alice.post(SEARCH, json={"query": "retry"})
         expected = "/search"
     assert response.status_code == 200
@@ -207,7 +207,7 @@ def test_embed_fallback_requires_its_own_unit(spotify, signed_in_limiter_client)
 
 @pytest.fixture
 def private_redis_url(tmp_path):
-    if port := os.environ.get("SHUFFIFY_TEST_REDIS_PORT"):
+    if port := os.environ.get("RACCOON_TEST_REDIS_PORT"):
         yield f"redis://127.0.0.1:{int(port)}/0"
         return
     binary = shutil.which("redis-server")
@@ -242,8 +242,8 @@ def private_redis_url(tmp_path):
 @pytest.mark.integration
 def test_two_app_instances_share_capacity(private_redis_url, fake_transport, tmp_path, monkeypatch):
     from config import TestConfig
-    from shuffify import create_app
-    from shuffify.models.db import db
+    from raccoon import create_app
+    from raccoon.models.db import db
     from tests.workspaces import make_workspace, session_values
 
     monkeypatch.chdir(tmp_path)

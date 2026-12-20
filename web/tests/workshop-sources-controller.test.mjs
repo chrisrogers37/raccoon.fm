@@ -4,7 +4,8 @@ import { createApiClient } from "../src/api/client.ts";
 import { createSessionStore } from "../src/auth/session-store.ts";
 import { createWorkshopController } from "../src/pages/workshop/core/controller.ts";
 import { createSourcesController } from "../src/pages/workshop/sources/controller.ts";
-import { context, signed, json, operation, uri } from "./workshop-data.mjs";
+import { describePendingDraft } from "../src/pages/workshop/sources/model.ts";
+import { context, signed, json, operation, track, uri } from "./workshop-data.mjs";
 const pending = (id = 7) => ({
   id,
   target_playlist_id: "target",
@@ -27,6 +28,17 @@ const pair = {
   archive_playlist_name: "Archive",
   auto_archive_on_remove: true,
 };
+const raidStatus = (link = null) => ({
+  success: true,
+  raid_status: {
+    sources: [],
+    raid_link: link,
+    source_count: 0,
+    max_sources: 10,
+    raid_count_range: [1, 100],
+    drip_count_range: [1, 50],
+  },
+});
 async function harness(handle = () => null, providedOperations = null) {
   const calls = [];
   const api = createApiClient({
@@ -43,17 +55,7 @@ async function harness(handle = () => null, providedOperations = null) {
               : path.endsWith("/pending-raids")
                 ? { success: true, tracks: [pending()] }
                 : path.endsWith("/raid-status")
-                  ? {
-                      success: true,
-                      raid_status: {
-                        sources: [],
-                        raid_link: null,
-                        source_count: 0,
-                        max_sources: 10,
-                        raid_count_range: [1, 100],
-                        drip_count_range: [1, 50],
-                      },
-                    }
+                  ? raidStatus()
                   : { success: true },
         )
       );
@@ -144,7 +146,13 @@ test("staging exact pending IDs is local and discard returns rows without a prom
   await h.t.loadPending();
   assert.equal(h.t.stagePending([7]), true);
   assert.equal(h.t.snapshot()[0].pending_rows[0].id, 7);
-  assert.equal(h.c.getSnapshot().working.at(-1).uri, uri(3));
+  const working = h.c.getSnapshot().working;
+  assert.equal(working.at(-1).uri, uri(3));
+  assert.equal(h.t.snapshot()[0].pending_rows[0].draft_occurrence_key, working.at(-1).key);
+  assert.equal(
+    describePendingDraft(h.t.getSnapshot().stagedPending, working),
+    "1 find reviewed · 1 song added to draft · 0 already present",
+  );
   h.c.discardLocal();
   assert.deepEqual(h.t.snapshot(), []);
   assert.equal(h.t.visiblePending().length, 1);
@@ -182,6 +190,116 @@ test("staging present songs retains all pending identities without adding occurr
   assert.deepEqual(h.c.getSnapshot().working, working);
   assert.deepEqual(h.t.visiblePending(), []);
   assert.equal(h.calls.filter((x) => x.init.method === "POST").length, 0);
+});
+
+for (const { added, removals } of [
+  { added: 6, removals: [uri(4), uri(1)] },
+  { added: 0, removals: [] },
+]) {
+  test(`review keeps all seven finds with ${added} draft additions and the exact linked cleanup`, async () => {
+    const numbers = [1, 3, 4, 5, 6, 7, 8];
+    const finds = numbers.map((n, i) => ({ ...pending(7 + i), track_uri: uri(n) }));
+    const target = context();
+    if (!added) target.tracks.push(...numbers.slice(1).map((n) => track(n)));
+    target.playlist.total_tracks = target.tracks.length;
+    const source = {
+      id: "collection",
+      name: "Holding room",
+      snapshot_id: "collection-1",
+      baseline_track_uris: [uri(91), ...removals],
+    };
+    const h = await harness((path) => {
+      if (path === "/api/workshop/target") return json(target);
+      if (path.includes("/source-context?"))
+        return json({ success: true, target: target.playlist, raid: source, archive: null });
+      if (path.endsWith("/pending-raids"))
+        return json({ success: true, tracks: finds });
+      if (path.endsWith("/raid-status"))
+        return json(raidStatus({
+          id: 1,
+          target_playlist_id: "target",
+          raid_playlist_id: source.id,
+          raid_playlist_name: source.name,
+          drip_count: 1,
+          drip_enabled: false,
+        }));
+    });
+    await h.t.initialize();
+    const before = h.c.getSnapshot().working;
+    const callsBeforeStaging = h.calls.length;
+    assert.equal(h.t.stagePending([7, 8]), true);
+    assert.equal(h.t.stagePending([13, 12, 11, 10, 9]), true);
+    assert.equal(h.calls.length, callsBeforeStaging);
+
+    const { working } = h.c.getSnapshot();
+    assert.deepEqual(working.slice(0, before.length), before);
+    assert.deepEqual(working.slice(before.length).map((row) => row.uri), added ? numbers.slice(1).map(uri) : []);
+    const counts = `7 finds reviewed · ${added} songs added to draft · ${7 - added} already present`;
+    assert.equal(describePendingDraft(h.t.getSnapshot().stagedPending, working), counts);
+    assert.equal(h.t.getSnapshot().stagedPending[0].draft_occurrence_key, undefined);
+    assert.deepEqual(h.t.visiblePending(), []);
+
+    const review = await h.c.prepareReview();
+    const [{ body, selectedCount }] = review.sourceReview.tasks;
+    assert.equal(selectedCount, 7);
+    assert.deepEqual(body.track_ids, finds.map((row) => row.id));
+    assert.deepEqual(body.source_review, {
+      snapshot_id: source.snapshot_id,
+      track_uris: removals,
+    });
+    assert.equal(describePendingDraft(review.staging[0].pending_rows, review.desired), counts);
+    assert.equal(h.calls.filter(({ init }) => init.method === "POST").length, 0);
+  });
+}
+
+test("a repeated find shares one addition and a replacement copy does not inherit its credit", async () => {
+  const h = await harness((path) => {
+    if (path.endsWith("/pending-raids"))
+      return json({ success: true, tracks: [pending(7), pending(8)] });
+    if (path.includes("/source-context?"))
+      return json({ success: true, target: context().playlist, raid: null, archive: null });
+  });
+  await h.t.initialize();
+  assert.equal(h.t.stagePending([8, 7]), true);
+  const original = h.c.getSnapshot().working.at(-1);
+  assert.deepEqual(h.t.getSnapshot().stagedPending, [
+    { id: 7, track_uri: uri(3), draft_occurrence_key: original.key },
+    { id: 8, track_uri: uri(3) },
+  ]);
+  const initial = "2 finds reviewed · 1 song added to draft · 1 already present";
+  assert.equal(describePendingDraft(h.t.getSnapshot().stagedPending, h.c.getSnapshot().working), initial);
+
+  assert.equal(h.c.appendTracks([track(3)], { mode: "append", origin: "test" }), true);
+  const other = h.c.getSnapshot().working.at(-1);
+  assert.equal(h.c.removeOccurrence(original.key), true);
+  assert.equal(h.c.getSnapshot().working.at(-1).key, other.key);
+  const review = await h.c.prepareReview();
+  assert.deepEqual(review.sourceReview.tasks[0].body.track_ids, [7, 8]);
+  assert.equal(
+    describePendingDraft(review.staging[0].pending_rows, review.desired),
+    "2 finds reviewed · 0 songs added to draft · 2 already present",
+  );
+
+  assert.equal(h.c.undoOrder(), true);
+  assert.equal(describePendingDraft(h.t.getSnapshot().stagedPending, h.c.getSnapshot().working), initial);
+  assert.equal(h.c.reviewIsCurrent(), false);
+  assert.equal(h.calls.filter(({ init }) => init.method === "POST").length, 0);
+});
+
+test("a later draft order cannot turn a missing staged song into an already-present one", async () => {
+  const h = await harness((path) => path.includes("/source-context?")
+    ? json({ success: true, target: context().playlist, raid: null, archive: null })
+    : null);
+  await h.t.initialize();
+  assert.equal(h.t.stagePending([7]), true);
+  const { baseline, revision } = h.c.getSnapshot();
+  assert.equal(h.c.replaceDraftOrder(baseline.map((row) => row.uri), { expectedRevision: revision }), true);
+  assert.equal(
+    describePendingDraft(h.t.getSnapshot().stagedPending, h.c.getSnapshot().working),
+    "1 find reviewed · 0 songs added to draft · 0 already present · 1 missing from draft",
+  );
+  await assert.rejects(h.c.prepareReview(), /missing from the draft/);
+  assert.equal(h.calls.filter(({ init }) => init.method === "POST").length, 0);
 });
 
 test("inbox handoff refreshes a retained controller without replacing its draft or staged IDs", async () => {
