@@ -269,8 +269,8 @@ def test_external_restricted_incomplete_changed_and_unsupported_inputs_never_pro
     assert malformed["status"] == "unsupported" and not malformed["items"]
     choices.api.rows[EXTERNAL][1] = _entry(1)
     choices.api.rows[EXTERNAL][1]["item"]["linked_from"] = _track(8)
-    unsupported = _read(choices, lookup, url=EXTERNAL)
-    assert unsupported["tracks"]["status"] == "unsupported" and not unsupported["tracks"]["items"]
+    available = _read(choices, lookup, url=EXTERNAL)
+    assert [row["position"] for row in available["tracks"]["items"]] == [1, 3]
 
 
 def _load_external(choices, valid_token_info, fault=None):
@@ -380,13 +380,31 @@ def test_unavailable_imports_are_not_selectable_from_any_client(
     external = _load_external(choices, valid_token_info)
     assert search.status_code == 200 and search.json["more"]
     assert [row["uri"] for row in search.json["tracks"]] == [t["uri"] for i, t in enumerate(choices.api.hits) if i != 1]
-    assert external.status_code == 409 and external.json["error_code"] == "unsupported_order"
+    assert external.status_code == 200
+    assert [row["source_position"] for row in external.json["tracks"]] == [1, 3]
     cli = cli_for(choices.app, choices.owner, monkeypatch, capsys)
     local = cli("playlist", "external", "--url", EXTERNAL)
     for page in (local, _read(choices, "find_external_playlist", url=EXTERNAL)):
-        assert page["tracks"]["status"] == "unsupported" and not page["tracks"]["items"]
+        assert page["tracks"]["status"] == "ready"
+        assert [row["position"] for row in page["tracks"]["items"]] == [1, 3]
     for page in (cli("track", "search", "--query", QUERY), _read(choices, "search_tracks", query=QUERY)):
         assert [t["position"] for t in page["items"]] == [1, *range(3, 11)]
+
+
+def test_external_restriction_on_later_page_preserves_only_eligible_choices(choices, valid_token_info):
+    choices.api.rows[EXTERNAL] = [_entry(i) for i in range(1, 23)]
+    choices.api.rows[EXTERNAL][20]["item"]["linked_from"] = _track(8)
+    web = _load_external(choices, valid_token_info)
+    assert web.status_code == 200
+    first = _read(choices, "find_external_playlist", url=EXTERNAL)["tracks"]
+    second = _read(choices, "find_external_playlist", url=EXTERNAL, cursor=first["next_cursor"])["tracks"]
+    positions = [item["position"] for item in first["items"] + second["items"]]
+    assert positions == [*range(1, 21), 22] == [t["source_position"] for t in web.json["tracks"]]
+    choices.api.rows[EXTERNAL][0]["item"]["is_playable"] = False
+    current = _read(choices, "get_workshop", playlist_ref=choices.target)
+    _read(choices, "stage_draft", playlist_ref=choices.target, expected_revision=current["revision"],
+          edits=[{"op": "add", "external": {"url": EXTERNAL},
+                  "occurrence_refs": [first["items"][0]["occurrence_ref"]]}], error="not_found")
 
 
 def test_foreign_empty_listing_is_restricted_but_provider_denial_is_not_a_read(choices, monkeypatch):

@@ -26,14 +26,15 @@ def _response_limit(name, envelope):
     review = envelope.get("data")
     if name == "list_routine_latest" and isinstance(review, dict):
         # Workspaces predating the routine cap may have many retained results.
-        # Charge the original projection against the same limit. Only the new
-        # allowlisted reason and timestamp (or null) get a separate bounded budget.
+        # Preserve the original limit. Credit only the encoded additions,
+        # bounded individually and together, including explicit nulls.
         extra = 0
         for row in review["items"]:
             latest = row["latest"]
-            if latest and "scheduled_skip" in latest:
-                value = json.dumps(latest["scheduled_skip"], ensure_ascii=True, separators=(",", ":"))
-                extra += min(192, len(',"scheduled_skip":') + len(value))
+            for key, cap in (("scheduled_skip", 192), ("outcome", 32)):
+                if latest and key in latest:
+                    value = json.dumps(latest[key], ensure_ascii=True, separators=(",", ":"))
+                    extra += min(cap, len(f',"{key}":') + len(value))
         return limit + min(limit, extra)
     if (name in ("preview_routine_run", "preview_reorder", "preview_playlist_shuffle",
                  "preview_workshop_commit", "get_preview")

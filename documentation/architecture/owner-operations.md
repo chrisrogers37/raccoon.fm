@@ -8,7 +8,7 @@ See [Using the owner interfaces](../guides/owner-interfaces.md) for a saved run,
 
 History pages follow admission time, or the original due time of a skipped run. A continuation issued before this change keeps its original ID ordering and the same grant and query checks. A recorded rollback says nothing about verified provider state on its own.
 
-The latest-results read includes every saved routine, including workspaces above today's creation limits. The original projection retains its 32 KiB response budget. Only the extra scheduled-skip field gets a separate allowance, limited to its encoded size, 192 bytes per result and 32 KiB in total.
+The latest-results read includes every saved routine, including workspaces above today's creation limits. The original projection retains its 32 KiB response budget. Only the encoded additions get a separate allowance, capped at 192 bytes for `scheduled_skip` and 32 bytes for `outcome` per result and 32 KiB in total. The queue state describes the receipt. The recorded outcome also distinguishes a skipped execution when a disabled Drip closes the receipt as failed.
 
 CLI and hosted MCP share a compact UTF-8 argument limit of 4,096 bytes. Draft staging and Inbox dismissal allow 8,192 bytes. Both HTTP routes bound the complete wire document separately at 25,600 bytes for escaping and framing. The local edits file may use up to 24,576 bytes before normalization. Check the full payload before asking for confirmation.
 
@@ -80,7 +80,7 @@ Through 100 tracks the worker uses in-place moves or verifies that nothing needs
 
 Catalog and external playlist results identify individual occurrences. **Add to draft** and **Add missing tracks to draft** skip tracks already present. **Add another copy** explicitly stages one more occurrence, matching a selected `add` edit in a CLI or MCP draft. An imported occurrence carries its source date for draft sorting even when its URI matches a live track. Saving a membership change still requires a separate review.
 
-An external playlist page counts provider slots. Missing tracks, local files and episodes leave gaps in the returned positions. Follow `next_cursor` even if a page contains no selectable tracks. Staging rechecks the chosen position, track and date. Live playlist orders and archive returns still require a complete supported window.
+An external playlist page counts provider slots. Missing, restricted, relinked or unplayable tracks, local files and episodes leave gaps in the returned positions. Follow `next_cursor` even if a page contains no selectable tracks. Staging rechecks the chosen position, track and date. Live playlist orders and archive returns still require a complete supported window.
 
 The browser keeps its interactive draft locally. The other clients use encrypted, expiring draft rows bound to a connection, workspace, provider and permission generation. The Workshop view issues a revision for the observed order, add dates and pins. Each edit replaces that revision. Selected catalog and archive entries must resolve against their source. Named sessions share the browser’s versioned occurrence map, including the source positions and a fingerprint over the original order and add dates. Loading a changed baseline requires fresh review. Legacy sessions with only URIs reject ambiguous copies.
 
