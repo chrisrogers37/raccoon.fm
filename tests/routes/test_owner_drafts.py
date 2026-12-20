@@ -120,7 +120,7 @@ def test_inbox_bulk_skips_staged_picks_but_repeated_individual_pick_is_invalid(c
 
 
 @pytest.mark.parametrize("inbox_first", [True, False])
-def test_shared_source_allows_only_local_promotion_with_an_archive_return(choices, inbox_first):
+def test_shared_source_allows_only_local_promotion_with_an_archive_return(choices, inbox_first, monkeypatch):
     from raccoon.models.db import RaidPlaylistLink, db
     from tests.routes.test_owner_inbox import _pending
     from tests.routes.test_owner_selections import _entry
@@ -146,8 +146,75 @@ def test_shared_source_allows_only_local_promotion_with_an_archive_return(choice
     stage(first, not inbox_first, error="unsupported_change")
     assert _read(choices, "get_draft", draft_ref=first["draft_ref"]) == first
     choices.api.rows[ARCHIVE].pop(0)
-    both = stage(stage(_stage(choices), inbox_first), not inbox_first)
+    first = stage(_stage(choices), inbox_first)
+    from raccoon.services import agent_grants, agent_playlist_targets
+
+    locked = False
+    lock = agent_grants.lock_current_grant
+    fetch = choices.api.get_playlist_items_raw
+
+    def fence(*args, **kwargs):
+        nonlocal locked
+        locked = True
+        return lock(*args, **kwargs)
+
+    def fetch_before_fence(*args, **kwargs):
+        if locked:
+            pytest.fail("a second provider session would contend with our workspace lock")
+        return fetch(*args, **kwargs)
+
+    if inbox_first:
+        page = _read(choices, "list_archived_tracks", playlist_ref=choices.target)
+        tool = "stage_archived"
+        options = dict(archive_revision=page["revision"], occurrence_refs=[page["items"][0]["occurrence_ref"]])
+    else:
+        page = _read(choices, "get_inbox", playlist_ref=choices.target)
+        tool, options = "stage_pending", dict(inbox_revision=page["revision"], all=True)
+    monkeypatch.setattr(agent_grants, "lock_current_grant", fence)
+    monkeypatch.setattr(agent_playlist_targets, "lock_current_grant", fence)
+    monkeypatch.setattr(choices.api, "get_playlist_items_raw", fetch_before_fence)
+    both = _read(choices, tool, **_which(first), **options)
+    assert locked
     assert both["archive_count"] == both["pending_count"] == 1
+
+
+@pytest.mark.parametrize("inbox_first", [True, False])
+@pytest.mark.parametrize("linked", [False, True])
+def test_distinct_inbox_overlap_checks_the_entire_archive_before_staging(choices, inbox_first, linked):
+    from raccoon.models.db import RaidPlaylistLink, db
+    from tests.routes.test_owner_inbox import _pending
+    from tests.routes.test_owner_selections import _entry
+
+    _pair(choices)
+    with choices.app.app_context():
+        db.session.add(_pending(choices.workspace, 6))
+        if linked:
+            db.session.add(RaidPlaylistLink(workspace_id=choices.workspace, target_playlist_id="target",
+                                           raid_playlist_id=EXTERNAL))
+            choices.api.foreign.discard(EXTERNAL)
+        db.session.commit()
+    choices.api.rows[ARCHIVE] = [_entry(6)] + [_entry(i) for i in range(7, 31)] + [_entry(6)]
+    choices.api.rows[EXTERNAL] = [_entry(6)]
+    page = _read(choices, "list_archived_tracks", playlist_ref=choices.target)
+    inbox = _read(choices, "get_inbox", playlist_ref=choices.target)
+    calls = [
+        ("stage_pending", dict(inbox_revision=inbox["revision"], all=True)),
+        ("stage_archived", dict(archive_revision=page["revision"], all=True)),
+    ]
+    if not inbox_first:
+        calls.reverse()
+    draft = _read(choices, calls[0][0], **_which(_stage(choices)), **calls[0][1])
+
+    def pages():
+        page = _read(choices, "get_draft", draft_ref=draft["draft_ref"])
+        while cursor := page.pop("next_cursor"):
+            yield page
+            page = _read(choices, "get_draft", draft_ref=draft["draft_ref"], cursor=cursor)
+        yield page
+
+    before = list(pages())
+    _read(choices, calls[1][0], **_which(draft), **calls[1][1], error="unsupported_change")
+    assert list(pages()) == before
 
 
 def test_archive_bulk_uses_all_25_visible_positions_and_accepts_a_paged_pick(choices):

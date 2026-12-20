@@ -78,13 +78,15 @@ def collection_binding(workspace_id, target):
     return {"id": links[0].id, "playlist_id": links[0].raid_playlist_id} if links else None
 
 
-def _selection(context, request, *, for_draft=False):
-    binding = _binding(context)
+def _selection(context, request, *, draft_binding=None):
+    # Staging reads the linked providers under a single dispatch guard. Its
+    # final grant lock and local selection recheck follow the last network read.
+    binding = _binding(context) if draft_binding is None else draft_binding
     if request.inbox_ref:
         target = targets.open_reference(context, binding, request.inbox_ref, role=_DESTINATION)
     else:
         target = targets.open_reference(context, binding, request.playlist_ref)
-    rows = PendingRaidService.pending_identities(context.workspace_id, target, for_draft=for_draft)
+    rows = PendingRaidService.pending_identities(context.workspace_id, target, for_draft=draft_binding is not None)
     collection = collection_binding(context.workspace_id, target)
     digest = fingerprint([
         targets.binding_bytes(context, binding, _DESTINATION).hex(), target, collection,

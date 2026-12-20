@@ -362,30 +362,68 @@ def shuffle_draft(context, arguments):
     return _store(context, binding, body, request, observed)
 
 
-def _check_shared_source(context, body):
-    """A linked collection may be the Archive on older workspaces."""
+def _check_joint_sources(context, body, owner, api):
+    """Check overlapping songs or a shared source against complete orders."""
     staged = staged_sources(body)
+    pending = [r["uri"] for r in staged if r["source"] == "inbox"]
+    returning = [r["uri"] for r in staged if r["source"] == "archive"]
+    if not pending or not returning:
+        return
     collection = body.get("pending_collection")
-    if not collection or not any(r["source"] == "archive" for r in staged):
+    source = collection["playlist_id"] if collection else None
+    archive = selections._archive(context.workspace_id, body["playlist"])["archive_playlist_id"]
+    if source != archive and set(pending).isdisjoint(returning):
         return
-    pending = {r["uri"] for r in staged if r["source"] == "inbox"}
-    if not pending:
-        return
-    workspace, owner, binding = targets.current_binding(context)
-    source = collection["playlist_id"]
-    if source == selections._archive(workspace.id, body["playlist"])["archive_playlist_id"]:
-        observed = targets.guarded_read(context, workspace, binding,
-                                        lambda api: selections.workshop_baseline(api, source, owner, True))
-        if pending.intersection(observed.track_uris):
+    copies = Counter(selections.workshop_baseline(api, archive, owner, True).track_uris)
+    if len(set(returning)) != len(returning) or any(copies[uri] != 1 for uri in returning):
+        raise ToolError("unsupported_change")
+    if source:
+        if source != archive:
+            copies = Counter(selections.workshop_baseline(api, source, owner, True).track_uris)
+        # A shared Archive allows local-only promotion. A distinct collection
+        # can remove one matching copy of each selected track.
+        allowed = 0 if source == archive else 1
+        if len(set(pending)) != len(pending) or any(copies[uri] > allowed for uri in pending):
             raise ToolError("unsupported_change")
 
 
+def _stage_source(context, request):
+    workspace, owner, binding = targets.current_binding(context)
+
+    def read(api):
+        _, observed, body = _open(context, request, guarded_api=api)
+        if isinstance(request, schema.StagePending):
+            query = InboxGet(playlist_ref=body["playlist_ref"])
+            selection = inbox._selection(context, query, draft_binding=binding)
+            _add_pending(context, request, body, selection)
+        else:
+            selection = None
+            _add_archived(context, request, body, api)
+        _check_joint_sources(context, body, owner, api)
+        return observed, body, selection
+
+    observed, body, selection = targets.guarded_read(context, workspace, binding, read)
+    if selection is not None:
+        query = InboxGet(playlist_ref=body["playlist_ref"])
+        if inbox._selection(context, query, draft_binding=binding) != selection:
+            raise ToolError("review_changed")
+    elif any(row["source"] == "inbox" for row in staged_sources(body)):
+        if inbox.collection_binding(context.workspace_id, body["playlist"]) != body.get("pending_collection"):
+            raise ToolError("review_changed")
+    _check(body)
+    return _store(context, binding, body, request, observed)
+
+
 def stage_pending(context, arguments):
-    request = parse(schema.StagePending, arguments)
-    binding, observed, body = _open(context, request)
-    _, _, pending, revision, collection = inbox._selection(
-        context, InboxGet(playlist_ref=body["playlist_ref"]), for_draft=True,
-    )
+    return _stage_source(context, parse(schema.StagePending, arguments))
+
+
+def stage_archived(context, arguments):
+    return _stage_source(context, parse(schema.StageArchive, arguments))
+
+
+def _add_pending(context, request, body, selection):
+    _, _, pending, revision, collection = selection
     if revision != request.inbox_revision:
         raise ToolError("review_changed")
     available = {}
@@ -408,24 +446,13 @@ def stage_pending(context, arguments):
         raise ToolError("invalid_input")
     body["pending_collection"] = collection
     _stage_missing(body, (available[p] for p in selected))
-    _check_shared_source(context, body)
-    _check(body)
-    return _store(context, binding, body, request, observed)
 
 
-def stage_archived(context, arguments):
-    request = parse(schema.StageArchive, arguments)
-    workspace, _, binding = targets.current_binding(context)
+def _add_archived(context, request, body, api):
     positions = {}
-
-    def read(api):
-        _, observed, body = _open(context, request, guarded_api=api)
-        page = selections.list_archived_tracks(
-            context, {"playlist_ref": body["playlist_ref"]}, selected=positions, guarded_api=api,
-        )
-        return observed, body, page
-
-    observed, body, page = targets.guarded_read(context, workspace, binding, read)
+    page = selections.list_archived_tracks(
+        context, {"playlist_ref": body["playlist_ref"]}, selected=positions, guarded_api=api,
+    )
     if request.archive_revision != page["revision"]:
         raise ToolError("review_changed")
     prior = [r for r in staged_sources(body) if r["source"] == "archive"]
@@ -444,6 +471,3 @@ def stage_archived(context, arguments):
     if not request.all and len(chosen) == 1 and any(r["uri"] == chosen[0]["uri"] for r in body["rows"]):
         raise ToolError("unsupported_change")
     _stage_missing(body, ({**r, "archive_revision": request.archive_revision} for r in chosen))
-    _check_shared_source(context, body)
-    _check(body)
-    return _store(context, binding, body, request, observed)
