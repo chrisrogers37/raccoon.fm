@@ -6,11 +6,11 @@ import pytest
 import requests
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import ActivityLog, PlaylistPair, db
-from shuffify.services.operations.commands.archive_move import capture_unarchive
-from shuffify.services.operations.commands.direct import undo
-from shuffify.services.operations.history import HistoryStore
-from shuffify.worker import OperationWorker
+from raccoon.models.db import ActivityLog, PlaylistPair, db
+from raccoon.services.operations.commands.archive_move import capture_unarchive
+from raccoon.services.operations.commands.direct import undo
+from raccoon.services.operations.history import HistoryStore
+from raccoon.worker import OperationWorker
 from tests.services.operations.recovery_faults import (
     after_batches,
     assert_both_held,
@@ -26,7 +26,7 @@ from tests.workspaces import session_values
 
 @pytest.fixture
 def move(routine):  # noqa: F811
-    from shuffify.services.operations.commands.archive_move import unarchive
+    from raccoon.services.operations.commands.archive_move import unarchive
 
     routine.world.playlists["archive"]["track_uris"] = [uri(6), uri(1), uri(1)]
     routine.scope = "archive_move_scope_" + "a" * 32
@@ -179,7 +179,7 @@ def test_required_local_failure_keeps_verified_move_and_requires_review(move, mo
     def unavailable(*args, **kwargs):
         raise ValueError("private local failure")
 
-    monkeypatch.setattr("shuffify.services.operations.bookkeeping.OperationBookkeeping.reconcile_locks", unavailable)
+    monkeypatch.setattr("raccoon.services.operations.bookkeeping.OperationBookkeeping.reconcile_locks", unavailable)
     completed = move.run_move(move.enqueue_move())
     assert completed.state == "needs_attention"
     result = completed.journal["result"]
@@ -240,7 +240,7 @@ def test_move_read_exhaustion_rolls_back_only_a_partial_move(move, monkeypatch, 
 
 
 def test_http_admission_worker_and_owned_status_publish_both_histories(move, sample_token, monkeypatch):
-    from shuffify.services.operations.commands.registry import COMMAND_HANDLERS
+    from raccoon.services.operations.commands.registry import COMMAND_HANDLERS
 
     client = move.app.test_client()
     with client.session_transaction() as session:
@@ -250,8 +250,8 @@ def test_http_admission_worker_and_owned_status_publish_both_histories(move, sam
         pytest.fail("Admission cannot construct Spotify authentication")
 
     with monkeypatch.context() as admission:
-        admission.setattr("shuffify.routes.require_auth", forbidden)
-        admission.setattr("shuffify.spotify.api.SpotifyAPI.__init__", forbidden)
+        admission.setattr("raccoon.routes.require_auth", forbidden)
+        admission.setattr("raccoon.spotify.api.SpotifyAPI.__init__", forbidden)
         response = client.post("/api/playlist/target/pair/unarchive", json={"track_uris": [uri(1), uri(1), uri(7)]})
     assert response.status_code == 202
     operation_id = response.json["operation_id"]

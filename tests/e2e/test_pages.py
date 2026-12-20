@@ -238,8 +238,8 @@ def test_link_to_an_older_activity_returns_after_google_and_checks_the_new_owner
     from sqlalchemy.orm import Session
 
     from config import HarnessConfig
-    from shuffify.models.activity_feed import WorkspaceFeedEvent
-    from shuffify.models.db import ActivityLog
+    from raccoon.models.activity_feed import WorkspaceFeedEvent
+    from raccoon.models.db import ActivityLog
 
     alice = App("alice", fake.display_name("alice"))
     bob = App("bob", fake.display_name("bob"))

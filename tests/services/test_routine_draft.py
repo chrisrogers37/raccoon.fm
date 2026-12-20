@@ -6,8 +6,8 @@ import json
 import jsonschema
 import pytest
 
-from shuffify.schemas.routine_requests import RoutineDefinition
-from shuffify.services.routine_draft import (
+from raccoon.schemas.routine_requests import RoutineDefinition
+from raccoon.services.routine_draft import (
     EFFECTS,
     INPUT_SCHEMA,
     INVALID_MESSAGE,
@@ -16,7 +16,7 @@ from shuffify.services.routine_draft import (
     draft_routine,
     routine_definition,
 )
-from shuffify.services.schedule_utils import normalize_timing
+from raccoon.services.schedule_utils import normalize_timing
 
 WEEKLY = {"kind": "weekly", "time": "08:00", "weekday": "fri", "timezone": "America/New_York"}
 DAILY = {"kind": "daily", "time": "07:30", "timezone": "UTC"}
@@ -291,7 +291,7 @@ def test_schema_and_parser_both_reject_invalid_step_sequences(steps):
 
 
 def test_newest_first_is_exact_in_drafts_definitions_and_graphs():
-    from shuffify.services import routine_graph
+    from raccoon.services import routine_graph
 
     step = {"action": "shuffle", "method": "newest_first"}
     request = args(WEEKLY, COLLECT, step)

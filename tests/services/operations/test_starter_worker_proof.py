@@ -9,22 +9,22 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from harness.fake_spotify import spotify_id
-from shuffify.models.db import JobExecution, RoutineStarterVisit, Schedule, SpotifyGrantErasure, TrackLock, db
-from shuffify.services.account_closure import maintain_page
-from shuffify.services.operations.commands.registry import COMMAND_HANDLERS
-from shuffify.services.operations.journal import DurableJournal
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.operations.runtime import OperationRuntime
-from shuffify.services.operations.starter_proof import durable_starter_readback, durable_starter_rollback
-from shuffify.services.routine_slot_evidence import classify
-from shuffify.services.routine_starter_report import starter_cohort_report
-from shuffify.services.schedule_fire_outcomes import process_scheduled_fire
-from shuffify.services.scheduled_admission import GRACE_SECONDS, build_cadence
-from shuffify.services.withdrawal_status import read_withdrawal_status
-from shuffify.services.workspace_control import withdraw_workspace
-from shuffify.shuffle_algorithms import basic
-from shuffify.spotify.exceptions import SpotifyWriteRejectedError
-from shuffify.worker import OperationWorker
+from raccoon.models.db import JobExecution, RoutineStarterVisit, Schedule, SpotifyGrantErasure, TrackLock, db
+from raccoon.services.account_closure import maintain_page
+from raccoon.services.operations.commands.registry import COMMAND_HANDLERS
+from raccoon.services.operations.journal import DurableJournal
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.operations.runtime import OperationRuntime
+from raccoon.services.operations.starter_proof import durable_starter_readback, durable_starter_rollback
+from raccoon.services.routine_slot_evidence import classify
+from raccoon.services.routine_starter_report import starter_cohort_report
+from raccoon.services.schedule_fire_outcomes import process_scheduled_fire
+from raccoon.services.scheduled_admission import GRACE_SECONDS, build_cadence
+from raccoon.services.withdrawal_status import read_withdrawal_status
+from raccoon.services.workspace_control import withdraw_workspace
+from raccoon.shuffle_algorithms import basic
+from raccoon.spotify.exceptions import SpotifyWriteRejectedError
+from raccoon.worker import OperationWorker
 from tests.services.operations.test_read_deferral_budget import make_due
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
 from tests.services.operations.test_worker_journal_integration import ProcessStopped

@@ -9,12 +9,12 @@ import pytest
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import ActivityLog, PendingRaidTrack, RaidPlaylistLink, db
-from shuffify.services.operations.commands.dismissal import pending_dismiss
-from shuffify.services.operations.journal import OperationDeferred
-from shuffify.services.operations.repository import LeaseLost
-from shuffify.services.playlist_lock import playlist_configuration_lock
-from shuffify.worker import OperationWorker
+from raccoon.models.db import ActivityLog, PendingRaidTrack, RaidPlaylistLink, db
+from raccoon.services.operations.commands.dismissal import pending_dismiss
+from raccoon.services.operations.journal import OperationDeferred
+from raccoon.services.operations.repository import LeaseLost
+from raccoon.services.playlist_lock import playlist_configuration_lock
+from raccoon.worker import OperationWorker
 from tests.services.operations.test_crash_recovery import Crash, expire_lease, uri
 from tests.services.operations.test_dismiss_commands import inbox as inbox
 from tests.services.operations.test_routine_commands import routine as routine
@@ -69,7 +69,7 @@ def test_optional_activity_failure_does_not_undo_the_required_dismissal(inbox, m
     def fail(*args, **kwargs):
         raise RuntimeError("private optional activity failure")
 
-    monkeypatch.setattr("shuffify.services.operations.bookkeeping.OperationBookkeeping.activity", fail)
+    monkeypatch.setattr("raccoon.services.operations.bookkeeping.OperationBookkeeping.activity", fail)
     completed = inbox.run_dismiss(inbox.enqueue_dismiss())
     assert completed.state == "succeeded"
     assert completed.journal["result"]["dismissed_count"] == 2
@@ -216,7 +216,7 @@ def test_controls_after_dismissal_never_compensate_or_redismiss(inbox, monkeypat
 
 
 def test_configuration_lock_defers_the_original_id_before_db_or_auth(inbox, monkeypatch):
-    monkeypatch.setattr("shuffify.services.operations.commands.dismissal.CONFIG_LOCK_WAIT_S", 0.03, raising=False)
+    monkeypatch.setattr("raccoon.services.operations.commands.dismissal.CONFIG_LOCK_WAIT_S", 0.03, raising=False)
     acquired, release = threading.Event(), threading.Event()
 
     def hold():

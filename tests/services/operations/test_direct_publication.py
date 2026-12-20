@@ -6,10 +6,10 @@ from copy import deepcopy
 import pytest
 from sqlalchemy.exc import OperationalError
 
-from shuffify.services.operations.commands.workshop import workshop_commit
-from shuffify.services.operations.history import HistoryStore
-from shuffify.services.operations.runtime import OperationRuntime
-from shuffify.services.state_service import StateService
+from raccoon.services.operations.commands.workshop import workshop_commit
+from raccoon.services.operations.history import HistoryStore
+from raccoon.services.operations.runtime import OperationRuntime
+from raccoon.services.state_service import StateService
 from tests.services.operations.test_crash_recovery import uri
 from tests.services.operations.test_direct_worker_integration import SCOPE, accept, setup, worker_for  # noqa: F401
 
@@ -19,7 +19,7 @@ def direct(request, setup, monkeypatch):
     app, workspace_id, repository, world, algorithms = setup
     before = list(world.playlists["target"]["track_uris"])
     desired = [uri(2), uri(1), uri(1)]
-    monkeypatch.setattr("shuffify.services.live_playlist_service.ShuffleService.execute", lambda *a, **k: desired)
+    monkeypatch.setattr("raccoon.services.live_playlist_service.ShuffleService.execute", lambda *a, **k: desired)
     legacy = {"target": {"states": [desired, before], "current_index": 1}}
     command = (
         {"algorithm": "BasicShuffle", "params": {}}
@@ -126,10 +126,10 @@ def test_verified_visibility_output_checkpoint_outage_does_not_revert_metadata(s
 def test_rich_shuffle_projection_failure_after_provider_proof_is_guarded(setup, monkeypatch):
     app, workspace_id, repository, world, _ = setup
     desired = [uri(2), uri(1), uri(1)]
-    monkeypatch.setattr("shuffify.services.live_playlist_service.ShuffleService.execute", lambda *a, **k: desired)
+    monkeypatch.setattr("raccoon.services.live_playlist_service.ShuffleService.execute", lambda *a, **k: desired)
     row = accept(repository, workspace_id, "shuffle", {"algorithm": "BasicShuffle", "params": {}})
     runner = worker_for(app, repository, world)
-    from shuffify.services.live_playlist_service import LivePlaylistService
+    from raccoon.services.live_playlist_service import LivePlaylistService
 
     original = LivePlaylistService._playlist
 
@@ -147,7 +147,7 @@ def test_rich_shuffle_projection_failure_after_provider_proof_is_guarded(setup, 
 
 @pytest.mark.parametrize("receipt", ["output", "acceptance"])
 def test_lost_publication_reply_recovers_durable_result_without_another_write(direct, monkeypatch, receipt):
-    from shuffify.models.db import ActivityLog
+    from raccoon.models.db import ActivityLog
 
     app, workspace_id, repository, world, before, desired, row, runner, kind = direct
     checkpoint, local_step, failures = OperationRuntime.checkpoint, repository.local_step, []
@@ -220,8 +220,8 @@ def test_publication_outage_keeps_verified_operation_recoverable_without_compens
 def test_controls_after_verified_target_proof_keep_their_direction(direct, monkeypatch, signal):
     from datetime import datetime, timedelta, timezone
 
-    from shuffify.services.operations.journal import OperationAborted, OperationDeferred
-    from shuffify.services.operations.repository import LeaseLost
+    from raccoon.services.operations.journal import OperationAborted, OperationDeferred
+    from raccoon.services.operations.repository import LeaseLost
     from tests.services.operations.test_direct_worker_integration import expire
 
     app, workspace_id, repository, world, before, desired, row, runner, kind = direct
@@ -387,7 +387,7 @@ def test_metadata_conflict_after_proof_never_claims_old_visibility(setup, monkey
 
 
 def test_preverification_access_failure_never_installs_publication_guard(direct, monkeypatch):
-    from shuffify.spotify.exceptions import SpotifyForbiddenError
+    from raccoon.spotify.exceptions import SpotifyForbiddenError
 
     app, workspace_id, repository, world, before, desired, row, runner, kind = direct
     factory, protect, calls = runner.api_factory, OperationRuntime.protect_verified, []

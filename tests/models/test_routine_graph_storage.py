@@ -10,7 +10,7 @@ from alembic.operations import Operations
 from alembic.script import ScriptDirectory
 from sqlalchemy.exc import IntegrityError
 
-from shuffify.models import (
+from raccoon.models import (
     RoutineGraph,
     RoutineGraphMember,
     RoutineGraphNodeRun,
@@ -18,10 +18,10 @@ from shuffify.models import (
     Schedule,
     db,
 )
-from shuffify.services.account_closure import _erase_grant_page
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.routine_graph_runtime import advance_graphs
-from shuffify.services.workspace_control import withdraw_workspace
+from raccoon.services.account_closure import _erase_grant_page
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.routine_graph_runtime import advance_graphs
+from raccoon.services.workspace_control import withdraw_workspace
 from tests.playlist_setup_fixtures import add_routine
 from tests.workspaces import new_workspace
 

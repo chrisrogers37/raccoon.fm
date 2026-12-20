@@ -3,12 +3,12 @@
 import pytest
 from sqlalchemy import insert, update
 
-from shuffify.models import RoutineGraphRun, Schedule, db
-from shuffify.models.db import JobExecution, RaidPlaylistLink, TrackLock
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.routine_graph_activation import accept_reviewed_graph, review_graph
-from shuffify.services.routine_graph_runtime import advance_graphs
-from shuffify.services.scheduled_admission import admit_scheduled, build_cadence
+from raccoon.models import RoutineGraphRun, Schedule, db
+from raccoon.models.db import JobExecution, RaidPlaylistLink, TrackLock
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.routine_graph_activation import accept_reviewed_graph, review_graph
+from raccoon.services.routine_graph_runtime import advance_graphs
+from raccoon.services.scheduled_admission import admit_scheduled, build_cadence
 from tests.playlist_setup_fixtures import add_link
 from tests.services.operations.test_routine_graph_runtime import (
     ACCEPTED,
@@ -61,8 +61,8 @@ def approved(world):  # noqa: F811
 
 def change_during_capture(monkeypatch, target, change):
     """Apply ``change`` in the capturing transaction after validation, right before the command is captured."""
-    from shuffify.services import routine_graph_activation as activation
-    from shuffify.services import routine_graph_runtime as runtime
+    from raccoon.services import routine_graph_activation as activation
+    from raccoon.services import routine_graph_runtime as runtime
 
     real = activation.capture_member
     fired = []

@@ -11,8 +11,8 @@ import pytest
 from sqlalchemy import event
 from sqlalchemy.dialects import postgresql
 
-from shuffify.models.db import UpstreamSource, db
-from shuffify.services.upstream_source_service import (
+from raccoon.models.db import UpstreamSource, db
+from raccoon.services.upstream_source_service import (
     UpstreamSourceError,
     UpstreamSourceLimitError,
     UpstreamSourceNotFoundError,
@@ -65,21 +65,21 @@ class TestUpstreamSourceServiceAdd:
 
         assert source1.id == source2.id
 
-    def test_adding_a_source_logs_the_user_by_internal_id(self, app_ctx, shuffify_logs):
+    def test_adding_a_source_logs_the_user_by_internal_id(self, app_ctx, raccoon_logs):
         UpstreamSourceService.add_source(owner_id(), "target_1", "source_1")
         UpstreamSourceService.add_source(owner_id(), "target_1", "source_1")
-        workspace_id, logs = workspace_of("user123").id, shuffify_logs.text
+        workspace_id, logs = workspace_of("user123").id, raccoon_logs.text
         assert f"Success: add upstream source: source_1 -> target_1 for workspace {workspace_id}" in logs
         assert f"Upstream source already exists: source_1 -> target_1 for workspace {workspace_id}" in logs
         assert "user123" not in logs
 
-    def test_adding_a_search_source_logs_the_user_by_internal_id(self, app_ctx, shuffify_logs):
+    def test_adding_a_search_source_logs_the_user_by_internal_id(self, app_ctx, raccoon_logs):
         UpstreamSourceService.add_search_source(owner_id(), "target_1", "lofi")
         UpstreamSourceService.add_search_source(owner_id(), "target_1", "lofi")
         workspace_id = workspace_of("user123").id
-        assert f"Success: add search source: 'lofi' -> target_1 for workspace {workspace_id}" in shuffify_logs.text
-        assert f"Search source already exists: 'lofi' -> target_1 for workspace {workspace_id}" in shuffify_logs.text
-        assert "user123" not in shuffify_logs.text
+        assert f"Success: add search source: 'lofi' -> target_1 for workspace {workspace_id}" in raccoon_logs.text
+        assert f"Search source already exists: 'lofi' -> target_1 for workspace {workspace_id}" in raccoon_logs.text
+        assert "user123" not in raccoon_logs.text
 
     def test_add_source_invalid_type_raises(self, app_ctx):
         """Should reject invalid source_type."""
@@ -320,7 +320,7 @@ class TestStagedWrites:
     """commit=False flushes, lets errors propagate and leaves the transaction to the caller."""
 
     def test_staged_additions_flush_without_committing(self, app_ctx):
-        with patch("shuffify.services.base.safe_commit") as commit:
+        with patch("raccoon.services.base.safe_commit") as commit:
             source = UpstreamSourceService.add_source(owner_id(), "t1", "s1", source_type="own", commit=False)
             search = UpstreamSourceService.add_search_source(owner_id(), "t1", "lofi", commit=False)
         commit.assert_not_called()
@@ -332,7 +332,7 @@ class TestStagedWrites:
     def test_staged_count_and_delete_flush_without_committing(self, app_ctx):
         workspace = workspace_of("user123")
         source = UpstreamSourceService.add_source(owner_id(), "t1", "s1")
-        with patch("shuffify.services.base.safe_commit") as commit:
+        with patch("raccoon.services.base.safe_commit") as commit:
             staged = UpstreamSourceService.update_raid_count(workspace.id, "t1", source.id, 9, commit=False)
             assert staged.raid_count == 9
             assert UpstreamSourceService.delete_source(source.id, owner_id(), "t1", commit=False) is True

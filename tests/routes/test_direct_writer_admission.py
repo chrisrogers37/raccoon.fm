@@ -6,10 +6,10 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft7Validator
 
-from shuffify.enums import BrokenReason, ConnectionStatus
-from shuffify.models.db import ActivityLog, JobExecution, PlaylistSnapshot, db
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.state_service import StateService
+from raccoon.enums import BrokenReason, ConnectionStatus
+from raccoon.models.db import ActivityLog, JobExecution, PlaylistSnapshot, db
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.state_service import StateService
 from tests.workspaces import saved_workspace, workspace_of
 
 
@@ -35,9 +35,9 @@ def forbid_spotify(monkeypatch):
     def forbidden(*_args, **_kwargs):
         pytest.fail("A writer request must never authenticate, calculate, or contact Spotify")
 
-    for name in ("shuffify.routes.require_auth", "shuffify.services.AuthService.get_authenticated_api",
-                 "shuffify.spotify.api.SpotifyAPI.__init__", "requests.sessions.Session.request",
-                 "shuffify.services.shuffle_service.ShuffleService.execute"):
+    for name in ("raccoon.routes.require_auth", "raccoon.services.AuthService.get_authenticated_api",
+                 "raccoon.spotify.api.SpotifyAPI.__init__", "requests.sessions.Session.request",
+                 "raccoon.services.shuffle_service.ShuffleService.execute"):
         monkeypatch.setattr(name, forbidden)
 
 

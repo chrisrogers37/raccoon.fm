@@ -18,7 +18,7 @@ TOOLS = {command: tool for row in json.loads((ROOT / "tests/contracts/owner/cove
 SURFACES = pytest.mark.parametrize("surface", ["web", "cli", "mcp"])
 
 
-APP = os.environ["SHUFFIFY_E2E_APP_URL"]
+APP = os.environ["RACCOON_E2E_APP_URL"]
 BASE = "/agent-connections"
 
 

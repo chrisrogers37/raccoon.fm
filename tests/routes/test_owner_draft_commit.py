@@ -6,7 +6,7 @@ import sys
 import pytest
 from requests import Response
 
-from shuffify.models.db import JobExecution
+from raccoon.models.db import JobExecution
 from tests.routes.test_agent_routine_run import _dispatch
 from tests.routes.test_mcp_read_tools import call
 from tests.routes.test_mcp_writes import worker as worker

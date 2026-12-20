@@ -5,7 +5,7 @@ import pathlib
 
 import pytest
 
-ROUTES_DIR = pathlib.Path(__file__).resolve().parent.parent / "shuffify" / "routes"
+ROUTES_DIR = pathlib.Path(__file__).resolve().parent.parent / "raccoon" / "routes"
 
 
 def _iter_functions():

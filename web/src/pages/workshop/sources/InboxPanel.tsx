@@ -16,14 +16,19 @@ import {
   useSources,
 } from "./hooks";
 import { useOpenRun } from "./RunReview";
+import { describePendingDraft } from "./model";
 export function InboxPanel(context: WorkshopToolContext) {
   const { controller: c } = context,
-    { t, state } = useSources(c),
+    { t, state, workshop } = useSources(c),
     tasks = useTasks(),
     confirm = useConfirm(),
     rowReturn = useRowReturn(),
     run = useOpenRun(context),
     pending = t.visiblePending(),
+    staged = state.stagedPending.length > 0,
+    awaitingUpdate = workshop.retainedSourceWork.some((work) => work.kind === "raid_promotion"),
+    reviewed = staged || awaitingUpdate,
+    showActionHelp = !reviewed || pending.length > 0,
     link = state.status.value?.raid_link,
     drip = state.status.value?.drip_count_range,
     canDraft = c.permission("draft");
@@ -67,12 +72,24 @@ export function InboxPanel(context: WorkshopToolContext) {
       <SourceFeedback controller={c} />
       <section className="sh-sources-stack" aria-labelledby="pending-heading">
         <h3 id="pending-heading" ref={rowReturn.fallback} tabIndex={-1}>
-          Pending tracks ({pending.length})
+          {reviewed ? "Left to review" : "Pending tracks"} ({pending.length})
         </h3>
-        <p>
-          Add to draft is local until Review &amp; save. Dismiss now confirms
-          inbox removal first, then attempts cleanup of its captured collection.
-        </p>
+        <div>
+          <p role="status">
+            {staged && (
+              <strong>{describePendingDraft(state.stagedPending, workshop.working)}</strong>
+            )}
+          </p>
+          <p>
+            {staged
+              ? "Reviewed finds stay pending until Workshop saves the playlist, finishes any collection cleanup and updates the Inbox."
+              : showActionHelp && "Add to draft is local until Review & save."}
+            {awaitingUpdate &&
+              " Workshop hasn’t confirmed the Inbox update. See Saved source work below."}
+            {showActionHelp &&
+              " Dismiss now confirms inbox removal first, then attempts cleanup of its captured collection."}
+          </p>
+        </div>
         <Button
           variant="secondary"
           busy={state.pending.phase === "loading"}
@@ -89,7 +106,7 @@ export function InboxPanel(context: WorkshopToolContext) {
           },
           "pending tracks",
         )}
-        {!pending.length && state.pending.phase === "ready" && (
+        {!pending.length && !reviewed && state.pending.phase === "ready" && (
           <p>
             No pending tracks. Collect for review checks your watched sources.
           </p>
@@ -176,12 +193,6 @@ export function InboxPanel(context: WorkshopToolContext) {
           </div>
         )}
         {!canDraft.allowed && <p>{canDraft.reason}</p>}
-        {state.stagedPending.length > 0 && (
-          <p>
-            {state.stagedPending.length} pending IDs staged for the next
-            reviewed save.
-          </p>
-        )}
       </section>
       <section className="sh-sources-stack" aria-labelledby="collect-heading">
         <h3 id="collect-heading">Collect from sources</h3>

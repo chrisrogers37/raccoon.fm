@@ -5,11 +5,11 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import update
 
-from shuffify.models.db import JobExecution, db
-from shuffify.services.operations.journal import OperationAborted, OperationDeferred
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.operations.runtime import OperationRuntime
-from shuffify.worker import OperationWorker
+from raccoon.models.db import JobExecution, db
+from raccoon.services.operations.journal import OperationAborted, OperationDeferred
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.operations.runtime import OperationRuntime
+from raccoon.worker import OperationWorker
 from tests.workspaces import new_workspace
 
 

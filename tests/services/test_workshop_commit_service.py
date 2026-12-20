@@ -7,9 +7,9 @@ from unittest.mock import Mock, patch
 import pytest
 from flask.sessions import SecureCookieSession
 
-from shuffify.services.playlist_service import PlaylistAccessError
-from shuffify.services.workshop_commit_service import WorkshopCommitService
-from shuffify.spotify.exceptions import (
+from raccoon.services.playlist_service import PlaylistAccessError
+from raccoon.services.workshop_commit_service import WorkshopCommitService
+from raccoon.spotify.exceptions import (
     SpotifyAPIError,
     SpotifyAuthError,
     SpotifyForbiddenError,
@@ -19,7 +19,7 @@ from shuffify.spotify.exceptions import (
 )
 
 A, B, C = ["spotify:track:" + c * 22 for c in "abc"]
-MODULE = "shuffify.services.workshop_commit_service"
+MODULE = "raccoon.services.workshop_commit_service"
 
 
 class PlaylistAPI:
@@ -468,7 +468,7 @@ def test_failed_bookkeeping_does_not_reclassify_confirmed_save(context):
 
 
 def test_newly_adopted_baseline_is_the_next_undo_target(context):
-    from shuffify.services.state_service import StateService
+    from raccoon.services.state_service import StateService
 
     StateService.initialize_playlist_state(context.session, "playlist", [A])
     context.api.uris = [A, B]

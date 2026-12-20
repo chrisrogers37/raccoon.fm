@@ -214,10 +214,10 @@ def test_backend_csp_does_not_authorize_inline_script_or_style(db_app):
 
 def _csp_script_src_sources():
     """External sources the shipped policy permits, read from the policy source."""
-    src = (REPO_ROOT / "shuffify" / "__init__.py").read_text(encoding="utf-8")
+    src = (REPO_ROOT / "raccoon" / "__init__.py").read_text(encoding="utf-8")
     m = re.search(r'"script-src ([^"]+)"', src)
     assert m, (
-        "could not locate the script-src directive in shuffify/__init__.py -- "
+        "could not locate the script-src directive in raccoon/__init__.py -- "
         "this check silently permits everything if that regex stops matching"
     )
     sources = {t for t in m.group(1).split() if t.startswith("http")}

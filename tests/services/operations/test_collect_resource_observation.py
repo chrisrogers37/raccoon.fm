@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from shuffify.services.operations.journal import NeedsAttention, OperationAborted, OperationDeferred
+from raccoon.services.operations.journal import NeedsAttention, OperationAborted, OperationDeferred
 from tests.services.operations.test_composite_journal import accept, api
 from tests.services.operations.test_crash_recovery import World, uri
 

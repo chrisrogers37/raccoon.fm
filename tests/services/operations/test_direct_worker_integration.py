@@ -7,13 +7,13 @@ from urllib.parse import urlsplit
 import pytest
 from sqlalchemy import update
 
-from shuffify.models.db import ActivityLog, JobExecution, PlaylistSnapshot, db
-from shuffify.services.operations.commands.direct import shuffle, snapshot_restore, undo, visibility
-from shuffify.services.operations.history import HistoryStore
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.operations.runtime import OperationRuntime
-from shuffify.spotify.http_client import SpotifyHTTPClient
-from shuffify.worker import OperationWorker
+from raccoon.models.db import ActivityLog, JobExecution, PlaylistSnapshot, db
+from raccoon.services.operations.commands.direct import shuffle, snapshot_restore, undo, visibility
+from raccoon.services.operations.history import HistoryStore
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.operations.runtime import OperationRuntime
+from raccoon.spotify.http_client import SpotifyHTTPClient
+from raccoon.worker import OperationWorker
 from tests.services.operations.test_crash_recovery import Crash, World, uri
 from tests.services.operations.test_queued_direct_services import api_for
 from tests.workspaces import new_workspace
@@ -70,7 +70,7 @@ def test_shuffle_crashes_reuse_one_frozen_order_and_one_confirmed_history_receip
     def calculate(*args, **kwargs):
         algorithms.append(args)
         return desired
-    monkeypatch.setattr('shuffify.services.live_playlist_service.ShuffleService.execute', calculate)
+    monkeypatch.setattr('raccoon.services.live_playlist_service.ShuffleService.execute', calculate)
     accepted = accept(repository, workspace_id, 'shuffle', {'algorithm': 'BasicShuffle', 'params': {}})
     runner = worker_for(app, repository, world)
     prepare, step = OperationRuntime.prepare, OperationRuntime.step
@@ -178,7 +178,7 @@ def test_worker_undo_bounds_legacy_history_at_the_selected_revision(setup):
 
 def test_stale_review_remains_a_rich_no_effect_worker_failure(setup, monkeypatch):
     app, workspace_id, repository, world, _ = setup
-    monkeypatch.setattr('shuffify.services.live_playlist_service.ShuffleService.execute',
+    monkeypatch.setattr('raccoon.services.live_playlist_service.ShuffleService.execute',
                         lambda *a, **k: pytest.fail('A stale review ran the algorithm'))
     accepted = accept(repository, workspace_id, 'shuffle', {
         'algorithm': 'BasicShuffle', 'params': {}, 'reviewed': {'reviewed_scope': '0' * 64},
@@ -194,11 +194,11 @@ def test_stale_review_remains_a_rich_no_effect_worker_failure(setup, monkeypatch
 def test_history_confirmation_failure_keeps_verified_spotify_and_publishes_no_receipt(setup, monkeypatch):
     app, workspace_id, repository, world, _ = setup
     desired = [uri(2), uri(1), uri(1)]
-    monkeypatch.setattr('shuffify.services.live_playlist_service.ShuffleService.execute', lambda *a, **k: desired)
+    monkeypatch.setattr('raccoon.services.live_playlist_service.ShuffleService.execute', lambda *a, **k: desired)
 
     def unavailable(*args, **kwargs):
         raise RuntimeError('history unavailable')
-    monkeypatch.setattr('shuffify.services.state_service.StateService.record_verified_change', unavailable)
+    monkeypatch.setattr('raccoon.services.state_service.StateService.record_verified_change', unavailable)
     accepted = accept(repository, workspace_id, 'shuffle', {'algorithm': 'BasicShuffle', 'params': {}})
     assert worker_for(app, repository, world).run_once(accepted.id) is True
     row = repository.get(accepted.id)
@@ -212,7 +212,7 @@ def test_history_confirmation_failure_keeps_verified_spotify_and_publishes_no_re
 
 def test_a_real_429_defers_the_worker_without_a_false_step_result_or_history(setup, monkeypatch):
     app, workspace_id, repository, world, _ = setup
-    monkeypatch.setattr('shuffify.services.live_playlist_service.ShuffleService.execute',
+    monkeypatch.setattr('raccoon.services.live_playlist_service.ShuffleService.execute',
                         lambda *a, **k: [uri(2), uri(1), uri(1)])
     accepted = accept(repository, workspace_id, 'shuffle', {'algorithm': 'BasicShuffle', 'params': {}})
     runner = worker_for(app, repository, world)
@@ -240,11 +240,11 @@ def test_a_real_429_defers_the_worker_without_a_false_step_result_or_history(set
 
 
 def test_lost_ack_fence_is_reconciled_without_repeating_the_http_write(setup, monkeypatch):
-    from shuffify.services.operations.repository import LeaseLost
+    from raccoon.services.operations.repository import LeaseLost
 
     app, workspace_id, repository, world, _ = setup
     desired = [uri(2), uri(1), uri(1)]
-    monkeypatch.setattr('shuffify.services.live_playlist_service.ShuffleService.execute', lambda *a, **k: desired)
+    monkeypatch.setattr('raccoon.services.live_playlist_service.ShuffleService.execute', lambda *a, **k: desired)
     accepted = accept(repository, workspace_id, 'shuffle', {'algorithm': 'BasicShuffle', 'params': {}})
     checkpoint, stopped = repository.checkpoint, []
 

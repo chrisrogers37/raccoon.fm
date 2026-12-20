@@ -10,19 +10,19 @@ from unittest.mock import patch
 import pytest
 from flask import current_app
 
-from shuffify.models.db import RoutineActivationReceipt, Schedule, Workspace, db
-from shuffify.schemas.playlist_setup_requests import DRIP_COUNT_RANGE
-from shuffify.services import signed_digest
-from shuffify.services.playlist_lock import playlist_configuration_lock, playlist_lock
-from shuffify.services.playlist_setup_service import configuration_revision, read_state
-from shuffify.services.routine_activation_service import (
+from raccoon.models.db import RoutineActivationReceipt, Schedule, Workspace, db
+from raccoon.schemas.playlist_setup_requests import DRIP_COUNT_RANGE
+from raccoon.services import signed_digest
+from raccoon.services.playlist_lock import playlist_configuration_lock, playlist_lock
+from raccoon.services.playlist_setup_service import configuration_revision, read_state
+from raccoon.services.routine_activation_service import (
     INTENT_PURPOSE,
     RoutineActivationService,
     _intent_payload,
     _schedule_payload,
 )
-from shuffify.services.schedule_utils import schedule_revision
-from shuffify.services.scheduler_service import ScheduleBusyError, SchedulerService
+from raccoon.services.schedule_utils import schedule_revision
+from raccoon.services.scheduler_service import ScheduleBusyError, SchedulerService
 from tests.playlist_setup_fixtures import SetupSpotify, add_link, add_pair, add_routine, add_source
 from tests.workspaces import new_workspace
 
@@ -75,8 +75,8 @@ def world(app_ctx):
     db.session.commit()
     api = SetupSpotify()
     with ExitStack() as stack:
-        sync = stack.enter_context(patch("shuffify.scheduler.sync_schedule_registration", create=True))
-        status = stack.enter_context(patch("shuffify.scheduler.get_schedule_registration", create=True))
+        sync = stack.enter_context(patch("raccoon.scheduler.sync_schedule_registration", create=True))
+        status = stack.enter_context(patch("raccoon.scheduler.get_schedule_registration", create=True))
         status.return_value = {"status": "unavailable", "next_run_at": None, "effective_timezone": None}
         yield workspace, api, sync
 
@@ -85,7 +85,7 @@ def world(app_ctx):
 def file_db_app(tmp_path, monkeypatch):
     """Separate SQLite connections for threaded ordering tests."""
     from config import TestConfig
-    from shuffify import create_app
+    from raccoon import create_app
 
     monkeypatch.setattr(TestConfig, "SQLALCHEMY_DATABASE_URI", f"sqlite:///{tmp_path / 'routines.db'}")
     app = create_app("testing")
@@ -127,13 +127,13 @@ def test_newest_first_notice_is_bound_to_activation_and_receipts_remain_replayab
     notice, = preview["warnings"]
     assert "100 tracks" in notice and "reset" in notice and "Date Added" in notice
     with monkeypatch.context() as changed:
-        changed.setattr("shuffify.services.routine_activation_service.NEWEST_FIRST_NOTICE", "Changed notice")
+        changed.setattr("raccoon.services.routine_activation_service.NEWEST_FIRST_NOTICE", "Changed notice")
         refused, status = _activate(workspace, api, request, preview)
         assert status == 409 and refused["error_code"] == "invalid_intent"
         assert not Schedule.query.count()
     accepted, status = _activate(workspace, api, request, preview)
     assert status in (200, 201)
-    monkeypatch.setattr("shuffify.services.routine_activation_service.NEWEST_FIRST_NOTICE", "Changed notice")
+    monkeypatch.setattr("raccoon.services.routine_activation_service.NEWEST_FIRST_NOTICE", "Changed notice")
     replay, status = _activate(workspace, api, request, preview)
     assert status == 200 and replay["schedule"]["id"] == accepted["schedule"]["id"]
     assert Schedule.query.count() == 1
@@ -245,7 +245,7 @@ def test_new_activation_can_commit_during_execution_but_exact_edit_waits(world):
         expected_revision=original_revision,
     )
     edit_review = _review(workspace, api, edit_request)
-    with patch("shuffify.services.routine_activation_service.LOCK_WAIT_S", 0):
+    with patch("raccoon.services.routine_activation_service.LOCK_WAIT_S", 0):
         with _execution_held("target"):
             answer, status = _activate(workspace, api, edit_request, edit_review)
     assert status == 409 and answer["error_code"] == "playlist_busy"
@@ -407,7 +407,7 @@ def test_receipt_and_schedule_rollback_together(world):
     request = _request("rollback")
     review = _review(workspace, api, request)
     with patch(
-        "shuffify.services.routine_activation_service.ActivityLogService.log",
+        "raccoon.services.routine_activation_service.ActivityLogService.log",
         side_effect=RuntimeError("failed"),
     ):
         failed, status = _activate(workspace, api, request, review)
@@ -623,8 +623,8 @@ def test_resume_pause_interleaving_cannot_leave_a_registered_job(file_db_app):
                 "desired_enabled": False, "expected_revision": schedule_revision(row),
             })
 
-    with patch("shuffify.scheduler.sync_schedule_registration", side_effect=fake_sync), patch(
-        "shuffify.scheduler.get_schedule_registration", side_effect=fake_registration
+    with patch("raccoon.scheduler.sync_schedule_registration", side_effect=fake_sync), patch(
+        "raccoon.scheduler.get_schedule_registration", side_effect=fake_registration
     ), ThreadPoolExecutor(max_workers=2) as pool:
         resumed = pool.submit(resume)
         assert resume_entered.wait(5)
@@ -647,8 +647,8 @@ LATE_REFRESH_S = 0.3
 @contextmanager
 def _worker_refreshing_late(app, monkeypatch):
     """The worker's scheduler behind its private control for this app, each refresh after its first one late."""
-    from shuffify.services.worker_control import WorkerControlServer
-    from shuffify.services.worker_scheduler import WorkerScheduler
+    from raccoon.services.worker_control import WorkerControlServer
+    from raccoon.services.worker_scheduler import WorkerScheduler
 
     monkeypatch.setitem(app.config, "SCHEDULER_ENABLED", True)
     status = {"running": True, "stopping": False, "queue_checked": True}
@@ -787,7 +787,7 @@ def test_legacy_mutators_return_busy_without_changing_row(file_db_app):
                     action()
 
     with (
-        patch("shuffify.services.scheduler_service.LOCK_WAIT_S", 0),
+        patch("raccoon.services.scheduler_service.LOCK_WAIT_S", 0),
         playlist_configuration_lock("target", timeout_s=0) as held,
     ):
         assert held

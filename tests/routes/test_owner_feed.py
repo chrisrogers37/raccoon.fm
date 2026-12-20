@@ -2,8 +2,8 @@
 
 import pytest
 
-from shuffify.models.db import ActivityLog, JobExecution, Schedule, db
-from shuffify.services.scheduler_service import SchedulerService
+from raccoon.models.db import ActivityLog, JobExecution, Schedule, db
+from raccoon.services.scheduler_service import SchedulerService
 from tests.contracts.test_page_contracts import check_response
 from tests.workspaces import make_workspace, session_values, workspace_of
 
@@ -105,8 +105,8 @@ def test_totals_require_a_matching_execution_and_schedule_owner(auth_client):
 def test_owner_review_is_idempotent_and_preserves_the_partial_playlist_hold(auth_client):
     from datetime import datetime, timedelta, timezone
 
-    from shuffify.models.activity_feed import WorkspaceFeedEvent
-    from shuffify.services.routine_incidents import drain_routine_incidents
+    from raccoon.models.activity_feed import WorkspaceFeedEvent
+    from raccoon.services.routine_incidents import drain_routine_incidents
 
     owner = workspace_of("user123")
     other = make_workspace("second-owner")
@@ -155,7 +155,7 @@ def test_feed_review_requires_current_csrf(csrf_client, csrf_headers, token_stat
 
 
 def test_feed_access_snapshot_tracks_credential_renewal(auth_client):
-    from shuffify.routes.activity_feed import _access
+    from raccoon.routes.activity_feed import _access
 
     workspace = workspace_of("user123")
     previous = _access(workspace.id)

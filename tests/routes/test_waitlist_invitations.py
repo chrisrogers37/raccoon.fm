@@ -9,7 +9,7 @@ import pytest
 from itsdangerous import URLSafeSerializer
 from sqlalchemy.exc import SQLAlchemyError
 
-from shuffify.models.db import (
+from raccoon.models.db import (
     InvitationEmailOutbox,
     User,
     WaitlistEntry,
@@ -18,10 +18,10 @@ from shuffify.models.db import (
     Workspace,
     db,
 )
-from shuffify.routes.waitlist import INVITATION_COOKIE, INVITATION_COOKIE_PATH
-from shuffify.services import google_oidc, invitations, waitlist
-from shuffify.services.google_oidc import GoogleIdentity
-from shuffify.services.user_service import GoogleInvitationRequired, UserService, UserServiceError
+from raccoon.routes.waitlist import INVITATION_COOKIE, INVITATION_COOKIE_PATH
+from raccoon.services import google_oidc, invitations, waitlist
+from raccoon.services.google_oidc import GoogleIdentity
+from raccoon.services.user_service import GoogleInvitationRequired, UserService, UserServiceError
 from tests.google_sign_in import unsigned_id_token
 from tests.routes.test_spotify_app import postgres_app as postgres_app
 from tests.routes.test_spotify_app import postgres_repository as postgres_repository

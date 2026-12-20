@@ -11,7 +11,7 @@ BACKEND = "https://backend.example.invalid"
 @pytest.fixture
 def origin_app(monkeypatch):
     from config import TestConfig
-    from shuffify import create_app
+    from raccoon import create_app
 
     monkeypatch.setattr(TestConfig, "PUBLIC_ORIGIN", FRONTEND, raising=False)
     monkeypatch.setattr(TestConfig, "WTF_CSRF_ENABLED", True)
@@ -117,7 +117,7 @@ def test_client_forwarded_host_cannot_authorize_a_hostile_referrer(origin_app):
 )
 def test_invalid_configured_public_origin_refuses_startup(monkeypatch, origin):
     from config import TestConfig
-    from shuffify import create_app
+    from raccoon import create_app
 
     monkeypatch.setattr(TestConfig, "PUBLIC_ORIGIN", origin, raising=False)
     with pytest.raises(ValueError, match="PUBLIC_ORIGIN"):
@@ -167,8 +167,8 @@ def test_a_local_http_origin_needs_no_canonical_host_outside_production(monkeypa
     """The test harness serves the site on a local http origin, where the
     browser and the app see the same host."""
     from config import TestConfig
-    from shuffify import create_app
-    from shuffify.csrf_origin import CanonicalCsrfOrigin
+    from raccoon import create_app
+    from raccoon.csrf_origin import CanonicalCsrfOrigin
 
     monkeypatch.setattr(TestConfig, "PUBLIC_ORIGIN", origin, raising=False)
     monkeypatch.setattr(TestConfig, "REDIS_URL", "")

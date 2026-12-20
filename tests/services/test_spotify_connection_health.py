@@ -12,20 +12,20 @@ import pytest
 from sqlalchemy import select
 
 from config import HARNESS_FAKE_CLIENT_ID as FAKE_CLIENT_ID
-from shuffify.enums import ActivityType, ConnectionStatus
-from shuffify.models.db import ActivityLog, Schedule, SpotifyConnection, Workspace, db
-from shuffify.services.auth_service import AuthenticationError, AuthService
-from shuffify.services.credential_refresher import LOCK_TIMEOUT_SECONDS
-from shuffify.services.executors.base_executor import JobExecutionError, JobExecutorService
-from shuffify.services.playlist_service import PlaylistAccessError, PlaylistService
-from shuffify.services.playlist_setup_service import PlaylistSetupService
-from shuffify.services.spotify_connection_health import SpotifyConnectionHealth
-from shuffify.services.token_service import TokenService
-from shuffify.services.user_service import UserService
-from shuffify.services.workspace_control import read_control
-from shuffify.spotify.credentials import credentials_for
-from shuffify.spotify.dispatch_guard import SpotifyDispatchBlocked
-from shuffify.spotify.exceptions import SpotifyGrantRevoked, SpotifyUserNotAllowed
+from raccoon.enums import ActivityType, ConnectionStatus
+from raccoon.models.db import ActivityLog, Schedule, SpotifyConnection, Workspace, db
+from raccoon.services.auth_service import AuthenticationError, AuthService
+from raccoon.services.credential_refresher import LOCK_TIMEOUT_SECONDS
+from raccoon.services.executors.base_executor import JobExecutionError, JobExecutorService
+from raccoon.services.playlist_service import PlaylistAccessError, PlaylistService
+from raccoon.services.playlist_setup_service import PlaylistSetupService
+from raccoon.services.spotify_connection_health import SpotifyConnectionHealth
+from raccoon.services.token_service import TokenService
+from raccoon.services.user_service import UserService
+from raccoon.services.workspace_control import read_control
+from raccoon.spotify.credentials import credentials_for
+from raccoon.spotify.dispatch_guard import SpotifyDispatchBlocked
+from raccoon.spotify.exceptions import SpotifyGrantRevoked, SpotifyUserNotAllowed
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
 from tests.services.test_credential_refresher import add_workspace, fake_refresh_token, refresher
 from tests.services.test_credential_refresher import fake_spotify as fake_spotify

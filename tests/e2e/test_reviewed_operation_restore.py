@@ -30,8 +30,8 @@ def interrupted_save(alice, fake):
     return parent, baseline
 
 
-def edit_outside_shuffify(user, playlist_id, uris):
-    """Reorder a playlist as its owner would in Spotify itself, without an operation in Shuffify."""
+def edit_outside_raccoon(user, playlist_id, uris):
+    """Reorder a playlist as its owner would in Spotify itself, without an operation in raccoon.fm."""
     token = tokens.mint("access", 3600, user=user, scope="playlist-modify-public playlist-modify-private",
                         client_id=HARNESS_FAKE_CLIENT_ID)
     response = requests.put(
@@ -73,7 +73,7 @@ def test_review_change_refuses_restore_before_writing_and_allows_fresh_review(al
     context = alice.ok("get", f"/operations/{parent['id']}/restore-context")["context"]
     current = fake.uris(TARGET)
     changed = current[1:] + current[:1]
-    edit_outside_shuffify("alice", TARGET, changed)
+    edit_outside_raccoon("alice", TARGET, changed)
     assert fake.uris(TARGET) == changed
     before = fake.playlist(TARGET)
     refused = alice.queued(f"/operations/{parent['id']}/restore", json={"reviewed": context["reviewed"]})

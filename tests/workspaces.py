@@ -7,10 +7,10 @@ from uuid import uuid4
 from cryptography.fernet import Fernet
 
 from config import TestConfig
-from shuffify.enums import ConnectionStatus
-from shuffify.models.db import SpotifyConnection, User, Workspace, db
-from shuffify.services.auth_service import token_binding
-from shuffify.services.spotify_connection_health import SpotifyConnectionHealth
+from raccoon.enums import ConnectionStatus
+from raccoon.models.db import SpotifyConnection, User, Workspace, db
+from raccoon.services.auth_service import token_binding
+from raccoon.services.spotify_connection_health import SpotifyConnectionHealth
 
 # A refresh token stored as the test app stores one, under its key.
 STORED_REFRESH_TOKEN = Fernet(TestConfig.TOKEN_ENCRYPTION_KEY.encode()).encrypt(b"test-refresh-token").decode()

@@ -1,5 +1,5 @@
 {
-  "_about": "Query parameters, request bodies, response shapes and scopes for the Web API operations shuffify calls, extracted from Spotify's published OpenAPI schema by scripts/extract-spotify-shapes.py. Structure only: no descriptions or example values. Regenerate with that script; do not edit by hand.",
+  "_about": "Query parameters, request bodies, response shapes and scopes for the Web API operations raccoon.fm calls, extracted from Spotify's published OpenAPI schema by scripts/extract-spotify-shapes.py. Structure only: no descriptions or example values. Regenerate with that script; do not edit by hand.",
   "source": "https://developer.spotify.com/reference/web-api/open-api-schema.yaml",
   "source_version": "1.0.0",
   "operations": {

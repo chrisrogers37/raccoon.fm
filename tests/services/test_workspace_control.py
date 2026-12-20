@@ -10,13 +10,13 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import Schedule, SpotifyConnection, db
-from shuffify.services import workspace_control
-from shuffify.services.auth_service import AuthService, bound_session_token
-from shuffify.services.credential_refresher import CredentialRefresher
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.user_service import UserService
-from shuffify.services.workspace_control import (
+from raccoon.models.db import Schedule, SpotifyConnection, db
+from raccoon.services import workspace_control
+from raccoon.services.auth_service import AuthService, bound_session_token
+from raccoon.services.credential_refresher import CredentialRefresher
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.user_service import UserService
+from raccoon.services.workspace_control import (
     WorkspaceAdmissionBlocked,
     _locked_dispatch,
     disconnect_workspace,
@@ -31,13 +31,13 @@ from shuffify.services.workspace_control import (
     withdraw_workspace,
     withdrawal_is_settled,
 )
-from shuffify.spotify.auth import SpotifyAuthManager
-from shuffify.spotify.credentials import SpotifyCredentials
-from shuffify.spotify.dispatch_guard import SpotifyDispatchBlocked, SpotifyDispatchBusy, guard_spotify_wire
-from shuffify.spotify.exceptions import SpotifyRefreshUnavailable
-from shuffify.spotify.http_client import SpotifyHTTPClient
-from shuffify.spotify.transport import request_with_deadline
-from shuffify.worker import OperationWorker
+from raccoon.spotify.auth import SpotifyAuthManager
+from raccoon.spotify.credentials import SpotifyCredentials
+from raccoon.spotify.dispatch_guard import SpotifyDispatchBlocked, SpotifyDispatchBusy, guard_spotify_wire
+from raccoon.spotify.exceptions import SpotifyRefreshUnavailable
+from raccoon.spotify.http_client import SpotifyHTTPClient
+from raccoon.spotify.transport import request_with_deadline
+from raccoon.worker import OperationWorker
 from tests.services.operations.test_read_deferral_budget import make_due
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
 from tests.services.test_credential_refresher import add_workspace
@@ -180,7 +180,7 @@ def test_withdrawal_can_commit_after_socket_write_before_response(postgres_app, 
 def test_paused_schedule_cannot_fire_and_resume_does_not_make_up_missed_slots(db_app):
     from datetime import timedelta
 
-    from shuffify.services.scheduled_admission import ineligible_fire
+    from raccoon.services.scheduled_admission import ineligible_fire
 
     workspace_id = saved_workspace("routine-owner").id
     schedule = Schedule(
@@ -201,7 +201,7 @@ def test_paused_schedule_cannot_fire_and_resume_does_not_make_up_missed_slots(db
 
 @pytest.mark.integration
 def test_pause_cutoff_survives_resume_when_another_transaction_locks_queued_row(postgres_app):
-    from shuffify.models.db import JobExecution
+    from raccoon.models.db import JobExecution
 
     ids = add_workspace()
     repository = OperationRepository()

@@ -7,7 +7,7 @@ from urllib.request import ProxyHandler, build_opener
 
 
 def main():
-    role = os.getenv("SHUFFIFY_PROCESS_ROLE", "api")
+    role = os.getenv("RACCOON_PROCESS_ROLE") or os.getenv("SHUFFIFY_PROCESS_ROLE", "api")
     if role not in {"api", "worker"}:
         return 1
     try:

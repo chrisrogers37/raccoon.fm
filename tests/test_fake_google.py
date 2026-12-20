@@ -7,7 +7,7 @@ import requests
 
 from harness.fake_google import create_app, load_people
 from harness.fake_google.app import CLIENT_ID, CLIENT_SECRET
-from shuffify.services import google_oidc
+from raccoon.services import google_oidc
 
 REDIRECT = "http://127.0.0.1:8000/auth/google/callback"
 STATE = "state-5d41"

@@ -4,13 +4,13 @@ from unittest.mock import create_autospec, patch
 
 import pytest
 
-from shuffify.models.db import JobExecution, Schedule, db
-from shuffify.services.operations.history import HistoryStore, get_history_scope
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.operations.runtime import OperationRuntime
-from shuffify.services.scheduler_service import SchedulerService
-from shuffify.services.state_service import StaleHistoryError, StateService
-from shuffify.spotify.api import SpotifyAPI
+from raccoon.models.db import JobExecution, Schedule, db
+from raccoon.services.operations.history import HistoryStore, get_history_scope
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.operations.runtime import OperationRuntime
+from raccoon.services.scheduler_service import SchedulerService
+from raccoon.services.state_service import StaleHistoryError, StateService
+from raccoon.spotify.api import SpotifyAPI
 from tests.workspaces import new_workspace, workspace_of
 
 
@@ -132,14 +132,14 @@ def test_library_uses_confirmed_history_and_never_rewrites_stale_flask_history(a
                                            "owner": {"id": "user123"}, "items": {"total": 1},
                                            "external_urls": {"spotify": "https://example.invalid/playlist"},
                                            "public": False}]
-    with patch("shuffify.routes.require_auth", autospec=True, return_value=api):
+    with patch("raccoon.routes.require_auth", autospec=True, return_value=api):
         response = auth_client.get("/api/library")
     assert response.status_code == 200
     assert response.json["sections"]["playlists"][0]["can_undo"] is True
     with auth_client.session_transaction() as session:
         assert session["playlist_states"] == legacy
         session["history_scope"] = get_history_scope({})
-    with patch("shuffify.routes.require_auth", autospec=True, return_value=api):
+    with patch("raccoon.routes.require_auth", autospec=True, return_value=api):
         other_scope = auth_client.get("/api/library")
     assert other_scope.json["sections"]["playlists"][0]["can_undo"] is False
 
@@ -156,7 +156,7 @@ def test_library_projection_prefers_authoritative_history_without_session_mirror
                                            "owner": {"id": "user123"}, "items": {"total": 1},
                                            "external_urls": {"spotify": "https://example.invalid/playlist"},
                                            "public": False}]
-    with patch("shuffify.routes.require_auth", autospec=True, return_value=api):
+    with patch("raccoon.routes.require_auth", autospec=True, return_value=api):
         response = auth_client.get("/api/library")
     assert response.status_code == 200
     assert response.json["sections"]["playlists"][0]["can_undo"] is True

@@ -9,13 +9,13 @@ from unittest.mock import create_autospec
 import pytest
 from jsonschema import Draft7Validator
 
-from shuffify.enums import BrokenReason, ConnectionStatus
-from shuffify.models.db import ActivityLog, JobExecution, PlaylistPreference, Schedule, db
-from shuffify.models.playlist import Playlist
-from shuffify.services import PlaylistNotFoundError, PlaylistService
-from shuffify.services.auth_notice import AUTH_NOTICE_CODES, CONNECT_NOTICE, CONNECT_NOTICE_CODES
-from shuffify.services.operations.repository import ACTIVE_STATES, TERMINAL_STATES
-from shuffify.spotify.api import SpotifyAPI
+from raccoon.enums import BrokenReason, ConnectionStatus
+from raccoon.models.db import ActivityLog, JobExecution, PlaylistPreference, Schedule, db
+from raccoon.models.playlist import Playlist
+from raccoon.services import PlaylistNotFoundError, PlaylistService
+from raccoon.services.auth_notice import AUTH_NOTICE_CODES, CONNECT_NOTICE, CONNECT_NOTICE_CODES
+from raccoon.services.operations.repository import ACTIVE_STATES, TERMINAL_STATES
+from raccoon.spotify.api import SpotifyAPI
 from tests.mutable_spotify import uri
 from tests.paths import api_path
 from tests.routes.test_core_routes import set_flow
@@ -89,7 +89,7 @@ def page_reads(monkeypatch):
         "items": [{"item": {"uri": row["uri"]}, "added_at": row["added_at"]} for row in tracks],
         "offset": 0, "total": len(tracks), "next": None,
     }
-    monkeypatch.setattr("shuffify.routes.require_auth", lambda: api)
+    monkeypatch.setattr("raccoon.routes.require_auth", lambda: api)
     monkeypatch.setattr(PlaylistService, "get_user_playlists", list_playlists)
     monkeypatch.setattr(PlaylistService, "get_playlist", load_playlist)
     monkeypatch.setattr(PlaylistService, "validate_user_can_edit", editable_playlist)

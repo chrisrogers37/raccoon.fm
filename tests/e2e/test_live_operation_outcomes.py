@@ -11,9 +11,9 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
 from config import HarnessConfig
-from shuffify.models.db import Schedule
-from shuffify.services.schedule_utils import schedule_revision
-from shuffify.services.worker_control import WorkerControlClient
+from raccoon.models.db import Schedule
+from raccoon.services.schedule_utils import schedule_revision
+from raccoon.services.worker_control import WorkerControlClient
 from tests.e2e.conftest import pid
 from tests.e2e.legacy_fixtures import seed_unavailable_legacy_source
 from tests.e2e.test_direct_live_actions import _lose_reply, _panel

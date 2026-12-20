@@ -1,4 +1,4 @@
-"""shuffify's real Spotify client, run against the fake Spotify over a real socket.
+"""raccoon.fm's real Spotify client, run against the fake Spotify over a real socket.
 
 tests/test_fake_spotify.py holds the fake to Spotify's documentation. This
 holds shuffify to the fake: the production SpotifyAuthManager, SpotifyAPI
@@ -9,7 +9,7 @@ records anything undocumented the client sends, or any call to an endpoint
 it does not serve, and every test fails at teardown unless that record is
 empty.
 
-Nothing leaves the machine: every Spotify URL shuffify builds
+Nothing leaves the machine: every Spotify URL raccoon.fm builds
 (tests/spotify_urls.py) is repointed at the fake, and guards fail the test
 on a lookup of any other host or a connection to anywhere else.
 """
@@ -25,16 +25,16 @@ from werkzeug.serving import make_server
 
 from config import HARNESS_FAKE_CLIENT_ID
 from harness.fake_spotify import create_app, spotify_id, tokens
-from shuffify.routes.playlist_pairs import PLAYLIST_ITEM_FIELDS
-from shuffify.services.base import ensure_private
-from shuffify.services.playlist_service import PlaylistAccessError, PlaylistService, scrape_playlist_metadata
-from shuffify.services.source_resolver import public_scraper_pathway
-from shuffify.services.source_resolver.public_scraper_pathway import PublicScraperPathway
-from shuffify.spotify import http_client
-from shuffify.spotify.api import SpotifyAPI
-from shuffify.spotify.auth import DEFAULT_SCOPES, SpotifyAuthManager, TokenInfo, code_challenge, new_code_verifier
-from shuffify.spotify.credentials import SpotifyCredentials
-from shuffify.spotify.exceptions import (
+from raccoon.routes.playlist_pairs import PLAYLIST_ITEM_FIELDS
+from raccoon.services.base import ensure_private
+from raccoon.services.playlist_service import PlaylistAccessError, PlaylistService, scrape_playlist_metadata
+from raccoon.services.source_resolver import public_scraper_pathway
+from raccoon.services.source_resolver.public_scraper_pathway import PublicScraperPathway
+from raccoon.spotify import http_client
+from raccoon.spotify.api import SpotifyAPI
+from raccoon.spotify.auth import DEFAULT_SCOPES, SpotifyAuthManager, TokenInfo, code_challenge, new_code_verifier
+from raccoon.spotify.credentials import SpotifyCredentials
+from raccoon.spotify.exceptions import (
     SpotifyAPIError,
     SpotifyForbiddenError,
     SpotifyNotFoundError,
@@ -477,8 +477,8 @@ def playlist_client(monkeypatch, request):
 @pytest.mark.parametrize("actor", ["bob", "alice", "carol"])
 def test_acknowledging_a_playlist_hold_checks_the_editor_at_confirmation(store, auth, playlist_client,
                                                                         monkeypatch, actor):
-    from shuffify.models.db import db
-    from shuffify.services.operations.repository import OperationRepository
+    from raccoon.models.db import db
+    from raccoon.services.operations.repository import OperationRepository
     from tests.workspaces import new_workspace, session_values
 
     auth_client = playlist_client
@@ -492,7 +492,7 @@ def test_acknowledging_a_playlist_hold_checks_the_editor_at_confirmation(store, 
     with auth_client.session_transaction() as session:
         session.update(session_values(editor))
     client = SpotifyAPI(log_in(auth, actor), auth)
-    monkeypatch.setattr("shuffify.routes.require_auth", lambda: client)
+    monkeypatch.setattr("raccoon.routes.require_auth", lambda: client)
     repo = OperationRepository()
     parent = repo.enqueue(kind="example", workspace_id=author.id, targets=[playlist.id], payload={})
     lease = repo.claim(operation_id=parent.id)
@@ -535,9 +535,9 @@ def test_acknowledging_a_playlist_hold_checks_the_editor_at_confirmation(store, 
 def test_hold_review_compares_only_the_editors_playlist_without_writing(
     store, auth, playlist_client, monkeypatch, case,
 ):
-    from shuffify.models.db import db
-    from shuffify.services.operations.planner import plan
-    from shuffify.services.operations.repository import OperationRepository
+    from raccoon.models.db import db
+    from raccoon.services.operations.planner import plan
+    from raccoon.services.operations.repository import OperationRepository
     from tests.workspaces import new_workspace, session_values
 
     playlist = store.playlists[pid("bob-road-trip")]
@@ -548,7 +548,7 @@ def test_hold_review_compares_only_the_editors_playlist_without_writing(
     with playlist_client.session_transaction() as session:
         session.update(session_values(editor))
     client = SpotifyAPI(log_in(auth, "bob"), auth)
-    monkeypatch.setattr("shuffify.routes.require_auth", lambda: client)
+    monkeypatch.setattr("raccoon.routes.require_auth", lambda: client)
     path = f"/api/playlist/{playlist.id}/operation-review"
     repo = OperationRepository()
     row = repo.enqueue(kind="example", workspace_id=author.id, targets=[playlist.id, "other"], payload={})
@@ -585,12 +585,12 @@ def test_hold_review_compares_only_the_editors_playlist_without_writing(
         monkeypatch.setattr(client, "get_playlist_items_raw", change)
 
     if case in {"missing_items", "access_lost", "unsupported", "shared", "incomplete"}:
-        from shuffify.services.workshop_commit_service import (
+        from raccoon.services.workshop_commit_service import (
             IncompletePlaylistRead,
             UnsupportedPlaylistItems,
             WorkshopCommitService,
         )
-        from shuffify.spotify.exceptions import SpotifyNotFoundError
+        from raccoon.spotify.exceptions import SpotifyNotFoundError
 
         def unavailable(*args, **kwargs):
             if case in {"shared", "incomplete"}:
@@ -630,8 +630,8 @@ def test_hold_review_compares_only_the_editors_playlist_without_writing(
 
 
 def sign_in_to_raid(client, auth, actor):
-    from shuffify.models.db import db
-    from shuffify.services.auth_service import session_token, token_binding
+    from raccoon.models.db import db
+    from raccoon.services.auth_service import session_token, token_binding
     from tests.workspaces import new_workspace, session_values
 
     workspace = new_workspace(actor, client_id=HARNESS_FAKE_CLIENT_ID)
@@ -651,7 +651,7 @@ def add_raid_source(client, target, source, auto_schedule):
 
 
 def raid_rows():
-    from shuffify.models.db import Schedule, UpstreamSource, db
+    from raccoon.models.db import Schedule, UpstreamSource, db
 
     db.session.expire_all()
     return ([{**row.to_dict(), "workspace_id": row.workspace_id}
@@ -716,7 +716,7 @@ def test_raid_add_url_rechecks_access_before_changing_existing_rows(
 
 
 def test_raid_add_url_rejects_a_stale_cached_account(store, auth, playlist_client):
-    from shuffify.models.db import db
+    from raccoon.models.db import db
     from tests.workspaces import new_workspace
 
     owner = new_workspace("bob")
@@ -740,7 +740,7 @@ def test_raid_add_url_rejects_a_stale_cached_account(store, auth, playlist_clien
 def test_raid_add_url_finishes_spotify_reads_before_first_mutation_lock(
     store, auth, playlist_client, monkeypatch, auto_schedule
 ):
-    from shuffify.services.playlist_lock import _target_lock
+    from raccoon.services.playlist_lock import _target_lock
 
     target, source = pid("bob-road-trip"), pid("erin-workout")
     sign_in_to_raid(playlist_client, auth, "alice")
@@ -757,7 +757,7 @@ def test_raid_add_url_finishes_spotify_reads_before_first_mutation_lock(
         return _target_lock(*args, **kwargs)
 
     monkeypatch.setattr(requests.Session, "send", observe_response)
-    monkeypatch.setattr("shuffify.services.playlist_lock._target_lock", observe_lock)
+    monkeypatch.setattr("raccoon.services.playlist_lock._target_lock", observe_lock)
     response = add_raid_source(playlist_client, target, source, auto_schedule)
     assert response.status_code == 200, response.json
     first_lock = events.index("lock")

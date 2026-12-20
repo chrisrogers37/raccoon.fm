@@ -8,7 +8,7 @@ import { securityHeaders } from "../security-headers.ts";
 import { buildVercelOutput } from "../scripts/build-vercel-output.mjs";
 
 async function fixture(run) {
-  const root = await mkdtemp(join(tmpdir(), "shuffify-static-output-"));
+  const root = await mkdtemp(join(tmpdir(), "raccoon-static-output-"));
   try {
     await mkdir(join(root, "dist", "assets"), { recursive: true });
     await writeFile(join(root, "dist", "index.html"), "<main>Application</main>");

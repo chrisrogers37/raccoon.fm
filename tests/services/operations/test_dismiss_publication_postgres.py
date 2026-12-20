@@ -4,10 +4,10 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import ActivityLog, PendingRaidTrack, RaidPlaylistLink
-from shuffify.services.operations.commands.dismiss_capture import capture_dismiss_all
-from shuffify.services.operations.commands.dismissal import pending_dismiss
-from shuffify.worker import OperationWorker
+from raccoon.models.db import ActivityLog, PendingRaidTrack, RaidPlaylistLink
+from raccoon.services.operations.commands.dismiss_capture import capture_dismiss_all
+from raccoon.services.operations.commands.dismissal import pending_dismiss
+from raccoon.worker import OperationWorker
 from tests.services.operations.test_dismiss_commands import inbox as inbox
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
 from tests.services.operations.test_routine_commands import routine as routine

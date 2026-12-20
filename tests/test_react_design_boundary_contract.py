@@ -60,7 +60,7 @@ def test_react_recipe_can_use_semantic_resets_and_current_color(monkeypatch, tmp
 
 
 @pytest.mark.parametrize("path", [
-    "new-theme.css", "shuffify/static/css/new-theme.css", "web/public/new-theme.css",
+    "new-theme.css", "raccoon/static/css/new-theme.css", "web/public/new-theme.css",
     "web/src/design/rogue.css", "web/src/design/generated/extra.css",
 ])
 def test_other_css_does_not_acquire_react_recipe_permission(monkeypatch, tmp_path, path):

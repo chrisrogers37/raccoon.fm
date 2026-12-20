@@ -4,11 +4,11 @@ from unittest.mock import Mock
 
 import pytest
 
-from shuffify.services.source_resolver.direct_api_pathway import (
+from raccoon.services.source_resolver.direct_api_pathway import (
     DirectAPIPathway,
 )
-from shuffify.spotify.api import SpotifyAPI
-from shuffify.spotify.exceptions import (
+from raccoon.spotify.api import SpotifyAPI
+from raccoon.spotify.exceptions import (
     SpotifyAPIError,
     SpotifyNotFoundError,
     SpotifyRateLimitError,

@@ -8,12 +8,12 @@ import pytest
 from sqlalchemy import delete, event, func, select
 from sqlalchemy.orm import Session
 
-from shuffify.models.activity_feed import OPERATION_TYPES, insert_feed_event
-from shuffify.models.activity_feed import WorkspaceFeedEvent as Event
-from shuffify.models.db import ActivityLog, JobExecution, Schedule, SpotifyGrantErasure, db
-from shuffify.models.workspace_control import WorkspaceControl
-from shuffify.services.account_closure import _delete_feed_page
-from shuffify.services.activity_feed import (
+from raccoon.models.activity_feed import OPERATION_TYPES, insert_feed_event
+from raccoon.models.activity_feed import WorkspaceFeedEvent as Event
+from raccoon.models.db import ActivityLog, JobExecution, Schedule, SpotifyGrantErasure, db
+from raccoon.models.workspace_control import WorkspaceControl
+from raccoon.services.account_closure import _delete_feed_page
+from raccoon.services.activity_feed import (
     FEED_TYPES,
     _event_rows,
     backfill_page,
@@ -256,7 +256,7 @@ def test_verified_run_summary_survives_both_import_orders_and_later_rollback(own
 
 
 def test_known_nonroutine_commands_report_safe_status_and_match_only_proven_effects(owner):
-    from shuffify.services.operations.commands.registry import COMMAND_SCHEMAS
+    from raccoon.services.operations.commands.registry import COMMAND_SCHEMAS
 
     assert set(OPERATION_TYPES) == set(COMMAND_SCHEMAS)
     assert set(OPERATION_TYPES.values()) <= set(FEED_TYPES)

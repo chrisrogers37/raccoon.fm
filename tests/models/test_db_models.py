@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from shuffify.models.db import LoginHistory, UpstreamSource, User, WorkshopSession, db
+from raccoon.models.db import LoginHistory, UpstreamSource, User, WorkshopSession, db
 from tests.workspaces import new_workspace
 
 

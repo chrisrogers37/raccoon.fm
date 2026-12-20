@@ -3,10 +3,10 @@
 import json
 from datetime import datetime, timedelta, timezone
 
-from shuffify.models.activity_feed import WorkspaceFeedEvent
-from shuffify.models.db import ActivityLog, JobExecution, Schedule, db
-from shuffify.services.agent_read import make_ref
-from shuffify.services.routine_incidents import drain_routine_incidents
+from raccoon.models.activity_feed import WorkspaceFeedEvent
+from raccoon.models.db import ActivityLog, JobExecution, Schedule, db
+from raccoon.services.agent_read import make_ref
+from raccoon.services.routine_incidents import drain_routine_incidents
 from tests.routes.test_agent_confirmed_changes import set_write
 from tests.routes.test_agent_connections import create, sign_in
 from tests.routes.test_agent_oauth import oauth_app as oauth_app

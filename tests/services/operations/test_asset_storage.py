@@ -3,9 +3,9 @@
 import pytest
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import ActivityLog, PlaylistPair, RaidPlaylistLink, db
-from shuffify.services.operations.commands.asset_capture import AssetCaptureRejected, capture_asset
-from shuffify.services.operations.commands.asset_storage import commit_asset
+from raccoon.models.db import ActivityLog, PlaylistPair, RaidPlaylistLink, db
+from raccoon.services.operations.commands.asset_capture import AssetCaptureRejected, capture_asset
+from raccoon.services.operations.commands.asset_storage import commit_asset
 from tests.workspaces import new_workspace
 
 

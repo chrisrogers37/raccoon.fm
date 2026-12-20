@@ -8,15 +8,15 @@ from unittest.mock import Mock, call
 import pytest
 
 from config import TestConfig
-from shuffify import create_app
-from shuffify.enums import BrokenReason, ConnectionStatus
-from shuffify.models.db import RoutineStarterVisit, Schedule, db
-from shuffify.models.workspace_control import WorkspaceControl
-from shuffify.routes import contexts
-from shuffify.services import AuthService, signed_digest
-from shuffify.services.routine_starter_eligibility import VISIT_ASSERTION_AGE_S
-from shuffify.services.workspace_control import disconnect_workspace, set_workspace_paused
-from shuffify.spotify.exceptions import SpotifyRateLimitError
+from raccoon import create_app
+from raccoon.enums import BrokenReason, ConnectionStatus
+from raccoon.models.db import RoutineStarterVisit, Schedule, db
+from raccoon.models.workspace_control import WorkspaceControl
+from raccoon.routes import contexts
+from raccoon.services import AuthService, signed_digest
+from raccoon.services.routine_starter_eligibility import VISIT_ASSERTION_AGE_S
+from raccoon.services.workspace_control import disconnect_workspace, set_workspace_paused
+from raccoon.spotify.exceptions import SpotifyRateLimitError
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
 from tests.workspaces import saved_workspace, session_values, workspace_of
 

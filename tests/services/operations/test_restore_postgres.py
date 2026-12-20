@@ -8,12 +8,12 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import ActivityLog, JobExecution
-from shuffify.services.operations.commands.restore import capture_command, operation_restore
-from shuffify.services.operations.history import HistoryStore
-from shuffify.services.operations.restoration import RestoreUnavailable, capture_restore
-from shuffify.services.operations.restore_review import build_context, read_metadata, read_tracks
-from shuffify.worker import OperationWorker
+from raccoon.models.db import ActivityLog, JobExecution
+from raccoon.services.operations.commands.restore import capture_command, operation_restore
+from raccoon.services.operations.history import HistoryStore
+from raccoon.services.operations.restoration import RestoreUnavailable, capture_restore
+from raccoon.services.operations.restore_review import build_context, read_metadata, read_tracks
+from raccoon.worker import OperationWorker
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
 from tests.services.operations.test_restore_command import restoration as restoration
 from tests.services.operations.test_routine_commands import routine as routine

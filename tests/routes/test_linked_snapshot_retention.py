@@ -7,9 +7,9 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import JobExecution, PlaylistSnapshot, db
-from shuffify.models.journal_storage import ARRAY_REF, ARRAY_TABLE
-from shuffify.services.operations.retention import cleanup_page, report_page
+from raccoon.models.db import JobExecution, PlaylistSnapshot, db
+from raccoon.models.journal_storage import ARRAY_REF, ARRAY_TABLE
+from raccoon.services.operations.retention import cleanup_page, report_page
 from tests.routes import test_owner_draft_commit as drafts
 from tests.routes.test_agent_routine_run import _dispatch
 from tests.routes.test_execution_retention import age, cleanup
@@ -38,7 +38,7 @@ def one_grant(agent, monkeypatch):
     # Every edit must use the same grant to supersede the same Undo scope.
     access = drafts.target(agent)
     monkeypatch.setattr(drafts, "target", lambda _: access)
-    monkeypatch.setattr("shuffify.routes.require_auth", lambda: agent.queued.api)
+    monkeypatch.setattr("raccoon.routes.require_auth", lambda: agent.queued.api)
 
 
 def moved(agent, position):

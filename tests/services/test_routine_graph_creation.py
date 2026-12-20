@@ -7,10 +7,10 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy.orm import Session
 
-from shuffify.models import ActivityLog, RoutineGraph, RoutineGraphMember, Schedule, db
-from shuffify.services.routine_draft import InvalidRoutineDraft
-from shuffify.services.routine_graph import draft_routine_graph, ready_nodes
-from shuffify.services.routine_graph_activation import (
+from raccoon.models import ActivityLog, RoutineGraph, RoutineGraphMember, Schedule, db
+from raccoon.services.routine_draft import InvalidRoutineDraft
+from raccoon.services.routine_graph import draft_routine_graph, ready_nodes
+from raccoon.services.routine_graph_activation import (
     GraphError,
     NewRoutine,
     accept_reviewed_graph,
@@ -18,8 +18,8 @@ from shuffify.services.routine_graph_activation import (
     review_graph,
     validate_members,
 )
-from shuffify.services.routine_graph_creation import TransientGraphError
-from shuffify.spotify.exceptions import SpotifyForbiddenError, SpotifyGrantRevoked, SpotifyReadTransientError
+from raccoon.services.routine_graph_creation import TransientGraphError
+from raccoon.spotify.exceptions import SpotifyForbiddenError, SpotifyGrantRevoked, SpotifyReadTransientError
 from tests.playlist_setup_fixtures import SetupSpotify, add_link, add_pair, add_source
 from tests.workspaces import new_workspace
 
@@ -197,8 +197,8 @@ def test_policy_failure_rolls_back_without_graph_or_rows(ws, api):
     args = graph_args((1, [], None), (2, [1], None))
     bindings = {1: NewRoutine("target"), 2: NewRoutine("mine1")}
     digest = review_graph(db.session, ws.id, args, bindings, api=api)["digest"]
-    with patch("shuffify.services.routine_graph_creation.MAX_PER_WORKSPACE", 1, create=True), \
-            patch("shuffify.services.routine_policy.MAX_PER_WORKSPACE", 1):
+    with patch("raccoon.services.routine_graph_creation.MAX_PER_WORKSPACE", 1, create=True), \
+            patch("raccoon.services.routine_policy.MAX_PER_WORKSPACE", 1):
         refused("routine_user_limit", lambda: accept(ws, api, args, bindings, digest=digest))
     db.session.rollback()
     assert Schedule.query.count() == 0 and RoutineGraph.query.count() == 0 and RoutineGraphMember.query.count() == 0

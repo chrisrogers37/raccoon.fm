@@ -8,16 +8,16 @@ import pytest
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import ActivityLog, JobExecution, db
-from shuffify.services import agent_read
-from shuffify.services.operations.history import HistoryError, HistoryStore, get_history_scope
-from shuffify.services.operations.journal import OperationDeferred
-from shuffify.services.operations.repository import LeaseLost, OperationRepository
-from shuffify.services.operations.runtime import OperationResult, OperationRuntime
-from shuffify.services.state_service import StateService
-from shuffify.spotify.api import SpotifyAPI
-from shuffify.spotify.auth import TokenInfo
-from shuffify.worker import OperationWorker
+from raccoon.models.db import ActivityLog, JobExecution, db
+from raccoon.services import agent_read
+from raccoon.services.operations.history import HistoryError, HistoryStore, get_history_scope
+from raccoon.services.operations.journal import OperationDeferred
+from raccoon.services.operations.repository import LeaseLost, OperationRepository
+from raccoon.services.operations.runtime import OperationResult, OperationRuntime
+from raccoon.services.state_service import StateService
+from raccoon.spotify.api import SpotifyAPI
+from raccoon.spotify.auth import TokenInfo
+from raccoon.worker import OperationWorker
 from tests.services.operations.test_worker_journal_integration import PLAYLIST, ProcessStopped, SpotifyWorld
 from tests.workspaces import new_workspace
 

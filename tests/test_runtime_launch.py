@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 @pytest.fixture(autouse=True)
 def _no_predeploy_create_schema(monkeypatch):
     """Keep a value set in the calling shell out of these process runs."""
-    monkeypatch.delenv("SHUFFIFY_PREDEPLOY_CREATE_SCHEMA", raising=False)
+    monkeypatch.delenv("RACCOON_PREDEPLOY_CREATE_SCHEMA", raising=False)
 
 
 def test_container_startup_never_invokes_flask_or_changes_the_command(tmp_path):
@@ -45,7 +45,7 @@ def test_container_startup_never_invokes_flask_or_changes_the_command(tmp_path):
 
 def test_predeploy_disables_scheduler_and_sets_only_the_migration_process_marker(tmp_path):
     binary = tmp_path / "flask"
-    binary.write_text('#!/bin/sh\nprintf "%s|%s|%s\\n" "$SCHEDULER_ENABLED" "$SHUFFIFY_MIGRATION_STEP" "$*"\n')
+    binary.write_text('#!/bin/sh\nprintf "%s|%s|%s\\n" "$SCHEDULER_ENABLED" "$RACCOON_MIGRATION_STEP" "$*"\n')
     binary.chmod(0o755)
     result = subprocess.run(
         ["sh", str(ROOT / "scripts/pre-deploy.sh")],
@@ -53,7 +53,7 @@ def test_predeploy_disables_scheduler_and_sets_only_the_migration_process_marker
             **os.environ,
             "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
             "SCHEDULER_ENABLED": "true",
-            "SHUFFIFY_MIGRATION_STEP": "0",
+            "RACCOON_MIGRATION_STEP": "0",
         },
         capture_output=True,
         text=True,
@@ -63,7 +63,7 @@ def test_predeploy_disables_scheduler_and_sets_only_the_migration_process_marker
 
 def test_predeploy_with_the_create_schema_variable_builds_then_upgrades(tmp_path):
     binary = tmp_path / "flask"
-    binary.write_text('#!/bin/sh\nprintf "%s|%s|%s\\n" "$SCHEDULER_ENABLED" "$SHUFFIFY_MIGRATION_STEP" "$*"\n')
+    binary.write_text('#!/bin/sh\nprintf "%s|%s|%s\\n" "$SCHEDULER_ENABLED" "$RACCOON_MIGRATION_STEP" "$*"\n')
     binary.chmod(0o755)
     result = subprocess.run(
         ["sh", str(ROOT / "scripts/pre-deploy.sh")],
@@ -71,8 +71,8 @@ def test_predeploy_with_the_create_schema_variable_builds_then_upgrades(tmp_path
             **os.environ,
             "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
             "SCHEDULER_ENABLED": "true",
-            "SHUFFIFY_MIGRATION_STEP": "0",
-            "SHUFFIFY_PREDEPLOY_CREATE_SCHEMA": "ep-made-up-123456",
+            "RACCOON_MIGRATION_STEP": "0",
+            "RACCOON_PREDEPLOY_CREATE_SCHEMA": "ep-made-up-123456",
         },
         capture_output=True,
         text=True,
@@ -170,7 +170,7 @@ def test_container_health_uses_the_selected_local_service(monkeypatch, role, sta
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            monkeypatch.setenv("SHUFFIFY_PROCESS_ROLE", role)
+            monkeypatch.setenv("RACCOON_PROCESS_ROLE", role)
             monkeypatch.setenv("PORT", str(server.server_port))
             monkeypatch.setenv("WORKER_CONTROL_PORT", str(server.server_port))
             monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:1")
@@ -198,7 +198,7 @@ def test_worker_health_checks_its_actual_control_port_when_the_api_port_differs(
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            monkeypatch.setenv("SHUFFIFY_PROCESS_ROLE", "worker")
+            monkeypatch.setenv("RACCOON_PROCESS_ROLE", "worker")
             monkeypatch.setenv("PORT", "1")
             monkeypatch.setenv("WORKER_CONTROL_PORT", str(server.server_port))
             assert runpy.run_path(str(ROOT / "scripts/container-health.py"))["main"]() == 0
@@ -232,7 +232,7 @@ def test_container_health_rejects_invalid_local_listener_configuration_without_n
     script = runpy.run_path(str(ROOT / "scripts/container-health.py"))
     opened = []
     script["main"].__globals__["build_opener"] = lambda *_: opened.append(True)
-    monkeypatch.setenv("SHUFFIFY_PROCESS_ROLE", role)
+    monkeypatch.setenv("RACCOON_PROCESS_ROLE", role)
     monkeypatch.setenv("PORT", port)
     monkeypatch.setenv("WORKER_CONTROL_PORT", control_port)
     assert script["main"]() == 1

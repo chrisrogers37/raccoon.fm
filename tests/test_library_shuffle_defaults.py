@@ -5,8 +5,8 @@ from unittest.mock import patch
 
 import pytest
 
-from shuffify.models.db import db
-from shuffify.services.user_settings_service import UserSettingsService
+from raccoon.models.db import db
+from raccoon.services.user_settings_service import UserSettingsService
 from tests.workspaces import new_workspace, workspace_of
 
 
@@ -90,8 +90,8 @@ def library_route(auth_client, sample_playlists):
     for playlist in sample_playlists:
         playlist["images"] = []
         playlist["external_urls"] = {"spotify": f"https://open.spotify.com/playlist/{playlist['id']}"}
-    with patch("shuffify.routes.require_auth", autospec=True, return_value=object()), patch(
-        "shuffify.routes.contexts.PlaylistService", autospec=True
+    with patch("raccoon.routes.require_auth", autospec=True, return_value=object()), patch(
+        "raccoon.routes.contexts.PlaylistService", autospec=True
     ) as playlists:
         playlists.return_value.get_user_playlists.return_value = sample_playlists
         workspace = workspace_of("user123")
@@ -141,7 +141,7 @@ def test_library_restore_eligibility_uses_actual_session_history(library_route, 
     "DashboardService.get_dashboard_data", "UserSettingsService.get_default_shuffle_settings",
 ])
 def test_library_personalization_failure_is_bounded_json_and_keeps_session(library_route, service):
-    with patch("shuffify.routes.contexts." + service, autospec=True, side_effect=RuntimeError("private failure")):
+    with patch("raccoon.routes.contexts." + service, autospec=True, side_effect=RuntimeError("private failure")):
         response = library_route.client.get("/api/library")
     assert response.status_code == 500
     assert response.json["success"] is False

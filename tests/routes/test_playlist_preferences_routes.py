@@ -17,7 +17,7 @@ from tests.paths import api_path
 class TestAuthRequired:
     """All endpoints require authentication."""
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_save_order_unauth(
         self, mock_auth, db_app
     ):
@@ -29,7 +29,7 @@ class TestAuthRequired:
             )
             assert resp.status_code == 401
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_toggle_hidden_unauth(
         self, mock_auth, db_app
     ):
@@ -41,7 +41,7 @@ class TestAuthRequired:
             )
             assert resp.status_code == 401
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_toggle_pinned_unauth(
         self, mock_auth, db_app
     ):
@@ -53,7 +53,7 @@ class TestAuthRequired:
             )
             assert resp.status_code == 401
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_reset_unauth(self, mock_auth, db_app):
         mock_auth.return_value = None
         with db_app.test_client() as c:
@@ -71,7 +71,7 @@ class TestAuthRequired:
 class TestSaveOrder:
     """Tests for POST /api/playlist-preferences/order."""
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_save_order_success(
         self, mock_auth, auth_client
     ):
@@ -87,7 +87,7 @@ class TestSaveOrder:
         assert data["success"] is True
         assert data["count"] == 3
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_save_order_empty_body(
         self, mock_auth, auth_client
     ):
@@ -99,7 +99,7 @@ class TestSaveOrder:
         )
         assert resp.status_code == 400
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_save_order_empty_list(
         self, mock_auth, auth_client
     ):
@@ -110,7 +110,7 @@ class TestSaveOrder:
         )
         assert resp.status_code == 400
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_save_order_invalid_format(
         self, mock_auth, auth_client
     ):
@@ -132,7 +132,7 @@ class TestSaveOrder:
 class TestToggleHidden:
     """Tests for POST toggle-hidden."""
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_toggle_hidden_success(
         self, mock_auth, auth_client
     ):
@@ -146,7 +146,7 @@ class TestToggleHidden:
         assert data["success"] is True
         assert data["is_hidden"] is True
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_toggle_hidden_twice(
         self, mock_auth, auth_client
     ):
@@ -171,7 +171,7 @@ class TestToggleHidden:
 class TestTogglePinned:
     """Tests for POST toggle-pinned."""
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_toggle_pinned_success(
         self, mock_auth, auth_client
     ):
@@ -195,7 +195,7 @@ class TestTogglePinned:
 class TestReset:
     """Tests for POST /api/playlist-preferences/reset."""
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_reset_success(
         self, mock_auth, auth_client
     ):
@@ -213,7 +213,7 @@ class TestReset:
         assert data["success"] is True
         assert data["count"] == 2
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_reset_empty(
         self, mock_auth, auth_client
     ):

@@ -5,10 +5,10 @@ from unittest.mock import patch
 
 import pytest
 
-from shuffify.models.playlist import Playlist
-from shuffify.services.playlist_service import PlaylistService
-from shuffify.services.track_lock_service import TrackLockService
-from shuffify.spotify.exceptions import SpotifyRateLimitError, SpotifyReadTransientError
+from raccoon.models.playlist import Playlist
+from raccoon.services.playlist_service import PlaylistService
+from raccoon.services.track_lock_service import TrackLockService
+from raccoon.spotify.exceptions import SpotifyRateLimitError, SpotifyReadTransientError
 from tests.mutable_spotify import uri
 from tests.routes.test_track_locks_routes import _observed_copies
 
@@ -17,7 +17,7 @@ def test_releasing_one_saved_pin_preserves_siblings_and_is_idempotent(auth_clien
     duplicate = uri(1)
     api = _observed_copies(duplicate, [None, None])
     path = "/api/workshop/pl1/locks"
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         pins = [
             auth_client.post(path + "/toggle", json={"track_uri": duplicate, "position": slot}).json["lock"]
             for slot in (0, 1)
@@ -45,8 +45,8 @@ def test_bootstrap_certifies_only_ambiguous_rows_in_the_rendered_order(auth_clie
     observed_dates = dates[::-1] if reordered else dates
     api = _observed_copies(duplicate, observed_dates)
     with (
-        patch("shuffify.routes.require_auth", return_value=api),
-        patch("shuffify.routes.contexts.PlaylistService", autospec=PlaylistService) as playlists,
+        patch("raccoon.routes.require_auth", return_value=api),
+        patch("raccoon.routes.contexts.PlaylistService", autospec=PlaylistService) as playlists,
     ):
         playlists.return_value.get_playlist.return_value = Playlist(
             "pl1", "Two copies", "user123", tracks=tracks,
@@ -77,8 +77,8 @@ def test_optional_pin_revision_failure_keeps_loaded_workshop_available(auth_clie
     api = _observed_copies(duplicate, [None, None])
     api.get_playlist_items_raw.side_effect = failure
     with (
-        patch("shuffify.routes.require_auth", return_value=api),
-        patch("shuffify.routes.contexts.PlaylistService", autospec=PlaylistService) as playlists,
+        patch("raccoon.routes.require_auth", return_value=api),
+        patch("raccoon.routes.contexts.PlaylistService", autospec=PlaylistService) as playlists,
     ):
         playlists.return_value.get_playlist.return_value = Playlist("pl1", "Two copies", "user123", tracks=tracks)
         playlists.return_value.get_user_playlists.return_value = []
@@ -93,7 +93,7 @@ def test_stale_tab_cannot_pin_an_indistinguishable_replacement(auth_client):
     api = _observed_copies(duplicate, [None, None])
     endpoint = "/api/workshop/pl1/locks"
     selection = {"track_uri": duplicate, "position": 1, "added_at": None}
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         refused = auth_client.post(f"{endpoint}/toggle", json={**selection, "expected_snapshot_id": "old"})
         assert (refused.status_code, refused.json["error_code"]) == (409, "stale_pin_baseline")
         wrong_row = auth_client.post(
@@ -118,7 +118,7 @@ def test_snapshot_bound_lock_id_must_still_belong_to_selected_copy(auth_client, 
     url = "/api/workshop/pl1/locks/toggle"
     api = _observed_copies(duplicate, [date, date])
     body = {"track_uri": duplicate, "position": 0, "added_at": date, "expected_snapshot_id": "fresh"}
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         first = auth_client.post(url, json=body)
         assert first.status_code == 200
         pin = first.json["lock"]
@@ -170,7 +170,7 @@ def test_snapshot_bound_dated_lock_id_follows_only_a_complete_unique_date(auth_c
     url = "/api/workshop/pl1/locks/toggle"
     api = _observed_copies(duplicate, [date, other])
     body = {"track_uri": duplicate, "position": 0, "added_at": date, "expected_snapshot_id": "fresh"}
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         created = auth_client.post(url, json=body)
         assert created.status_code == 200, created.json
     pin = created.json["lock"]
@@ -179,7 +179,7 @@ def test_snapshot_bound_dated_lock_id_follows_only_a_complete_unique_date(auth_c
     dates = {"date": date, "other": other, None: None}
     moved = _observed_copies(duplicate, [dates[key] for key in rows])
     moved.get_playlist.return_value["snapshot_id"] = "after"
-    with patch("shuffify.routes.require_auth", return_value=moved):
+    with patch("raccoon.routes.require_auth", return_value=moved):
         reply = auth_client.post(url, json={
             **body, "lock_id": pin["id"], "position": position,
             "added_at": dates[rows[position]], "expected_snapshot_id": "after",
@@ -201,14 +201,14 @@ def test_unanchored_dated_id_refuses_a_fresh_tie_even_at_the_saved_slot(auth_cli
     date, other = "2026-10-16T00:00:00Z", "2026-10-17T00:00:00Z"
     endpoint = "/api/workshop/pl1/locks"
     body = {"track_uri": duplicate, "position": 1, "added_at": date}
-    with patch("shuffify.routes.require_auth", return_value=_observed_copies(duplicate, [other, date])):
+    with patch("raccoon.routes.require_auth", return_value=_observed_copies(duplicate, [other, date])):
         created = auth_client.post(f"{endpoint}/toggle", json=body)
     assert created.status_code == 200
     pin = created.json["lock"]
     assert "occurrence_snapshot_id" not in pin
 
     api = _observed_copies(duplicate, [date, date])
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         refused = auth_client.post(f"{endpoint}/toggle", json={
             **body, "lock_id": pin["id"], "expected_snapshot_id": "fresh",
         })
@@ -236,14 +236,14 @@ def test_revision_bound_id_tolerates_missing_dates_but_not_known_conflicts(
     endpoint = "/api/workshop/pl1/locks"
     api = _observed_copies(duplicate, [date, initial_date])
     body = {"track_uri": duplicate, "position": 1, "added_at": initial_date, "expected_snapshot_id": "fresh"}
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         created = auth_client.post(f"{endpoint}/toggle", json=body)
     assert created.status_code == 200
     pin = created.json["lock"]
     assert pin["occurrence_snapshot_id"] == "fresh"
 
     same_revision = _observed_copies(duplicate, [date, observed_date])
-    with patch("shuffify.routes.require_auth", return_value=same_revision):
+    with patch("raccoon.routes.require_auth", return_value=same_revision):
         reply = auth_client.post(f"{endpoint}/toggle", json={
             **body, "lock_id": pin["id"], "added_at": observed_date,
         })
@@ -263,7 +263,7 @@ def test_snapshot_bound_pin_does_not_rebind_after_an_external_revision(auth_clie
     selected_date = date if date_known else None
     api = _observed_copies(duplicate, [date, selected_date])
     body = {"track_uri": duplicate, "position": 1, "added_at": selected_date, "expected_snapshot_id": "fresh"}
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         created = auth_client.post(f"{endpoint}/toggle", json=body)
         assert created.status_code == 200, created.json
         pin = created.json["lock"]
@@ -295,7 +295,7 @@ def test_snapshot_bound_legacy_upgrade_uses_observed_predating_copies(auth_clien
     duplicate = uri(1)
     endpoint = "/api/workshop/pl1/locks"
     selection = {"track_uri": duplicate, "position": 2}
-    with patch("shuffify.routes.require_auth", return_value=_observed_copies(duplicate, [])):
+    with patch("raccoon.routes.require_auth", return_value=_observed_copies(duplicate, [])):
         first = auth_client.post(f"{endpoint}/toggle", json=selection)
     assert first.status_code == 200
     pin = first.json["lock"]
@@ -308,7 +308,7 @@ def test_snapshot_bound_legacy_upgrade_uses_observed_predating_copies(auth_clien
         None: None,
     }
     api = _observed_copies(duplicate, [dates[row] for row in rows])
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         reply = auth_client.post(f"{endpoint}/toggle", json={
             **selection, "position": position, "lock_id": pin["id"],
             "added_at": dates[rows[position]], "expected_snapshot_id": "fresh",
@@ -337,7 +337,7 @@ def test_tokenless_positional_create_requires_provable_date_uniqueness(auth_clie
     duplicate = uri(1)
     endpoint = "/api/workshop/pl1/locks"
     api = _observed_copies(duplicate, dates)
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         result = auth_client.post(f"{endpoint}/toggle", json={
             "track_uri": duplicate, "position": 0, "added_at": dates[0],
         })

@@ -11,17 +11,17 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import text
 
-from shuffify.enums import ActivityType
-from shuffify.models.db import ActivityLog, PlaylistPair, RaidPlaylistLink, Schedule, UpstreamSource, db
-from shuffify.schemas import SetupImpactRequest, SetupSaveRequest
-from shuffify.schemas.playlist_setup_requests import SetupChange
-from shuffify.services import activity_log_service
-from shuffify.services import playlist_setup_service as setup
-from shuffify.services.live_review_scope import STEP_ROWS
-from shuffify.services.playlist_lock import playlist_configuration_lock, playlist_lock
-from shuffify.services.playlist_service import PlaylistAccessError, PlaylistNotFoundError
-from shuffify.services.playlist_setup_service import PlaylistSetupService
-from shuffify.spotify.exceptions import SpotifyForbiddenError, SpotifyRateLimitError
+from raccoon.enums import ActivityType
+from raccoon.models.db import ActivityLog, PlaylistPair, RaidPlaylistLink, Schedule, UpstreamSource, db
+from raccoon.schemas import SetupImpactRequest, SetupSaveRequest
+from raccoon.schemas.playlist_setup_requests import SetupChange
+from raccoon.services import activity_log_service
+from raccoon.services import playlist_setup_service as setup
+from raccoon.services.live_review_scope import STEP_ROWS
+from raccoon.services.playlist_lock import playlist_configuration_lock, playlist_lock
+from raccoon.services.playlist_service import PlaylistAccessError, PlaylistNotFoundError
+from raccoon.services.playlist_setup_service import PlaylistSetupService
+from raccoon.spotify.exceptions import SpotifyForbiddenError, SpotifyRateLimitError
 from tests.playlist_setup_fixtures import (
     TARGET,
     SetupSpotify,
@@ -941,7 +941,7 @@ def test_save_refuses_an_expired_mismatched_or_malformed_acknowledgment(workspac
     def save(changes, acknowledgment, *, now=None):
         body = {"configuration_revision": reviewed["configuration_revision"], "changes": changes,
                 "acknowledgment": acknowledgment}
-        with patch("shuffify.services.signed_digest.time.time", return_value=now or token["issued_at"] + 60):
+        with patch("raccoon.services.signed_digest.time.time", return_value=now or token["issued_at"] + 60):
             return PlaylistSetupService.save(api, workspace, TARGET, SetupSaveRequest.model_validate(body))
 
     cases = [
