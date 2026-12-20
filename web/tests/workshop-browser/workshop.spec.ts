@@ -1763,3 +1763,35 @@ test("numeric group placement blocks held slots and explains a manual crossing",
   await expect(check(5)).toBeDisabled();
   expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
 });
+
+test("numeric group exits an armed range when its anchor becomes held", async ({ page }) => {
+  const calls = await start(page, "workshop-happy", "/workshop/target", 3);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const rows = page.locator("[data-occurrence]");
+  const check = (n: number) => rows.nth(n - 1).getByRole("checkbox");
+  await button("Select tracks").click();
+  await check(2).click();
+  await button("Select through").click();
+  await expect(page.getByText(/From #2/)).toBeVisible();
+  await button("Playlist tools").click();
+  await button("Track locks").click();
+  await expect(page.getByText("No tracks are held.")).toBeVisible();
+  const track = workshopTrack(2);
+  await page.route("**/api/workshop/target/locks", (route) =>
+    route.fulfill({ json: { success: true, locks: [{
+      id: 7, spotify_playlist_id: "target", track_uri: track.uri,
+      position: 1, lock_tier: "super", added_at: track.added_at,
+      created_at: "2026-02-01T00:00:00Z", expires_at: null,
+    }] } }),
+  );
+  await button("Refresh locks").click();
+  await expect(page.getByRole("button", {name: "Unlock", exact: true})).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(check(2)).toBeDisabled();
+  await expect(page.getByText(/From #/)).toHaveCount(0);
+  await expect(page.locator("[data-marked]")).toHaveCount(0);
+  await button("Clear selection").press("Shift+Tab");
+  await expect(check(1)).toBeFocused();
+  expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
+});

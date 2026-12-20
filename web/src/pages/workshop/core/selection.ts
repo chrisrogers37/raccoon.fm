@@ -36,6 +36,8 @@ export function survivingSelection({ working, selection, locks }: WorkshopState)
   return {
     keys,
     anchor: selection.anchor && available.has(selection.anchor) ? selection.anchor : null,
-    active: selection.active && available.has(selection.active) ? selection.active : keys[0] ?? null,
+    active: selection.active && available.has(selection.active)
+      ? selection.active
+      : keys[0] ?? available.values().next().value ?? null,
   };
 }

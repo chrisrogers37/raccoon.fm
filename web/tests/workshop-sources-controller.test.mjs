@@ -1446,6 +1446,26 @@ test("undo removal restores the exact duplicate and cancels just its auto-archiv
   assert.equal(h.c.hasRetainedWork(), false);
 });
 
+test("Archive removal after a group move undoes only the removal and its staging", async () => {
+  const { c, t, calls } = await harness();
+  await t.initialize();
+  const [first, second, duplicate] = c.getSnapshot().working;
+  assert.equal(c.beginSelection(duplicate.key), true);
+  assert.equal(c.toggleTrack(second.key), true);
+  assert.equal(c.moveSelection(c.previewMove(1)), true);
+  c.clearSelection();
+  const moved = c.getSnapshot().working;
+  assert.deepEqual(moved, [second, duplicate, first]);
+  assert.equal(await c.requestRemoval(duplicate.key, async () => "archive"), true);
+  assert.deepEqual(t.getSnapshot().archiveQueue, [uri(1)]);
+  assert.equal(c.undoOrder(), true);
+  assert.deepEqual(c.getSnapshot().working, moved);
+  assert.deepEqual(t.getSnapshot().archiveQueue, []);
+  assert.equal(c.canUndoOrder(), false);
+  assert.equal(c.canRedoOrder(), false);
+  assert.deepEqual(calls.filter(({ init }) => init.method !== "GET"), []);
+});
+
 test("returning clean reloads the playlist while returning dirty preserves the edits", async () => {
   let next = context();
   const h = await harness((path) => path === "/api/workshop/target" ? json(next) : null);

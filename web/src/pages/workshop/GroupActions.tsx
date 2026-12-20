@@ -78,7 +78,7 @@ export function GroupActions({
       role="region"
       aria-label="Selected tracks"
       onKeyDown={(event) => {
-        if (tabsBackOut(event)) {
+        if (selection.active && tabsBackOut(event)) {
           event.preventDefault();
           focusCheck(selection.active);
         }
