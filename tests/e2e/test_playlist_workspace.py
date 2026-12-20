@@ -199,6 +199,31 @@ def _settle(page):
     page.evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
 
 
+@pytest.mark.parametrize("playlist", [ON_REPEAT, LONG_HAUL])
+def test_group_move_and_undo_keep_exact_copies_local(fake, open_session, playlist):
+    unchanged = fake.playlist(playlist)
+    s = open_session(375, 812)
+    page = s.page
+    page.goto(f"{APP}/workshop/{playlist}", wait_until="networkidle")
+    before = _shown(page)
+    page.get_by_role("button", name="Select tracks", exact=True).click()
+    for index in (2, 0):
+        _rows(page).nth(index).get_by_role("checkbox").check()
+    page.get_by_role("button", name="Move", exact=True).click()
+    page.get_by_label("First final position").fill("4")
+    page.get_by_role("button", name="Apply move").click()
+    expected = [row for i, row in enumerate(before) if i not in (0, 2)]
+    expected[3:3] = [before[0], before[2]]
+    assert _shown(page) == expected
+    page.get_by_role("button", name="Undo move", exact=True).click()
+    assert _shown(page) == before
+    for index in (0, 2):
+        expect(_rows(page).nth(index).get_by_role("checkbox")).to_be_checked()
+    assert not s.writes("POST", _commit(playlist))
+    assert fake.playlist(playlist) == unchanged
+    s.assert_clean()
+
+
 @pytest.mark.parametrize("width,height", SIZES)
 def test_on_repeat_moves_and_removes_one_occurrence_by_keyboard(fake, open_session, width, height):
     unchanged = fake.playlist(ON_REPEAT)

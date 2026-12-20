@@ -3,6 +3,7 @@ for (const [scenario, title] of [
   ["workshop-happy", "Evening Collection"],
   ["workshop-empty", "Evening Collection"],
   ["workshop-long", "Evening Collection"],
+  ["workshop-section", "Evening Collection"],
   ["workshop-not-found", "Playlist unavailable"],
 ] as const)
   test(`deterministic ${scenario} scenario`, async ({ page }) => {

@@ -9,6 +9,7 @@ export const workshopScenarios = [
   "workshop-hold",
   "workshop-empty",
   "workshop-long",
+  "workshop-section",
   "workshop-read-error",
   "workshop-not-found",
   "workshop-lost",
@@ -24,6 +25,7 @@ export const workshopScenarios = [
   "workshop-auth-loss",
   "workshop-admission-error",
 ] as const;
+const sectionTrackCount = 555;
 export const workshopURI = (n: number) =>
   `spotify:track:${String(n).padStart(22, "0")}`;
 export function workshopTrack(
@@ -49,26 +51,36 @@ export function workshopContext(
   id = "target",
   scenario = "workshop-happy",
 ): WorkshopContext {
+  const section = scenario === "workshop-section";
+  const tracks = section
+    ? Array.from({ length: sectionTrackCount }, (_, i) =>
+        workshopTrack(i === 23 ? 5 : i + 1),
+      )
+    : scenario === "workshop-empty"
+      ? []
+      : scenario === "workshop-long"
+        ? Array.from({ length: 60 }, (_, i) => workshopTrack(i + 1))
+        : [
+            workshopTrack(1),
+            workshopTrack(2),
+            workshopTrack(1, "2026-02-01T12:00:00Z"),
+          ];
   return {
     success: true,
+    ...(section ? { snapshot_id: `fixture-${id}-initial` } : {}),
     playlist: {
       id,
       name: id === "target" ? "Evening Collection" : "Morning Collection",
       owner_id: "alice",
       description: "A place for the next arrangement.",
-      total_tracks: scenario === "workshop-empty" ? 0 : 3,
+      total_tracks: section
+        ? sectionTrackCount
+        : scenario === "workshop-empty"
+          ? 0
+          : 3,
       public: false,
     },
-    tracks:
-      scenario === "workshop-empty"
-        ? []
-        : scenario === "workshop-long"
-          ? Array.from({ length: 60 }, (_, i) => workshopTrack(i + 1))
-          : [
-              workshopTrack(1),
-              workshopTrack(2),
-              workshopTrack(1, "2026-02-01T12:00:00Z"),
-            ],
+    tracks,
     algorithms: [],
     upstream_sources: {},
     previous:
@@ -229,14 +241,16 @@ export function createWorkshopFixtures(scenario: string) {
             id: "target",
             name: "Evening Collection",
             image_url: "https://i.scdn.co/image/target",
-            track_count: 3,
+            track_count:
+              scenario === "workshop-section" ? sectionTrackCount : 3,
             spotify_url: "https://open.spotify.com/playlist/target",
           },
           {
             id: "morning",
             name: "Morning Collection",
             image_url: "https://i.scdn.co/image/morning",
-            track_count: 3,
+            track_count:
+              scenario === "workshop-section" ? sectionTrackCount : 3,
             spotify_url: "https://open.spotify.com/playlist/morning",
           },
         ],

@@ -79,6 +79,12 @@ Landing copy, five fictional sample tracks and the Raid/Drip/Rotate/Schedules wa
 
 Find in playlist matches song, artist or album. Use #555 for a position and Return to matches after a jump.
 
+Choose **Select tracks** or open one song’s Actions and choose **Select more**. Check the copies to move. Shift-click or Shift-Space adds a range. On touch, choose **Select through**, tap the other end and confirm the count. Find keeps all rows in playlist order and leaves the checks alone. Choose the count to see names, positions and copy numbers.
+
+Choose **Move** and enter the first position in the finished playlist. Twelve songs moved to 251 occupy 251–262 in their previous playlist order. Check the neighboring songs before applying. Held copies cannot be checked, and the destination cannot include a currently held position. A manual move can cross a held song and change its number. The preview flags this before you apply.
+
+The moved copies stay checked. Use **Show end** to inspect the other edge, or **Clear** to return to single-song controls and drag. Escape cancels a range or placement first. Undo restores the previous checks along with the song order. Try the two identical copies at positions 5 and 24 in fixture mode at `/workshop/target?scenario=workshop-section`.
+
 Undo and Redo in the shared editing bar remember the last 20 moves, applied shuffles, Inbox groups and released Inbox links while this Workshop stays open. Redo uses the exact same copies, pending links and shuffle order without requesting another preview. An applied edit after Undo replaces the remaining Redo steps. Opening Review keeps history. Submitting a playlist save clears it immediately, even if the request fails.
 
 Other additions, removals, Archive staging, lock changes, replacing or discarding the draft, losing access or leaving Workshop end that sequence. Changed source settings can invalidate Inbox edits. A removal still has its own single Undo, including any associated local Archive staging. These controls make no Spotify writes and do not restore saved versions.
