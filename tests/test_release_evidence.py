@@ -165,6 +165,7 @@ def test_complete_inventory_excludes_extra_consumers_and_drift(scenario, evidenc
     ("worker.scheduler.connected", False),
     ("worker.scheduler.registered_generation", "stale-generation"),
     ("worker.scheduler.registration_refreshed", False),
+    ("worker.scheduler.scheduler_running", False),
     ("web.api_origin_id", "other-origin"),
     ("web.asset_digest", "sha256:" + "e" * 64),
     ("web.live_deployment_id", "web-candidate"),
@@ -190,6 +191,22 @@ def test_old_worker_alongside_current_leader_is_still_a_consumer(scenario, evide
     rows = evidence["inventory"]["serving"]
     rows.append({**_serving(evidence, "worker"), "deployment_id": "old-worker", "boot_id": "standby"})
     _check(scenario, evidence)
+
+
+def test_fingerprint_hex_case_does_not_change_identity(scenario, evidence):
+    sha = "abcde" * 8
+    target = scenario["target"]
+    target["candidate_sha"] = sha
+    target["tested_merge_sha"] = sha.upper()
+    for item in scenario["timeline"]:
+        item["observation"]["candidate_sha"] = sha
+    evidence["observation"]["candidate_sha"] = sha.upper()
+    evidence["checks"]["tested_sha"] = sha.upper()
+    for artifact in evidence["artifacts"].values():
+        artifact["candidate_sha"] = sha.upper()
+    evidence["artifacts"]["api"]["digest"] = "sha256:" + "A" * 64
+    evidence["web"]["asset_digest"] = "sha256:" + "D" * 64
+    _check(scenario, evidence, expected="MATCHED")
 
 
 def test_serving_and_build_records_cannot_retarget_the_planned_digest(scenario, evidence):

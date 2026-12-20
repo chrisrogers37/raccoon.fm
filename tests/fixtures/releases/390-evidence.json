@@ -109,7 +109,8 @@
       "connected": true,
       "connected_generation": "fixture-generation-2",
       "registered_generation": "fixture-generation-2",
-      "registration_refreshed": true
+      "registration_refreshed": true,
+      "scheduler_running": true
     }
   },
   "web": {

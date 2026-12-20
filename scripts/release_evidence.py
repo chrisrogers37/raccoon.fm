@@ -11,6 +11,7 @@ _ARTIFACT_KEYS = ("deployment_id", "digest", "build_id")
 _BOOT_KEYS = (*_ARTIFACT_KEYS, "boot_id")
 _WEB_KEYS = ("api_origin_id", "asset_digest")
 _DIGEST = r"sha256:[0-9a-fA-F]{64}"
+_FINGERPRINTS = {"candidate_sha", "candidate_tree", "digest", "asset_digest"}
 _MISSING_IDS = {"unknown", "none", "null", "n/a"}
 _MUTABLE_ARTIFACT_IDS = {"main", "latest"}
 
@@ -21,7 +22,13 @@ def _require(condition, reason):
 
 
 def _same_fields(left, right, keys):
-    return all(left[key] == right[key] for key in keys)
+    for key in keys:
+        first, second = left[key], right[key]
+        if key in _FINGERPRINTS and isinstance(first, str) and isinstance(second, str):
+            first, second = first.lower(), second.lower()
+        if first != second:
+            return False
+    return True
 
 
 def _identifier(value, *, artifact=False):
@@ -59,9 +66,10 @@ def _tested_candidate(checks, target):
     for check_run_id in checks["check_run_ids"]:
         _identifier(check_run_id)
     status._number(checks["skipped_count"])
+    tested = {"candidate_sha": checks["tested_sha"], "candidate_tree": checks["tested_tree"]}
     _require(
-        checks["tested_sha"] == target["candidate_sha"] == target["tested_merge_sha"]
-        and checks["tested_tree"] == target["candidate_tree"],
+        _same_fields(tested, target, tested)
+        and target["candidate_sha"].lower() == target["tested_merge_sha"].lower(),
         "the tested commit and tree must match the planned release candidate",
     )
     _require(
@@ -197,7 +205,7 @@ def _worker_ready(worker, serving, database_id, observed_at, now):
     scheduler = worker["scheduler"]
     status._fields(scheduler, (
         "database_id", "leader_deployment_id", "leader_boot_id", "connected", "connected_generation",
-        "registered_generation", "registration_refreshed",
+        "registered_generation", "registration_refreshed", "scheduler_running",
     ))
     _require(scheduler["database_id"] == database_id, "scheduler is connected to a different database")
     _identifier(scheduler["connected_generation"])
@@ -206,8 +214,9 @@ def _worker_ready(worker, serving, database_id, observed_at, now):
         and scheduler["leader_boot_id"] == serving["boot_id"]
         and scheduler["connected"] is True
         and scheduler["registered_generation"] == scheduler["connected_generation"]
-        and scheduler["registration_refreshed"] is True,
-        "the serving worker's leadership, connection or generation registration is unverified",
+        and scheduler["registration_refreshed"] is True
+        and scheduler["scheduler_running"] is True,
+        "the serving worker's leadership, connection, generation registration or scheduler is unverified",
     )
 
 

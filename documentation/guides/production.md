@@ -390,6 +390,8 @@ Use provider-qualified build IDs. A shared build ID must refer to the same
 digest. Record a redacted database identity for the API, worker queue and
 scheduler's direct connection. Each must match the inspected database. The
 latest successful queue check must come from the currently serving worker boot.
+Confirm that the connected leader is running the scheduler after it refreshes
+registrations for the current generation.
 Before promotion the previous web deployment still serves traffic.
 Check the staged build separately, including its API origin and asset digest.
 After promotion, collect fresh evidence for the live candidate.
