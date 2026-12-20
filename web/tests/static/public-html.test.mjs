@@ -127,6 +127,8 @@ test("production assets exclude fixture router, transport and recorded API data"
     "__foundation",
     "foundation-fixture-intent",
     "fixture-csrf",
+    "workshop-overview",
+    "Draft overview",
     "Alice",
     "FixtureApp",
   ])
