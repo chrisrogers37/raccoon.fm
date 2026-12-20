@@ -78,7 +78,7 @@ export function DraftOverview({
               <p>
                 <strong>{first.track.name}</strong>
                 {" · "}
-                {first.track.artists.filter(Boolean).join(", ") || "Artist unknown"}
+                {first.track.artists.filter(Boolean).join(", ") || "Artist unavailable"}
                 {" · "}{positions.length} copies
               </p>
               {positions.map((position) => {

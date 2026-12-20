@@ -73,9 +73,11 @@ function workshopOverviewTracks(): WorkshopTrack[] {
   };
   const credits: Record<number, (string | null)[]> = {
     41: ["Still Harbor"],
+    247: ["Kestrel Hours", "Lumen"],
     248: ["Lumen"],
     249: ["Lumen", "Fern Atlas"],
     250: ["Lumen"],
+    251: ["Mica Lane", "Lumen"],
     352: [null, "Mara Vale"],
     353: [""],
     418: ["Still Harbor"],
@@ -88,9 +90,7 @@ function workshopOverviewTracks(): WorkshopTrack[] {
       position === 418
         ? workshopTrack(41, "2026-02-01T12:00:00Z")
         : workshopTrack(position);
-    const artist = artists[index % artists.length]!;
-    const trackArtists = credits[position] ?? [artist];
-    if (position === 247 || position === 251) trackArtists.push("Lumen");
+    const trackArtists = credits[position] ?? [artists[index % artists.length]!];
     const descriptor = descriptors[index % descriptors.length];
     const subject =
       subjects[(index + Math.floor(index / descriptors.length)) % subjects.length];
