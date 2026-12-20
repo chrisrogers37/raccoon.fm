@@ -926,6 +926,7 @@ test("undo and redo replay the exact move and shuffle, including identical copie
 test("21 moves evict only the oldest whole edit and keep 20 steps in both directions", async () => {
   const { c, calls } = await harness();
   const size = calls.length;
+  const start = c.getSnapshot().revision;
   const states = [c.getSnapshot().working];
   for (let i = 1; i <= 21; i++) {
     c.moveOccurrence(c.getSnapshot().working[0].key, 3);
@@ -942,7 +943,7 @@ test("21 moves evict only the oldest whole edit and keep 20 steps in both direct
     assert.deepEqual(c.getSnapshot().working, states[i]);
   }
   assert.equal(c.redoOrder(), false);
-  assert.equal(c.getSnapshot().revision, 61);
+  assert.equal(c.getSnapshot().revision, start + 61);
   assert.equal(calls.length, size);
 });
 

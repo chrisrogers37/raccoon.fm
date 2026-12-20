@@ -215,6 +215,10 @@ export function createToolsController(
     releaseLocks = null;
     fn?.();
   };
+  // A refresh pauses editing and expires old previews. Only new lock facts
+  // should invalidate order history. Include copy evidence even if the same
+  // slots remain held, independent of response order.
+  let installedLocks: { revision: number; facts: string } | undefined;
   function installLocks() {
     if (!confirmedLocks || installing || !canRead()) return;
     installing = true;
@@ -230,10 +234,21 @@ export function createToolsController(
           undefined,
           view.baselineSnapshotId,
         );
+        const facts = JSON.stringify(
+          [...items].sort((a, b) => a.id - b.id).map((lock) => [
+            Object.entries(lock).sort(([a], [b]) => a.localeCompare(b)),
+            groups.get(lock.id),
+            pinnedBaseline === view.baseline ? pinnedRows.get(lock.id) : null,
+          ]),
+        );
+        const unchanged =
+          installedLocks?.revision === view.lockRevision &&
+          installedLocks.facts === facts;
         if (
           core.permission("locks").allowed &&
-          core.setLocks((view) => lockResolution(items, view, groups).held)
+          (unchanged || core.setLocks((view) => lockResolution(items, view, groups).held))
         ) {
+          installedLocks = { revision: core.getSnapshot().lockRevision, facts };
           confirmedLocks = null;
           pinGroups = groups;
           const conflict = lockConflict(items);
@@ -269,6 +284,7 @@ export function createToolsController(
     if (reason === "save")
       pinGroups = new Map([...pinGroups].filter(([, group]) => group.kind === "snapshot-bound"));
     // Reload or save can leave the cached pins out of sync with the new rows.
+    installedLocks = undefined;
     lockReadGeneration++;
     lockPending = null;
     confirmedLocks = null;

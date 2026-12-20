@@ -77,6 +77,8 @@ Landing copy, five fictional sample tracks and the Raid/Drip/Rotate/Schedules wa
 
 `npm run test:public-browser` tests the production build on port 4174 in Chromium at 360/1440px, with a synthetic signed-out session supplied by the test runner. It checks actual raw HTML, no-JavaScript reading/navigation/native validation, hydration, legal copy, consent keyboard submission, exact login fields, route heading/title/current links, preview/undo, reduced motion, branding, artwork tokens, 44px targets and strict CSP. It writes public screenshots to `evidence/`. The separate foundation browser matrix still exercises its fixture build at 4173. Run them sequentially because both build the same `dist/` directory.
 
+## Workshop
+
 Find in playlist matches song, artist or album. Use #555 for a position and Return to matches after a jump.
 
 Choose **Select tracks** or open one song’s Actions and choose **Select more**. Check the copies to move. Shift-click or Shift-Space adds a range. On touch, choose **Select through**, tap the other end and confirm the count. Find keeps all rows in playlist order and leaves the checks alone. Choose the count to see names, positions and copy numbers.

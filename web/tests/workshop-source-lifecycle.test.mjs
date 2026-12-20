@@ -364,6 +364,28 @@ test("history preserves unchanged staging and stops at a source-only change or r
     assert.equal(calls.length, size);
   }
 });
+test("a shuffle during retained work can be undone once cleanup finishes", async () => {
+  const h = await harness();
+  const { c } = h;
+  h.setStaging([]);
+  const pending = { ...task(), operationId: null, status: "ready" };
+  h.setWork([pending]);
+  const { working } = c.getSnapshot();
+  const input = c.getPreviewInput();
+  assert.equal(c.permission("preview").allowed, true);
+  assert.equal(c.applyPreview(input, input.track_uris, [2, 1, 0]), true);
+  const swapped = [...working].reverse();
+  assert.deepEqual(c.getSnapshot().working, swapped);
+  assert.equal(c.undoOrder(), false);
+  h.setWork([{ ...pending, status: "running" }]);
+  h.setWork([]);
+  assert.equal(c.undoOrder(), true);
+  assert.deepEqual(c.getSnapshot().working, working);
+  assert.equal(c.redoOrder(), true);
+  assert.deepEqual(c.getSnapshot().working, swapped);
+  assert.deepEqual(h.events, []);
+});
+
 test("reorder, preview, replacement, adoption and reset never fabricate manual archive events", async () => {
   const h = await harness();
   h.setStaging([]);
