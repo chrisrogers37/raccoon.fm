@@ -17,10 +17,7 @@
   grid-template-columns: minmax(0, 1fr) auto .75rem;
   align-items: center;
   gap: .25rem .625rem;
-  inline-size: 100%;
   padding-block: .65rem;
-  text-align: start;
-  white-space: normal;
 }
 
 .sh-overview-count {
@@ -56,15 +53,19 @@
   white-space: nowrap;
 }
 
-.sh-overview-preview .sh-overview-name + span {
+.sh-overview-name + span {
   flex: none;
 }
 
+.sh-overview .sh-overview-section-toggle,
 .sh-overview .sh-overview-toggle {
   inline-size: 100%;
-  justify-content: start;
   text-align: start;
   white-space: normal;
+}
+
+.sh-overview .sh-overview-toggle {
+  justify-content: start;
 }
 
 .sh-overview-section {

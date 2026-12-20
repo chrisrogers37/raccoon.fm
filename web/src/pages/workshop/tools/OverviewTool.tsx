@@ -91,7 +91,7 @@ export function OverviewTool({ controller, overview }: WorkshopToolContext) {
       {sections.map(({ id, label, empty }) => {
         const entries = groups[id];
         const first = entries[0];
-        const expanded = view.section === id;
+        const sectionOpen = view.section === id;
         const description = `${previewId}-${id}`;
         const openIndex = entries.findIndex((group) => group.id === view.group);
         const page = openIndex < 0
@@ -103,7 +103,7 @@ export function OverviewTool({ controller, overview }: WorkshopToolContext) {
               <Button
                 variant="secondary"
                 className="sh-overview-section-toggle"
-                aria-expanded={expanded}
+                aria-expanded={sectionOpen}
                 aria-label={`${label} · ${entries.length}`}
                 aria-describedby={description}
                 onClick={() => openSection(id)}
@@ -121,7 +121,7 @@ export function OverviewTool({ controller, overview }: WorkshopToolContext) {
                 </span>
               </Button>
             </h3>
-            {expanded && (
+            {sectionOpen && (
               <div className="sh-overview-section">
                 {id === "artists" && (
                   <p className="sh-text-muted">Counts use the first listed artist name. Different artists can share a name.</p>

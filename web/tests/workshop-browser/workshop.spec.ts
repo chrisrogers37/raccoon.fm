@@ -1908,7 +1908,9 @@ test("Playlist overview finds exact copies, preserves Find and selection, and ma
   }
   await panel.getByRole("button", { name: "Close", exact: true }).click();
   expect(await keys()).toEqual(before);
-  await expect(page.locator(".sh-workshop-draft-footer")).toContainText("No unsaved changes");
+  // The footer hides its draft status while tracks are being selected.
+  await page.getByRole("button", { name: "Clear selection" }).click();
+  await expect(page.getByText("No unsaved changes")).toBeVisible();
   expect(calls).toEqual(initialCalls);
 });
 
