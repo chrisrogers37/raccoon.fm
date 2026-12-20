@@ -7,7 +7,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
 
-from shuffify.models.db import SpotifyConnection, User, Workspace, db
+from raccoon.models.db import SpotifyConnection, User, Workspace, db
 from tests.postgres_server import LOCAL_HOSTS
 
 REFRESH_TOKEN = "encrypted-refresh-token-fake"

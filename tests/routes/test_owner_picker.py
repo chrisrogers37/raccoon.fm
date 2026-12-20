@@ -1,7 +1,7 @@
 """Read-only picker and live inspection against retained outcomes, with no provider transport."""
 
-from shuffify.models.db import JobExecution, db
-from shuffify.services import agent_read
+from raccoon.models.db import JobExecution, db
+from raccoon.services import agent_read
 from tests.routes.test_cli_oauth import issue
 from tests.routes.test_mcp_playlist_targets import URL, connected, provider
 from tests.routes.test_mcp_playlist_targets import api as api

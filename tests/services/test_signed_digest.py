@@ -6,7 +6,7 @@ from unittest.mock import patch
 import pytest
 from flask import Flask
 
-from shuffify.services import signed_digest
+from raccoon.services import signed_digest
 
 PURPOSE = "shuffify.setup.ack.v1"
 PAYLOAD = {"workspace_id": 7, "target_id": "target", "configuration_revision": "a" * 64, "change_hash": "b" * 64}
@@ -30,7 +30,7 @@ def test_a_token_round_trips_with_exactly_three_keys(app_ctx):
 
 
 def test_issue_defaults_to_the_current_time(app_ctx):
-    with patch("shuffify.services.signed_digest.time.time", return_value=NOW + 0.9):
+    with patch("raccoon.services.signed_digest.time.time", return_value=NOW + 0.9):
         token = signed_digest.issue(PURPOSE, PAYLOAD)
         assert token["issued_at"] == NOW
         assert signed_digest.verify(PURPOSE, PAYLOAD, token, max_age_s=1) is None
@@ -109,7 +109,7 @@ def test_a_malformed_token_is_refused_as_malformed(app_ctx, mutate):
 
 def test_signatures_are_compared_in_constant_time(app_ctx):
     token = signed_digest.issue(PURPOSE, PAYLOAD, now=NOW)
-    with patch("shuffify.services.signed_digest.hmac.compare_digest", wraps=hmac.compare_digest) as compare:
+    with patch("raccoon.services.signed_digest.hmac.compare_digest", wraps=hmac.compare_digest) as compare:
         assert signed_digest.verify(PURPOSE, PAYLOAD, token, max_age_s=60, now=NOW) is None
     compare.assert_called_once_with(token["signature"], token["signature"])
 

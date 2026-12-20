@@ -10,8 +10,8 @@ import logging
 import pytest
 from flask import Flask
 
-from shuffify.error_handlers import register_error_handlers
-from shuffify.services import (
+from raccoon.error_handlers import register_error_handlers
+from raccoon.services import (
     AlreadyAtOriginalError,
     AuthenticationError,
     InvalidAlgorithmError,
@@ -27,8 +27,8 @@ from shuffify.services import (
     StateError,
     TokenValidationError,
 )
-from shuffify.spotify.dispatch_guard import SpotifyDispatchBusy
-from shuffify.spotify.exceptions import SpotifyQuotaExceededError, SpotifyRateLimitError
+from raccoon.spotify.dispatch_guard import SpotifyDispatchBusy
+from raccoon.spotify.exceptions import SpotifyQuotaExceededError, SpotifyRateLimitError
 
 MARKER = "upstream-7f3c.internal:5432"
 # Errors whose handlers answer with a fixed message or the error's public_message.
@@ -187,7 +187,7 @@ class TestHandlersAnswerWithFixedMessages:
 
     @pytest.mark.parametrize("name", sorted(WRAPPING_ERRORS))
     def test_the_cause_is_logged_and_kept_out_of_the_reply(self, client, caplog, name):
-        with caplog.at_level(logging.ERROR, logger="shuffify.error_handlers"):
+        with caplog.at_level(logging.ERROR, logger="raccoon.error_handlers"):
             response = client.get(f"/raise/wrapped/{name}")
 
         assert MARKER not in response.get_data(as_text=True)

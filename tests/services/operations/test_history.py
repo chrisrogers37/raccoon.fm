@@ -5,10 +5,10 @@ from copy import deepcopy
 import pytest
 from sqlalchemy import create_engine
 
-from shuffify.models.db import db
-from shuffify.services.operations.history import HistoryError, HistoryStore, get_history_scope
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.state_service import StaleHistoryError, StateService
+from raccoon.models.db import db
+from raccoon.services.operations.history import HistoryError, HistoryStore, get_history_scope
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.state_service import StaleHistoryError, StateService
 from tests.workspaces import add_owners
 
 

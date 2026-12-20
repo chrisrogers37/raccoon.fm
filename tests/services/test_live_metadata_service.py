@@ -5,9 +5,9 @@ from unittest.mock import patch
 
 import pytest
 
-from shuffify.services.live_metadata_service import LiveMetadataService
-from shuffify.services.live_review_bindings import scope_fingerprint
-from shuffify.spotify.exceptions import (
+from raccoon.services.live_metadata_service import LiveMetadataService
+from raccoon.services.live_review_bindings import scope_fingerprint
+from raccoon.spotify.exceptions import (
     SpotifyAuthError,
     SpotifyForbiddenError,
     SpotifyNotFoundError,

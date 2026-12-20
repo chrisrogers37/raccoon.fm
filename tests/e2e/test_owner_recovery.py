@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 
-from shuffify.models.db import JobExecution
+from raccoon.models.db import JobExecution
 from tests.e2e.owner_clients import SURFACES
 from tests.e2e.test_activity_incident_journey import LONG, MIX, create_daily, verified_partial_hold, writes
 from tests.e2e.test_activity_incident_journey import database as database

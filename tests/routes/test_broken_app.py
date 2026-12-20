@@ -14,12 +14,12 @@ from unittest.mock import create_autospec, patch
 
 import pytest
 
-from shuffify.models.db import BlockingIncidentAlert, Schedule, SpotifyConnection, db
-from shuffify.services.auth_service import AuthService
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.scheduled_admission import admit_scheduled, build_cadence
-from shuffify.spotify.api import SpotifyAPI
-from shuffify.spotify.exceptions import (
+from raccoon.models.db import BlockingIncidentAlert, Schedule, SpotifyConnection, db
+from raccoon.services.auth_service import AuthService
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.scheduled_admission import admit_scheduled, build_cadence
+from raccoon.spotify.api import SpotifyAPI
+from raccoon.spotify.exceptions import (
     SpotifyAPIError,
     SpotifyAppRejected,
     SpotifyGrantRevoked,
@@ -36,7 +36,7 @@ from tests.workspaces import break_connection
 
 REASONS = ["app_rejected", "access_revoked", "user_not_allowed"]
 # The web's Spotify client builder, behind every guarded route.
-BUILD = "shuffify.routes.AuthService.get_authenticated_api"
+BUILD = "raccoon.routes.AuthService.get_authenticated_api"
 # The fake refuses each token grant with these faults.
 TOKEN_REFUSALS = {"app_rejected": "app_rejected", "access_revoked": "grant_revoked"}
 

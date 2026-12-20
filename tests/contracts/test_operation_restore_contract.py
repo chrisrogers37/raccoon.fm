@@ -8,7 +8,7 @@ from tests.services.operations.test_routine_commands import routine as routine
 
 def test_actual_review_request_and_queued_operation_match_generated_schemas(restoration, sample_token, monkeypatch):
     browser = client(restoration, sample_token)
-    monkeypatch.setattr("shuffify.routes.require_auth", lambda: restoration.factory(restoration.workspace))
+    monkeypatch.setattr("raccoon.routes.require_auth", lambda: restoration.factory(restoration.workspace))
     base = f"/api/operations/{restoration.parent_id}"
     body = check_response(browser.get(base + "/restore-context"), "operation-restore-context")
     request = {"reviewed": body["context"]["reviewed"]}

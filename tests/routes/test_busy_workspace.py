@@ -6,9 +6,9 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy.exc import OperationalError
 
-from shuffify.models.db import User, db
-from shuffify.routes import require_auth_and_db
-from shuffify.spotify.dispatch_guard import (
+from raccoon.models.db import User, db
+from raccoon.routes import require_auth_and_db
+from raccoon.spotify.dispatch_guard import (
     SpotifyDispatchBusy,
     SpotifyDispatchBusyCancel,
     authorize_spotify_wire,
@@ -31,7 +31,7 @@ def test_a_view_that_falls_back_on_any_exception_still_answers_busy_and_keeps_no
         return {"success": True}, 200
 
     auth_client.application.add_url_rule("/api/busy-write", view_func=require_auth_and_db(busy_write))
-    with patch("shuffify.routes.require_auth", return_value=object()), busy_workspace():
+    with patch("raccoon.routes.require_auth", return_value=object()), busy_workspace():
         response = auth_client.get("/api/busy-write")
     assert_busy_answer(response)
     # The request's own session, still open: the flushed row is gone.
@@ -63,8 +63,8 @@ def test_dispatch_database_failure_is_not_reported_as_a_spotify_api_error(auth_c
     failure = OperationalError(None, None, RuntimeError("database unavailable"))
     auth_client.application.add_url_rule("/api/guarded-profile", view_func=require_auth_and_db(profile))
 
-    with patch("shuffify.services.workspace_control.require_current_grant", side_effect=failure), patch(
-        "shuffify.error_handlers.report_blocking_incident"
+    with patch("raccoon.services.workspace_control.require_current_grant", side_effect=failure), patch(
+        "raccoon.error_handlers.report_blocking_incident"
     ) as incident:
         response = auth_client.get("/api/guarded-profile")
 

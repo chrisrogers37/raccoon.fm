@@ -14,8 +14,8 @@ from pathlib import Path
 
 import pytest
 
-from shuffify.loopback import local_origin
-from shuffify.spotify.endpoints import SpotifyBaseURLError
+from raccoon.loopback import local_origin
+from raccoon.spotify.endpoints import SpotifyBaseURLError
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -50,13 +50,13 @@ def test_the_url_table_names_every_spotify_url_shuffify_binds():
     import inspect
     import pkgutil
 
-    import shuffify
-    from shuffify.spotify import endpoints
+    import raccoon
+    from raccoon.spotify import endpoints
     from tests.spotify_urls import SPOTIFY_URLS
 
     bases = (endpoints.API_BASE_URL, endpoints.ACCOUNTS_BASE_URL, endpoints.OPEN_BASE_URL)
     bound = set()
-    for info in pkgutil.walk_packages(shuffify.__path__, "shuffify."):
+    for info in pkgutil.walk_packages(raccoon.__path__, "raccoon."):
         module = importlib.import_module(info.name)
         if module is endpoints:
             continue
@@ -84,7 +84,7 @@ def test_override_moves_every_url_to_the_local_origin():
         """
         import json, os
         import pytest  # noqa: F401 -- config.py skips load_dotenv() under pytest
-        from shuffify import create_app
+        from raccoon import create_app
         from tests.test_spotify_endpoints import _spotify_urls
         csp = create_app("testing").test_client().get("/health").headers["Content-Security-Policy"]
         print(json.dumps(_spotify_urls(csp)))
@@ -114,10 +114,10 @@ def test_non_loopback_override_fails_at_import(monkeypatch):
     """A remote override must stop the process, not warn: the secret goes there.
 
     Loads a fresh, unregistered copy of the module (it imports only the
-    standard library and shuffify.loopback), so nothing already imported is
+    standard library and raccoon.loopback), so nothing already imported is
     affected.
     """
-    spec = importlib.util.spec_from_file_location("_endpoints_probe", REPO_ROOT / "shuffify/spotify/endpoints.py")
+    spec = importlib.util.spec_from_file_location("_endpoints_probe", REPO_ROOT / "raccoon/spotify/endpoints.py")
     monkeypatch.setenv("SPOTIFY_BASE_URL", "https://spotify-proxy.example.com")
     with pytest.raises(Exception, match="bare loopback origin"):
         spec.loader.exec_module(importlib.util.module_from_spec(spec))

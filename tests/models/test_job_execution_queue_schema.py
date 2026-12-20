@@ -15,7 +15,7 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.schema import CreateIndex
 
-from shuffify.models.db import JobExecution, Schedule, UTCDateTime
+from raccoon.models.db import JobExecution, Schedule, UTCDateTime
 from tests.postgres_server import LOCAL_HOSTS
 
 ROOT = Path(__file__).resolve().parents[2]

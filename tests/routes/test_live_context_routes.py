@@ -7,9 +7,9 @@ import pytest
 from werkzeug.datastructures import MultiDict
 from werkzeug.exceptions import InternalServerError
 
-from shuffify.models.db import ActivityLog, JobExecution, PlaylistSnapshot
-from shuffify.services.live_review_bindings import scope_fingerprint
-from shuffify.spotify.exceptions import SpotifyError
+from raccoon.models.db import ActivityLog, JobExecution, PlaylistSnapshot
+from raccoon.services.live_review_bindings import scope_fingerprint
+from raccoon.spotify.exceptions import SpotifyError
 from tests.busy_workspace import assert_busy_answer, busy_workspace, over_the_wire
 from tests.mutable_spotify import MutableSpotify, uri
 from tests.paths import api_path
@@ -46,7 +46,7 @@ def metadata():
 
 
 def as_user(api):
-    return patch("shuffify.routes.require_auth", return_value=api)
+    return patch("raccoon.routes.require_auth", return_value=api)
 
 
 # --- Review context -------------------------------------------------------
@@ -91,8 +91,8 @@ def test_review_body_must_be_one_exact_json_object(auth_client, api, send):
 @pytest.mark.parametrize("status", [401, 503])
 def test_review_preflight_failures_change_nothing_and_may_load_again(auth_client, api, status):
     with (
-        patch("shuffify.routes.require_auth", return_value=None if status == 401 else api),
-        patch("shuffify.is_db_available", return_value=status != 503),
+        patch("raccoon.routes.require_auth", return_value=None if status == 401 else api),
+        patch("raccoon.is_db_available", return_value=status != 503),
     ):
         response = post_context(auth_client, TARGET, {"kind": "undo"})
     assert response.status_code == status
@@ -122,7 +122,7 @@ def test_reviewed_shuffle_runs_the_reviewed_options_once(auth_client, api):
         scope = post_context(auth_client, TARGET, {"kind": "shuffle", "form": SHUFFLE_FORM}).get_json()[
             "context"]["review_binding"]["scope"]
         with patch(
-            "shuffify.services.live_playlist_service.ShuffleService.execute",
+            "raccoon.services.live_playlist_service.ShuffleService.execute",
             return_value=[uri(2), uri(2), uri(1)],
         ) as execute:
             response = post_and_run(auth_client, api, api_path(f"/shuffle/{TARGET}"), data={
@@ -139,7 +139,7 @@ def test_options_changed_after_review_dispatch_nothing(auth_client, api):
     with as_user(api):
         scope = post_context(auth_client, TARGET, {"kind": "shuffle", "form": SHUFFLE_FORM}).get_json()[
             "context"]["review_binding"]["scope"]
-        with patch("shuffify.services.live_playlist_service.ShuffleService.execute") as execute:
+        with patch("raccoon.services.live_playlist_service.ShuffleService.execute") as execute:
             response = post_and_run(auth_client, api, api_path(f"/shuffle/{TARGET}"), data={
                 **SHUFFLE_FORM, "section_count": "5", "reviewed_scope": scope,
             })
@@ -318,8 +318,8 @@ def test_a_copied_matching_hash_never_authorizes(auth_client, api, metadata, kin
 
 def inspect(client, body):
     with (
-        patch("shuffify.services.playlist_lock._target_lock") as lock,
-        patch("shuffify.services.live_playlist_service.ShuffleService.execute") as execute,
+        patch("raccoon.services.playlist_lock._target_lock") as lock,
+        patch("raccoon.services.live_playlist_service.ShuffleService.execute") as execute,
     ):
         response = client.post(INSPECT, json=body)
     lock.assert_not_called()
@@ -421,7 +421,7 @@ def test_check_requests_must_be_one_exact_variant(auth_client, api, body):
 
 @pytest.mark.parametrize("body,kind", [({"kind": "tracks"}, "track_inspection"), ({"kind": "privacy"}, "privacy")])
 def test_check_preflight_failure_is_unknown_never_no_effect(auth_client, api, body, kind):
-    with patch("shuffify.routes.require_auth", return_value=None):
+    with patch("raccoon.routes.require_auth", return_value=None):
         response = inspect(auth_client, body)
     assert response.status_code == 401
     response_body = response.get_json()
@@ -445,7 +445,7 @@ def test_a_busy_workspace_check_gets_the_shared_busy_answer(auth_client, api, me
 @pytest.mark.parametrize("path,body", [(CONTEXT, {"kind": "undo"}), (INSPECT, {"kind": "tracks"})])
 @pytest.mark.parametrize("failure,status", [(InternalServerError(), 500), (SpotifyError("unavailable"), 500)])
 def test_failures_outside_the_route_body_are_never_cached(auth_client, path, body, failure, status):
-    with patch("shuffify.routes.require_auth", side_effect=failure):
+    with patch("raccoon.routes.require_auth", side_effect=failure):
         response = auth_client.post(path, json=body)
     assert response.status_code == status
     assert response.headers["Cache-Control"] == "no-store"
@@ -495,7 +495,7 @@ def test_privacy_binding_in_the_query_is_malformed_never_legacy(auth_client, met
     ({"kind": "other"}, "live_context", "parse_context_request"),
 ])
 def test_unexpected_review_failure_reports_the_validated_kind(auth_client, api, body, kind, failure_site):
-    with as_user(api), patch(f"shuffify.routes.playlists.{failure_site}", side_effect=RuntimeError("unavailable")):
+    with as_user(api), patch(f"raccoon.routes.playlists.{failure_site}", side_effect=RuntimeError("unavailable")):
         response = post_context(auth_client, TARGET, body)
     assert response.status_code == 502
     operation = response.get_json()["operation"]

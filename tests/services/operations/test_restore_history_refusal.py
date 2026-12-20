@@ -1,8 +1,8 @@
 """A pre-dispatch history refusal must not indefinitely reserve the parent restoration."""
 
-from shuffify.models.db import ActivityLog
-from shuffify.services.operations.history import HistoryError, HistoryStore
-from shuffify.services.operations.restore_attempts import conclusively_no_dispatch
+from raccoon.models.db import ActivityLog
+from raccoon.services.operations.history import HistoryError, HistoryStore
+from raccoon.services.operations.restore_attempts import conclusively_no_dispatch
 from tests.services.operations.test_restore_command import restoration as restoration
 from tests.services.operations.test_routine_commands import routine as routine
 

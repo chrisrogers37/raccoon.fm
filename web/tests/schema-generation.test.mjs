@@ -13,7 +13,7 @@ function run(directory, check = false) {
 }
 
 test('schema check catches missing, stale, and obsolete generated files', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'shuffify-contracts-'));
+  const directory = await mkdtemp(join(tmpdir(), 'raccoon-contracts-'));
   try {
     const generated = run(directory);
     assert.equal(generated.status, 0, generated.stderr);

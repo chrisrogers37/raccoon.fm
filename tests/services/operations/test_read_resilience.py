@@ -10,14 +10,14 @@ import pytest
 import requests
 from sqlalchemy import update
 
-from shuffify.models.db import JobExecution, db
-from shuffify.services.operations.journal import OperationDeferred
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.spotify.api import SpotifyAPI
-from shuffify.spotify.auth import TokenInfo
-from shuffify.spotify.deadline import SpotifyDeadlineError
-from shuffify.spotify.exceptions import SpotifyAPIError, SpotifyQuotaExceededError
-from shuffify.worker import OperationWorker
+from raccoon.models.db import JobExecution, db
+from raccoon.services.operations.journal import OperationDeferred
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.spotify.api import SpotifyAPI
+from raccoon.spotify.auth import TokenInfo
+from raccoon.spotify.deadline import SpotifyDeadlineError
+from raccoon.spotify.exceptions import SpotifyAPIError, SpotifyQuotaExceededError
+from raccoon.worker import OperationWorker
 from tests.services.operations.test_crash_recovery import World, uri
 from tests.workspaces import new_workspace
 
@@ -88,8 +88,8 @@ def environment(db_app, sample_token, monkeypatch):
     db.session.add(workspace)
     db.session.commit()
     repository, clock = OperationRepository(), [0.0]
-    monkeypatch.setattr("shuffify.spotify.deadline.time.monotonic", lambda: clock[0])
-    monkeypatch.setattr("shuffify.spotify.http_client.time.sleep",
+    monkeypatch.setattr("raccoon.spotify.deadline.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr("raccoon.spotify.http_client.time.sleep",
                         lambda seconds: clock.__setitem__(0, clock[0] + seconds))
 
     def run(provider, desired, *, budget=240):
@@ -198,7 +198,7 @@ def test_compensation_read_transient_yields_and_later_restores_exact_baseline(en
 
 
 def test_exhausted_read_transport_is_typed(monkeypatch):
-    from shuffify.spotify.http_client import SpotifyHTTPClient
+    from raccoon.spotify.http_client import SpotifyHTTPClient
 
     client = SpotifyHTTPClient("fixture")
     attempts = []
@@ -211,7 +211,7 @@ def test_exhausted_read_transport_is_typed(monkeypatch):
         return response
 
     monkeypatch.setattr(client._session, "request", send)
-    monkeypatch.setattr("shuffify.spotify.http_client.time.sleep", lambda seconds: None)
+    monkeypatch.setattr("raccoon.spotify.http_client.time.sleep", lambda seconds: None)
     with pytest.raises(SpotifyAPIError) as failure:
         client.get("/playlists/target")
     assert type(failure.value).__name__ == "SpotifyReadTransientError"
@@ -288,7 +288,7 @@ def test_repeated_read_failure_persists_the_new_later_hint_instead_of_old_retry_
     earlier = datetime.now(timezone.utc) - timedelta(seconds=1)
     world.saved["read_retry"]["next_attempt_at"] = earlier.isoformat()
     recovered = world.journal()
-    from shuffify.spotify.exceptions import SpotifyRateLimitError
+    from raccoon.spotify.exceptions import SpotifyRateLimitError
 
     with pytest.raises(OperationDeferred) as failure:
         recovered.defer_read(SpotifyRateLimitError("Wait", retry_after=120))
@@ -298,8 +298,8 @@ def test_repeated_read_failure_persists_the_new_later_hint_instead_of_old_retry_
 
 @pytest.mark.parametrize("fault", ["network", "json"])
 def test_exhausted_safe_read_failures_are_typed_without_changing_write_ambiguity(monkeypatch, fault):
-    from shuffify.spotify.exceptions import SpotifyWriteUnverifiedError
-    from shuffify.spotify.http_client import SpotifyHTTPClient
+    from raccoon.spotify.exceptions import SpotifyWriteUnverifiedError
+    from raccoon.spotify.http_client import SpotifyHTTPClient
 
     client = SpotifyHTTPClient("fixture")
     calls = []
@@ -314,7 +314,7 @@ def test_exhausted_safe_read_failures_are_typed_without_changing_write_ambiguity
         return response
 
     monkeypatch.setattr(client._session, "request", send)
-    monkeypatch.setattr("shuffify.spotify.http_client.time.sleep", lambda seconds: None)
+    monkeypatch.setattr("raccoon.spotify.http_client.time.sleep", lambda seconds: None)
     with pytest.raises(SpotifyAPIError) as error:
         client.get("/playlists/target")
     assert type(error.value).__name__ == "SpotifyReadTransientError"
@@ -326,8 +326,8 @@ def test_exhausted_safe_read_failures_are_typed_without_changing_write_ambiguity
 
 
 def test_typed_read_exhaustion_escapes_business_catch_via_active_observer():
-    from shuffify.services.operations.control import propagate_control
-    from shuffify.spotify.exceptions import SpotifyReadTransientError
+    from raccoon.services.operations.control import propagate_control
+    from raccoon.spotify.exceptions import SpotifyReadTransientError
 
     world = World([uri(1)])
     journal = world.journal()
@@ -343,8 +343,8 @@ def test_typed_read_exhaustion_escapes_business_catch_via_active_observer():
 
 @pytest.mark.parametrize("previous_attempts", [0, 1])
 def test_expired_budget_before_actual_wire_dispatch_restores_known_state_and_defers(previous_attempts):
-    from shuffify.spotify.deadline import spotify_deadline
-    from shuffify.spotify.http_client import SpotifyHTTPClient
+    from raccoon.spotify.deadline import spotify_deadline
+    from raccoon.spotify.http_client import SpotifyHTTPClient
 
     world = World([uri(1)])
     journal = world.journal()

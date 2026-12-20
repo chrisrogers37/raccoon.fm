@@ -5,7 +5,7 @@ Tests extract_uris, split_keep_first, and split_into_sections
 pure functions used across multiple shuffle algorithms.
 """
 
-from shuffify.shuffle_algorithms.utils import (
+from raccoon.shuffle_algorithms.utils import (
     extract_uris,
     split_into_sections,
     split_keep_first,

@@ -8,7 +8,7 @@ duplicate URIs in input.
 
 import pytest
 
-from shuffify.shuffle_algorithms.registry import ShuffleRegistry
+from raccoon.shuffle_algorithms.registry import ShuffleRegistry
 
 
 @pytest.fixture
@@ -79,7 +79,7 @@ class TestBalancedShuffleSectionCountOne:
     """BalancedShuffle with section_count=1 should still return all tracks."""
 
     def test_section_count_one(self):
-        from shuffify.shuffle_algorithms.balanced import BalancedShuffle
+        from raccoon.shuffle_algorithms.balanced import BalancedShuffle
 
         algo = BalancedShuffle()
         tracks = _make_tracks(10)
@@ -91,7 +91,7 @@ class TestPercentageShuffleTwoTracks:
     """PercentageShuffle at 50% with 2 tracks: 1 fixed, 1 shuffled."""
 
     def test_two_tracks_50_percent(self):
-        from shuffify.shuffle_algorithms.percentage import PercentageShuffle
+        from raccoon.shuffle_algorithms.percentage import PercentageShuffle
 
         algo = PercentageShuffle()
         tracks = _make_tracks(2)

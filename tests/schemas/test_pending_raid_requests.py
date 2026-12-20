@@ -7,7 +7,7 @@ Tests cover Pydantic validation for dismiss requests.
 import pytest
 from pydantic import ValidationError
 
-from shuffify.schemas.pending_raid_requests import DismissTracksRequest
+from raccoon.schemas.pending_raid_requests import DismissTracksRequest
 
 
 class TestDismissTracksRequest:

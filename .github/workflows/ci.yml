@@ -191,7 +191,7 @@ jobs:
       # Live Spotify scraper checks stay in the on-demand live-integration workflow.
       - name: PostgreSQL and Redis integration tests
         env:
-          SHUFFIFY_TEST_REDIS_PORT: ${{ job.services.redis.ports[6379] }}
+          RACCOON_TEST_REDIS_PORT: ${{ job.services.redis.ports[6379] }}
         shell: bash
         run: |
           pgbin="$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -n 1)"
@@ -287,7 +287,7 @@ jobs:
         run: |
           cp .test_durations "durations-shard-$TEST_GROUP.json"
           pytest tests/ -m "not integration" \
-            --cov=shuffify --cov-report= \
+            --cov=raccoon --cov-report= \
             --splits "$TEST_SPLITS" --group "$TEST_GROUP" \
             --splitting-algorithm least_duration \
             --durations-path "durations-shard-$TEST_GROUP.json" \
@@ -434,7 +434,7 @@ jobs:
     env:
       HARNESS_SERVICES: external
       HARNESS_PYTHON: python
-      DATABASE_URL: postgresql://shuffify@127.0.0.1:5432/shuffify_harness
+      DATABASE_URL: postgresql://raccoon@127.0.0.1:5432/raccoon_harness
       REDIS_URL: redis://127.0.0.1:6379/0
     # This job builds a new PostgreSQL 16 database the way every new database
     # is built (`flask create-schema` from the models, then `flask db
@@ -448,13 +448,13 @@ jobs:
       postgres:
         image: postgres:16-alpine@sha256:1d5b02d3a9941fbd52437db4107f8c52d6297dac553ca1e5c299ebb3756b4857
         env:
-          POSTGRES_DB: shuffify_harness
-          POSTGRES_USER: shuffify
+          POSTGRES_DB: raccoon_harness
+          POSTGRES_USER: raccoon
           # A throwaway CI container needs no password.
           POSTGRES_HOST_AUTH_METHOD: trust
         ports: ['5432:5432']
         options: >-
-          --health-cmd "pg_isready -U shuffify -d shuffify_harness"
+          --health-cmd "pg_isready -U raccoon -d raccoon_harness"
           --health-interval 5s --health-timeout 5s --health-retries 12
       redis:
         image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe

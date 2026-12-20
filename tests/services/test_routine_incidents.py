@@ -8,12 +8,12 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from shuffify.models.activity_feed import WorkspaceFeedEvent as Event
-from shuffify.models.db import JobExecution, Schedule, db
-from shuffify.models.routine_slot_fact import RoutineSlotFact as Slot
-from shuffify.services.activity_feed import lookup_entry
-from shuffify.services.execution_result_service import build_execution_detail
-from shuffify.services.routine_incidents import drain_routine_incidents, review_partial
+from raccoon.models.activity_feed import WorkspaceFeedEvent as Event
+from raccoon.models.db import JobExecution, Schedule, db
+from raccoon.models.routine_slot_fact import RoutineSlotFact as Slot
+from raccoon.services.activity_feed import lookup_entry
+from raccoon.services.execution_result_service import build_execution_detail
+from raccoon.services.routine_incidents import drain_routine_incidents, review_partial
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
 from tests.workspaces import make_workspace
 
@@ -118,7 +118,7 @@ def test_partial_review_is_scoped_idempotent_and_independent_of_later_success(sc
 def test_delete_schedule_expires_only_deleted_sqlite_slot_sources(schedule):
     from sqlalchemy import text
 
-    from shuffify.services.scheduler_service import SchedulerService
+    from raccoon.services.scheduler_service import SchedulerService
 
     assert db.session.scalar(text("PRAGMA foreign_keys")) == 0
     expired = skip(db.session, schedule, 0).id
@@ -206,7 +206,7 @@ def test_terminal_downgrade_prioritizes_unknown_dispatched_effects_over_earlier_
 
 
 def test_rolled_back_capture_and_projector_crash_can_resume_once(schedule, monkeypatch):
-    from shuffify.services import routine_incidents
+    from raccoon.services import routine_incidents
 
     first = finish(db.session, accepted(db.session, schedule, 0), "partial")
     db.session.commit()
@@ -279,7 +279,7 @@ def test_same_owner_verified_restore_closes_only_the_unknown_run_and_never_revie
 
 
 def test_terminal_projection_masks_stale_detail_after_worker_downgrade():
-    from shuffify.services.execution_result_service import terminal_schedule_detail
+    from raccoon.services.execution_result_service import terminal_schedule_detail
 
     data = result(19, "success")
     data["operation"]["resources"][0].update(status="unknown", affected_count=None)

@@ -14,11 +14,11 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
-from shuffify.enums import SnapshotType
-from shuffify.models.db import Schedule, db
-from shuffify.services.playlist_snapshot_service import PlaylistSnapshotService
-from shuffify.services.user_settings_service import UserSettingsService
-from shuffify.services.workshop_session_service import WorkshopSessionService
+from raccoon.enums import SnapshotType
+from raccoon.models.db import Schedule, db
+from raccoon.services.playlist_snapshot_service import PlaylistSnapshotService
+from raccoon.services.user_settings_service import UserSettingsService
+from raccoon.services.workshop_session_service import WorkshopSessionService
 from tests.paths import api_path
 from tests.routes.live_review_helpers import reviewed_delete
 from tests.workspaces import workspace_of
@@ -65,7 +65,7 @@ def assert_authored(resp, status, message):
         assert sentinel not in body
 
 
-@patch("shuffify.routes.require_auth")
+@patch("raccoon.routes.require_auth")
 class TestWriteFailuresReturnAuthoredMessages:
     def test_create_snapshot(self, mock_auth, auth_client, failing_commit):
         mock_auth.return_value = MagicMock()
@@ -148,12 +148,12 @@ class TestWriteFailuresReturnAuthoredMessages:
         assert_authored(resp, 500, "Schedule operation failed.")
 
 
-@patch("shuffify.routes.require_auth")
+@patch("raccoon.routes.require_auth")
 class TestDeliberateMessagesAreKept:
     def test_workshop_empty_name_message(self, mock_auth, auth_client):
         mock_auth.return_value = MagicMock()
-        with patch("shuffify.routes.workshop.WorkshopSessionService.save_session") as save:
-            from shuffify.services import WorkshopSessionError
+        with patch("raccoon.routes.workshop.WorkshopSessionService.save_session") as save:
+            from raccoon.services import WorkshopSessionError
 
             save.side_effect = WorkshopSessionError("Session name cannot be empty")
             resp = auth_client.post(api_path("/workshop/p1/sessions"), json={"session_name": "x", "track_uris": []})
@@ -171,19 +171,19 @@ class TestDeliberateMessagesAreKept:
 
     def test_settings_validation_message(self, mock_auth, auth_client):
         mock_auth.return_value = MagicMock()
-        from shuffify.services import UserSettingsError
+        from raccoon.services import UserSettingsError
 
-        with patch("shuffify.routes.settings.UserSettingsService.update") as update:
+        with patch("raccoon.routes.settings.UserSettingsService.update") as update:
             update.side_effect = UserSettingsError("Invalid theme 'x'. Valid: dark, light, system")
             resp = auth_client.post(api_path("/settings"), json={"max_snapshots_per_playlist": 7})
         assert (resp.status_code, resp.get_json()["message"]) == (400, "Invalid theme 'x'. Valid: dark, light, system")
 
     def test_schedule_error_message(self, mock_auth, auth_client):
         mock_auth.return_value = MagicMock()
-        from shuffify.services import ScheduleError
-        from shuffify.services.base import public_error
+        from raccoon.services import ScheduleError
+        from raccoon.services.base import public_error
 
-        with patch("shuffify.routes.schedules.SchedulerService.delete_schedule") as delete:
+        with patch("raccoon.routes.schedules.SchedulerService.delete_schedule") as delete:
             delete.side_effect = public_error(ScheduleError, "Schedule changed while it was being updated. Try again.")
             resp = auth_client.delete(
                 api_path("/schedules/1"), json={"expected_revision": "0" * 64, "intent": {}, "confirmed": True},
@@ -193,17 +193,17 @@ class TestDeliberateMessagesAreKept:
         )
 
 
-@patch("shuffify.routes.require_auth")
+@patch("raccoon.routes.require_auth")
 def test_failed_write_is_still_logged_with_its_cause(mock_auth, auth_client, failing_commit, caplog):
     mock_auth.return_value = MagicMock()
     with caplog.at_level(logging.ERROR), failing_commit():
         auth_client.post(api_path("/playlist/p1/snapshots"), json={"playlist_name": "N", "track_uris": []})
-    records = [r for r in caplog.records if r.name == "shuffify.services.base"]
+    records = [r for r in caplog.records if r.name == "raccoon.services.base"]
     assert records and records[0].exc_info is not None
     assert isinstance(records[0].exc_info[1], OperationalError)
 
 
-@patch("shuffify.routes.require_auth")
+@patch("raccoon.routes.require_auth")
 def test_real_statement_failure_hides_parameters(mock_auth, auth_client):
     mock_auth.return_value = MagicMock()
     db.session.execute(text(

@@ -10,7 +10,7 @@ Covers:
   - The message carries the expected, actual, missing and extra counts
 """
 
-from shuffify.services.executors import PlaylistVerificationError
+from raccoon.services.executors import PlaylistVerificationError
 
 
 def _error(expected, actual, *, playlist_id="p1", schedule_id=42, phase="swap"):

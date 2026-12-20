@@ -1,6 +1,6 @@
 # Owner operations
 
-The website, the standalone [Raccoon CLI](../../cli/README.md) and hosted MCP all use the hosted workspace. An operation has one server implementation. The operator commands in `shuffify/cli.py` are separate. The CLI never opens the application database and MCP never invokes the CLI.
+The website, the standalone [raccoon.fm CLI](../../cli/README.md) and hosted MCP all use the hosted workspace. An operation has one server implementation. The operator commands in `raccoon/cli.py` are separate. The CLI never opens the application database and MCP never invokes the CLI.
 
 See [Using the owner interfaces](../guides/owner-interfaces.md) for a saved run, Workshop and connection migration.
 
@@ -14,8 +14,8 @@ Both web deletion controls require a reviewed schedule version, graph membership
 
 ## Add an operation
 
-1. Give the operation a strict public request and a minimal response in `shuffify/schemas/owner/`. Keep an omitted field distinct from false, zero and explicit null. Reject client-supplied workspace identities, worker payloads and undeclared options. Use the existing domain service for validation and effects.
-2. Register the command, relative path and tool in `shuffify/services/owner/bindings.py`. Read definitions select an approved projection. A delegated write first returns a scoped review. Bind the exact decision to the acting session, revision, expiry and target. Check permissions again on confirmation. Persist a receipt atomically with admission. A replay returns the original outcome. Leave plan capture to the server.
+1. Give the operation a strict public request and a minimal response in `raccoon/schemas/owner/`. Keep an omitted field distinct from false, zero and explicit null. Reject client-supplied workspace identities, worker payloads and undeclared options. Use the existing domain service for validation and effects.
+2. Register the command, relative path and tool in `raccoon/services/owner/bindings.py`. Read definitions select an approved projection. A delegated write first returns a scoped review. Bind the exact decision to the acting session, revision, expiry and target. Check permissions again on confirmation. Persist a receipt atomically with admission. A replay returns the original outcome. Leave plan capture to the server.
 3. Connect the web control to the same decision. Use an existing web route and tested mapping where its response differs. For example, a saved Run now review pairs `routine run` and `preview_routine_run` with the schedule run context. The action never changes the timer. Check the admitted run through status, history and Activity. A successful request or a completed step alone cannot establish a verified playlist effect.
 4. Run `python -m scripts.owner_contracts`. Review the CLI grammar, TypeScript and schema diff. Keep legacy tool names and receipts readable. Add new optional fields compatibly. For a breaking change, version the public operation and deploy compatible readers and workers before new producers. A writer rollback must preserve the ability to finish admitted work.
 5. Update the appropriate stable ID in [coverage.json](../../tests/contracts/owner/coverage.json) with the exact command and tool names and relevant fixtures. Cover allowed and denied reads, omitted and explicit false options, scope changes, stale review, replay, verified effects and uncertain results where applicable. Assert the original and resulting provider state independently using fake data.

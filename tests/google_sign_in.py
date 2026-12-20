@@ -5,7 +5,7 @@ import json
 import time
 
 from config import TestConfig
-from shuffify.services import google_oidc
+from raccoon.services import google_oidc
 
 CLIENT_ID = TestConfig.GOOGLE_CLIENT_ID
 

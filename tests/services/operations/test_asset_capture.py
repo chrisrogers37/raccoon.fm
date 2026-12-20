@@ -6,9 +6,9 @@ import pytest
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import PlaylistPair, RaidPlaylistLink, db
-from shuffify.services.operations.commands.asset_capture import AssetCaptureRejected, capture_asset, recapture_asset
-from shuffify.services.operations.commands.asset_schemas import AssetCommand
+from raccoon.models.db import PlaylistPair, RaidPlaylistLink, db
+from raccoon.services.operations.commands.asset_capture import AssetCaptureRejected, capture_asset, recapture_asset
+from raccoon.services.operations.commands.asset_schemas import AssetCommand
 from tests.workspaces import new_workspace
 
 

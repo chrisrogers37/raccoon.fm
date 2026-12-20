@@ -4,11 +4,12 @@ import test from "node:test";
 import { createRailwayContext } from "railway/iac";
 import definition from "../railway.ts";
 
-const repoInput = "SHUFFIFY_RAILWAY_GITHUB_REPO";
-const branchInput = "SHUFFIFY_RAILWAY_GITHUB_BRANCH";
-const emailModeInput = "SHUFFIFY_RAILWAY_EMAIL_MODE";
+const repoInput = "RACCOON_RAILWAY_GITHUB_REPO";
+const branchInput = "RACCOON_RAILWAY_GITHUB_BRANCH";
+const emailModeInput = "RACCOON_RAILWAY_EMAIL_MODE";
 const emailModes = ["disabled", "smtp", "smtp-auth", "resend"];
-const authoringInputs = [repoInput, branchInput, emailModeInput];
+const legacyInputs = ["SHUFFIFY_RAILWAY_GITHUB_REPO", "SHUFFIFY_RAILWAY_GITHUB_BRANCH", "SHUFFIFY_RAILWAY_EMAIL_MODE"];
+const authoringInputs = [repoInput, branchInput, emailModeInput, ...legacyInputs];
 const mailSettings = ["EMAIL_FROM", "EMAIL_SMTP_HOST", "EMAIL_SMTP_PORT"];
 const mailCredentials = ["EMAIL_SMTP_USERNAME", "EMAIL_SMTP_PASSWORD"];
 const sourceInputs = {
@@ -76,11 +77,15 @@ test("the API starts only the bounded Gunicorn service and upgrades in a distinc
   assert.equal(api.deploy.numReplicas, 1);
   assert.equal(api.deploy.healthcheckPath, "/health");
   assert.equal(api.variables.PORT.value, "8000");
-  assert.equal(api.variables.SHUFFIFY_MIGRATION_STEP, undefined);
+  assert.equal(api.variables.RACCOON_PROCESS_ROLE.value, "api");
+  assert.equal(api.variables.SHUFFIFY_PROCESS_ROLE.value, "api");
+  assert.equal(api.variables.RACCOON_MIGRATION_STEP, undefined);
 });
 
 test("one private worker starts the real command processor and receives time to drain", () => {
   assert.equal(worker.deploy.startCommand, "python -m shuffify.worker");
+  assert.equal(worker.variables.RACCOON_PROCESS_ROLE.value, "worker");
+  assert.equal(worker.variables.SHUFFIFY_PROCESS_ROLE.value, "worker");
   assert.equal(worker.deploy.numReplicas, 1);
   assert.equal(worker.deploy.drainingSeconds, 1800);
   assert.equal(worker.deploy.healthcheckPath, "/health");
@@ -225,7 +230,7 @@ test("invalid mail authoring mode emits no deployment graph", () => {
   const child = nativeEvaluation({ ...sourceInputs, [emailModeInput]: "true" });
   assert.notEqual(child.status, 0);
   assert.equal(child.stdout, "");
-  assert.match(child.stderr, /SHUFFIFY_RAILWAY_EMAIL_MODE/);
+  assert.match(child.stderr, /RACCOON_RAILWAY_EMAIL_MODE/);
 });
 
 test("only the API, which signs people in, gets the Google sign-in settings", () => {
@@ -257,8 +262,23 @@ test("both source inputs are required together and no empty or partial pair yiel
     {}, { [repoInput]: sourceInputs[repoInput] }, { [branchInput]: sourceInputs[branchInput] },
     { ...sourceInputs, [repoInput]: "" }, { ...sourceInputs, [branchInput]: "" },
   ]) {
-    await assert.rejects(evaluate(inputs), /SHUFFIFY_RAILWAY_GITHUB_(?:REPO|BRANCH)/);
+    await assert.rejects(evaluate(inputs), /RACCOON_RAILWAY_GITHUB_(?:REPO|BRANCH)/);
   }
+});
+
+test("the renamed repo works with both generations of authoring variables", async () => {
+  const repo = "chrisrogers37/raccoon.fm";
+  const sources = { [repoInput]: repo, [branchInput]: "main", [emailModeInput]: "resend" };
+  const legacySources = {
+    SHUFFIFY_RAILWAY_GITHUB_REPO: repo,
+    SHUFFIFY_RAILWAY_GITHUB_BRANCH: "main",
+    SHUFFIFY_RAILWAY_EMAIL_MODE: "resend",
+  };
+  const canonical = await evaluate(sources);
+  const previous = await evaluate(legacySources);
+  assert.deepEqual(previous, canonical);
+  assert.equal(canonical.name, "raccoon.fm");
+  assert.equal(canonical.resources.find(resource => resource.name === "api").source.repo, repo);
 });
 
 test("malformed repository inputs refuse evaluation rather than becoming another source", async () => {
@@ -270,7 +290,7 @@ test("malformed repository inputs refuse evaluation rather than becoming another
     `${"a".repeat(40)}/example-repo`, `example-owner/${"a".repeat(101)}`, "example-owner/.", "example-owner/..",
   ]) {
     await assert.rejects(evaluate({ ...sourceInputs, [repoInput]: repo }), (error) => {
-      assert.match(error.message, /SHUFFIFY_RAILWAY_GITHUB_REPO/);
+      assert.match(error.message, /RACCOON_RAILWAY_GITHUB_REPO/);
       assert.ok(!error.message.includes("dummy-token"));
       return true;
     });
@@ -284,7 +304,7 @@ test("invalid Git branch syntax refuses evaluation without falling back to main"
     "main.lock", "feature.lock/topic", "feature~topic", "feature^topic", "feature:topic",
     "feature?topic", "feature*topic", "feature[topic", "feature\\topic",
   ]) {
-    await assert.rejects(evaluate({ ...sourceInputs, [branchInput]: branch }), /SHUFFIFY_RAILWAY_GITHUB_BRANCH/);
+    await assert.rejects(evaluate({ ...sourceInputs, [branchInput]: branch }), /RACCOON_RAILWAY_GITHUB_BRANCH/);
   }
 });
 
@@ -308,7 +328,7 @@ test("native CLI evaluation emits no graph when owner source inputs are missing 
     const child = nativeEvaluation(inputs);
     assert.notEqual(child.status, 0);
     assert.equal(child.stdout, "");
-    assert.match(child.stderr, /SHUFFIFY_RAILWAY_GITHUB_(?:REPO|BRANCH)/);
+    assert.match(child.stderr, /RACCOON_RAILWAY_GITHUB_(?:REPO|BRANCH)/);
   }
 });
 

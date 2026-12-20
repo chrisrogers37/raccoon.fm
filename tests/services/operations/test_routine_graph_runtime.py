@@ -6,8 +6,8 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from shuffify.enums import ConnectionStatus
-from shuffify.models import (
+from raccoon.enums import ConnectionStatus
+from raccoon.models import (
     RoutineGraph,
     RoutineGraphMember,
     RoutineGraphNodeRun,
@@ -15,14 +15,14 @@ from shuffify.models import (
     Schedule,
     db,
 )
-from shuffify.models.db import DeferredScheduleFire, JobExecution, SpotifyConnection
-from shuffify.services.execution_result_service import build_execution_detail
-from shuffify.services.operations.commands.routine_capture import capture_schedule
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.routine_graph_activation import GraphError, NewRoutine, accept_reviewed_graph, review_graph
-from shuffify.services.routine_graph_runtime import advance_graphs, check_timer, record_anchor
-from shuffify.services.scheduled_admission import admit_scheduled, build_cadence
-from shuffify.services.workspace_control import set_workspace_paused
+from raccoon.models.db import DeferredScheduleFire, JobExecution, SpotifyConnection
+from raccoon.services.execution_result_service import build_execution_detail
+from raccoon.services.operations.commands.routine_capture import capture_schedule
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.routine_graph_activation import GraphError, NewRoutine, accept_reviewed_graph, review_graph
+from raccoon.services.routine_graph_runtime import advance_graphs, check_timer, record_anchor
+from raccoon.services.scheduled_admission import admit_scheduled, build_cadence
+from raccoon.services.workspace_control import set_workspace_paused
 from tests.playlist_setup_fixtures import SetupSpotify
 from tests.postgres_server import postgres_url as postgres_url  # noqa: F401
 from tests.services.operations.test_repository import postgres_repository as postgres_repository  # noqa: F401
@@ -447,7 +447,7 @@ def test_a_pending_single_new_routine_graph_does_not_block_other_graphs(world):
 
 
 def fire_anchor(repository, bindings, now, due=DUE):
-    from shuffify.services.schedule_fire_outcomes import process_scheduled_fire
+    from raccoon.services.schedule_fire_outcomes import process_scheduled_fire
 
     anchor = min(bindings.values())
     cadence = build_cadence(db.session.get(Schedule, anchor)).fingerprint
@@ -492,7 +492,7 @@ def test_busy_anchor_lets_the_other_root_run_and_attaches_the_retry_to_the_same_
 
 
 def process_retry(repository, bindings, now):
-    from shuffify.services.schedule_fire_outcomes import process_scheduled_fire
+    from raccoon.services.schedule_fire_outcomes import process_scheduled_fire
 
     anchor = min(bindings.values())
     cadence = build_cadence(db.session.get(Schedule, anchor)).fingerprint

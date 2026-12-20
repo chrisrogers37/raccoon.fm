@@ -7,9 +7,9 @@ import pytest
 from sqlalchemy import event, text
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import Schedule
-from shuffify.services.operations.wake import PostgresWakeListener
-from shuffify.services.worker_scheduler import WorkerScheduler
+from raccoon.models.db import Schedule
+from raccoon.services.operations.wake import PostgresWakeListener
+from raccoon.services.worker_scheduler import WorkerScheduler
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
 from tests.services.operations.test_scheduled_admission import NOW
 from tests.services.operations.test_worker_scheduler_postgres import make_schedule
@@ -26,7 +26,7 @@ def eventually(condition):
 
 @pytest.mark.integration
 def test_schedule_notify_is_commit_only_and_bookkeeping_never_refreshes(postgres_repository, db_app, monkeypatch):
-    import shuffify.services.schedule_notifications as notifications
+    import raccoon.services.schedule_notifications as notifications
 
     monkeypatch.setattr(notifications, "poke", lambda app: False)
     schedule = make_schedule(postgres_repository)
@@ -56,7 +56,7 @@ def test_lost_poke_and_notification_gap_refresh_after_listen_reconnect_without_i
     db_app,
     monkeypatch,
 ):
-    import shuffify.services.schedule_notifications as notifications
+    import raccoon.services.schedule_notifications as notifications
 
     monkeypatch.setattr(notifications, "poke", lambda app: False)
     schedule = make_schedule(postgres_repository)
@@ -121,13 +121,13 @@ def test_real_memory_fire_enqueues_exact_due_without_auth_or_legacy_execution(
 
     from sqlalchemy import select
 
-    from shuffify.models.db import JobExecution
+    from raccoon.models.db import JobExecution
 
     def forbidden(*args, **kwargs):
         raise AssertionError("Scheduled fire must only admit a command")
 
-    monkeypatch.setattr("shuffify.spotify.api.SpotifyAPI.__init__", forbidden)
-    monkeypatch.setattr("shuffify.services.worker_control.WorkerControlClient.poke", lambda self: False)
+    monkeypatch.setattr("raccoon.spotify.api.SpotifyAPI.__init__", forbidden)
+    monkeypatch.setattr("raccoon.services.worker_control.WorkerControlClient.poke", lambda self: False)
     schedule = make_schedule(postgres_repository)
     due = datetime.now(timezone.utc) + timedelta(milliseconds=100)
     db_app.config["SCHEDULER_ENABLED"] = True

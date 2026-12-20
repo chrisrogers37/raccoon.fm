@@ -195,7 +195,7 @@ export function createRoutinesFixtures(scenario: string) {
       }
       const playlist = starterPlaylists.find((candidate) => candidate.id === target);
       if (!playlist || target === "stale") return json({
-        success: false, message: "Choose an owned playlist Raccoon can reorder.",
+        success: false, message: "Choose an owned playlist raccoon.fm can reorder.",
         error_code: "starter_playlist_ineligible", category: "error", retryable: false,
       }, 422);
       return json({

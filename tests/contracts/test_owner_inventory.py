@@ -124,9 +124,9 @@ def test_private_review_requires_current_revision_and_each_client_and_journey():
 
 
 def test_every_review_binding_projects_public_lifecycle_and_retains_field_help():
-    from shuffify.schemas.owner import outcomes
-    from shuffify.services import agent_writes
-    from shuffify.services.owner.bindings import CONFIGURATION, QUEUED, manifest
+    from raccoon.schemas.owner import outcomes
+    from raccoon.services import agent_writes
+    from raccoon.services.owner.bindings import CONFIGURATION, QUEUED, manifest
 
     for op in (*CONFIGURATION, *QUEUED):
         assert op.result == agent_writes.RESULTS[op.tool] == outcomes.PREVIEW

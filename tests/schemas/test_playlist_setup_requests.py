@@ -3,16 +3,16 @@
 import pytest
 from pydantic import ValidationError
 
-from shuffify.schemas import CreateSetupPlaylistRequest, SetupImpactRequest, SetupSaveRequest
-from shuffify.schemas.playlist_setup_requests import DRIP_COUNT_RANGE, MAX_CHANGES, RAID_COUNT_RANGE, is_playlist_id
-from shuffify.schemas.raid_link_requests import (
+from raccoon.schemas import CreateSetupPlaylistRequest, SetupImpactRequest, SetupSaveRequest
+from raccoon.schemas.playlist_setup_requests import DRIP_COUNT_RANGE, MAX_CHANGES, RAID_COUNT_RANGE, is_playlist_id
+from raccoon.schemas.raid_link_requests import (
     CreateRaidLinkRequest,
     UpdateRaidLinkRequest,
     UpdateSourceRaidCountRequest,
 )
-from shuffify.services.operations.commands.asset_schemas import AssetCommand
-from shuffify.services.operations.commands.routine_schemas import CapturedLink
-from shuffify.services.playlist_setup_service import LIMITS
+from raccoon.services.operations.commands.asset_schemas import AssetCommand
+from raccoon.services.operations.commands.routine_schemas import CapturedLink
+from raccoon.services.playlist_setup_service import LIMITS
 
 REVISION = "a" * 64
 DIGESTS = {"sources": "1" * 64, "collection": "2" * 64, "archive": "3" * 64, "routines": "4" * 64}

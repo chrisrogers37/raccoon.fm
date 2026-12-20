@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
 from config import HarnessConfig
-from shuffify.models.db import Schedule, UpstreamSource, Workspace
+from raccoon.models.db import Schedule, UpstreamSource, Workspace
 
 
 def seed_unavailable_legacy_source(client, target, schedule_id, source_id, *, legacy_ids):

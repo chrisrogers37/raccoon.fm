@@ -1157,25 +1157,25 @@ test("agent setup offers four clients and shows Connected after the first read",
   await expect(scope).toContainText("draft routines with dependencies and look up a Spotify playlist you own by name or link");
   await expect(scope).toContainText("preview changes to sources, collections, pins and automatic additions");
   await expect(scope).toContainText("setup progress, recent activity and run status");
-  await expect(scope).toContainText("Raccoon won’t send playlist titles or track lists");
+  await expect(scope).toContainText("raccoon.fm won’t send playlist titles or track lists");
   await expect(scope).toContainText("can’t activate routines or change playlists or settings");
   const setup = page.getByRole("region", { name: "Connect an agent" });
   const client = setup.getByRole("combobox", { name: "Your agent" });
   await expect(client.locator("option")).toHaveText(["Claude Desktop", "Claude Code", "Codex Desktop", "Codex CLI"]);
   const connectorLink = setup.getByRole("link", { name: "Open Claude connector setup" });
   await expect(connectorLink).toHaveAttribute("href",
-    "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Raccoon&connectorUrl=https%3A%2F%2Fraccoon.fm%2Fmcp");
+    "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=raccoon.fm&connectorUrl=https%3A%2F%2Fraccoon.fm%2Fmcp");
   await expect(connectorLink).toHaveAttribute("rel", "noopener noreferrer");
   await expect(setup.getByLabel("Public MCP endpoint", { exact: true })).toHaveText(mcp);
   await expect(setup.getByRole("button", { name: "Copy Public MCP endpoint" })).toBeVisible();
   await expect(setup.getByText(/same Claude account/)).toBeVisible();
-  await setup.getByText("Can’t find Raccoon in Claude Desktop?").click();
+  await setup.getByText("Can’t find raccoon.fm in Claude Desktop?").click();
   await expect(setup.getByText(/Plugins or Customize/)).toBeVisible();
   await expect(setup.getByText("Add → Add custom connector")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await expect(setup.getByText("Connect", { exact: true })).toBeVisible();
   await expect(setup.getByText(
-    "In a new Claude Desktop session, ask “Use Raccoon to check whether my Raccoon workspace is set up.”",
+    "In a new Claude Desktop session, ask “Use raccoon.fm to check whether my raccoon.fm workspace is set up.”",
   )).toBeVisible();
 
   await client.selectOption("codex-desktop");
@@ -1197,7 +1197,7 @@ test("agent setup offers four clients and shows Connected after the first read",
   await expect(desktopLogin).toContainText("At the connection limit, select Decline");
   await expect(desktopLogin).toContainText("read-only");
   // A plain server name can miss a slow optional server on the first turn.
-  const prompt = "Use [$raccoon-web](mcp://raccoon-web) to call get_setup_status. Report only whether my Raccoon workspace is ready.";
+  const prompt = "Use [$raccoon-web](mcp://raccoon-web) to call get_setup_status. Report only whether my raccoon.fm workspace is ready.";
   await expect(setup.getByLabel("Codex Desktop setup prompt", { exact: true })).toHaveText(prompt);
   await setup.getByRole("button", { name: "Copy Codex Desktop setup prompt" }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(prompt);
@@ -1212,7 +1212,7 @@ test("agent setup offers four clients and shows Connected after the first read",
   await expect(macGuide).toHaveCount(1);
   await expect(macGuide).toHaveAccessibleName("Troubleshoot Codex Desktop sign-in on Mac");
   await expect(macGuide).toHaveAttribute("href",
-    "https://github.com/chrisrogers37/shuffify/blob/main/documentation/guides/owner-interfaces.md#codex-desktop-sign-in");
+    "https://github.com/chrisrogers37/raccoon.fm/blob/main/documentation/guides/owner-interfaces.md#codex-desktop-sign-in");
   await expect(macGuide).toHaveAttribute("rel", /noreferrer/);
   await expect(page.getByText("Use a token instead")).toBeVisible();
 
@@ -1221,7 +1221,7 @@ test("agent setup offers four clients and shows Connected after the first read",
   await expect(desktopLogin).toHaveCount(0);
   // Public endpoint: the account connector is the primary Claude Code path, with one check prompt.
   await expect(discovery).toHaveCount(0);
-  await expect(sessionCheck).toContainText("get_setup_status on Raccoon");
+  await expect(sessionCheck).toContainText("get_setup_status on raccoon.fm");
   await expect(connectorLink).toHaveAttribute("href", /connectorUrl=https%3A%2F%2Fraccoon\.fm%2Fmcp$/);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await expect(setup.getByText(/same Claude account and organization/)).toBeVisible();
@@ -1236,15 +1236,15 @@ test("agent setup offers four clients and shows Connected after the first read",
   await expect(setup.getByText(/disable it before switching/)).toContainText("/status");
   await expect(setup.getByLabel("Claude Code add command", { exact: true })).toHaveCount(0);
   await expect(setup.getByText(
-    "In a new Claude Code session, ask “Use Raccoon to check whether my Raccoon workspace is set up.”",
+    "In a new Claude Code session, ask “Use raccoon.fm to check whether my raccoon.fm workspace is set up.”",
   )).toBeVisible();
   await expect(setup.getByText(/Use raccoon-web to check/)).toHaveCount(0);
   await setup.getByRole("button", { name: "Use direct setup instead" }).click();
   await expect(setup.getByRole("link")).toHaveCount(0);
   await expect(setup.getByText(
-    "In a new Claude Code session, ask “Use raccoon-web to check whether my Raccoon workspace is set up.”",
+    "In a new Claude Code session, ask “Use raccoon-web to check whether my raccoon.fm workspace is set up.”",
   )).toBeVisible();
-  await expect(setup.getByText(/Use Raccoon to check/)).toHaveCount(0);
+  await expect(setup.getByText(/Use raccoon\.fm to check/)).toHaveCount(0);
   await expect(page.getByLabel("Claude Code add command", { exact: true })).toHaveText(
     `claude mcp add --transport http --scope user --client-id https://claude.ai/oauth/claude-code-client-metadata raccoon-web ${mcp}`);
   await expect(setup.getByText(/If Claude Code keeps asking/)).toBeVisible();
@@ -1316,7 +1316,7 @@ test("agent setup offers four clients and shows Connected after the first read",
   await expect(setup.getByRole("link")).toHaveCount(0);
   await expect(setup.getByRole("button", { name: /direct setup|account connector/ })).toHaveCount(0);
   await client.selectOption("claude-desktop");
-  await expect(setup.getByText("Claude Desktop setup requires the public Raccoon endpoint.")).toBeVisible();
+  await expect(setup.getByText("Claude Desktop setup requires the public raccoon.fm endpoint.")).toBeVisible();
   await expect(connectorLink).toHaveCount(0);
   await expect(setup.getByLabel("Public MCP endpoint", { exact: true })).toHaveCount(0);
 
@@ -1371,7 +1371,7 @@ test("manual setup can verify a read and refresh past a pending older history pa
   await expect(page.getByRole("heading", { name: /Laptop.*Waiting for first read/ })).toBeVisible();
   await page.getByRole("button", { name: "Copy Claude Code command" }).click();
   await expect(page.getByText("Copying was blocked. Select the text and copy it.")).toBeVisible();
-  await expect(page.getByText(/Use raccoon to check whether my Raccoon workspace is set up/)).toBeVisible();
+  await expect(page.getByText(/Use raccoon to check whether my raccoon\.fm workspace is set up/)).toBeVisible();
   await expect(page.getByText(/in that session, check that the agent called/i)).toContainText("get_setup_status on raccoon");
 
   const older = page.getByRole("button", { name: "Load older history" });
@@ -1487,7 +1487,7 @@ for (const { name, destination, target } of [
     await expect(page.getByText(`After you answer, this browser returns to ${destination}.`)).toBeVisible();
     await expect(page.getByText(/draft routines with dependencies and look up a Spotify playlist you own by name or link/)).toBeVisible();
     await expect(page.getByText(/preview changes to sources, collections, pins and automatic additions/)).toBeVisible();
-    await expect(page.getByText(/Raccoon won’t send playlist titles or track lists\. Your agent can’t activate routines/)).toBeVisible();
+    await expect(page.getByText(/raccoon\.fm won’t send playlist titles or track lists\. Your agent can’t activate routines/)).toBeVisible();
     await page.getByRole("combobox", { name: "Replace an existing connection (optional)" }).selectOption(ref);
 
     const decision = page.waitForRequest("**/api/agent-oauth/decision");
@@ -1504,7 +1504,7 @@ test("CLI consent and session controls work independently of agent access", asyn
   let revoked = false;
   let writable = false;
   const session = () => ({
-    ref, label: "Raccoon CLI", scope: "workspace:read", token_class: "oauth",
+    ref, label: "raccoon.fm CLI", scope: "workspace:read", token_class: "oauth",
     state: revoked ? "revoked" : "active", write_enabled: writable,
     created_at: created, expires_at: "2027-01-13T10:00:00Z", last_used_at: created,
     verified_read_at: created, ended_at: revoked ? created : null, end_reason: revoked ? "owner" : null,
@@ -1516,7 +1516,7 @@ test("CLI consent and session controls work independently of agent access", asyn
   });
   await page.route("**/api/session", route => route.fulfill({ json: signedIn }));
   await page.route("**/api/agent-oauth/consent?request=*", route => route.fulfill({ json: {
-    client_name: "Raccoon CLI", scope: "workspace:read", expires_at: created, replaceable: [],
+    client_name: "raccoon.fm CLI", scope: "workspace:read", expires_at: created, replaceable: [],
   } }));
   const other = { ...session(), ref: "Z".repeat(22), last_used_at: null };
   await page.route("**/api/settings", route => route.fulfill({ json: initial }));
@@ -1537,7 +1537,7 @@ test("CLI consent and session controls work independently of agent access", asyn
   });
 
   await page.goto(`/settings/agent-connections/authorize?request=${ref}`);
-  await expect(page.getByRole("heading", { name: "Let Raccoon CLI read your workspace?" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Let raccoon.fm CLI read your workspace?" })).toBeVisible();
   await expect(page.getByText(/Only approve if you just ran/)).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await expect(page.getByRole("combobox")).toHaveCount(0);
@@ -1616,7 +1616,7 @@ async function ownerReviews(page: Page) {
       limits: { max_active_grants: 5, default_lifetime_days: 30, max_lifetime_days: 90, history_retention_days: 90 },
     } });
     if (pathname === "/api/cli-sessions") return route.fulfill({ json: {
-      success: true, grants: grants.map(item => ({ ...item, label: "Raccoon CLI", token_class: "oauth" })),
+      success: true, grants: grants.map(item => ({ ...item, label: "raccoon.fm CLI", token_class: "oauth" })),
     } });
     if (pathname === "/api/agent-connections/history") {
       histories.push(search);

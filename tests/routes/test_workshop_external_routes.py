@@ -7,8 +7,8 @@ Covers URL loading, playlist search, session history, and error handling.
 import json
 from unittest.mock import Mock, patch
 
-from shuffify.models.playlist import Playlist
-from shuffify.services import PlaylistAccessError
+from raccoon.models.playlist import Playlist
+from raccoon.services import PlaylistAccessError
 from tests.paths import api_path
 from tests.workspaces import connected_workspace_stub
 
@@ -54,11 +54,11 @@ def _make_external_playlist():
 class TestLoadExternalPlaylistByUrl:
     """Tests for POST /workshop/load-external-playlist with URL."""
 
-    @patch("shuffify.is_db_available")
-    @patch("shuffify.routes.get_db_workspace")
-    @patch("shuffify.routes.require_auth")
-    @patch("shuffify.routes.workshop.PlaylistService")
-    @patch("shuffify.routes.workshop.parse_spotify_playlist_url")
+    @patch("raccoon.is_db_available")
+    @patch("raccoon.routes.get_db_workspace")
+    @patch("raccoon.routes.require_auth")
+    @patch("raccoon.routes.workshop.PlaylistService")
+    @patch("raccoon.routes.workshop.parse_spotify_playlist_url")
     def test_load_by_full_url(
         self,
         mock_parse_url,
@@ -100,10 +100,10 @@ class TestLoadExternalPlaylistByUrl:
         assert data["playlist"]["name"] == "Jazz Vibes"
         assert len(data["tracks"]) == 5
 
-    @patch("shuffify.is_db_available")
-    @patch("shuffify.routes.get_db_workspace")
-    @patch("shuffify.routes.require_auth")
-    @patch("shuffify.routes.workshop.parse_spotify_playlist_url")
+    @patch("raccoon.is_db_available")
+    @patch("raccoon.routes.get_db_workspace")
+    @patch("raccoon.routes.require_auth")
+    @patch("raccoon.routes.workshop.parse_spotify_playlist_url")
     def test_load_by_invalid_url_returns_400(
         self,
         mock_parse_url,
@@ -132,11 +132,11 @@ class TestLoadExternalPlaylistByUrl:
         assert data["success"] is False
         assert "Could not parse" in data["message"]
 
-    @patch("shuffify.is_db_available")
-    @patch("shuffify.routes.get_db_workspace")
-    @patch("shuffify.routes.require_auth")
-    @patch("shuffify.routes.workshop.PlaylistService")
-    @patch("shuffify.routes.workshop.parse_spotify_playlist_url")
+    @patch("raccoon.is_db_available")
+    @patch("raccoon.routes.get_db_workspace")
+    @patch("raccoon.routes.require_auth")
+    @patch("raccoon.routes.workshop.PlaylistService")
+    @patch("raccoon.routes.workshop.parse_spotify_playlist_url")
     def test_load_private_playlist_returns_404(
         self,
         mock_parse_url,
@@ -147,7 +147,7 @@ class TestLoadExternalPlaylistByUrl:
         authenticated_client,
     ):
         """Loading a private/deleted playlist should return 404."""
-        from shuffify.services import PlaylistError
+        from raccoon.services import PlaylistError
 
         mock_auth.return_value = Mock()
         mock_db_available.return_value = True
@@ -178,9 +178,9 @@ class TestLoadExternalPlaylistByUrl:
         )
         assert response.status_code == 401
 
-    @patch("shuffify.is_db_available")
-    @patch("shuffify.routes.get_db_workspace")
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.is_db_available")
+    @patch("raccoon.routes.get_db_workspace")
+    @patch("raccoon.routes.require_auth")
     def test_load_external_requires_json(
         self,
         mock_auth,
@@ -202,9 +202,9 @@ class TestLoadExternalPlaylistByUrl:
         )
         assert response.status_code == 400
 
-    @patch("shuffify.is_db_available")
-    @patch("shuffify.routes.get_db_workspace")
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.is_db_available")
+    @patch("raccoon.routes.get_db_workspace")
+    @patch("raccoon.routes.require_auth")
     def test_load_external_requires_url_or_query(
         self,
         mock_auth,
@@ -235,9 +235,9 @@ class TestLoadExternalPlaylistByUrl:
 class TestLoadExternalPlaylistBySearch:
     """Tests for POST /workshop/load-external-playlist with query."""
 
-    @patch("shuffify.is_db_available")
-    @patch("shuffify.routes.get_db_workspace")
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.is_db_available")
+    @patch("raccoon.routes.get_db_workspace")
+    @patch("raccoon.routes.require_auth")
     def test_search_returns_playlist_list(
         self,
         mock_auth,
@@ -357,12 +357,12 @@ def _make_owned_empty_playlist():
 class TestRestrictedPlaylistDetection:
     """Tests for restricted playlist detection."""
 
-    @patch("shuffify.is_db_available")
-    @patch("shuffify.routes.get_db_workspace")
-    @patch("shuffify.routes.require_auth")
-    @patch("shuffify.routes.workshop.PlaylistService")
+    @patch("raccoon.is_db_available")
+    @patch("raccoon.routes.get_db_workspace")
+    @patch("raccoon.routes.require_auth")
+    @patch("raccoon.routes.workshop.PlaylistService")
     @patch(
-        "shuffify.routes.workshop.parse_spotify_playlist_url"
+        "raccoon.routes.workshop.parse_spotify_playlist_url"
     )
     def test_restricted_playlist_returns_restricted_mode(
         self,
@@ -411,10 +411,10 @@ class TestRestrictedPlaylistDetection:
         assert "suggested_search" in data
         assert data["suggested_search"] == "Top Hits 2026"
 
-    @patch("shuffify.is_db_available")
-    @patch("shuffify.routes.get_db_workspace")
-    @patch("shuffify.routes.require_auth")
-    @patch("shuffify.routes.workshop.PlaylistService", autospec=True)
+    @patch("raccoon.is_db_available")
+    @patch("raccoon.routes.get_db_workspace")
+    @patch("raccoon.routes.require_auth")
+    @patch("raccoon.routes.workshop.PlaylistService", autospec=True)
     def test_withheld_tracks_return_restricted_mode(
         self,
         mock_playlist_svc,
@@ -457,12 +457,12 @@ class TestRestrictedPlaylistDetection:
         with authenticated_client.session_transaction() as sess:
             assert sess["external_playlist_history"][0]["track_count"] is None
 
-    @patch("shuffify.is_db_available")
-    @patch("shuffify.routes.get_db_workspace")
-    @patch("shuffify.routes.require_auth")
-    @patch("shuffify.routes.workshop.PlaylistService")
+    @patch("raccoon.is_db_available")
+    @patch("raccoon.routes.get_db_workspace")
+    @patch("raccoon.routes.require_auth")
+    @patch("raccoon.routes.workshop.PlaylistService")
     @patch(
-        "shuffify.routes.workshop.parse_spotify_playlist_url"
+        "raccoon.routes.workshop.parse_spotify_playlist_url"
     )
     def test_genuinely_empty_playlist_returns_tracks_mode(
         self,
@@ -503,12 +503,12 @@ class TestRestrictedPlaylistDetection:
         assert data["success"] is True
         assert data["mode"] == "tracks"
 
-    @patch("shuffify.is_db_available")
-    @patch("shuffify.routes.get_db_workspace")
-    @patch("shuffify.routes.require_auth")
-    @patch("shuffify.routes.workshop.PlaylistService")
+    @patch("raccoon.is_db_available")
+    @patch("raccoon.routes.get_db_workspace")
+    @patch("raccoon.routes.require_auth")
+    @patch("raccoon.routes.workshop.PlaylistService")
     @patch(
-        "shuffify.routes.workshop.parse_spotify_playlist_url"
+        "raccoon.routes.workshop.parse_spotify_playlist_url"
     )
     def test_owned_playlist_with_tracks_returns_tracks_mode(
         self,
@@ -550,12 +550,12 @@ class TestRestrictedPlaylistDetection:
         assert data["mode"] == "tracks"
         assert len(data["tracks"]) == 5
 
-    @patch("shuffify.is_db_available")
-    @patch("shuffify.routes.get_db_workspace")
-    @patch("shuffify.routes.require_auth")
-    @patch("shuffify.routes.workshop.PlaylistService")
+    @patch("raccoon.is_db_available")
+    @patch("raccoon.routes.get_db_workspace")
+    @patch("raccoon.routes.require_auth")
+    @patch("raccoon.routes.workshop.PlaylistService")
     @patch(
-        "shuffify.routes.workshop.parse_spotify_playlist_url"
+        "raccoon.routes.workshop.parse_spotify_playlist_url"
     )
     def test_owned_empty_playlist_returns_tracks_mode(
         self,

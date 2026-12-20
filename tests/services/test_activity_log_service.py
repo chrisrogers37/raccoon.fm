@@ -10,9 +10,9 @@ from unittest.mock import patch
 
 import pytest
 
-from shuffify.enums import ActivityType
-from shuffify.models.db import ActivityLog, Workspace, db
-from shuffify.services.activity_log_service import (
+from raccoon.enums import ActivityType
+from raccoon.models.db import ActivityLog, Workspace, db
+from raccoon.services.activity_log_service import (
     ActivityLogService,
 )
 from tests.workspaces import new_workspace

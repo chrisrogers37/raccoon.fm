@@ -3,8 +3,8 @@
 import pytest
 from sqlalchemy.exc import OperationalError
 
-from shuffify.services.operations.runtime import OperationRuntime
-from shuffify.services.state_service import StateService
+from raccoon.services.operations.runtime import OperationRuntime
+from raccoon.services.state_service import StateService
 from tests.services.operations.recovery_faults import lose_commit_reply
 from tests.services.operations.test_routine_commands import routine as routine  # noqa: F401
 from tests.services.operations.test_unarchive_command import move as move  # noqa: F401
@@ -43,7 +43,7 @@ def test_history_error_and_marker_outage_retain_verified_move_facts(move, monkey
 
 
 def test_history_is_prepared_only_after_complete_journal_verification(move, monkeypatch):  # noqa: F811
-    from shuffify.services.operations.journal import DurableJournal
+    from raccoon.services.operations.journal import DurableJournal
 
     verify, history = DurableJournal.verify_step, StateService.record_verified_change
     verified, histories = [], []
@@ -67,7 +67,7 @@ def test_history_is_prepared_only_after_complete_journal_verification(move, monk
 
 @pytest.mark.parametrize("checkpoint_phase", ["reconciled", "proof"])
 def test_fresh_verification_checkpoint_outage_retains_both_move_effects(move, monkeypatch, checkpoint_phase):  # noqa: F811
-    from shuffify.services.operations.journal import DurableJournal
+    from raccoon.services.operations.journal import DurableJournal
 
     verify, checkpoint = DurableJournal.verify_step, OperationRuntime.checkpoint
     verifying, failed = False, []
@@ -95,7 +95,7 @@ def test_fresh_verification_checkpoint_outage_retains_both_move_effects(move, mo
 
 
 def test_lost_atomic_receipt_reply_reuses_verified_move_and_one_activity(move, monkeypatch):  # noqa: F811
-    from shuffify.models.db import ActivityLog
+    from raccoon.models.db import ActivityLog
 
     error = OperationalError("COMMIT acknowledgement", {}, Exception("private lost reply"))
     lost = lose_commit_reply(move, monkeypatch, "accept.unarchive", error)
@@ -111,10 +111,10 @@ def test_lost_atomic_receipt_reply_reuses_verified_move_and_one_activity(move, m
 def test_history_publication_keeps_durable_controls_typed_without_compensating(move, monkeypatch, control):  # noqa: F811
     from datetime import datetime, timedelta, timezone
 
-    from shuffify.services.operations.commands.archive_move import unarchive
-    from shuffify.services.operations.journal import OperationDeferred
-    from shuffify.services.operations.repository import LeaseLost
-    from shuffify.worker import OperationWorker
+    from raccoon.services.operations.commands.archive_move import unarchive
+    from raccoon.services.operations.journal import OperationDeferred
+    from raccoon.services.operations.repository import LeaseLost
+    from raccoon.worker import OperationWorker
 
     error = (
         LeaseLost("fence lost")

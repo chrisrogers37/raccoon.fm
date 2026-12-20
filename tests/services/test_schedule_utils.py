@@ -10,8 +10,8 @@ from datetime import datetime, timezone
 import pytest
 from apscheduler.triggers.cron import CronTrigger
 
-from shuffify.enums import IntervalValue
-from shuffify.services.schedule_utils import (
+from raccoon.enums import IntervalValue
+from raccoon.services.schedule_utils import (
     DEFINITION_COLUMNS,
     TIME_CAPABLE_FREQUENCIES,
     TIME_RE,
@@ -96,7 +96,7 @@ INTERVAL_LABELS = {
     ("interval", "hourly", "Custom timing (hourly)"),
     ("cron", "0 9 * * *", "Every day at 09:00 UTC"),
     ("cron", "05 18 */3 * *", "Calendar day */3 at 18:05 UTC"),
-    # shuffify.scheduler passes the weekday field to APScheduler 3, which counts from Monday (0).
+    # raccoon.scheduler passes the weekday field to APScheduler 3, which counts from Monday (0).
     ("cron", "0 9 * * 0", "Every Monday at 09:00 UTC"),
     ("cron", "15 6 * * 1", "Every Tuesday at 06:15 UTC"),
     ("cron", "0 21 * * 6", "Every Sunday at 21:00 UTC"),

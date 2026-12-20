@@ -5,8 +5,8 @@ from pathlib import Path
 
 from jsonschema import Draft7Validator
 
-from shuffify.models.db import JobExecution, db
-from shuffify.services.account_closure import request_close
+from raccoon.models.db import JobExecution, db
+from raccoon.services.account_closure import request_close
 from tests.paths import api_path
 from tests.queued_operations import run_operation
 from tests.services.test_live_metadata_service import MetadataSpotify
@@ -29,7 +29,7 @@ def test_operation_poll_is_owned_and_omits_private_storage(auth_client, db_app, 
     def forbidden_spotify(*args, **kwargs):
         raise AssertionError("Polling must not construct or call Spotify")
 
-    monkeypatch.setattr("shuffify.services.AuthService.get_authenticated_api", forbidden_spotify)
+    monkeypatch.setattr("raccoon.services.AuthService.get_authenticated_api", forbidden_spotify)
     with db_app.app_context():
         workspace = workspace_of("user123")
         owned = JobExecution(
@@ -59,7 +59,7 @@ def test_operation_poll_is_owned_and_omits_private_storage(auth_client, db_app, 
 
 
 def test_operation_poll_returns_stored_terminal_result_without_spotify(auth_client, db_app, monkeypatch):
-    monkeypatch.setattr("shuffify.services.AuthService.get_authenticated_api", lambda *a: (_ for _ in ()).throw(
+    monkeypatch.setattr("raccoon.services.AuthService.get_authenticated_api", lambda *a: (_ for _ in ()).throw(
         AssertionError("Polling must not use Spotify")
     ))
     with db_app.app_context():
@@ -81,7 +81,7 @@ def test_disconnected_owner_can_poll_only_sanitized_local_status(auth_client, mo
     def forbidden_spotify(*args, **kwargs):
         raise AssertionError("Local status and refused mutations must not construct Spotify")
 
-    monkeypatch.setattr("shuffify.routes.require_auth", forbidden_spotify)
+    monkeypatch.setattr("raccoon.routes.require_auth", forbidden_spotify)
     workspace = workspace_of("user123")
     other = new_workspace(spotify_id="foreign-user")
     db.session.add(other)

@@ -10,14 +10,14 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from shuffify.models.db import SpotifyConnection, db
-from shuffify.services.executors import (
+from raccoon.models.db import SpotifyConnection, db
+from raccoon.services.executors import (
     JobExecutionError,
     JobExecutorService,
 )
-from shuffify.services.token_service import TokenEncryptionError, TokenService
-from shuffify.spotify.auth import TokenInfo
-from shuffify.spotify.exceptions import SpotifyTokenError
+from raccoon.services.token_service import TokenEncryptionError, TokenService
+from raccoon.spotify.auth import TokenInfo
+from raccoon.spotify.exceptions import SpotifyTokenError
 from tests.workspaces import new_workspace
 
 # TestRotatedRefreshTokenIsStored stores tokens through db.session, so every
@@ -39,15 +39,15 @@ class TestGetSpotifyApi:
     """Tests for _get_spotify_api token management."""
 
     @patch(
-        "shuffify.services.executors.base_executor"
+        "raccoon.services.executors.base_executor"
         ".SpotifyAPI"
     )
     @patch(
-        "shuffify.services.executors.base_executor"
+        "raccoon.services.executors.base_executor"
         ".SpotifyAuthManager"
     )
     @patch(
-        "shuffify.services.executors.base_executor"
+        "raccoon.services.executors.base_executor"
         ".credentials_for"
     )
     def test_creates_api_that_refreshes_from_the_users_row(
@@ -60,7 +60,7 @@ class TestGetSpotifyApi:
     ):
         """The client starts expired, so its first call refreshes, and every
         refresh goes through the refresher for this workspace's row."""
-        from shuffify.services.credential_refresher import CredentialRefresher
+        from raccoon.services.credential_refresher import CredentialRefresher
 
         mock_api_instance = Mock()
         mock_api_class.return_value = mock_api_instance
@@ -75,16 +75,16 @@ class TestGetSpotifyApi:
         assert "on_token_refresh" not in mock_api_class.call_args.kwargs
         assert result == mock_api_instance
 
-    @patch("shuffify.get_spotify_cache")
+    @patch("raccoon.get_spotify_cache")
     @patch(
-        "shuffify.services.executors.base_executor.SpotifyAPI"
+        "raccoon.services.executors.base_executor.SpotifyAPI"
     )
     @patch(
-        "shuffify.services.executors.base_executor"
+        "raccoon.services.executors.base_executor"
         ".SpotifyAuthManager"
     )
     @patch(
-        "shuffify.services.executors.base_executor"
+        "raccoon.services.executors.base_executor"
         ".credentials_for"
     )
     def test_injects_spotify_cache(
@@ -137,7 +137,7 @@ class TestGetSpotifyApi:
 
     def test_refresh_failure_is_chained_without_its_text_or_the_user(self, mock_workspace, app_context):
         cause = SpotifyTokenError("Token refresh failed: upstream-7f3c")
-        executor = "shuffify.services.executors.base_executor"
+        executor = "raccoon.services.executors.base_executor"
 
         with (
             patch(f"{executor}.credentials_for", autospec=True),
@@ -188,10 +188,10 @@ class TestRotatedRefreshTokenIsStored:
         with, the one at construction first.
         """
         with patch(
-            "shuffify.services.executors.base_executor.SpotifyAuthManager",
+            "raccoon.services.executors.base_executor.SpotifyAuthManager",
             autospec=True,
         ) as auth_cls, patch(
-            "shuffify.spotify.api.SpotifyHTTPClient", autospec=True,
+            "raccoon.spotify.api.SpotifyHTTPClient", autospec=True,
         ) as http_cls:
             auth_cls.return_value.refresh_token.side_effect = list(refreshes)
             api = JobExecutorService._get_spotify_api(workspace)

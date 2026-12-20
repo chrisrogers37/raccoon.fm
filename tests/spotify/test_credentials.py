@@ -7,8 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from shuffify.spotify.credentials import SpotifyCredentials, credentials_for
-from shuffify.spotify.exceptions import SpotifyAppUnavailable
+from raccoon.spotify.credentials import SpotifyCredentials, credentials_for
+from raccoon.spotify.exceptions import SpotifyAppUnavailable
 
 CLIENT_ID = "0123456789abcdef0123456789abcdef"
 

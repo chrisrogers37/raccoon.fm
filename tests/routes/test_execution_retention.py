@@ -6,9 +6,9 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import event
 
-from shuffify.models.db import JobExecution, PlaylistSnapshot, Schedule, WorkspaceSettings, db
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.scheduled_admission import admit_scheduled, build_cadence
+from raccoon.models.db import JobExecution, PlaylistSnapshot, Schedule, WorkspaceSettings, db
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.scheduled_admission import admit_scheduled, build_cadence
 from tests.mutable_spotify import uri
 from tests.queued_operations import post_and_run, run_operation
 from tests.routes.test_operation_restore_routes import client
@@ -130,7 +130,7 @@ def test_review_restore_and_child_replay_after_cleanup(restoration, sample_token
     browser = client(restoration, sample_token)
     base = f"/api/operations/{restoration.parent_id}"
     age(restoration.parent_id)
-    monkeypatch.setattr("shuffify.routes.require_auth", lambda: restoration.factory(restoration.workspace))
+    monkeypatch.setattr("raccoon.routes.require_auth", lambda: restoration.factory(restoration.workspace))
     assert cleanup(restoration.app)["compacted"] == 0
     reviewed = browser.get(base + "/restore-context").json["context"]["reviewed"]
     options = {"json": {"reviewed": reviewed}, "headers": {"Idempotency-Key": "reviewed-child"}}

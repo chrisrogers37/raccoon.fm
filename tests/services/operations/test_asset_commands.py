@@ -10,15 +10,15 @@ import requests
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import ActivityLog, PlaylistPair, RaidPlaylistLink, db
-from shuffify.services.operations.commands.asset_capture import capture_asset
-from shuffify.services.operations.commands.assets import HANDLERS
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.token_service import TokenService
-from shuffify.spotify.api import SpotifyAPI
-from shuffify.spotify.auth import TokenInfo
-from shuffify.spotify.exceptions import SpotifyForbiddenError
-from shuffify.worker import OperationWorker
+from raccoon.models.db import ActivityLog, PlaylistPair, RaidPlaylistLink, db
+from raccoon.services.operations.commands.asset_capture import capture_asset
+from raccoon.services.operations.commands.assets import HANDLERS
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.token_service import TokenService
+from raccoon.spotify.api import SpotifyAPI
+from raccoon.spotify.auth import TokenInfo
+from raccoon.spotify.exceptions import SpotifyForbiddenError
+from raccoon.worker import OperationWorker
 from tests.services.operations.test_creation_executor import CreationWorld
 from tests.workspaces import new_workspace
 
@@ -248,7 +248,7 @@ def test_optional_activity_failure_preserves_required_association(asset_operatio
     def unavailable(*args, **kwargs):
         raise ValueError("private activity database failure")
 
-    monkeypatch.setattr("shuffify.services.activity_log_service.ActivityLogService.log", unavailable)
+    monkeypatch.setattr("raccoon.services.activity_log_service.ActivityLogService.log", unavailable)
     completed = case.run(case.enqueue())
     assert completed.state == "succeeded"
     assert PlaylistPair.query.count() == 1
@@ -294,11 +294,11 @@ def test_configuration_lock_defers_same_creation_before_auth_and_completes_after
     import time
     from datetime import datetime, timezone
 
-    from shuffify.services.playlist_lock import playlist_configuration_lock
+    from raccoon.services.playlist_lock import playlist_configuration_lock
 
     case = asset_operation
     entered, release = threading.Event(), threading.Event()
-    monkeypatch.setattr("shuffify.services.operations.commands.assets.CONFIG_LOCK_WAIT_S", 0.03)
+    monkeypatch.setattr("raccoon.services.operations.commands.assets.CONFIG_LOCK_WAIT_S", 0.03)
 
     def hold():
         with db_app.app_context(), playlist_configuration_lock("target") as acquired:

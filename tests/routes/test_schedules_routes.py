@@ -6,7 +6,7 @@ Tests cover exact schedule deletion, manual execution, history and the managemen
 
 from unittest.mock import MagicMock, patch
 
-from shuffify.models.db import Schedule, db
+from raccoon.models.db import Schedule, db
 from tests.paths import api_path
 from tests.queued_operations import post_and_run
 from tests.routes.live_review_helpers import reviewed_run, serving
@@ -23,7 +23,7 @@ class TestSchedulesAuth:
             resp = client.get("/api/routines")
             assert resp.status_code == 401
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_delete_unauth_returns_401(
         self, mock_auth, db_app
     ):
@@ -32,7 +32,7 @@ class TestSchedulesAuth:
             resp = client.delete(api_path("/schedules/1"))
             assert resp.status_code == 401
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_run_unauth_returns_401(
         self, mock_auth, db_app
     ):
@@ -41,7 +41,7 @@ class TestSchedulesAuth:
             resp = client.post(api_path("/schedules/1/run"))
             assert resp.status_code == 401
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_history_unauth_returns_401(
         self, mock_auth, db_app
     ):
@@ -54,11 +54,11 @@ class TestSchedulesAuth:
 class TestDeleteSchedule:
     """Tests for DELETE /schedules/<int:schedule_id>."""
 
-    @patch("shuffify.scheduler.remove_job_for_schedule")
+    @patch("raccoon.scheduler.remove_job_for_schedule")
     @patch(
-        "shuffify.routes.schedules.SchedulerService"
+        "raccoon.routes.schedules.SchedulerService"
     )
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_delete_success(
         self,
         mock_auth,
@@ -75,11 +75,11 @@ class TestDeleteSchedule:
         data = resp.get_json()
         assert data["success"] is True
 
-    @patch("shuffify.scheduler.remove_job_for_schedule")
+    @patch("raccoon.scheduler.remove_job_for_schedule")
     @patch(
-        "shuffify.routes.schedules.SchedulerService"
+        "raccoon.routes.schedules.SchedulerService"
     )
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_delete_not_found_returns_404(
         self,
         mock_auth,
@@ -87,7 +87,7 @@ class TestDeleteSchedule:
         mock_remove_job,
         auth_client,
     ):
-        from shuffify.services import ScheduleNotFoundError
+        from raccoon.services import ScheduleNotFoundError
 
         mock_auth.return_value = MagicMock()
         mock_sched_svc.delete_schedule.side_effect = (
@@ -129,7 +129,7 @@ class TestRunScheduleNow:
         assert "operation" not in data["result"]
 
     def test_run_read_failure_has_no_write_and_unknown_total_without_raw_error(self, auth_client):
-        from shuffify.spotify.exceptions import SpotifyAPIError
+        from raccoon.spotify.exceptions import SpotifyAPIError
 
         row, api = self.routine(), MutableSpotify()
 
@@ -157,9 +157,9 @@ class TestScheduleHistory:
     """Tests for GET /schedules/<int:schedule_id>/history."""
 
     @patch(
-        "shuffify.routes.schedules.SchedulerService"
+        "raccoon.routes.schedules.SchedulerService"
     )
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_returns_history_list(
         self,
         mock_auth,
@@ -181,17 +181,17 @@ class TestScheduleHistory:
 class TestRoutinesContext:
     def test_reads_owned_routines_and_playlist_labels_without_editor_dependencies(self, auth_client):
         workspace_id = workspace_of("user123").id
-        with patch("shuffify.routes.require_auth", autospec=True, return_value=object()), patch(
-            "shuffify.routes.contexts.PlaylistService", autospec=True
+        with patch("raccoon.routes.require_auth", autospec=True, return_value=object()), patch(
+            "raccoon.routes.contexts.PlaylistService", autospec=True
         ) as playlists, patch(
-            "shuffify.routes.contexts.SchedulerService.get_workspace_schedules", autospec=True, return_value=[]
+            "raccoon.routes.contexts.SchedulerService.get_workspace_schedules", autospec=True, return_value=[]
         ) as routines, patch(
-            "shuffify.services.upstream_source_service.UpstreamSourceService.list_all_sources_for_workspace",
+            "raccoon.services.upstream_source_service.UpstreamSourceService.list_all_sources_for_workspace",
             autospec=True,
         ) as sources, patch(
-            "shuffify.services.playlist_pair_service.PlaylistPairService.get_pairs_for_workspace", autospec=True
+            "raccoon.services.playlist_pair_service.PlaylistPairService.get_pairs_for_workspace", autospec=True
         ) as pairs, patch(
-            "shuffify.services.shuffle_service.ShuffleService.list_algorithms", autospec=True
+            "raccoon.services.shuffle_service.ShuffleService.list_algorithms", autospec=True
         ) as algorithms:
             playlists.return_value.get_user_playlists.return_value = [{"id": "target", "name": "Target"}]
             response = auth_client.get("/api/routines")
@@ -205,8 +205,8 @@ class TestRoutinesContext:
         algorithms.assert_not_called()
 
     def test_missing_local_user_returns_bounded_json(self, auth_client):
-        with patch("shuffify.routes.require_auth", autospec=True, return_value=object()), patch(
-            "shuffify.routes.get_db_workspace", autospec=True, return_value=None
+        with patch("raccoon.routes.require_auth", autospec=True, return_value=object()), patch(
+            "raccoon.routes.get_db_workspace", autospec=True, return_value=None
         ):
             response = auth_client.get("/api/routines")
         assert response.status_code == 401

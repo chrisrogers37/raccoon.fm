@@ -3,9 +3,9 @@
 import pytest
 from sqlalchemy.exc import OperationalError
 
-from shuffify.services.operations.journal import READ_DEADLINE_LIMIT
-from shuffify.services.operations.repository import PlaylistNeedsReview
-from shuffify.spotify.deadline import SpotifyDeadlineError
+from raccoon.services.operations.journal import READ_DEADLINE_LIMIT
+from raccoon.services.operations.repository import PlaylistNeedsReview
+from raccoon.spotify.deadline import SpotifyDeadlineError
 from tests.services.operations.test_crash_recovery import Crash, expire_lease
 from tests.services.operations.test_read_deferral_budget import make_due
 

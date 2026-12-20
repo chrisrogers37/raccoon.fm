@@ -2,7 +2,7 @@
 
 import pytest
 
-from shuffify.models.db import (
+from raccoon.models.db import (
     ActivityLog,
     JobExecution,
     PlaylistPair,
@@ -11,7 +11,7 @@ from shuffify.models.db import (
     UpstreamSource,
     db,
 )
-from shuffify.services.operations.repository import OperationRepository
+from raccoon.services.operations.repository import OperationRepository
 from tests.routes.live_review_helpers import reviewed_run, serving
 from tests.routes.test_live_raid_outcomes import MutableSpotify
 from tests.workspaces import workspace_of
@@ -37,8 +37,8 @@ def forbid_spotify(monkeypatch):
     def forbidden(*args, **kwargs):
         pytest.fail("A routine admission must never authenticate, resolve sources, or contact Spotify")
 
-    for name in ("shuffify.routes.require_auth", "shuffify.services.AuthService.get_authenticated_api",
-                 "shuffify.spotify.api.SpotifyAPI.__init__", "requests.sessions.Session.request"):
+    for name in ("raccoon.routes.require_auth", "raccoon.services.AuthService.get_authenticated_api",
+                 "raccoon.spotify.api.SpotifyAPI.__init__", "requests.sessions.Session.request"):
         monkeypatch.setattr(name, forbidden)
 
 

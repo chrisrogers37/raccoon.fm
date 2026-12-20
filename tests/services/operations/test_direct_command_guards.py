@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from shuffify.services.operations.commands.direct import shuffle, snapshot_restore, undo, visibility
+from raccoon.services.operations.commands.direct import shuffle, snapshot_restore, undo, visibility
 
 URI = 'spotify:track:' + 'a' * 22
 
@@ -56,7 +56,7 @@ def test_frozen_snapshot_must_belong_to_the_runtime_user():
 
 @pytest.mark.parametrize('handler,command', [COMMANDS[0], COMMANDS[1], COMMANDS[3]])
 def test_a_stale_captured_history_keeps_its_domain_failure_without_constructing_spotify(handler, command):
-    from shuffify.services.state_service import StaleHistoryError
+    from raccoon.services.state_service import StaleHistoryError
 
     class StaleRuntime(GuardRuntime):
         @property

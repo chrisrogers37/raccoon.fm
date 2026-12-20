@@ -13,9 +13,9 @@ from unittest.mock import Mock
 import pytest
 from flask import current_app
 
-from shuffify.models.db import LoginHistory, db
-from shuffify.services import signed_digest
-from shuffify.services.login_history_service import (
+from raccoon.models.db import LoginHistory, db
+from raccoon.services import signed_digest
+from raccoon.services.login_history_service import (
     LoginHistoryService,
 )
 from tests.workspaces import saved_workspace

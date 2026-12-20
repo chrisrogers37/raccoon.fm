@@ -4,8 +4,8 @@ from datetime import datetime, timezone
 
 import pytest
 
-from shuffify.models import RoutineGraph, RoutineGraphMember, Schedule, db
-from shuffify.services.routine_graph_activation import (
+from raccoon.models import RoutineGraph, RoutineGraphMember, Schedule, db
+from raccoon.services.routine_graph_activation import (
     GraphError,
     accept_reviewed_graph,
     review_graph,

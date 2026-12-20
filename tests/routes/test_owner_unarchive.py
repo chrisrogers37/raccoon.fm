@@ -8,12 +8,12 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from shuffify.models.db import JobExecution, PlaylistPair, db
-from shuffify.services import agent_grants, agent_writes
-from shuffify.services.agent_read import parse_ref
-from shuffify.services.agent_reorder import history_scope
-from shuffify.services.operations.history import HistoryStore
-from shuffify.services.owner import unarchive
+from raccoon.models.db import JobExecution, PlaylistPair, db
+from raccoon.services import agent_grants, agent_writes
+from raccoon.services.agent_read import parse_ref
+from raccoon.services.agent_reorder import history_scope
+from raccoon.services.operations.history import HistoryStore
+from raccoon.services.owner import unarchive
 from tests.routes.test_agent_oauth import ORIGIN
 from tests.routes.test_mcp_playlist_targets import URL, provider, ref_of
 from tests.routes.test_mcp_read_tools import call
@@ -50,7 +50,7 @@ def archive(move, monkeypatch):
         return result
 
     api.get_playlist_items_raw = page
-    monkeypatch.setattr("shuffify.routes.require_auth", lambda: api)
+    monkeypatch.setattr("raccoon.routes.require_auth", lambda: api)
 
     def send(tool, **args):
         return call(app, token, tool, args)

@@ -7,11 +7,11 @@ toggle_pinned, reset_preferences, and apply_preferences.
 
 import pytest
 
-from shuffify.models.db import (
+from raccoon.models.db import (
     PlaylistPreference,
     db,
 )
-from shuffify.services.playlist_preference_service import (
+from raccoon.services.playlist_preference_service import (
     PlaylistPreferenceService,
 )
 from tests.workspaces import new_workspace

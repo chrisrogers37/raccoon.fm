@@ -1,6 +1,6 @@
 """Check requests and responses against the shapes from Spotify's OpenAPI schema.
 
-shapes.json holds, for each operation shuffify calls, its query parameters,
+shapes.json holds, for each operation raccoon.fm calls, its query parameters,
 its request body and the schema of each response. ``response_problems()`` and
 ``request_problems()`` report every way a request or response departs from
 them: an undocumented field or parameter, a missing required one, a wrong
@@ -29,8 +29,8 @@ DEV_MODE_REMOVED = {
 # Where Spotify is known to behave differently from its schema, each with how
 # we know. Applied to the loaded shapes, so the fake follows them.
 #
-# The schema allows limit=0; shuffify's archive view records Spotify rejecting
-# it (shuffify/routes/playlist_pairs.py, "Spotify API rejects limit=0").
+# The schema allows limit=0; raccoon.fm's archive view records Spotify rejecting
+# it (raccoon/routes/playlist_pairs.py, "Spotify API rejects limit=0").
 # offset is "the index of the first item to return", so never negative, and
 # the Get Current User's Playlists reference gives "Maximum offset: 100.000".
 for _operation in ("GET /me/playlists", "GET /playlists/{playlist_id}/items", "GET /search"):

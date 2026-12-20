@@ -1,7 +1,7 @@
 {
   "account change": {
     "continuation_fields": [],
-    "description": "Review closure. To undo closure, sign in directly to Settings before the deadline. Closure revokes all connections. Only the owner can finish this in Raccoon.",
+    "description": "Review closure. To undo closure, sign in directly to Settings before the deadline. Closure revokes all connections. Only the owner can finish this in raccoon.fm.",
     "input": {
       "additionalProperties": false,
       "properties": {
@@ -687,7 +687,7 @@
     "continuation_fields": [
       "request_ref"
     ],
-    "description": "Return to a pending authorization in its original browser. Never supply a code or token. Only the owner can finish this in Raccoon.",
+    "description": "Return to a pending authorization in its original browser. Never supply a code or token. Only the owner can finish this in raccoon.fm.",
     "input": {
       "additionalProperties": false,
       "properties": {
@@ -707,7 +707,7 @@
   },
   "connection create": {
     "continuation_fields": [],
-    "description": "Open manual connection setup. The owner keeps any issued token private. Only the owner can finish this in Raccoon.",
+    "description": "Open manual connection setup. The owner keeps any issued token private. Only the owner can finish this in raccoon.fm.",
     "input": {
       "additionalProperties": false,
       "properties": {
@@ -733,7 +733,7 @@
     "continuation_fields": [
       "cursor"
     ],
-    "description": "Open private agent history including retained run links. Tool inputs stay private. Only the owner can finish this in Raccoon.",
+    "description": "Open private agent history including retained run links. Tool inputs stay private. Only the owner can finish this in raccoon.fm.",
     "input": {
       "additionalProperties": false,
       "properties": {
@@ -756,7 +756,7 @@
   },
   "connection list": {
     "continuation_fields": [],
-    "description": "Inspect grants, access limits and CLI sessions privately. Use get_account_status for this connection. Only the owner can finish this in Raccoon.",
+    "description": "Inspect grants, access limits and CLI sessions privately. Use get_account_status for this connection. Only the owner can finish this in raccoon.fm.",
     "input": {
       "additionalProperties": false,
       "properties": {},
@@ -770,7 +770,7 @@
     "continuation_fields": [
       "grant_ref"
     ],
-    "description": "Review withdrawing a connection. Revocation ends its ability to check status. Only the owner can finish this in Raccoon.",
+    "description": "Review withdrawing a connection. Revocation ends its ability to check status. Only the owner can finish this in raccoon.fm.",
     "input": {
       "additionalProperties": false,
       "properties": {
@@ -792,7 +792,7 @@
     "continuation_fields": [
       "grant_ref"
     ],
-    "description": "Review replacing one manual connection. The old token stops working. Check the replacement privately in Settings. Only the owner can finish this in Raccoon.",
+    "description": "Review replacing one manual connection. The old token stops working. Check the replacement privately in Settings. Only the owner can finish this in raccoon.fm.",
     "input": {
       "additionalProperties": false,
       "properties": {
@@ -818,7 +818,7 @@
   },
   "connection set": {
     "continuation_fields": [],
-    "description": "Review the workspace agent switch. Turning it off revokes all agent connections. Only the owner can finish this in Raccoon.",
+    "description": "Review the workspace agent switch. Turning it off revokes all agent connections. Only the owner can finish this in raccoon.fm.",
     "input": {
       "additionalProperties": false,
       "properties": {
@@ -839,7 +839,7 @@
     "continuation_fields": [
       "grant_ref"
     ],
-    "description": "Review confirmed-change permission for an exact connection. This tool cannot grant access. Only the owner can finish this in Raccoon.",
+    "description": "Review confirmed-change permission for an exact connection. This tool cannot grant access. Only the owner can finish this in raccoon.fm.",
     "input": {
       "additionalProperties": false,
       "properties": {
@@ -1245,7 +1245,7 @@
   },
   "email recipient": {
     "continuation_fields": [],
-    "description": "Open recipient settings privately. Never ask for an address or verification code. Only the owner can finish this in Raccoon.",
+    "description": "Open recipient settings privately. Never ask for an address or verification code. Only the owner can finish this in raccoon.fm.",
     "input": {
       "additionalProperties": false,
       "properties": {
@@ -6090,7 +6090,7 @@
   },
   "setup status": {
     "continuation_fields": [],
-    "description": "Read-only. Where this Raccoon workspace is in setup, and where its owner can finish it.",
+    "description": "Read-only. Where this raccoon.fm workspace is in setup, and where its owner can finish it.",
     "input": {
       "additionalProperties": false,
       "properties": {},
@@ -6391,7 +6391,7 @@
   },
   "spotify connect": {
     "continuation_fields": [],
-    "description": "Open the Spotify connection or repair controls. Provider consent is separate. Only the owner can finish this in Raccoon.",
+    "description": "Open the Spotify connection or repair controls. Provider consent is separate. Only the owner can finish this in raccoon.fm.",
     "input": {
       "additionalProperties": false,
       "properties": {
@@ -6415,7 +6415,7 @@
   },
   "spotify disconnect": {
     "continuation_fields": [],
-    "description": "Review withdrawal and deletion of saved Spotify data. No account is disconnected by this call. Only the owner can finish this in Raccoon.",
+    "description": "Review withdrawal and deletion of saved Spotify data. No account is disconnected by this call. Only the owner can finish this in raccoon.fm.",
     "input": {
       "additionalProperties": false,
       "properties": {},
@@ -6427,7 +6427,7 @@
   },
   "spotify setup": {
     "continuation_fields": [],
-    "description": "Open Spotify app setup. Enter the dashboard address privately. Only the owner can finish this in Raccoon.",
+    "description": "Open Spotify app setup. Enter the dashboard address privately. Only the owner can finish this in raccoon.fm.",
     "input": {
       "additionalProperties": false,
       "properties": {},

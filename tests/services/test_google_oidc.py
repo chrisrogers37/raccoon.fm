@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 import requests
 
-from shuffify.services import google_oidc as oidc
+from raccoon.services import google_oidc as oidc
 from tests.google_sign_in import CLIENT_ID, unsigned_id_token
 from tests.netrc_server import netrc_named_server
 
@@ -36,14 +36,14 @@ def _verify(**over):
 class TestAuthorizationUrl:
     def test_carries_state_and_a_derived_nonce(self):
         url = oidc.authorization_url(
-            client_id=CLIENT_ID, redirect_uri="https://shuffify.app/auth/google/callback", state=STATE
+            client_id=CLIENT_ID, redirect_uri="https://different-site.invalid/auth/google/callback", state=STATE
         )
         parts = urlsplit(url)
         assert (parts.scheme, parts.netloc, parts.path) == ("https", "accounts.google.com", "/o/oauth2/v2/auth")
         query = parse_qs(parts.query)
         assert query["response_type"] == ["code"]
         assert query["client_id"] == [CLIENT_ID]
-        assert query["redirect_uri"] == ["https://shuffify.app/auth/google/callback"]
+        assert query["redirect_uri"] == ["https://different-site.invalid/auth/google/callback"]
         assert query["state"] == [STATE]
         assert query["nonce"] == [oidc.nonce_for(STATE)]
         assert query["prompt"] == ["select_account"]
@@ -191,7 +191,7 @@ class _TokenEndpoint:
 def _exchange():
     return oidc.exchange_code(
         code="c0de",
-        redirect_uri="https://shuffify.app/auth/google/callback",
+        redirect_uri="https://different-site.invalid/auth/google/callback",
         client_id=CLIENT_ID,
         client_secret="s3cret",
     )
@@ -208,7 +208,7 @@ class TestExchangeCode:
             "code": "c0de",
             "client_id": CLIENT_ID,
             "client_secret": "s3cret",
-            "redirect_uri": "https://shuffify.app/auth/google/callback",
+            "redirect_uri": "https://different-site.invalid/auth/google/callback",
             "grant_type": "authorization_code",
         }
         assert kwargs["allow_redirects"] is False
@@ -271,7 +271,7 @@ def test_the_identity_repr_names_no_one():
 
 def _load_module(monkeypatch, base_url):
     """A fresh, unregistered copy of the module, loaded with GOOGLE_BASE_URL set."""
-    spec = importlib.util.spec_from_file_location("_google_oidc_probe", REPO_ROOT / "shuffify/services/google_oidc.py")
+    spec = importlib.util.spec_from_file_location("_google_oidc_probe", REPO_ROOT / "raccoon/services/google_oidc.py")
     monkeypatch.setenv("GOOGLE_BASE_URL", base_url)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

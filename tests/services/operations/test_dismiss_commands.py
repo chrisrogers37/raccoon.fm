@@ -5,10 +5,10 @@ from copy import deepcopy
 import pytest
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import ActivityLog, PendingRaidTrack, db
-from shuffify.services.operations.commands.dismiss_capture import capture_dismiss, capture_dismiss_all
-from shuffify.services.operations.commands.dismissal import pending_dismiss
-from shuffify.worker import OperationWorker
+from raccoon.models.db import ActivityLog, PendingRaidTrack, db
+from raccoon.services.operations.commands.dismiss_capture import capture_dismiss, capture_dismiss_all
+from raccoon.services.operations.commands.dismissal import pending_dismiss
+from raccoon.worker import OperationWorker
 from tests.services.operations.test_crash_recovery import uri
 from tests.services.operations.test_routine_commands import routine as routine  # noqa: F401
 
@@ -131,7 +131,7 @@ def test_empty_selected_intersection_never_authenticates_or_cleans_collection(in
 
 
 def test_source_failure_retains_exact_accepted_database_dismissal(inbox, monkeypatch):
-    from shuffify.spotify.exceptions import SpotifyForbiddenError
+    from raccoon.spotify.exceptions import SpotifyForbiddenError
 
     target = deepcopy(inbox.world.playlists["target"])
     dispatch = inbox.world.dispatch

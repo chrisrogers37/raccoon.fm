@@ -7,8 +7,8 @@ for raid playlist link CRUD and drip endpoints.
 
 from unittest.mock import MagicMock, patch
 
-from shuffify.models.db import db
-from shuffify.schemas.playlist_setup_requests import DRIP_COUNT_RANGE, RAID_COUNT_RANGE
+from raccoon.models.db import db
+from raccoon.schemas.playlist_setup_requests import DRIP_COUNT_RANGE, RAID_COUNT_RANGE
 from tests.paths import api_path
 from tests.playlist_setup_fixtures import SetupSpotify
 from tests.queued_operations import post_and_run
@@ -23,7 +23,7 @@ from tests.routes.test_live_raid_outcomes import MutableSpotify, uri
 class TestRaidLinkAuthRequired:
     """Raid link endpoints require authentication."""
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_create_unauth(self, mock_auth, db_app):
         mock_auth.return_value = None
         with db_app.test_client() as client:
@@ -33,7 +33,7 @@ class TestRaidLinkAuthRequired:
             )
             assert resp.status_code == 401
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_update_unauth(self, mock_auth, db_app):
         mock_auth.return_value = None
         with db_app.test_client() as client:
@@ -43,7 +43,7 @@ class TestRaidLinkAuthRequired:
             )
             assert resp.status_code == 401
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_delete_unauth(self, mock_auth, db_app):
         mock_auth.return_value = None
         with db_app.test_client() as client:
@@ -52,7 +52,7 @@ class TestRaidLinkAuthRequired:
             )
             assert resp.status_code == 401
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_drip_now_unauth(self, mock_auth, db_app):
         mock_auth.return_value = None
         with db_app.test_client() as client:
@@ -62,7 +62,7 @@ class TestRaidLinkAuthRequired:
             )
             assert resp.status_code == 401
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_source_count_unauth(
         self, mock_auth, db_app
     ):
@@ -86,7 +86,7 @@ class TestRaidLinkAuthRequired:
 class TestRaidLinkValidation:
     """Request validation tests."""
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_create_empty_body(
         self, mock_auth, auth_client
     ):
@@ -98,7 +98,7 @@ class TestRaidLinkValidation:
         )
         assert resp.status_code == 400
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_update_no_fields(
         self, mock_auth, auth_client
     ):
@@ -109,7 +109,7 @@ class TestRaidLinkValidation:
         )
         assert resp.status_code == 400
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_update_drip_count_too_low(
         self, mock_auth, auth_client
     ):
@@ -120,7 +120,7 @@ class TestRaidLinkValidation:
         )
         assert resp.status_code == 400
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_source_count_too_low(
         self, mock_auth, auth_client
     ):
@@ -131,7 +131,7 @@ class TestRaidLinkValidation:
         )
         assert resp.status_code == 400
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_create_existing_without_id(
         self, mock_auth, auth_client
     ):
@@ -154,12 +154,12 @@ class TestRaidLinkValidation:
 class TestRaidLinkSuccess:
     """Basic success path tests."""
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_create_new_raid_link(
         self, mock_auth, auth_client,
     ):
-        from shuffify.enums import ActivityType
-        from shuffify.models.db import ActivityLog, RaidPlaylistLink
+        from raccoon.enums import ActivityType
+        from raccoon.models.db import ActivityLog, RaidPlaylistLink
 
         api = SetupSpotify(playlists={"p1": {"name": "My Playlist"}})
         mock_auth.return_value = api
@@ -202,13 +202,13 @@ class TestRaidLinkSuccess:
 class TestRaidLinkCreationUnknown:
     """A lost answer from Spotify leaves the raid playlist's existence unknown."""
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_unverified_creation_is_reported_unknown_and_links_nothing(
         self, mock_auth, auth_client
     ):
-        from shuffify.models.db import RaidPlaylistLink
-        from shuffify.services.playlist_setup_service import CREATION_UNKNOWN
-        from shuffify.spotify.exceptions import SpotifyWriteUnverifiedError
+        from raccoon.models.db import RaidPlaylistLink
+        from raccoon.services.playlist_setup_service import CREATION_UNKNOWN
+        from raccoon.spotify.exceptions import SpotifyWriteUnverifiedError
 
         api = SetupSpotify(playlists={"p1": {"name": "Mix"}})
         api.create_failure = SpotifyWriteUnverifiedError("timed out")
@@ -232,7 +232,7 @@ class TestRaidLinkCreationUnknown:
 
 def _seed_source(db_app, spotify_id, target_playlist_id, raid_count=5):
     """Create an upstream source owned by `spotify_id` on `target_playlist_id`."""
-    from shuffify.models.db import UpstreamSource, db
+    from raccoon.models.db import UpstreamSource, db
     from tests.workspaces import saved_workspace, workspace_or_none
 
     with db_app.app_context():
@@ -250,7 +250,7 @@ def _seed_source(db_app, spotify_id, target_playlist_id, raid_count=5):
 
 
 def _source_raid_count(db_app, source_id):
-    from shuffify.models.db import UpstreamSource, db
+    from raccoon.models.db import UpstreamSource, db
 
     with db_app.app_context():
         db.session.expire_all()
@@ -258,7 +258,7 @@ def _source_raid_count(db_app, source_id):
 
 
 def _source_exists(db_app, source_id):
-    from shuffify.models.db import UpstreamSource, db
+    from raccoon.models.db import UpstreamSource, db
 
     with db_app.app_context():
         db.session.expire_all()
@@ -272,7 +272,7 @@ class TestRaidSourceCountPlaylistScope:
     request that names another playlist gets 404 and changes nothing.
     """
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_correct_playlist_still_updates(
         self, mock_auth, db_app, auth_client
     ):
@@ -288,7 +288,7 @@ class TestRaidSourceCountPlaylistScope:
         assert resp.status_code == 200
         assert _source_raid_count(db_app, source_id) == 9
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_other_playlist_cannot_update_the_source(
         self, mock_auth, db_app, auth_client
     ):
@@ -304,7 +304,7 @@ class TestRaidSourceCountPlaylistScope:
         assert resp.status_code == 404
         assert _source_raid_count(db_app, source_id) == 5
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_unowned_playlist_in_url_cannot_update_the_source(
         self, mock_auth, db_app, auth_client
     ):
@@ -320,7 +320,7 @@ class TestRaidSourceCountPlaylistScope:
         assert resp.status_code == 404
         assert _source_raid_count(db_app, source_id) == 5
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_another_users_source_is_unreachable(
         self, mock_auth, db_app, auth_client
     ):
@@ -345,7 +345,7 @@ class TestRaidUnwatchPlaylistScope:
     nothing.
     """
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_correct_playlist_still_unwatches(
         self, mock_auth, db_app, auth_client
     ):
@@ -361,7 +361,7 @@ class TestRaidUnwatchPlaylistScope:
         assert resp.status_code == 200
         assert _source_exists(db_app, source_id) is False
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_other_playlist_cannot_delete_the_source(
         self, mock_auth, db_app, auth_client
     ):
@@ -377,7 +377,7 @@ class TestRaidUnwatchPlaylistScope:
         assert resp.status_code == 404
         assert _source_exists(db_app, source_id) is True
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_another_users_source_cannot_be_deleted(
         self, mock_auth, db_app, auth_client
     ):

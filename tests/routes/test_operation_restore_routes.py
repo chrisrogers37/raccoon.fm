@@ -2,10 +2,10 @@
 
 import pytest
 
-from shuffify.models.db import JobExecution, db
-from shuffify.services.operations.commands.registry import COMMAND_HANDLERS
-from shuffify.spotify.dispatch_guard import SpotifyDispatchBusy
-from shuffify.worker import OperationWorker
+from raccoon.models.db import JobExecution, db
+from raccoon.services.operations.commands.registry import COMMAND_HANDLERS
+from raccoon.spotify.dispatch_guard import SpotifyDispatchBusy
+from raccoon.worker import OperationWorker
 from tests.services.operations.test_restore_command import restoration as restoration
 from tests.services.operations.test_routine_commands import routine as routine
 from tests.workspaces import new_workspace, session_values
@@ -22,7 +22,7 @@ def test_restore_context_propagates_contention_during_authentication(restoration
     def busy_authentication():
         raise SpotifyDispatchBusy(retry_after=2)
 
-    monkeypatch.setattr("shuffify.routes.require_auth", busy_authentication)
+    monkeypatch.setattr("raccoon.routes.require_auth", busy_authentication)
     response = client(restoration, sample_token).get(f"/api/operations/{restoration.parent_id}/restore-context")
     assert response.status_code == 503 and response.get_json()["error_code"] == "workspace_busy"
     assert response.headers["Retry-After"] == "2"
@@ -32,7 +32,7 @@ def test_restore_context_propagates_contention_during_authentication(restoration
 def test_owned_review_then_local_only_acceptance_replay_and_worker_completion(restoration, sample_token, monkeypatch):
     browser = client(restoration, sample_token)
     base = f"/api/operations/{restoration.parent_id}"
-    monkeypatch.setattr("shuffify.routes.require_auth", lambda: restoration.factory(restoration.workspace))
+    monkeypatch.setattr("raccoon.routes.require_auth", lambda: restoration.factory(restoration.workspace))
     context = browser.get(base + "/restore-context")
     assert context.status_code == 200
     assert context.json["context"]["operation_id"] == restoration.parent_id
@@ -42,8 +42,8 @@ def test_owned_review_then_local_only_acceptance_replay_and_worker_completion(re
         pytest.fail("Restoration admission must be local-only")
 
     with monkeypatch.context() as admission:
-        admission.setattr("shuffify.routes.require_auth", forbidden)
-        admission.setattr("shuffify.spotify.api.SpotifyAPI.__init__", forbidden)
+        admission.setattr("raccoon.routes.require_auth", forbidden)
+        admission.setattr("raccoon.spotify.api.SpotifyAPI.__init__", forbidden)
         accepted = browser.post(
             base + "/restore",
             json={"reviewed": context.json["context"]["reviewed"]},
@@ -87,7 +87,7 @@ def test_other_owners_parent_is_404_before_provider_construction(restoration, sa
     parent = db.session.get(JobExecution, restoration.parent_id)
     parent.workspace_id = other.id
     db.session.commit()
-    monkeypatch.setattr("shuffify.routes.require_auth", lambda: pytest.fail("Owner check must happen first"))
+    monkeypatch.setattr("raccoon.routes.require_auth", lambda: pytest.fail("Owner check must happen first"))
     browser = client(restoration, sample_token)
     for suffix, method in [("restore-context", "get"), ("restore", "post")]:
         response = getattr(browser, method)(f"/api/operations/{parent.id}/{suffix}", json={})
@@ -102,7 +102,7 @@ def test_restoration_child_refuses_nested_review_and_admission_before_provider_a
     parent = db.session.get(JobExecution, restoration.parent_id)
     parent.kind = "operation_restore"
     db.session.commit()
-    monkeypatch.setattr("shuffify.routes.require_auth", lambda: pytest.fail("Nested restoration must refuse locally"))
+    monkeypatch.setattr("raccoon.routes.require_auth", lambda: pytest.fail("Nested restoration must refuse locally"))
     browser = client(restoration, sample_token)
     base = f"/api/operations/{parent.id}"
     for response in [
@@ -128,7 +128,7 @@ def test_restore_never_accepts_client_desired_lists_or_partial_review(restoratio
 
 @pytest.mark.parametrize("token_state", ["missing", "expired"])
 def test_restore_enforces_csrf_before_capture(csrf_client, csrf_headers, token_state, monkeypatch):
-    monkeypatch.setattr("shuffify.routes.queue.enqueue_command", lambda *args: pytest.fail("CSRF must run first"))
+    monkeypatch.setattr("raccoon.routes.queue.enqueue_command", lambda *args: pytest.fail("CSRF must run first"))
     response = csrf_client.post("/api/operations/1/restore", json={}, headers=csrf_headers(token_state))
     assert response.status_code == 400
 
@@ -150,7 +150,7 @@ def test_unknown_child_blocks_fresh_key_and_review_but_same_key_replays_its_id(r
     with Session(restoration.repository.engine) as storage, storage.begin():
         child = storage.get(JobExecution, child_id)
         child.state, child.journal = "needs_attention", journal
-    monkeypatch.setattr("shuffify.routes.require_auth", lambda: pytest.fail("Unknown child must block before Spotify"))
+    monkeypatch.setattr("raccoon.routes.require_auth", lambda: pytest.fail("Unknown child must block before Spotify"))
     replay = browser.post(base + "/restore", json={"reviewed": reviewed}, headers={"Idempotency-Key": "one-attempt"})
     assert replay.status_code == 202 and replay.json["operation_id"] == child_id
     for response in [
@@ -183,9 +183,9 @@ def test_review_read_failures_are_authored_and_preserve_provider_retry_hint(
     status,
     code,
 ):
-    from shuffify.services.playlist_service import PlaylistAccessError
-    from shuffify.services.workshop_commit_service import IncompletePlaylistRead, UnsupportedPlaylistItems
-    from shuffify.spotify.exceptions import SpotifyAuthError, SpotifyRateLimitError
+    from raccoon.services.playlist_service import PlaylistAccessError
+    from raccoon.services.workshop_commit_service import IncompletePlaylistRead, UnsupportedPlaylistItems
+    from raccoon.spotify.exceptions import SpotifyAuthError, SpotifyRateLimitError
 
     errors = {
         "rate": SpotifyRateLimitError("private provider text", retry_after=17),
@@ -199,8 +199,8 @@ def test_review_read_failures_are_authored_and_preserve_provider_retry_hint(
     def fail(*args, **kwargs):
         raise errors[failure]
 
-    monkeypatch.setattr("shuffify.routes.require_auth", lambda: object())
-    monkeypatch.setattr("shuffify.services.operations.restore_review.read_tracks", fail)
+    monkeypatch.setattr("raccoon.routes.require_auth", lambda: object())
+    monkeypatch.setattr("raccoon.services.operations.restore_review.read_tracks", fail)
     response = client(restoration, sample_token).get(f"/api/operations/{restoration.parent_id}/restore-context")
     assert response.status_code == status and response.json["error_code"] == code
     assert "private" not in str(response.json)
@@ -214,7 +214,7 @@ def test_scope_limit_refuses_context_and_admission_before_any_provider_access(re
     row = db.session.get(JobExecution, restoration.parent_id)
     row.targets = sorted(["target", *(f"guard{index}" for index in range(100))])
     db.session.commit()
-    monkeypatch.setattr("shuffify.routes.require_auth", lambda: pytest.fail("Oversized scope must refuse locally"))
+    monkeypatch.setattr("raccoon.routes.require_auth", lambda: pytest.fail("Oversized scope must refuse locally"))
     browser = client(restoration, sample_token)
     base = f"/api/operations/{row.id}"
     for response in [
@@ -273,7 +273,7 @@ def test_pre_handler_hold_refusal_allows_the_parent_to_be_reviewed_and_restored_
         assert repo.attention_review(restoration.workspace.id, "target", "snapshot", confirmation=review)
     browser = client(restoration, sample_token)
     base = f"/api/operations/{restoration.parent_id}"
-    monkeypatch.setattr("shuffify.routes.require_auth", lambda: restoration.factory(restoration.workspace))
+    monkeypatch.setattr("raccoon.routes.require_auth", lambda: restoration.factory(restoration.workspace))
     context = browser.get(base + "/restore-context")
     assert context.status_code == 200
     attempt = browser.post(base + "/restore", json={"reviewed": context.json["context"]["reviewed"]})

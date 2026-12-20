@@ -15,15 +15,15 @@ from unittest.mock import patch
 import jsonschema
 import pytest
 
-from shuffify.models.db import Schedule, TrackLock, db
-from shuffify.services import agent_setup_draft, routine_draft, routine_graph
-from shuffify.services.executors import JobExecutorService
-from shuffify.services.track_lock_service import TrackLockService
-from shuffify.services.workshop_commit_service import ObservedPlaylist, WorkshopCommitService
-from shuffify.services.workspace_control import set_workspace_paused
-from shuffify.spotify.deadline import remaining_seconds
-from shuffify.spotify.dispatch_guard import SpotifyDispatchBusy, check_spotify_under_lock
-from shuffify.spotify.exceptions import (
+from raccoon.models.db import Schedule, TrackLock, db
+from raccoon.services import agent_setup_draft, routine_draft, routine_graph
+from raccoon.services.executors import JobExecutorService
+from raccoon.services.track_lock_service import TrackLockService
+from raccoon.services.workshop_commit_service import ObservedPlaylist, WorkshopCommitService
+from raccoon.services.workspace_control import set_workspace_paused
+from raccoon.spotify.deadline import remaining_seconds
+from raccoon.spotify.dispatch_guard import SpotifyDispatchBusy, check_spotify_under_lock
+from raccoon.spotify.exceptions import (
     SpotifyAuthError,
     SpotifyForbiddenError,
     SpotifyQuotaExceededError,
@@ -304,7 +304,7 @@ def test_oauth_connections_get_every_tool_and_calls_match_the_published_schemas(
 
 
 def test_expired_and_paused_targets_stop_before_the_provider(lookup_app, api):
-    from shuffify.services import agent_playlist_targets as targets
+    from raccoon.services import agent_playlist_targets as targets
 
     _, wid, token, _ = connected(lookup_app)
     with provider(api) as factory:

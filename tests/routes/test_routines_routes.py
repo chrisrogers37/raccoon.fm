@@ -4,12 +4,12 @@ from unittest.mock import patch
 
 import pytest
 
-from shuffify.models.db import ActivityLog, BlockingIncidentAlert, JobExecution, RoutineActivationReceipt, Schedule, db
-from shuffify.services import playlist_setup_service as setup_service
-from shuffify.services.routine_policy import RoutinePolicyError
-from shuffify.services.schedule_utils import schedule_revision
-from shuffify.services.scheduler_service import ScheduleBusyError, SchedulerService
-from shuffify.spotify.exceptions import (
+from raccoon.models.db import ActivityLog, BlockingIncidentAlert, JobExecution, RoutineActivationReceipt, Schedule, db
+from raccoon.services import playlist_setup_service as setup_service
+from raccoon.services.routine_policy import RoutinePolicyError
+from raccoon.services.schedule_utils import schedule_revision
+from raccoon.services.scheduler_service import ScheduleBusyError, SchedulerService
+from raccoon.spotify.exceptions import (
     SpotifyAppRejected,
     SpotifyForbiddenError,
     SpotifyGrantRevoked,
@@ -40,7 +40,7 @@ def workspace(auth_client):
 
 
 def test_context_and_review_are_read_only(auth_client, workspace, api):
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         context = auth_client.get(api_path(f"{BASE}/context"))
         review = auth_client.post(api_path(f"{BASE}/review"), json={
             "request_key": "review-1",
@@ -65,12 +65,12 @@ def test_approved_graph_changes_invalidate_delete_even_without_a_routine_edit(au
     accept(workspace, graph_args((1, [], None), (2, [1], None)), {1: anchor.id, 2: child.id})
     db.session.commit()
     assert schedule_revision(anchor) == review["expected_revision"]
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         assert auth_client.delete(path, json=review).status_code == 409
         fresh = reviewed_delete(anchor)
         for value in (1, "true", None, False):
             assert auth_client.delete(path, json={**fresh, "confirmed": value}).status_code == 409
-        with patch("shuffify.services.signed_digest.time.time", return_value=fresh["intent"]["issued_at"] + 601):
+        with patch("raccoon.services.signed_digest.time.time", return_value=fresh["intent"]["issued_at"] + 601):
             assert auth_client.delete(path, json=fresh).status_code == 409
         assert db.session.get(Schedule, anchor.id)
         sibling = reviewed_delete(child)
@@ -86,7 +86,7 @@ def test_graph_linked_members_cannot_run_manually(auth_client, workspace, api):
     bindings = {1: anchor.id, 2: child.id, 3: root.id}
     accept(workspace, graph_args((1, [], None), (2, [1], None), (3, [], None)), bindings)
     db.session.commit()
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         for node in (2, 3):
             path = api_path(f"/schedules/{bindings[node]}")
             context = auth_client.get(f"{path}/run-context")
@@ -110,7 +110,7 @@ def test_graph_members_cannot_change_definition_but_can_pause_resume_and_delete(
         "expected_revision": schedule_revision(anchor),
         "definition": {"timing": {"kind": "interval", "interval": "weekly"}},
     }
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         reviewed = auth_client.post(api_path(f"{BASE}/review"), json=review_request)
         assert reviewed.status_code == 200, reviewed.json
         activation = {**review_request, **{
@@ -162,7 +162,7 @@ def test_signed_out_requests_are_refused(db_app, path, method):
 
 
 def test_wire_contract_rejects_unknown_and_untyped_values(auth_client, api):
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         extra = auth_client.post(api_path(f"{BASE}/review"), json={
             "request_key": "one", "definition": {"job_type": "shuffle", "algorithm_name": "BasicShuffle",
                                                     "timing": {"kind": "interval", "interval": "daily"}},
@@ -177,7 +177,7 @@ def test_wire_contract_rejects_unknown_and_untyped_values(auth_client, api):
 
 
 def test_context_and_review_each_use_one_setup_snapshot(auth_client, api):
-    with patch("shuffify.routes.require_auth", return_value=api), patch.object(
+    with patch("raccoon.routes.require_auth", return_value=api), patch.object(
         setup_service, "read_state", wraps=setup_service.read_state
     ) as read_state:
         context = auth_client.get(api_path(f"{BASE}/context"))
@@ -199,7 +199,7 @@ def test_context_and_review_each_use_one_setup_snapshot(auth_client, api):
     ("foreign", 403, "access_denied"),
 ])
 def test_target_errors_match_setup(auth_client, api, target, status, code):
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         response = auth_client.get(api_path(f"/playlist/{target}/routines/context"))
     assert response.status_code == status
     assert response.get_json()["error_code"] == code
@@ -225,7 +225,7 @@ def test_routine_playlist_reads_classify_failures_before_changing_state(
         "request_key": "archive-review",
         "definition": {"job_type": "rotate", "algorithm_params": params, "timing": _TIMING},
     }
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         if phase == "enable":
             routine = add_routine(workspace, "rotate", params=params, enabled=False)
             request = {"desired_enabled": True, "expected_revision": schedule_revision(routine)}
@@ -254,7 +254,7 @@ def test_routine_playlist_reads_classify_failures_before_changing_state(
 def test_an_inaccessible_archive_leaves_other_routine_capabilities_available(auth_client, workspace, api):
     add_pair(workspace)
     api.read_failures["arc1"] = SpotifyForbiddenError("archive access refused")
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         response = auth_client.get(api_path(f"{BASE}/context"))
 
     assert response.status_code == 200
@@ -265,7 +265,7 @@ def test_an_inaccessible_archive_leaves_other_routine_capabilities_available(aut
 
 def test_a_busy_workspace_checking_the_target_gets_the_shared_busy_answer(auth_client, api, monkeypatch):
     monkeypatch.setattr(api, "get_playlist_summary", over_the_wire(api.get_playlist_summary))
-    with patch("shuffify.routes.require_auth", return_value=api), busy_workspace():
+    with patch("raccoon.routes.require_auth", return_value=api), busy_workspace():
         response = auth_client.get(api_path(f"{BASE}/context"))
     assert_busy_answer(response)
 
@@ -275,7 +275,7 @@ def test_a_busy_workspace_checking_the_target_gets_the_shared_busy_answer(auth_c
      {"expected_revision": "0" * 64, "intent": {}, "confirmed": True}, "delete_schedule"),
 ])
 def test_delete_schedule_busy_reply(auth_client, api, method, path, body, service_method):
-    with patch("shuffify.routes.require_auth", return_value=api), patch.object(
+    with patch("raccoon.routes.require_auth", return_value=api), patch.object(
         SchedulerService, service_method, side_effect=ScheduleBusyError("A routine is using this playlist. Try again.")
     ):
         response = getattr(auth_client, method)(path, json=body)
@@ -311,8 +311,8 @@ _BOUNDED_FIELDS = ["definition.algorithm_params", "definition.timing", "definiti
 def test_routine_object_over_16384_bytes_is_refused_before_service_or_spotify(auth_client, field):
     route, body = _bounded_body(field, 16_385)
     with (
-        patch("shuffify.routes.require_auth", autospec=True) as spotify,
-        patch(f"shuffify.routes.routines.RoutineActivationService.{route}", autospec=True) as service,
+        patch("raccoon.routes.require_auth", autospec=True) as spotify,
+        patch(f"raccoon.routes.routines.RoutineActivationService.{route}", autospec=True) as service,
     ):
         response = auth_client.post(api_path(f"{BASE}/{route}"), json=body)
     assert response.status_code == 400 and response.json["error_code"] == "invalid_request"
@@ -325,8 +325,8 @@ def test_routine_object_over_16384_bytes_is_refused_before_service_or_spotify(au
 @pytest.mark.parametrize("field", _BOUNDED_FIELDS)
 def test_routine_object_at_16384_bytes_reaches_service_intact(auth_client, api, field):
     route, body = _bounded_body(field, 16_384)
-    with patch("shuffify.routes.require_auth", return_value=api), patch(
-        f"shuffify.routes.routines.RoutineActivationService.{route}", autospec=True,
+    with patch("raccoon.routes.require_auth", return_value=api), patch(
+        f"raccoon.routes.routines.RoutineActivationService.{route}", autospec=True,
         return_value=({"success": True}, 200),
     ) as service:
         response = auth_client.post(api_path(f"{BASE}/{route}"), json=body)
@@ -344,8 +344,8 @@ def test_routine_object_defaults_and_required_fields(auth_client, api, field, om
         del container[parts[-1]]
     else:
         container[parts[-1]] = {}
-    with patch("shuffify.routes.require_auth", return_value=api), patch(
-        f"shuffify.routes.routines.RoutineActivationService.{route}", autospec=True,
+    with patch("raccoon.routes.require_auth", return_value=api), patch(
+        f"raccoon.routes.routines.RoutineActivationService.{route}", autospec=True,
         return_value=({"success": True}, 200),
     ) as service:
         response = auth_client.post(api_path(f"{BASE}/{route}"), json=body)

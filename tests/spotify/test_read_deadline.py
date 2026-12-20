@@ -9,19 +9,19 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 import requests
 
-from shuffify.services.auth_service import AuthService
-from shuffify.spotify.api import SpotifyAPI
-from shuffify.spotify.auth import SpotifyAuthManager, TokenInfo
-from shuffify.spotify.credentials import SpotifyCredentials
-from shuffify.spotify.deadline import (
+from raccoon.services.auth_service import AuthService
+from raccoon.spotify.api import SpotifyAPI
+from raccoon.spotify.auth import SpotifyAuthManager, TokenInfo
+from raccoon.spotify.credentials import SpotifyCredentials
+from raccoon.spotify.deadline import (
     SpotifyDeadlineError,
     bounded_sleep,
     remaining_seconds,
     remaining_timeout,
     spotify_deadline,
 )
-from shuffify.spotify.exceptions import SpotifyRateLimitError
-from shuffify.spotify.http_client import SpotifyHTTPClient
+from raccoon.spotify.exceptions import SpotifyRateLimitError
+from raccoon.spotify.http_client import SpotifyHTTPClient
 
 
 class Clock:
@@ -43,8 +43,8 @@ class Clock:
 @pytest.fixture
 def clock(monkeypatch):
     clock = Clock()
-    monkeypatch.setattr('shuffify.spotify.deadline.time.monotonic', clock.monotonic)
-    monkeypatch.setattr('shuffify.spotify.deadline.time.sleep', clock.sleep)
+    monkeypatch.setattr('raccoon.spotify.deadline.time.monotonic', clock.monotonic)
+    monkeypatch.setattr('raccoon.spotify.deadline.time.sleep', clock.sleep)
     return clock
 
 
@@ -233,14 +233,14 @@ def test_refresh_and_retried_read_share_remaining_time(clock, manager):
         return response(body={'access_token': 'fixture-refreshed', 'token_type': 'Bearer', 'expires_in': 3600})
 
     api._http._session.request = MagicMock(spec=requests.Session.request, side_effect=read)
-    with patch('shuffify.spotify.auth.request_with_deadline', side_effect=refresh):
+    with patch('raccoon.spotify.auth.request_with_deadline', side_effect=refresh):
         with spotify_deadline(10):
             assert api.get_current_user()['id'] == 'alice'
     assert calls == [10, 5]
 
 
 def test_expired_api_construction_caps_token_refresh(clock, manager):
-    with patch('shuffify.spotify.auth.request_with_deadline', return_value=response(body={
+    with patch('raccoon.spotify.auth.request_with_deadline', return_value=response(body={
         'access_token': 'fixture-refreshed', 'token_type': 'Bearer', 'expires_in': 3600,
     })) as post:
         with spotify_deadline(7):
@@ -258,7 +258,7 @@ def test_exhaustion_during_refresh_remains_deadline_error(clock, manager):
         clock.advance(6)
         raise SpotifyDeadlineError('Spotify request deadline exceeded.')
 
-    with patch('shuffify.spotify.auth.request_with_deadline', side_effect=refresh):
+    with patch('raccoon.spotify.auth.request_with_deadline', side_effect=refresh):
         with spotify_deadline(5):
             with pytest.raises(SpotifyDeadlineError):
                 api.get_current_user()
@@ -268,7 +268,7 @@ def test_exhaustion_during_refresh_remains_deadline_error(clock, manager):
 def test_auth_service_does_not_turn_budget_exhaustion_into_invalid_login(clock, manager):
     with (
         patch.object(AuthService, "_auth_manager", return_value=manager),
-        patch("shuffify.services.auth_service.SpotifyAPI", autospec=True,
+        patch("raccoon.services.auth_service.SpotifyAPI", autospec=True,
               side_effect=SpotifyDeadlineError("fixture deadline")),
     ):
         with pytest.raises(SpotifyDeadlineError):
@@ -278,7 +278,7 @@ def test_auth_service_does_not_turn_budget_exhaustion_into_invalid_login(clock, 
 
 
 def test_oauth_exchange_and_revocation_cap_http_timeout(clock, manager):
-    with patch('shuffify.spotify.auth.request_with_deadline', return_value=response(body={
+    with patch('raccoon.spotify.auth.request_with_deadline', return_value=response(body={
         'access_token': 'fixture-exchanged', 'token_type': 'Bearer', 'expires_in': 3600,
     })) as post:
         with spotify_deadline(1.5):
@@ -290,7 +290,7 @@ def test_oauth_exchange_and_revocation_cap_http_timeout(clock, manager):
 @pytest.mark.parametrize('method', ['exchange_code', 'refresh_token'])
 def test_token_rate_limits_preserve_provider_delay(clock, manager, method):
     argument = 'fixture-code' if method == 'exchange_code' else token()
-    with patch('shuffify.spotify.auth.request_with_deadline', return_value=response(429, retry_after=25)):
+    with patch('raccoon.spotify.auth.request_with_deadline', return_value=response(429, retry_after=25)):
         with spotify_deadline(5):
             with pytest.raises(SpotifyRateLimitError) as error:
                 if method == 'exchange_code':
@@ -302,7 +302,7 @@ def test_token_rate_limits_preserve_provider_delay(clock, manager, method):
 
 
 def test_expired_budget_never_starts_token_refresh(clock, manager):
-    with patch('shuffify.spotify.auth.request_with_deadline') as post:
+    with patch('raccoon.spotify.auth.request_with_deadline') as post:
         with spotify_deadline(0):
             with pytest.raises(SpotifyDeadlineError):
                 manager.refresh_token(token())
@@ -339,7 +339,7 @@ def test_refresh_after_budget_expires_never_restarts_api_read(clock, manager):
         clock.advance(6)
         return response(body={'access_token': 'fixture-refreshed', 'token_type': 'Bearer', 'expires_in': 3600})
 
-    with patch('shuffify.spotify.auth.request_with_deadline', side_effect=refresh):
+    with patch('raccoon.spotify.auth.request_with_deadline', side_effect=refresh):
         with spotify_deadline(5):
             with pytest.raises(SpotifyDeadlineError):
                 api.get_current_user()
@@ -361,9 +361,9 @@ def test_rate_limit_arriving_at_deadline_keeps_provider_retry_delay(clock, clien
 
 
 def test_public_page_rate_limit_never_retries_before_provider_delay(clock):
-    from shuffify.services.source_resolver.public_scraper_pathway import PublicScraperPathway
+    from raccoon.services.source_resolver.public_scraper_pathway import PublicScraperPathway
 
-    with patch('shuffify.services.source_resolver.public_scraper_pathway.request_with_deadline',
+    with patch('raccoon.services.source_resolver.public_scraper_pathway.request_with_deadline',
                return_value=response(429, retry_after=120)) as get:
         with spotify_deadline(20):
             with pytest.raises(SpotifyRateLimitError) as error:
@@ -376,7 +376,7 @@ def test_public_page_rate_limit_never_retries_before_provider_delay(clock):
 def test_public_embed_and_fallback_share_remaining_budget(clock):
     from types import SimpleNamespace
 
-    from shuffify.services.source_resolver.public_scraper_pathway import PublicScraperPathway
+    from raccoon.services.source_resolver.public_scraper_pathway import PublicScraperPathway
 
     pathway = PublicScraperPathway()
     calls = []
@@ -389,7 +389,7 @@ def test_public_embed_and_fallback_share_remaining_budget(clock):
     source = SimpleNamespace(source_type='external', source_playlist_id='alice')
     with (patch.object(pathway, '_get_cached', return_value=None),
           patch.object(pathway, '_set_cached') as cache,
-          patch('shuffify.services.source_resolver.public_scraper_pathway.request_with_deadline', side_effect=get)):
+          patch('raccoon.services.source_resolver.public_scraper_pathway.request_with_deadline', side_effect=get)):
         with spotify_deadline(6):
             with pytest.raises(SpotifyDeadlineError):
                 pathway.resolve(source)
@@ -399,10 +399,10 @@ def test_public_embed_and_fallback_share_remaining_budget(clock):
 
 @pytest.mark.parametrize('failure', ['server', 'network'])
 def test_public_page_backoff_stops_within_workflow_budget(clock, failure):
-    from shuffify.services.source_resolver.public_scraper_pathway import PublicScraperPathway
+    from raccoon.services.source_resolver.public_scraper_pathway import PublicScraperPathway
 
-    with (patch('shuffify.services.source_resolver.public_scraper_pathway.random.uniform', return_value=0),
-          patch('shuffify.services.source_resolver.public_scraper_pathway.request_with_deadline',
+    with (patch('raccoon.services.source_resolver.public_scraper_pathway.random.uniform', return_value=0),
+          patch('raccoon.services.source_resolver.public_scraper_pathway.request_with_deadline',
                 side_effect=requests.Timeout('fixture') if failure == 'network' else None,
                 return_value=response(503)) as get):
         with spotify_deadline(2):
@@ -413,25 +413,25 @@ def test_public_page_backoff_stops_within_workflow_budget(clock, failure):
 
 
 def test_public_page_parsing_must_finish_before_read_deadline(clock):
-    from shuffify.services.source_resolver.public_scraper_pathway import PublicScraperPathway
+    from raccoon.services.source_resolver.public_scraper_pathway import PublicScraperPathway
 
     def extract(*args):
         clock.advance(5)
         return ['spotify:track:aaaaaaaaaaaaaaaaaaaaaa']
 
-    with (patch('shuffify.services.source_resolver.public_scraper_pathway.request_with_deadline',
+    with (patch('raccoon.services.source_resolver.public_scraper_pathway.request_with_deadline',
                 return_value=response()),
-          patch('shuffify.services.source_resolver.public_scraper_pathway._extract_uris', side_effect=extract)):
+          patch('raccoon.services.source_resolver.public_scraper_pathway._extract_uris', side_effect=extract)):
         with spotify_deadline(4):
             with pytest.raises(SpotifyDeadlineError):
                 PublicScraperPathway()._scrape_embed('alice')
 
 
 def test_public_rate_limit_can_wait_full_header_with_long_worker_budget(clock):
-    from shuffify.services.source_resolver.public_scraper_pathway import PublicScraperPathway
+    from raccoon.services.source_resolver.public_scraper_pathway import PublicScraperPathway
 
-    with (patch('shuffify.services.source_resolver.public_scraper_pathway.random.uniform', return_value=0),
-          patch('shuffify.services.source_resolver.public_scraper_pathway.request_with_deadline',
+    with (patch('raccoon.services.source_resolver.public_scraper_pathway.random.uniform', return_value=0),
+          patch('raccoon.services.source_resolver.public_scraper_pathway.request_with_deadline',
                 side_effect=[response(429, retry_after=40), response()]) as get):
         with spotify_deadline(60):
             assert PublicScraperPathway()._scrape_embed('alice').confirmed is True
@@ -443,8 +443,8 @@ def test_public_rate_limit_can_wait_full_header_with_long_worker_budget(clock):
 def test_resolver_pathways_do_not_hide_budget_rate_limits(clock, pathway_type):
     from types import SimpleNamespace
 
-    from shuffify.services.source_resolver.direct_api_pathway import DirectAPIPathway
-    from shuffify.services.source_resolver.search_pathway import SearchPathway
+    from raccoon.services.source_resolver.direct_api_pathway import DirectAPIPathway
+    from raccoon.services.source_resolver.search_pathway import SearchPathway
 
     pathway = DirectAPIPathway() if pathway_type == 'direct' else SearchPathway()
     api = MagicMock(spec=SpotifyAPI)
@@ -461,7 +461,7 @@ def test_resolver_pathways_do_not_hide_budget_rate_limits(clock, pathway_type):
 def test_search_deadline_cannot_turn_elapsed_budget_into_partial_success(clock):
     from types import SimpleNamespace
 
-    from shuffify.services.source_resolver.search_pathway import SearchPathway
+    from raccoon.services.source_resolver.search_pathway import SearchPathway
 
     def search(*args, **kwargs):
         clock.advance(3)
@@ -477,10 +477,10 @@ def test_search_deadline_cannot_turn_elapsed_budget_into_partial_success(clock):
 
 
 def test_public_429_without_header_still_reports_rate_limit_at_budget_end(clock):
-    from shuffify.services.source_resolver.public_scraper_pathway import PublicScraperPathway
+    from raccoon.services.source_resolver.public_scraper_pathway import PublicScraperPathway
 
-    with (patch('shuffify.services.source_resolver.public_scraper_pathway.random.uniform', return_value=0),
-          patch('shuffify.services.source_resolver.public_scraper_pathway.request_with_deadline',
+    with (patch('raccoon.services.source_resolver.public_scraper_pathway.random.uniform', return_value=0),
+          patch('raccoon.services.source_resolver.public_scraper_pathway.request_with_deadline',
                 return_value=response(429)) as get):
         with spotify_deadline(0.5):
             with pytest.raises(SpotifyRateLimitError) as error:
@@ -506,7 +506,7 @@ def test_constructor_persists_rotated_credentials_before_expired_success_fails(c
     if phase == 'json':
         payload = result.json.return_value
         result.json.side_effect = lambda: (clock.advance(6), payload)[1]
-    with patch('shuffify.spotify.auth.request_with_deadline', side_effect=post):
+    with patch('raccoon.spotify.auth.request_with_deadline', side_effect=post):
         with spotify_deadline(5):
             with pytest.raises(SpotifyDeadlineError):
                 SpotifyAPI(token(expired=True), manager,
@@ -525,7 +525,7 @@ def test_expiry_refresh_persists_rotation_before_budget_failure(clock, manager):
         return response(body={'access_token': 'fixture-refreshed', 'refresh_token': 'fixture-rotated',
                               'token_type': 'Bearer', 'expires_in': 3600})
 
-    with patch('shuffify.spotify.auth.request_with_deadline', side_effect=post):
+    with patch('raccoon.spotify.auth.request_with_deadline', side_effect=post):
         with spotify_deadline(5):
             with pytest.raises(SpotifyDeadlineError):
                 api._ensure_valid_token()
@@ -544,14 +544,14 @@ def test_direct_oauth_exchange_checks_completed_budget(clock, manager, phase):
     if phase == 'json':
         payload = result.json.return_value
         result.json.side_effect = lambda: (clock.advance(6), payload)[1]
-    with patch('shuffify.spotify.auth.request_with_deadline', side_effect=post):
+    with patch('raccoon.spotify.auth.request_with_deadline', side_effect=post):
         with spotify_deadline(5):
             with pytest.raises(SpotifyDeadlineError):
                 manager.exchange_code('fixture-code', code_verifier='fixture-verifier', redirect_uri=REDIRECT)
 
 
 def test_oauth_callback_rate_limit_redirects_with_the_connect_notice(db_app, manager, monkeypatch):
-    from shuffify.models.db import db
+    from raccoon.models.db import db
     from tests.workspaces import make_workspace, session_values
 
     monkeypatch.setitem(db_app.config, 'PUBLIC_ORIGIN', 'http://127.0.0.1:5000')

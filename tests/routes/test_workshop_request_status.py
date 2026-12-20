@@ -6,8 +6,8 @@ from copy import deepcopy
 
 import pytest
 
-from shuffify.models.db import JobExecution, db
-from shuffify.services.operations.repository import OperationRepository
+from raccoon.models.db import JobExecution, db
+from raccoon.services.operations.repository import OperationRepository
 from tests.routes.test_mcp_writes import worker as worker
 from tests.routes.test_workshop_recovery import _plan
 from tests.workspaces import saved_workspace, session_values, workspace_of
@@ -52,7 +52,7 @@ def forbid_provider(monkeypatch, worker):
         pytest.fail("Request status and admission must not contact a provider")
 
     monkeypatch.setattr("requests.sessions.Session.request", forbidden)
-    monkeypatch.setattr("shuffify.spotify.api.SpotifyAPI.__init__", forbidden)
+    monkeypatch.setattr("raccoon.spotify.api.SpotifyAPI.__init__", forbidden)
 
 
 @pytest.mark.parametrize("linked", [False, True])
@@ -153,7 +153,7 @@ def test_read_error_leaves_the_save_unresolved(auth_client, monkeypatch):
     def unavailable(*_args, **_kwargs):
         raise OperationalError(None, None, RuntimeError("internal database details"))
 
-    monkeypatch.setattr("shuffify.routes.workshop.lookup_request_status", unavailable)
+    monkeypatch.setattr("raccoon.routes.workshop.lookup_request_status", unavailable)
     response = _status(auth_client, b"{}")
     assert response.status_code == 503
     assert response.headers["Cache-Control"] == "no-store"

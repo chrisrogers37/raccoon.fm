@@ -4,11 +4,11 @@ from unittest.mock import Mock
 
 import pytest
 
-from shuffify.services.source_resolver.base import (
+from raccoon.services.source_resolver.base import (
     ResolveResult,
 )
-from shuffify.services.source_resolver.resolver import SourceResolver
-from shuffify.spotify.api import SpotifyAPI
+from raccoon.services.source_resolver.resolver import SourceResolver
+from raccoon.spotify.api import SpotifyAPI
 
 
 @pytest.fixture
