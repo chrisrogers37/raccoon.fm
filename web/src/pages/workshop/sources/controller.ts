@@ -22,6 +22,7 @@ import type {
   PreparedInbox,
   RemovalPrompt,
   SourcePrepareInput,
+  SourceContext,
   SourceTargetConfirmation,
   ManualDraftMutation,
 } from "../core/source-types.ts";
@@ -29,6 +30,7 @@ import { notifyInboxListeners } from "../core/draft-history.ts";
 import { reviewSourceRemoval } from "../core/source-review.ts";
 import { collection, inboxEdit, mismatches, pendingAfterRemoval, projection } from "./inbox-edit.ts";
 import { reviewMatches } from "../core/review.ts";
+import { sameOrder } from "../core/occurrences.ts";
 
 import type { SourceStagingSnapshot } from "../core/types.ts";
 import { createRoutineClient } from "../../routines/client.ts";
@@ -456,29 +458,58 @@ export function createSourcesController(
       (collection(state)?.id ?? null) === (review.collection?.id ?? null) &&
       !!matchPendingRows(visiblePending(), review.rows);
   }
-  function reviewInboxRemovals(
-    source: ObservedSource,
-    rows: readonly PendingIdentity[],
-    restoreSource: string | null,
-  ) {
-    const removal = reviewSourceRemoval(source, rows.map((row) => row.track_uri), "raid_promotion");
-    if (source.id === restoreSource && removal.track_uris.length)
-      throw Error(sharedRestoreConflict);
+  type SourceLinks = { collectionId: string | null; archiveId: string };
+  type RestoreRow = Pick<WorkshopTrack, "uri">;
+  function interactingSources(
+    collectionId: string | null | undefined,
+    archiveId: string | null | undefined,
+    finds: readonly PendingIdentity[],
+    restores: readonly RestoreRow[],
+  ): SourceLinks | null {
+    if (!archiveId || !finds.length || !restores.length) return null;
+    if (collectionId === archiveId) return { collectionId, archiveId };
+    const restored = new Set(restores.map((row) => row.uri));
+    return finds.some((row) => restored.has(row.track_uri))
+      ? { collectionId: collectionId ?? null, archiveId }
+      : null;
   }
-  async function inspectSharedSource(id: string) {
+  function reviewInboxRemovals(source: ObservedSource, rows: readonly PendingIdentity[]) {
+    return reviewSourceRemoval(source, rows.map((row) => row.track_uri), "raid_promotion");
+  }
+  function reviewJointStaging(
+    scope: SourceContext,
+    links: SourceLinks,
+    finds: readonly PendingIdentity[],
+    restores: readonly RestoreRow[],
+  ) {
+    const { raid, archive } = scope;
+    if ((raid?.id ?? null) !== links.collectionId || archive?.id !== links.archiveId)
+      throw Error("The linked sources changed. Refresh Inbox and Archive and try again.");
+    if (raid) {
+      const shared = raid.id === archive.id;
+      if (shared && (raid.snapshot_id !== archive.snapshot_id ||
+          !sameOrder(raid.baseline_track_uris, archive.baseline_track_uris)))
+        throw Error("The shared playlist changed. Refresh Inbox and Archive and try again.");
+      if (reviewInboxRemovals(raid, finds).track_uris.length && shared)
+        throw Error(sharedRestoreConflict);
+    }
+    reviewSourceRemoval(archive, restores.map((row) => row.uri), "archive_restore");
+  }
+  function captureJointSourceCheck(links: SourceLinks) {
     const before = c.getSnapshot();
     const epoch = accessEpoch;
     const selectionRevision = state.selectionRevision;
     const reads = (["pair", "status", "pending", "archive"] as const)
-      .map((kind) => [kind, reading.get(kind)] as const);
-    const scope = await client.sourceContext(true, true);
-    if (!active() || epoch !== accessEpoch || !reviewMatches(c.getSnapshot(), before) ||
-        selectionRevision !== state.selectionRevision ||
-        reads.some(([kind, ticket]) => reading.get(kind) !== ticket) ||
-        scope.raid?.id !== id || scope.archive?.id !== id ||
-        collection(state)?.id !== id || state.pair.value?.archive_playlist_id !== id)
-      throw Error("The draft or its sources changed. Refresh Inbox and Archive and try again.");
-    return { raid: scope.raid, archive: scope.archive };
+      .map((kind) => [kind, reading.get(kind), state[kind].phase] as const);
+    // Check in the caller's continuation, with no yield before applying the edit.
+    return () => {
+      if (!active() || epoch !== accessEpoch || !reviewMatches(c.getSnapshot(), before) ||
+          selectionRevision !== state.selectionRevision ||
+          reads.some(([kind, ticket, phase]) => reading.get(kind) !== ticket || state[kind].phase !== phase) ||
+          state.archive.phase === "loading" || state.status.phase !== "ready" ||
+          (collection(state)?.id ?? null) !== links.collectionId || state.pair.value?.archive_playlist_id !== links.archiveId)
+        throw Error("The draft or its sources changed. Refresh Inbox and Archive and try again.");
+    };
   }
   async function confirmSelection(review: SelectionReview) {
     if (confirming || !review || openReview !== review) return false;
@@ -487,8 +518,12 @@ export function createSourcesController(
     try {
       if (!currentSelection(review)) throw Error(stale);
       const archiveStaging = state.archiveQueue.length || state.stagedRestore.length;
+      const finds = [...state.stagedPending, ...review.rows];
+      const restores = state.stagedRestore;
+      const links = interactingSources(review.collection?.id, state.archiveSource?.id, finds, restores);
+      const checkSources = links ? captureJointSourceCheck(links) : null;
       const [pending, status, scope, pair] = await Promise.all([
-        client.pending(), client.status(), client.sourceContext(true, false),
+        client.pending(), client.status(), client.sourceContext(true, !!links),
         archiveStaging ? client.pair() : state.pair.value,
       ]);
       if (!currentSelection(review)) throw Error(stale);
@@ -515,9 +550,10 @@ export function createSourcesController(
         acceptPending(pending);
         throw Error("Earlier staged finds changed. Review their Inbox links before staging more.");
       }
-      if (scope.raid)
-        reviewInboxRemovals(scope.raid, [...state.stagedPending, ...review.rows],
-          state.stagedRestore.length ? state.archiveSource?.id ?? null : null);
+      if (links) {
+        checkSources?.();
+        reviewJointStaging(scope, links, finds, restores);
+      } else if (scope.raid) reviewInboxRemovals(scope.raid, finds);
       return stageRows(review.rows);
     } catch (error) {
       if (openReview === review && active()) update(errorPatch(error));
@@ -543,14 +579,17 @@ export function createSourcesController(
       update({ error: "One of these rows is held by another action or no longer pending." });
       return false;
     }
-    const restoreSource = state.archiveSource?.id;
-    if (state.stagedRestore.length && restoreSource && collection(state)?.id === restoreSource) {
+    const finds = [...state.stagedPending, ...ready];
+    const restores = state.stagedRestore;
+    const links = interactingSources(collection(state)?.id, state.archiveSource?.id, finds, restores);
+    if (links) {
       try {
-        const scope = await inspectSharedSource(restoreSource);
+        const check = captureJointSourceCheck(links);
+        const scope = await client.sourceContext(true, true);
+        check();
         if (!canEditInbox() || state.pendingSelection || !matchPendingRows(visiblePending(), ready))
           throw Error("The Inbox changed. Review the current finds and try again.");
-        reviewInboxRemovals(scope.raid, [...state.stagedPending, ...ready], restoreSource);
-        reviewSourceRemoval(scope.archive, state.stagedRestore.map((row) => row.uri), "archive_restore");
+        reviewJointStaging(scope, links, finds, restores);
       } catch (error) {
         if (active()) update(errorPatch(error));
         return false;
@@ -605,11 +644,6 @@ export function createSourcesController(
       });
       return false;
     }
-    const present = new Set(c.getSnapshot().working.map((x) => x.uri));
-    if (!all && present.has(ready[0]!.uri)) {
-      update({ message: "Track already in playlist.", error: "" });
-      return false;
-    }
     if (
       (state.stagedRestore.length || state.archiveQueue.length) &&
       state.archiveSource?.id !== pair.archive_playlist_id
@@ -620,21 +654,30 @@ export function createSourcesController(
       });
       return false;
     }
-    if (state.stagedPending.length && state.pendingSource?.id === pair.archive_playlist_id) {
+    const finds = state.stagedPending;
+    const restores = [...state.stagedRestore, ...ready];
+    const links = interactingSources(state.pendingSource?.id, pair.archive_playlist_id, finds, restores);
+    if (links) {
       try {
-        const scope = await inspectSharedSource(pair.archive_playlist_id);
+        const check = captureJointSourceCheck(links);
+        const scope = await client.sourceContext(true, true);
+        check();
         if (!canStageArchive()) throw Error("The Archive changed. Review its songs and try again.");
-        reviewInboxRemovals(scope.raid, state.stagedPending, pair.archive_playlist_id);
-        reviewSourceRemoval(scope.archive, ready.map((row) => row.uri), "archive_restore");
+        reviewJointStaging(scope, links, finds, restores);
       } catch (error) {
         if (active()) update(errorPatch(error));
         return false;
       }
     }
+    const present = new Set(c.getSnapshot().working.map((x) => x.uri));
+    if (!all && present.has(ready[0]!.uri)) {
+      update({ message: "Track already in playlist.", error: "" });
+      return false;
+    }
     if (!c.appendTracks(ready, { mode: "append-missing", origin: "archive" }))
       return false;
     stageUpdate({
-      stagedRestore: [...state.stagedRestore, ...(all ? ready : [ready[0]!])],
+      stagedRestore: restores,
       archiveSource: state.archiveSource ?? {
         id: pair.archive_playlist_id,
         name: pair.archive_playlist_name ?? pair.archive_playlist_id,
