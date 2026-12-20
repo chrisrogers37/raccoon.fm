@@ -1,145 +1,190 @@
-"""One saved Friday run through each HTTP surface against the disposable harness."""
-
-import sys
-from datetime import datetime
-from zoneinfo import ZoneInfo
+"""Two decisions on one saved Friday routine through each HTTP surface against the disposable harness."""
 
 import pytest
 
 from tests.e2e.conftest import APP
+from tests.e2e.test_activity_incident_journey import writes
 from tests.e2e.test_agent_writes import TARGET
 from tests.e2e.test_live_operation_outcomes import _registration
+from tests.e2e.test_owner_copies import DUP
+from tests.e2e.test_owner_schedules import weekly
 from tests.e2e.test_pages import Visit
 from tests.e2e.test_pages import browser as browser
 from tests.e2e.test_queued_routine_operations import _execution, _executions
-from tests.routes.test_owner_routines import Terminal
 from tests.routine_flow import create_routine
 
 
 @pytest.mark.parametrize("surface", ["web", "cli", "mcp"])
-def test_saved_friday_run_keeps_registration(
-    alice, fake, connection, owner_cli, monkeypatch, surface, record_property,
-):
-    call, _ = connection
-    zone = "America/New_York"
-    # Keep the real timer away from this test even when CI itself runs on Friday evening.
-    hour = (datetime.now(ZoneInfo(zone)).hour + 6) % 24
-    timing = {"kind": "weekly", "weekday": "fri", "time": f"{hour:02}:00", "timezone": zone}
-    schedule = create_routine(alice, TARGET, algorithm_name="NewestFirstShuffle",
-                              algorithm_params={"jitter": 1}, timing=timing)
-    sid = schedule["id"]
+def test_saved_friday_run_keeps_registration(alice, fake, owner, surface, record_property):
+    timing = weekly()
+    tracks = _dated(alice)
+    assert tracks[1][0] == tracks[6][0] and tracks[1][1] != tracks[6][1]
+    alice.ok("post", f"/workshop/{DUP}/locks/toggle", json={
+        "position": 1, "track_uri": tracks[1][0], "added_at": tracks[1][1],
+    })
+    sid = create_routine(alice, DUP, algorithm_name="NewestFirstShuffle", algorithm_params={"jitter": 1},
+                         timing=timing)["id"]
     try:
         timer = _registration(sid)
         assert timer is not None
-        before, previous = fake.uris(TARGET), _executions()
-        candidates = owner_cli("routine", "list", "--weekday", "fri", "--job-type", "shuffle")
-        assert candidates == call("list_routines", weekday="fri", job_type="shuffle")
-        assert candidates == _browser(alice, "routines/list", weekday="fri", job_type="shuffle")
-        assert all(row["timing"]["weekday"] == "fri" and row["job_type"] == "shuffle" for row in candidates["items"])
+        saved = _discover(alice, owner, timing, sid)
+        assert saved["enabled"] and saved["timing"] == timing and saved["next_run_at"]
+        assert saved["algorithm"] == "NewestFirstShuffle" and saved["jitter"] == 1
+        assert not saved["blocked_reason"] and not saved["graph_role"]
         record_property("owner.R01", "verified_result")
-        selected, = [item for item in candidates["items"] if item["schedule_id"] == sid]
-        ref, revision = selected["routine_ref"], selected["revision"]
-        saved = call("get_routine", routine_ref=ref)
-        assert saved["enabled"] and saved["timing"] == timing
-        assert saved == owner_cli("routine", "get", "--schedule-id", str(sid))
-        assert saved == _browser(alice, "routines/get", routine_ref=ref)
-        assert saved["next_run_at"] and not saved["blocked_reason"] and saved["revision"] == revision
         record_property("owner.R02", "verified_result")
-        path = f"/api/schedules/{sid}/run"
-        web = alice.ok("get", path + "-context", headers={"X-Run-Review-Version": "2"})["context"]
-        preview = call("preview_routine_run", routine_ref=ref, expected_revision=revision)
-        local = owner_cli("routine", "run", "--routine-ref", ref, "--expected-revision", revision)
-        for key in ("position_mapping", "order_method", "track_count", "changes_schedule", "date_warning"):
-            assert preview[key] == web["run_once"][key] == local[key]
-        assert preview["order_method"] == "move" and not preview["changes_schedule"]
-        # The fake seeds successively later dates. Compute the expected order without using the planner.
-        assert preview["position_mapping"] == list(range(len(before), 0, -1))
-        assert _executions() == previous and fake.uris(TARGET) == before
 
-        if surface == "web":
-            body = {"reviewed_scope": web["review_binding"]["scope"]}
-            headers = {"Idempotency-Key": "friday-run-once"}
-            first = alice.post(path, headers=headers, json=body)
-            second = alice.post(path, headers=headers, json=body)
-            assert first.status_code == second.status_code == 202
-            assert first.json()["operation_id"] == second.json()["operation_id"]
-            receipt = None
-        elif surface == "cli":
-            command = ("preview", "apply", "--preview-ref", local["preview_ref"])
-            with monkeypatch.context() as terminal:
-                terminal.setattr(sys, "stdin", Terminal("y\n"))
-                terminal.setattr(sys, "stderr", Terminal())
-                receipt = owner_cli(*command, expected=6)
-            assert owner_cli(*command, expected=6) == receipt
-        else:
-            args = {"preview_ref": preview["preview_ref"], "confirmed": True}
-            receipt = call("apply_preview", **args)
-            assert call("apply_preview", **args) == receipt
+        # The second of ten rows stays pinned. Its later twin must move independently.
+        indices = [9, 1, 8, 7, 6, 5, 4, 3, 2, 0]
+        expected = [tracks[i] for i in indices]
+        history = []
+        for method, mapping, effect in (
+            ("move", [index + 1 for index in indices], "target_verified"),
+            ("no_change", [], "unchanged_verified"),
+        ):
+            before, previous, mutations = _dated(alice), _executions(), writes(fake)
+            path = f"/api/schedules/{sid}/run"
+            web = alice.ok("get", path + "-context", headers={"X-Run-Review-Version": "2"})["context"]
+            args = {"routine_ref": saved["routine_ref"], "expected_revision": saved["revision"]}
+            preview = owner.mcp("routine run", **args)
+            local = owner.cli("routine run", **args)
+            for key in ("position_mapping", "order_method", "track_count", "changes_schedule", "date_warning",
+                        "move_count", "pinned_positions", "revision", "enabled", "next_run_at", "timing"):
+                assert preview[key] == web["run_once"][key] == local[key]
+            assert preview["order_method"] == method and not preview["changes_schedule"]
+            assert preview["pinned_positions"] == [2] and preview["position_mapping"] == mapping
+            assert preview["revision"] == saved["revision"] and preview["next_run_at"] == saved["next_run_at"]
+            assert _executions() == previous and _dated(alice) == before and writes(fake) == mutations
 
-        operation_id, = _executions().keys() - previous.keys()
-        if receipt is None:
-            assert operation_id == first.json()["operation_id"]
-        record_property("owner.R07", "verified_result")
-        finished = alice.wait_operation(f"/api/operations/{operation_id}", operation_id)
-        assert finished["state"] == "succeeded"
-        row = _execution(operation_id, previous)
-        assert (row["kind"], row["schedule_id"], row["triggered_by"]) == ("schedule_run", sid, "manual")
-        history = owner_cli("routine", "history", "--routine-ref", ref)
-        assert history == call("list_routine_history", routine_ref=ref)
-        assert history == _browser(alice, "routines/history", routine_ref=ref)
-        entry, = history["items"]
-        run = entry["run_ref"]
-        assert entry["trigger"] == "manual"
-        if receipt is not None:
-            assert receipt["run_ref"] == run and receipt["channel"] == surface
-        status = owner_cli("operation", "get", "--run-ref", run)
-        assert status == call("get_run", run_ref=run)
-        assert status == alice.ok("post", "/owner/web/v1/operations/get", json={"run_ref": run})["data"]
-        assert status["effect"] == "target_verified"
-        assert fake.uris(TARGET) == before[::-1] and before != before[::-1]
-        assert status["routine_detail"]["execution_record"] == "complete"
-        assert status["routine_detail"]["steps"] and status["routine_ref"] == ref
-        record_property("owner.R04", "verified_result")
-        record_property("owner.A01", "verified_result")
-        latest = call("list_routine_latest")
-        assert latest == owner_cli("routine", "latest") == _browser(alice, "routines/latest")
-        assert latest["items"] == [{"routine_ref": ref, "latest": entry}]
-        record_property("owner.R05", "verified_result")
-        _check_activity(alice, owner_cli, call, run, operation_id, record_property)
-        assert _registration(sid) == timer
-        assert call("get_routine", routine_ref=ref) == saved
+            decision = _confirm(alice, owner, path, method, web, local, preview)
+            operation_id, = _executions().keys() - previous.keys()
+            finished = alice.wait_operation(f"/api/operations/{operation_id}", operation_id)
+            assert finished["state"] == "succeeded"
+            row = _execution(operation_id, previous)
+            assert (row["kind"], row["schedule_id"], row["triggered_by"]) == ("schedule_run", sid, "manual")
+            assert _dated(alice) == expected and fake.uris(DUP) == [uri for uri, _ in expected]
+            if method == "no_change":
+                assert preview["move_count"] == 0 and writes(fake) == mutations
+            else:
+                assert preview["move_count"] > 0
+                assert writes(fake)[len(mutations):] == ["PUT /playlists/{playlist_id}/items"] * preview["move_count"]
+            assert (before == expected) is (method == "no_change")
+            settled_writes = writes(fake)
+            receipt = decision()
+            assert _executions().keys() - previous.keys() == {operation_id} and writes(fake) == settled_writes
+            run = _read_back(alice, owner, saved["routine_ref"], history, operation_id, receipt, effect)
+            _check_activity(alice, owner.run, owner.call, run, operation_id, len(history))
+            assert _registration(sid) == timer
+            assert owner.mcp("routine get", routine_ref=saved["routine_ref"]) == saved
+        for key in ("R07", "R04", "R05", "A01", "A02", "A03", "A04", "A05"):
+            record_property("owner." + key, "verified_result")
         record_property("owner.R03", "verified_effect")
     finally:
         alice.delete_routine(sid)
+
+
+def _dated(alice):
+    current = alice.ok("get", f"/workshop/{DUP}/current-state")
+    rows = current["current_tracks"]
+    assert len(rows) == 10 and all(r["added_at"] for r in rows)
+    return list(zip(current["current_track_uris"], (row["added_at"] for row in rows), strict=True))
+
+
+def _discover(alice, owner, timing, sid):
+    other = create_routine(alice, TARGET, timing=timing)["id"]
+    try:
+        query = {"weekday": "fri", "job_type": "shuffle"}
+        candidates = owner.cli("routine list", **query)
+        assert candidates == owner.mcp("routine list", **query) == _browser(alice, "routines/list", **query)
+        assert {row["schedule_id"] for row in candidates["items"]} == {sid, other}
+        assert all(row["timing"] == timing and row["job_type"] == "shuffle" for row in candidates["items"])
+        for read in (owner.cli, owner.mcp):
+            ref = read("playlist resolve", url=f"https://open.spotify.com/playlist/{DUP}")["playlist_ref"]
+            selected, = read("routine list", **query, playlist_ref=ref)["items"]
+            assert selected["schedule_id"] == sid
+        saved = owner.mcp("routine get", routine_ref=selected["routine_ref"])
+        assert saved == selected == owner.cli("routine get", schedule_id=sid)
+        assert saved == _browser(alice, "routines/get", routine_ref=selected["routine_ref"])
+        return saved
+    finally:
+        alice.delete_routine(other)
+
+
+def _confirm(alice, owner, path, method, web, local, remote):
+    if owner.surface == "web":
+        def submit():
+            response = alice.post(path, headers={"Idempotency-Key": f"friday-{method}"},
+                                  json={"reviewed_scope": web["review_binding"]["scope"]})
+            assert response.status_code == 202
+            return response.json()["operation_id"]
+
+        first = submit()
+    else:
+        preview = local if owner.surface == "cli" else remote
+        first = owner.apply(preview, queued=True)
+
+        def submit():
+            if owner.surface == "cli":
+                return owner.cli("preview apply", preview_ref=preview["preview_ref"], exit_code=6)
+            return owner.mcp("preview apply", preview_ref=preview["preview_ref"], confirmed=True)
+
+    def replay():
+        assert submit() == first
+        return first
+
+    if owner.surface == "web":
+        replay()
+    return replay
+
+
+def _read_back(alice, owner, ref, prior, operation_id, receipt, effect):
+    history = owner.cli("routine history", routine_ref=ref)
+    assert history == owner.mcp("routine history", routine_ref=ref)
+    assert history == _browser(alice, "routines/history", routine_ref=ref)
+    entry, *rest = history["items"]
+    assert rest == prior and entry["trigger"] == "manual"
+    prior.insert(0, entry)
+    run = entry["run_ref"]
+    if owner.surface == "web":
+        assert receipt == operation_id
+    else:
+        assert receipt["run_ref"] == run and receipt["channel"] == owner.surface
+    status = owner.cli("operation get", run_ref=run)
+    assert status == owner.mcp("operation get", run_ref=run) == _browser(alice, "operations/get", run_ref=run)
+    assert status["state"] == "succeeded" and status["effect"] == effect
+    assert not status["restore_candidate"] and status["attention_resolution"] == "none"
+    assert status["routine_detail"]["execution_record"] == "complete"
+    assert status["routine_detail"]["steps"] and status["routine_ref"] == ref
+    latest = owner.mcp("routine latest")
+    assert latest == owner.cli("routine latest") == _browser(alice, "routines/latest")
+    assert latest["items"] == [{"routine_ref": ref, "latest": entry}]
+    return run
 
 
 def _browser(alice, path, **fields):
     return alice.ok("post", "/owner/web/v1/" + path, json=fields)["data"]
 
 
-def _check_activity(alice, cli, call, run, operation_id, record_property):
+def _check_activity(alice, cli, call, run, operation_id, count):
     feed = alice.ok("get", "/activity/feed")
     web = alice.ok("get", f"/activity/feed/run/{operation_id}")["entry"]
     recent = call("list_recent_activity")
     assert recent == cli("activity", "recent")
     item, = [item for item in recent["items"] if item["run_ref"] == run]
     assert item["state"] == "succeeded" and web["run"]["id"] == operation_id
-    record_property("owner.A02", "verified_result")
 
     page = call("list_activity", origin="manual", type="schedule_run")
     assert page == cli("activity", "list", "--origin", "manual", "--type", "schedule_run")
-    event, = page["items"]
+    assert len(page["items"]) == count
+    event, = [item for item in page["items"] if item["run_ref"] == run]
     assert event["run_ref"] == run and event["type"] == web["type"] == "schedule_run"
     assert event["origin"] == "manual" and not page["next_cursor"]
     assert any(row["id"] == web["id"] for row in feed["entries"])
-    record_property("owner.A03", "verified_result")
     assert call("get_activity", run_ref=run) == cli("activity", "get", "--entry-ref", event["entry_ref"]) == event
     assert alice.ok("get", f"/activity/runs/{run}")["operation"]["id"] == operation_id
-    record_property("owner.A04", "verified_result")
     summary = call("get_activity_summary")
     assert summary == cli("activity", "summary") == {"history_visible": True, **feed["stats"]}
-    assert summary["total_scheduled_runs"] == summary["active_schedule_count"] == 1
-    record_property("owner.A05", "verified_result")
+    assert summary["total_scheduled_runs"] == count and summary["active_schedule_count"] == 1
 
 
 @pytest.mark.parametrize("surface", ["web", "cli", "mcp"])

@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from shuffify.models.db import JobExecution
 from tests.e2e.owner_clients import SURFACES
-from tests.e2e.test_activity_incident_journey import LONG, create_daily, verified_partial_hold, writes
+from tests.e2e.test_activity_incident_journey import LONG, MIX, create_daily, verified_partial_hold, writes
 from tests.e2e.test_activity_incident_journey import database as database
 from tests.e2e.test_queued_direct_operations import complete
 from tests.e2e.test_queued_routine_operations import _executions
@@ -20,21 +20,31 @@ def test_review_and_release(alice, fake, owner, surface, database, record_proper
     operation, entry = verified_partial_hold(alice, database, sid, due)
     path = f"/playlist/{LONG}/operation-review"
     assert alice.ok("get", path)["review"]
+    # A second independent hold must survive acknowledgement, release and replay.
+    other = create_daily(alice, MIX, due)
+    unrelated, _ = verified_partial_hold(alice, database, other, due)
+    other_path = f"/playlist/{MIX}/operation-review"
+    target = owner.cli("playlist resolve", url=f"https://open.spotify.com/playlist/{MIX}")["playlist_ref"]
+    untouched = owner.cli("hold get", playlist_ref=target)
+    assert untouched["held"] and untouched["revision"] and alice.ok("get", other_path)["review"]
     held = fake.playlist(LONG)
     previous = writes(fake)
     web = surface == "web"
 
-    def journal():
+    def journal(row=operation):
         with database.connect() as conn:
-            return conn.scalar(select(JobExecution.journal).where(JobExecution.id == operation["id"]))
+            return conn.scalar(select(JobExecution.journal).where(JobExecution.id == row["id"]))
 
-    original = journal()
-    assert original
+    original, preserved = journal(), journal(unrelated)
+    assert original and preserved
     if web:
         scope = alice.ok("get", "/activity/feed")["workspace_id"]
         alice.ok("post", f"/activity/feed/{entry['id']}/review", json={"workspace_id": scope})
     else:
-        issue, = owner("activity list", state="open", type="routine_partial")["items"]
+        issues = owner("activity list", state="open", type="routine_partial")["items"]
+        assert len(issues) == 2
+        issue, = [item for item in issues
+                  if alice.ok("get", f"/activity/runs/{item['run_ref']}")["operation"]["id"] == operation["id"]]
         assert issue["reviewable"]
         review = owner("activity review", entry_ref=issue["entry_ref"], expected_revision=issue["revision"])
         assert not review["releases_hold"]
@@ -47,6 +57,7 @@ def test_review_and_release(alice, fake, owner, surface, database, record_proper
     if web:
         proof = alice.ok("get", path)["review"]
         alice.ok("post", path, json={"review": proof})
+        assert alice.post("/api" + path, json={"review": proof}).status_code == 409
     else:
         args = {"playlist_ref": owner.playlist(LONG)}
         hold = owner("hold get", **args)
@@ -56,6 +67,8 @@ def test_review_and_release(alice, fake, owner, surface, database, record_proper
         assert owner.apply(preview)["released_holds"] == 1
         assert not owner("hold get", **args)["held"]
     assert not alice.ok("get", path)["review"]
+    assert alice.ok("get", other_path)["review"]
+    assert owner.cli("hold get", playlist_ref=target) == untouched and journal(unrelated) == preserved
     assert fake.playlist(LONG) == held and writes(fake) == previous
     record_property("owner.A08", "verified_result")
     record_property("owner.A09", "verified_result")
