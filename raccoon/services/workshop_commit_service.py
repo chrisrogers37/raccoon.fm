@@ -743,12 +743,13 @@ class WorkshopCommitService:
             )
             facts["locks"] = locks["status"]
             if status == "saved":
-                intent = execution.operation.payload.get("intent") or {}
-                shuffle = intent.get("action") == "playlist.shuffle"
+                from raccoon.models.activity_feed import operation_activity_type
+
+                kind = operation_activity_type(execution.operation)
                 activity = WorkshopCommitService._optional_local_step(
                     execution, "activity", lambda bookkeeping: bookkeeping.activity(
-                        ActivityType.SHUFFLE if shuffle else ActivityType.WORKSHOP_COMMIT,
-                        f"Shuffle completed for '{observed.name}'" if shuffle
+                        kind,
+                        f"Shuffle completed for '{observed.name}'" if kind == ActivityType.SHUFFLE
                         else f"Committed workshop changes to '{observed.name}'",
                         playlist_id=playlist_id, playlist_name=observed.name,
                         metadata={"track_count": len(observed.track_uris)},

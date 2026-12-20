@@ -113,8 +113,14 @@ _KNOWN_ACTIVITY_TYPES = frozenset(ActivityType) | frozenset(OPERATION_TYPES.valu
 RUN_LOG_TYPES = {ActivityType.SCHEDULE_RUN, ActivityType.SCHEDULE_RUN_ROLLED_BACK}
 
 
+def operation_activity_type(run):
+    if run.kind == "workshop_commit" and run.owner_action == "playlist.shuffle":
+        return "shuffle"
+    return OPERATION_TYPES.get(run.kind)
+
+
 def _execution_values(row):
-    kind = "schedule_run" if is_routine_run(row) else OPERATION_TYPES.get(row.kind)
+    kind = "schedule_run" if is_routine_run(row) else operation_activity_type(row)
     if kind is None:
         return None
     return dict(workspace_id=row.workspace_id, source_kind="execution", source_id=str(row.id), transition="recorded",
@@ -132,12 +138,12 @@ def summarizes_run(activity_type, run):
     """Whether this kind of Activity log is an owner-visible summary of the linked run."""
     run_log = activity_type in RUN_LOG_TYPES and (
         is_routine_run(run) or run.kind in ("raid_now", "drip_now", "raid_and_drip"))
-    return run_log or OPERATION_TYPES.get(run.kind) == activity_type
+    return run_log or operation_activity_type(run) == activity_type
 
 
 def _link_summary(connection, activity, kind, linked_id):
     run = connection.execute(select(
-        JobExecution.id, JobExecution.kind, JobExecution.workspace_id,
+        JobExecution.id, JobExecution.kind, JobExecution.workspace_id, JobExecution.owner_action,
         JobExecution.schedule_id, JobExecution.started_at, JobExecution.starter_outcome_version,
     ).where(JobExecution.id == linked_id, JobExecution.workspace_id == activity.workspace_id)).one_or_none()
     values = _execution_values(run) if run is not None else None
@@ -185,7 +191,7 @@ def _link_legacy_receipt(connection, run):
     activity = connection.execute(select(ActivityLog.id, ActivityLog.workspace_id, ActivityLog.activity_type,
                                          ActivityLog.created_at).where(
         ActivityLog.id == receipt_id, ActivityLog.workspace_id == run.workspace_id,
-        ActivityLog.activity_type == OPERATION_TYPES[run.kind],
+        ActivityLog.activity_type == operation_activity_type(run),
     )).one_or_none()
     if activity is not None and activity.created_at.isoformat() == stamp:
         _link_summary(connection, activity, activity.activity_type, run.id)

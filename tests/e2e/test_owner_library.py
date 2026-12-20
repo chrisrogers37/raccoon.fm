@@ -159,7 +159,10 @@ def test_direct_actions(alice, fake, owner, surface, record_property):
 
     previous = _executions()
     operation_id, = previous
-    run = owner.mcp("activity list")["items"][0]["run_ref"]
+    for read in (owner.mcp, owner.cli):
+        entry, = [item for item in read("activity list")["items"] if item["type"] in ("shuffle", "workshop_commit")]
+        assert entry["type"] == "shuffle" and entry["run_ref"]
+    run = entry["run_ref"]
     assert alice.ok("get", f"/activity/runs/{run}")["operation"]["id"] == operation_id
     retained = owner.mcp("operation get", run_ref=run)
     assert retained == owner.cli("operation get", run_ref=run) and retained["effect"] == "target_verified"
