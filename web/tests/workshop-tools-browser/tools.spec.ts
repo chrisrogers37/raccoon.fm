@@ -633,6 +633,23 @@ test("catalog pagination preserves exact IDs and adding twice never duplicates o
       .offset,
   ).toBe(10);
 });
+test("an extra copy requires a separate action and keeps two distinct draft rows", async ({ page }) => {
+  const calls = await start(page);
+  await open(page, "Add tracks");
+  await page.getByRole("searchbox", { name: "Track, artist or album" }).fill("night");
+  await page.getByRole("button", { name: "Search tracks", exact: true }).click();
+  const result = panel(page).locator(".sh-tools-track").first();
+  await result.getByRole("button", { name: "Add to draft", exact: true }).click();
+  await expect(result.getByRole("button", { name: "Already in draft" })).toBeDisabled();
+  await result.getByRole("button", { name: "Add another copy" }).click();
+  await expect(result.getByRole("status")).toHaveText("2 copies in draft");
+  await close(page);
+  const rows = page.locator("[data-occurrence]");
+  await expect(rows).toHaveCount(5);
+  expect(await rows.nth(3).getAttribute("data-occurrence")).not.toBe(await rows.nth(4).getAttribute("data-occurrence"));
+  expect(calls.filter((c) => c.path.endsWith("/commit"))).toHaveLength(0);
+});
+
 test("duplicate playlist names select exact source; restricted null count offers deliberate catalog fallback", async ({
   page,
 }) => {

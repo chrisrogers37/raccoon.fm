@@ -1365,6 +1365,15 @@ test("adding a dated external copy keeps its own date even after a catalog match
   assert.equal(h.t.addTrack(selected), false);
   assert.equal(h.t.addTrack(selected, "external"), true);
   assert.equal(h.c.getSnapshot().working.at(-1).track.added_at, date);
+  const original = h.c.getSnapshot().working.at(-1);
+  assert.equal(h.t.addTrack(selected, "external"), false);
+  assert.equal(h.t.addTrack(selected, "external", 1), true);
+  assert.equal(h.t.addTrack(selected, "external", 1), false);
+  const copy = h.c.getSnapshot().working.at(-1);
+  assert.notEqual(copy.key, original.key);
+  assert.equal(copy.track.added_at, date);
+  assert.equal(h.t.appendExternal(), true);
+  assert.equal(h.c.getSnapshot().working.at(-1).key, copy.key);
 });
 test("external restricted source keeps null count and never appends; selected exact identity loads only that source", async () => {
   const h = await harness((path, init) =>

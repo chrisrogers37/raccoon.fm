@@ -74,6 +74,33 @@ def _browser_draft(browser, alice, before, catalog, external):
         expect(_rows(page).first).to_have_attribute("data-occurrence", imported[0])
         assert _shown(page) == [imported, *reversed(start), song]
         _discard(page, start)
+
+        # Match the delegated draft with an extra dated copy ahead of its live twin.
+        _open_tool(page, "Add tracks")
+        results.first.get_by_role("button", name="Add to draft", exact=True).click()
+        _close_tool(page)
+        _open_tool(page, "Import playlist")
+        page.get_by_label("Playlist link, ID or name", exact=True).fill(URL)
+        with page.expect_response(APP + "/api/workshop/load-external-playlist"):
+            page.get_by_role("button", name="Load playlist", exact=True).click()
+        expect(results).to_have_count(len(start))
+        expect(_panel(page).get_by_role("button", name="Add missing tracks to draft")).to_be_disabled()
+        results.last.get_by_role("button", name="Add another copy", exact=True).click()
+        _close_tool(page)
+        expect(_rows(page)).to_have_count(len(start) + 2)
+        *live, song, copy = _shown(page)
+        assert live == start and song[1] == external and copy[1] == before[-1] and copy[0] != start[-1][0]
+        for index, new_row in enumerate((song, copy)):
+            _rows(page).nth(len(start) + index).get_by_role("button", name=re.compile("^Actions for ")).click()
+            controls = page.locator("#workshop-selection")
+            controls.get_by_label("Move to position", exact=True).fill(str(index + 1))
+            controls.get_by_role("button", name="Move", exact=True).press("Enter")
+            expect(_rows(page).nth(index)).to_have_attribute("data-occurrence", new_row[0])
+        assert _shown(page) == [song, copy, *start]
+        _newest_first(page)
+        expect(_rows(page).first).to_have_attribute("data-occurrence", copy[0])
+        assert _shown(page) == [copy, *reversed(start), song]
+        _discard(page, start)
         assert not view.problems
     finally:
         view.close()

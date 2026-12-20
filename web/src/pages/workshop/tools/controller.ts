@@ -612,14 +612,19 @@ export function createToolsController(
         : []),
     ];
   }
-  function addTrack(track: DeepReadonly<WorkshopTrack>, origin: "catalog" | "external" = "catalog") {
+  function addTrack(
+    track: DeepReadonly<WorkshopTrack>,
+    origin: "catalog" | "external" = "catalog",
+    expectedCopies = 0,
+  ) {
     // Equal URIs can represent distinct playlist additions, each with its own date.
     const external = state.external.result;
     const source: readonly DeepReadonly<WorkshopTrack>[] = origin === "catalog"
       ? state.catalog.tracks : external?.mode === "tracks" ? external.tracks : [];
-    if (!source.includes(track) || core.getSnapshot().working.some((o) => o.uri === track.uri))
-      return false;
-    return core.appendTracks([track], { mode: "append-missing", origin });
+    if (!source.includes(track)) return false;
+    const copies = core.getSnapshot().working.filter((o) => o.uri === track.uri).length;
+    if (copies !== expectedCopies) return false;
+    return core.appendTracks([track], { mode: copies ? "append" : "append-missing", origin });
   }
   function setExternalInput(input: string) {
     externalTicket++;

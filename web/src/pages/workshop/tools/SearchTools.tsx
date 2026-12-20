@@ -6,18 +6,25 @@ import type { WorkshopTrack } from "../../../api/contracts";
 import type { WorkshopToolContext } from "../workspace";
 import { duration } from "./model";
 import { ToolFeedback, useRetry, useTools } from "./hooks";
+
+function draftCounts(rows: readonly { uri: string }[]) {
+  const counts = new Map<string, number>();
+  for (const row of rows) counts.set(row.uri, (counts.get(row.uri) ?? 0) + 1);
+  return counts;
+}
+
 function ResultTrack({
   track,
-  added,
+  copies,
   allowed,
   reason,
   onAdd,
 }: {
   track: DeepReadonly<WorkshopTrack>;
-  added: boolean;
+  copies: number;
   allowed: boolean;
   reason: string;
-  onAdd: () => void;
+  onAdd: (expectedCopies: number) => void;
 }) {
   const rightsId = useId();
   return (
@@ -38,12 +45,22 @@ function ResultTrack({
         </p>
         <Button
           variant="secondary"
-          aria-disabled={added || !allowed}
+          aria-disabled={copies > 0 || !allowed}
           aria-describedby={!allowed ? rightsId : undefined}
-          onClick={onAdd}
+          onClick={() => onAdd(0)}
         >
-          {added ? "Already in draft" : "Add to draft"}
+          {copies > 0 ? "Already in draft" : "Add to draft"}
         </Button>
+        {copies > 0 && allowed && (
+          <Button variant="secondary" onClick={() => onAdd(copies)}>
+            Add another copy
+          </Button>
+        )}
+        {copies > 0 && (
+          <span role="status" className="sh-tools-muted">
+            {copies === 1 ? "1 copy in draft" : `${copies} copies in draft`}
+          </span>
+        )}
         {!allowed && (
           <p id={rightsId} className="sh-tools-muted">
             {reason}
@@ -57,12 +74,13 @@ export function CatalogTool(context: WorkshopToolContext) {
   const { controller: c } = context,
     { t, state, workshop } = useTools(c),
     s = state.catalog,
+    counts = draftCounts(workshop.working),
     p = c.permission("draft"),
     wait = useRetry(s.retryUntil);
   return (
     <div className="sh-tools-stack">
       <p>
-        Search Spotify’s catalog and add missing tracks to this draft. Spotify
+        Search Spotify’s catalog and add tracks to this draft. Spotify
         playlists stay unchanged until you review and save.
       </p>
       <form
@@ -104,12 +122,10 @@ export function CatalogTool(context: WorkshopToolContext) {
           <ResultTrack
             key={`${track.uri}-${index}`}
             track={track}
-            added={workshop.working.some((o) => o.uri === track.uri)}
+            copies={counts.get(track.uri) ?? 0}
             allowed={p.allowed}
             reason={p.reason}
-            onAdd={() => {
-              t.addTrack(track);
-            }}
+            onAdd={(copies) => t.addTrack(track, "catalog", copies)}
           />
         ))}
       </ul>
@@ -138,6 +154,7 @@ export function ExternalTool(context: WorkshopToolContext) {
   const { controller: c } = context,
     { t, state, workshop } = useTools(c),
     s = state.external,
+    counts = draftCounts(workshop.working),
     result = s.result,
     p = c.permission("draft"),
     wait = useRetry(s.retryUntil),
@@ -145,8 +162,8 @@ export function ExternalTool(context: WorkshopToolContext) {
   return (
     <div className="sh-tools-stack">
       <p>
-        Load a playlist by link, ID or name. Adding tracks copies only missing
-        tracks into this draft and leaves the source playlist unchanged.
+        Load a playlist by link, ID or name. Add missing tracks together or
+        choose individual copies. The source playlist stays unchanged.
       </p>
       <form
         className="sh-tools-stack"
@@ -290,12 +307,10 @@ export function ExternalTool(context: WorkshopToolContext) {
                   <ResultTrack
                     key={`${track.uri}-${index}`}
                     track={track}
-                    added={workshop.working.some((o) => o.uri === track.uri)}
+                    copies={counts.get(track.uri) ?? 0}
                     allowed={p.allowed}
                     reason={p.reason}
-                    onAdd={() => {
-                      t.addTrack(track, "external");
-                    }}
+                    onAdd={(copies) => t.addTrack(track, "external", copies)}
                   />
                 ))}
               </ul>

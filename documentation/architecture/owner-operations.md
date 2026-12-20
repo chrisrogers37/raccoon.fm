@@ -74,6 +74,8 @@ Through 100 tracks the worker uses in-place moves or verifies that nothing needs
 
 ## Workshop, receipts and source recovery
 
+Catalog and external playlist results identify individual occurrences. **Add to draft** and **Add missing tracks to draft** skip tracks already present. **Add another copy** explicitly stages one more occurrence, matching a selected `add` edit in a CLI or MCP draft. An imported occurrence carries its source date for draft sorting even when its URI matches a live track. Saving a membership change still requires a separate review.
+
 The browser keeps its interactive draft locally. The other clients use encrypted, expiring draft rows bound to a connection, workspace, provider and permission generation. The Workshop view issues a revision for the observed order, add dates and pins. Each edit replaces that revision. Selected catalog and archive entries must resolve against their source. Named sessions share the browser’s versioned occurrence map, including the source positions and a fingerprint over the original order and add dates. Loading a changed baseline requires fresh review. Legacy sessions with only URIs reject ambiguous copies.
 
 All transports enqueue `workshop_commit`. The hosted review freezes the occurrence mapping, membership warning and requested source tasks. A retained task stores its source binding, selected rows and any required archive baseline in the command. The target order stays on the parent. A pending, failed or unverified parent cannot authorize a source operation.
