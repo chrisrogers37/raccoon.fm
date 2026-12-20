@@ -8,6 +8,7 @@ from pathlib import Path
 from cachelib.file import FileSystemCache
 from flask import current_app
 from flask_session.filesystem import FileSystemSessionInterface
+from sqlalchemy import func, select
 
 from raccoon.services import agent_grants, signed_digest
 from raccoon.services.live_review_bindings import DIGEST, fingerprint
@@ -33,8 +34,11 @@ def _storage(login):
 
 
 def save(login, command, expires):
-    ttl = int((expires - agent_grants.utcnow()).total_seconds()) + 1
-    if ttl <= 0:
+    from raccoon.services.agent_reorder import REVIEW_TTL
+
+    # A short-lived pin may shorten one review, never the other entries for this login.
+    ttl = int(REVIEW_TTL.total_seconds()) + 1
+    if expires <= agent_grants.utcnow():
         raise ValueError("Review already expired")
     key = f"{int(expires.timestamp() * 1000000):016x}" + secrets.token_hex(24)
     ref = _reference(login, command.playlist_id, key)
@@ -54,8 +58,12 @@ def matches(login, playlist_id, key, ref):
     return bool(key and DIGEST.fullmatch(key) and compare_digest(_reference(login, playlist_id, key), ref))
 
 
-def expired(key):
-    return int(key[:16], 16) <= int(agent_grants.utcnow().timestamp() * 1000000)
+def expired(storage, key):
+    # All API instances use the admission database's clock after acquiring the key lock.
+    # A delayed POST cannot resurrect a decision that another instance reported absent.
+    postgres = storage.get_bind().dialect.name == "postgresql"
+    now = storage.scalar(select(func.clock_timestamp())) if postgres else agent_grants.utcnow()
+    return int(key[:16], 16) <= int(now.timestamp() * 1000000)
 
 
 def load(login, ref):

@@ -232,6 +232,54 @@ def test_library_late_preview_does_not_recreate_a_retired_login(agent, browser, 
     assert interface._retrieve_session_data(login) is None
 
 
+def test_short_pin_does_not_shorten_another_review(agent, browser, monkeypatch):
+    from raccoon.routes import shuffle
+
+    entries, timeouts = {}, []
+
+    def save(key, value, *, timeout):
+        timeouts.append(timeout)
+        entries[key] = value
+        return True
+
+    cache = SimpleNamespace(get=entries.get, set=save)
+    monkeypatch.setitem(agent.queued.app.extensions, "library_reviews", cache)
+    first = browser_shuffle(agent, browser)
+    sample = shuffle.sample_shuffle
+
+    def short(*args):
+        order, sources, pins, _ = sample(*args)
+        return order, sources, pins, agent_grants.utcnow() + timedelta(seconds=10)
+
+    monkeypatch.setattr(shuffle, "sample_shuffle", short)
+    second = browser_shuffle(agent, browser)
+    assert first["expires_at"] > second["expires_at"]
+    assert min(timeouts) >= 600
+    assert confirm_shuffle(browser, first).status_code == 202
+
+
+def test_expired_review_uses_the_admission_clock_even_after_api_clock_skew(agent, browser, monkeypatch):
+    from raccoon.services import library_review
+
+    order = browser_shuffle(agent, browser)
+    future = agent_grants.utcnow() + timedelta(hours=1)
+
+    class Database:
+        @staticmethod
+        def get_bind():
+            return SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
+
+        @staticmethod
+        def scalar(statement):
+            assert "clock_timestamp" in str(statement)
+            return future
+
+    key = order["request_key"]
+    assert library_review.expired(Database(), key)
+    monkeypatch.setattr(agent_grants, "utcnow", lambda: future - timedelta(days=1))
+    assert library_review.expired(Database(), key)
+
+
 def test_library_editable_collaborator_can_review_and_confirm(agent, browser, worker):
     world = agent.queued.world
     world.owner = "someone-else"

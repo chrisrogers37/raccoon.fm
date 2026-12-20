@@ -95,7 +95,7 @@ def _confirm_order(playlist_id, workspace):
     with ExitStack() as locks:
         def build(storage):
             # The repository resolves an identical replay before consulting the short-lived review.
-            if library_review.expired(key):
+            if library_review.expired(storage, key):
                 # Only a matching, retired decision with no receipt may release an unknown retry.
                 raise AdmissionRejected(json_error_response(
                     _CHANGED, 409, error_code="shuffle_not_admitted", retryable=False,
