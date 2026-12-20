@@ -388,15 +388,20 @@ def stage_archived(context, arguments):
     observed, body, page = targets.guarded_read(context, workspace, binding, read)
     if request.archive_revision != page["revision"]:
         raise ToolError("review_changed")
-    used = {r["ref"] for r in staged_sources(body) if r["source"] == "archive"}
-    refs = request.occurrence_refs
-    if len(set(refs)) != len(refs) or used.intersection(refs):
+    prior = [r for r in staged_sources(body) if r["source"] == "archive"]
+    if any(r["archive_revision"] != request.archive_revision for r in prior):
+        raise ToolError("review_changed")
+    used = {r["ref"] for r in prior}
+    refs = request.occurrence_refs or [
+        item["occurrence_ref"] for item in page["items"] if item["occurrence_ref"] not in used
+    ]
+    if not refs or len(set(refs)) != len(refs) or used.intersection(refs):
         raise ToolError("invalid_input")
     chosen = _from_page(page, positions, refs, "archive")
     copies = Counter(pick.uri for pick in positions.values())
     if any(copies[r["uri"]] != 1 for r in chosen):
         raise ToolError("unsupported_change")
-    if len(chosen) == 1 and any(r["uri"] == chosen[0]["uri"] for r in body["rows"]):
+    if not request.all and len(chosen) == 1 and any(r["uri"] == chosen[0]["uri"] for r in body["rows"]):
         raise ToolError("unsupported_change")
     _stage_missing(body, ({**r, "archive_revision": request.archive_revision} for r in chosen))
     _check(body)

@@ -65,16 +65,19 @@ class DraftCommit(DraftChange):
     archive_removed: bool = Field(default=False, description="Also prepare archive cleanup for removed live rows.")
 
 
-class StagePending(DraftChange):
-    pending_refs: Picks = None
+class _BulkStage(DraftChange):
     all: Literal[True] = None
 
     @field_validator("all", mode="before")
     @classmethod
     def explicit_all(cls, value):
         if value is not True:
-            raise ValueError("Use true to select every pending row")
+            raise ValueError("Use true to select every available row")
         return value
+
+
+class StagePending(_BulkStage):
+    pending_refs: Picks = None
     inbox_revision: Revision
 
     @model_validator(mode="after")
@@ -84,9 +87,15 @@ class StagePending(DraftChange):
         return self
 
 
-class StageArchive(DraftChange):
-    occurrence_refs: Picks
+class StageArchive(_BulkStage):
+    occurrence_refs: Picks = None
     archive_revision: Revision
+
+    @model_validator(mode="after")
+    def selection(self):
+        if (self.occurrence_refs is None) == (self.all is None):
+            raise ValueError("Choose exact references or all")
+        return self
 
 
 class Shuffle(DraftChange):

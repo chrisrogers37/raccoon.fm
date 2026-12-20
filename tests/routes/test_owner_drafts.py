@@ -111,6 +111,12 @@ def test_archive_staging_refuses_ambiguous_or_already_present_individual_picks(c
     _read(choices, "stage_archived", **_which(draft), archive_revision=fresh["revision"],
           occurrence_refs=[fresh["items"][0]["occurrence_ref"]], error="unsupported_change")
     assert _read(choices, "get_draft", draft_ref=draft["draft_ref"]) == draft
+    both = {"all": True, "occurrence_refs": [fresh["items"][0]["occurrence_ref"]]}
+    for invalid in ({}, {"all": False}, {"all": 1}, both):
+        _read(choices, "stage_archived", **_which(draft), archive_revision=fresh["revision"],
+              error="invalid_input", **invalid)
+    bulk = _read(choices, "stage_archived", **_which(draft), archive_revision=fresh["revision"], all=True)
+    assert bulk["items"] == draft["items"] and bulk["archive_count"] == 1
 
 
 def test_newest_first_keeps_undated_catalog_additions_after_dated_copies(choices):

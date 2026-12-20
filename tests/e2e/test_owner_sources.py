@@ -182,7 +182,7 @@ def test_archive(alice, fake, owner, surface, request, record_property):
         ref = owner.playlist(TARGET)
         page = owner("archive list", playlist_ref=ref)
         assert page["total"] == 3 and [i["position"] for i in page["items"]] == [1, 2, 3]
-        staged = stage_archive(owner, ref, page, 3)
+        staged = owner("archive stage", **draft(owner, ref), archive_revision=page["revision"], all=True)
         assert staged["archive_count"] == 3 and staged["track_count"] == len(before) + 3
         _check_staged(owner, staged, len(before), "archive", 3)
     assert fake.uris(TARGET) == before and fake.uris(ARCHIVE) == source
