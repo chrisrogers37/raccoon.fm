@@ -357,6 +357,13 @@ def _legacy_state(status):
     return _STATE_OF_LEGACY.get(status, "unknown")
 
 
+def public_run_state(state, status):
+    """Expose only recognized execution states, including history without a queue row."""
+    if not state:
+        return _legacy_state(status)
+    return state if state in STATES else "unknown"
+
+
 def _reduced_visible():
     """Executions that stay answerable once Spotify history is withdrawn: proven agent receipts and owned attention.
 

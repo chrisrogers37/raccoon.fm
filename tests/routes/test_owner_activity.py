@@ -40,6 +40,7 @@ def test_activity_views_never_emit_provider_content_or_credential_details(oauth_
     args = {"entry_ref": first["items"][0]["entry_ref"]}
     item = call(oauth_app, token, "get_activity", args)["data"]
     assert item == first["items"][0] and item["reviewable"] is False
+    assert item.get("run_state") is None
     assert call(oauth_app, token, "get_activity", {"entry_ref": wrong})["error"]["code"] == "not_found"
     cli = oauth_app.test_client().post("/api/owner/v1/activity/get", json=args, headers={
         "Authorization": f"Bearer {issued['access_token']}",
@@ -76,11 +77,13 @@ def test_history_only_skip_is_addressable_by_entry_and_has_no_queue_receipt(oaut
     assert owner.get(f"/api/activity?execution_id={execution_id}").json["execution"]["operation_available"] is False
     item, = call(oauth_app, token, "list_activity", {"origin": "scheduler"})["data"]["items"]
     assert item["run_ref"] is None and "CANARY" not in json.dumps(item)
+    assert run["status"] == item["run_state"] == "skipped" and item["state"] is None
     if code == "busy":
         skip = item["scheduled_skip"]
         assert datetime.fromisoformat(skip["scheduled_for"]) == due and skip["reason"] == SCHEDULE_SKIP_REASONS[code]
     else:
         assert "scheduled_skip" not in run and item.get("scheduled_skip") is None
+        assert code not in json.dumps(item)
     args = {"entry_ref": item["entry_ref"]}
     assert call(oauth_app, token, "get_activity", args)["data"] == item
     cli = oauth_app.test_client().post("/api/owner/v1/activity/get", json=args, headers={

@@ -1,6 +1,12 @@
 import { confirmedOperationStates } from "../api/contracts.ts";
-import type { Operation } from "../api/contracts.ts";
+import type { Operation, RoutineHistoryEntry } from "../api/contracts.ts";
 import { count } from "../api/guards.ts";
+
+export function canOpenOperation(run: RoutineHistoryEntry): boolean {
+  // Older responses omit availability. Their history-only skips have no queue receipt.
+  return run.operation_available ?? (!run.scheduled_skip && run.status !== "skipped");
+}
+
 const ids = (v: unknown): v is number[] =>
   Array.isArray(v) &&
   v.every((x) => Number.isSafeInteger(x) && x > 0) &&

@@ -285,7 +285,10 @@ export function createRoutinesFixtures(scenario: string) {
           success: true,
           history: activity.executions
             .slice(0, 2)
-            .map((value) => ({ ...value, schedule_id: id })),
+            .map((value) => ({
+              ...value, schedule_id: id,
+              operation_available: value.status !== "skipped",
+            })),
         });
       if (schedule[2] === "run-context")
         return json({

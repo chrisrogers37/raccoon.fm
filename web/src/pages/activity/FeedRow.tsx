@@ -5,7 +5,8 @@ import { ExecutionDetails } from "../../components/results/ExecutionDetails";
 import { HistoricalOperationRestoration } from "../../components/results/OperationRestoration";
 import { SourceTasks } from "./SourceTasks";
 import { attentionLabels } from "./feed";
-import { canOpenOperation, dateText, exactDetail, originLabel, playlistHref, runTitle } from "./model";
+import { canOpenOperation } from "../../operations/domain-evidence";
+import { dateText, exactDetail, originLabel, playlistHref, runTitle } from "./model";
 
 export function FeedRow({
   entry,

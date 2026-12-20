@@ -282,6 +282,8 @@ def _entry(row, show_spotify, *, queue_refs=False):
         # The browser can open legacy history by execution ID. Only a queued
         # operation has a receipt that can be used for an owner get_run call.
         operation = row.JobExecution
+        if value["run"] is not None:
+            value["run_state"] = operation.state
         if show_spotify and operation is not None and operation_available(operation) and (
             value["run"] or "operation_id" in value
         ):

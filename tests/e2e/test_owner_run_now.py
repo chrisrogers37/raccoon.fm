@@ -188,6 +188,7 @@ def _check_activity(alice, cli, call, run, operation_id, count):
     assert len(page["items"]) == count
     event, = [item for item in page["items"] if item["run_ref"] == run]
     assert event["run_ref"] == run and event["type"] == web["type"] == "schedule_run"
+    assert event["run_state"] == "succeeded"
     assert event["origin"] == "manual" and not page["next_cursor"]
     assert any(row["id"] == web["id"] for row in feed["entries"])
     assert call("get_activity", run_ref=run) == cli("activity", "get", "--entry-ref", event["entry_ref"]) == event

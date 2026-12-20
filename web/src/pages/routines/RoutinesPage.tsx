@@ -4,6 +4,7 @@ import {
   spotifyResources,
 } from "../../operations/admissions";
 import type { Admission } from "../../operations/admissions";
+import { canOpenOperation } from "../../operations/domain-evidence";
 import {
   useCallback,
   useEffect,
@@ -1125,7 +1126,7 @@ export function RoutinesPage({ authority, owner }: {
                                     is inferred.
                                   </p>
                                 )}
-                                {run.operation_available && (
+                                {canOpenOperation(run) && (
                                   <HistoricalOperationRestoration
                                     operationId={run.id}
                                     actor={actor}

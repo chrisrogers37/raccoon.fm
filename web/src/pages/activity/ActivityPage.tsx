@@ -12,9 +12,9 @@ import { useAnnouncer } from "../../a11y/Announcer";
 import { Button, Select } from "../../components/ui/controls";
 import { State } from "../../components/ui/States";
 import { ExecutionDetails } from "../../components/results/ExecutionDetails";
+import { canOpenOperation } from "../../operations/domain-evidence";
 import {
   activityRunSelection,
-  canOpenOperation,
   dateText,
   displayType,
   eventDescription,

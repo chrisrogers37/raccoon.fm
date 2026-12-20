@@ -1187,14 +1187,25 @@ test("history shows the reason and original time of a skipped fire", async ({ pa
     }, {
       id: 15, status: "success", operation_available: true, triggered_by: "manual",
       result_detail: { detail_status: "unavailable", version: null, steps: null },
+    }, {
+      id: 14, status: "success", operation_available: false,
+      result_detail: { detail_status: "unavailable", version: null, steps: null },
+    }, {
+      id: 13, status: "success",
+      result_detail: { detail_status: "unavailable", version: null, steps: null },
+    }, {
+      id: 12, status: "skipped",
+      result_detail: { detail_status: "unavailable", version: null, steps: null },
     }] } }),
   );
   await card(page, 2).getByRole("button", { name: "History", exact: true }).click();
   const rows = card(page, 2).locator(".sh-routine-history-row");
-  await expect(rows).toHaveCount(3);
+  await expect(rows).toHaveCount(6);
   await expect(rows.first()).toContainText(reason);
   await expect(rows.first().locator("time")).toHaveAttribute("datetime", scheduled);
-  await expect(rows.getByRole("button", { name: /^View operation #/ })).toHaveText("View operation #15");
+  await expect(rows.getByRole("button", { name: /^View operation #/ })).toHaveText([
+    "View operation #15", "View operation #13",
+  ]);
 });
 
 test("restored Edit reviews a new target for the same routine and leaves Resume explicit", async ({ page }) => {

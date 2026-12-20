@@ -52,6 +52,8 @@ def _project(access, value):
     }
     if visible and value.get("rollback_scope") == "track_order_only":
         fields["rollback_scope"] = "track_order_only"
+    if visible and (run := value.get("run")):
+        fields["run_state"] = agent_read.public_run_state(value.get("run_state"), run["status"])
     if visible and (skip := (value["run"] or {}).get("scheduled_skip")):
         fields["scheduled_skip"] = {
             "reason": skip["reason"], "scheduled_for": utc_text(datetime.fromisoformat(skip["scheduled_for"])),

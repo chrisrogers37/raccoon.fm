@@ -183,11 +183,10 @@ def get_routine(context, arguments):
 
 
 def _history_item(workspace_id, row, origin, skip_code):
-    state = row.state or agent_read._legacy_state(row.status)
     return HistoryItem(
         scheduled_skip=scheduled_skip(row.status, skip_code, agent_read.utc_text(row.started_at)),
         run_ref=agent_read.make_ref("run", workspace_id, row.id) if operation_available(row) else None,
-        state=state if state in agent_read.STATES else "unknown", trigger=origin or "unknown",
+        state=agent_read.public_run_state(row.state, row.status), trigger=origin or "unknown",
         accepted_at=agent_read.utc_text(row.admitted_at or row.started_at),
         completed_at=agent_read.utc_text(row.completed_at),
     )

@@ -93,10 +93,13 @@ class ScheduledSkip(PublicModel):
     reason: str
 
 
+RunState = Literal["queued", "running", "compensating", "succeeded", "failed", "rolled_back",
+                   "needs_attention", "skipped", "unknown"]
+
+
 class HistoryItem(PublicModel):
     run_ref: Ref | None
-    state: Literal["queued", "running", "compensating", "succeeded", "failed", "rolled_back",
-                   "needs_attention", "skipped", "unknown"]
+    state: RunState
     accepted_at: str | None
     completed_at: str | None
     trigger: Literal["manual", "scheduler", "unknown"]
