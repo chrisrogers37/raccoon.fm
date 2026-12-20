@@ -614,7 +614,14 @@ def test_selected_inbox_review(alice, fake, all_present):
         child, = reopened["children"]
         assert child["key"] == cleanup_key and child["operation"]["id"] == rejected["id"]
         assert child["operation"]["state"] == "failed"
+        assert child["operation"]["result"] == failure
+        assert failure["source_status"] == failure["database_status"] == "not_started"
         body = reopened["tasks"][0]["body"]
+        # Checking the original request must return its rejection, not run cleanup again.
+        original = alice.queued(finalize, json=body, headers=headers)
+        assert original["id"] == rejected["id"] and original["result"] == failure
+        assert pending_rows() == pending
+        assert fake.playlist(TARGET) == target_saved
         assert alice.ok("get", context_path)["raid"] == review
         assert attempts_since_review() == expected_attempts
         headers = {**headers, "Idempotency-Key": "selected-inbox-retry"}
