@@ -122,9 +122,12 @@ def main():
         private = [*(args.harness_results or []), args.review] if args.release else [args.review]
         if any(path and path.resolve().is_relative_to(ROOT) for path in private):
             raise ValueError("Keep private owner evidence outside the checkout")
+        revision = candidate_revision(ROOT) if args.release or args.harness_results else None
         review = json.loads(args.review.read_text(), object_pairs_hook=_unique) if args.review else None
         counts = check(inventory(), release=args.release, report=args.harness_results, review=review)
         check_generated()
+        if revision and candidate_revision(ROOT) != revision:
+            raise ValueError("Candidate changed during owner contract verification")
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         raise SystemExit(str(error)) from None
     print(f"Checked {len(JOURNEYS)} owner journeys, {len(BINDINGS)} hosted and {len(LOCAL)} local commands", counts)

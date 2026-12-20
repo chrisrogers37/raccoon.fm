@@ -11,8 +11,15 @@ from xml.etree import ElementTree
 
 CLIENTS = {"claude-desktop", "claude-code", "codex-desktop", "codex-cli", "raccoon-cli"}
 SURFACES = ("web", "cli", "mcp")
-REPORTS = {"owner-journeys.xml", "owner-results.xml", "owner-starter.xml", "owner-mail.xml"}
-GENERAL_SELECTION = ["-m", "not starter_acceptance", "--ignore-glob=*test_owner_*.py"]
+ROOT = Path(__file__).resolve().parents[1]
+# Same selection and order as the Harness job. Mail uses its own setup and loopback SMTP.
+SUITES = {
+    "journeys": ["tests/e2e/test_owner_*.py"],
+    "results": ["-m", "not starter_acceptance", "--ignore-glob=*test_owner_*.py"],
+    "starter": ["-m", "starter_acceptance"],
+    "mail": ["tests/e2e/activity_mail_gate.py"],
+}
+REPORTS = {f"owner-{name}.xml" for name in SUITES}
 # The isolated suites prove worker behavior that carries no owner.* marker.
 DEDICATED_CASES = {
     "owner-starter.xml": {
@@ -59,8 +66,17 @@ def _passing_cases(content, revision):
         yield case
 
 
-def _general_cases():
-    """Collect the revision's general suite independently of the supplied JUnit report."""
+def suite_selection(name):
+    if name != "journeys":
+        return SUITES[name]
+    paths = sorted(str(p.relative_to(ROOT)) for p in ROOT.glob(SUITES[name][0]))
+    if not paths:
+        raise ValueError("No owner journey tests")
+    return paths
+
+
+def _collected_cases(name):
+    """Collect the revision's selected cases independently of the supplied JUnit report."""
     # conftest excludes harness cases unless all three loopback endpoints are set.
     # Collect only, in a fresh interpreter so the caller's pytest state cannot filter the suite.
     env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_")}
@@ -68,17 +84,17 @@ def _general_cases():
                RACCOON_E2E_FAKE_GOOGLE_URL="http://127.0.0.1:8902", FLASK_SKIP_DOTENV="1")
     output = subprocess.check_output(
         [sys.executable, "-m", "pytest", "--collect-only", "-q", "--color=no", "-p", "no:cacheprovider",
-         "-o", "addopts=", "-o", "testpaths=tests/e2e", *GENERAL_SELECTION],
-        cwd=Path(__file__).resolve().parents[1], env=env, text=True,
+         "-o", "addopts=", "-o", "testpaths=tests/e2e", *suite_selection(name)],
+        cwd=ROOT, env=env, text=True,
     )
     nodes = set()
     for line in output.splitlines():
         if line.startswith("tests/e2e/") and ".py::" in line:
-            path, name = line.split(".py::", 1)
-            nodes.add((path.replace("/", "."), name))
+            path, case = line.split(".py::", 1)
+            nodes.add((path.replace("/", "."), case))
     count = re.search(r"^(\d+)(?:/\d+)? tests? collected\b", output, re.MULTILINE)
     if not nodes or not count or len(nodes) != int(count[1]):
-        raise ValueError("Could not identify the complete general harness collection")
+        raise ValueError(f"Could not identify the complete {name} harness collection")
     return nodes
 
 
@@ -97,16 +113,16 @@ def check_harness(rows, reports, revision, *, review=None):
     if not expected:
         raise ValueError("Owner harness has no declared cases")
     seen = set()
-    general = set()
+    observed = {}
     hashes = {}
     for report in reports:
+        observed[report.name] = set()
         required = set(DEDICATED_CASES.get(report.name, ()))
         content = report.read_bytes()
         hashes[report.name] = hashlib.sha256(content).hexdigest()
         for case in _passing_cases(content, revision):
             node = case.get("classname"), case.get("name")
-            if report.name == "owner-results.xml":
-                general.add(node)
+            observed[report.name].add(node)
             required.discard(node)
             if node in seen:
                 raise ValueError(f"Duplicate owner harness result {node}")
@@ -124,10 +140,12 @@ def check_harness(rows, reports, revision, *, review=None):
             raise ValueError(f"Missing dedicated acceptance case in {report.name}: {sorted(required)}")
     if expected:
         raise ValueError(f"Missing passing owner assertion {next(iter(expected))}")
-    collected = _general_cases()
-    if general != collected:
-        raise ValueError(f"General harness cases differ from collection: {len(collected - general)} missing, "
-                         f"{len(general - collected)} unexpected")
+    for name in SUITES:
+        actual = observed[f"owner-{name}.xml"]
+        collected = _collected_cases(name)
+        if actual != collected:
+            raise ValueError(f"{name} harness cases differ from collection: {len(collected - actual)} missing, "
+                             f"{len(actual - collected)} unexpected")
     if review is not None:
         _check_release_reports(review, reports, hashes)
     return hashes

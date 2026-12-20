@@ -9,15 +9,7 @@ import tempfile
 from pathlib import Path
 
 from scripts.check_owner_contract import ROOT, check, check_generated, inventory
-from scripts.owner_acceptance import GENERAL_SELECTION, candidate_revision, check_harness
-
-# Keep the same selection, restarts and mail isolation as the Harness job.
-SUITES = {
-    "journeys": ["tests/e2e/test_owner_*.py"],
-    "results": GENERAL_SELECTION,
-    "starter": ["-m", "starter_acceptance"],
-    "mail": ["tests/e2e/activity_mail_gate.py"],
-}
+from scripts.owner_acceptance import SUITES, candidate_revision, check_harness, suite_selection
 
 
 def collect(parent):
@@ -35,16 +27,13 @@ def collect(parent):
 
     reports = []
     try:
-        for name, selection in SUITES.items():
+        for name in SUITES:
             if name == "mail":
                 harness("down")
                 env["HARNESS_ACTIVITY_MAIL_PORT"] = "8925"
             if name != "results":
                 harness("setup", "--quick")
-            if name == "journeys":
-                selection = sorted(str(p.relative_to(ROOT)) for p in ROOT.glob(selection[0]))
-                if not selection:
-                    raise ValueError("No owner journey tests")
+            selection = suite_selection(name)
             report = folder / f"owner-{name}.xml"
             harness("e2e", *selection, "--fail-on-skip", f"--junitxml={report}",
                     "-o", "junit_family=xunit1", "-o", f"junit_suite_name=owner-{revision}")
