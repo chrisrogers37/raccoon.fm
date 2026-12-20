@@ -557,18 +557,14 @@ export function ReviewPanel({
                           task.kind === "archive_append"
                             ? []
                             : task.body.source_review?.track_uris ?? [];
+                        // A review holds at most one raid promotion stage.
                         const inbox = task.kind === "raid_promotion"
-                          ? r.staging.find(
-                              (entry) =>
-                                entry.kind === "raid_promotion" &&
-                                entry.pending_rows.length === task.body.track_ids.length &&
-                                entry.pending_rows.every((row, i) => row.id === task.body.track_ids[i]),
-                            )
+                          ? r.staging.find((entry) => entry.kind === "raid_promotion")
                           : undefined;
                         return (
                           <li key={task.id}>
                             <strong>{task.label}</strong>
-                            {inbox?.kind === "raid_promotion" ? (
+                            {inbox ? (
                               <>
                                 <p>{describePendingDraft(inbox.pending_rows, r.desired)}</p>
                                 <p>
