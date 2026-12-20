@@ -889,7 +889,7 @@ test("a proved unstarted source refusal retains its facts and needs fresh exact 
     .poll(() => calls.filter((x) => x.path.endsWith("/finalize")).length)
     .toBe(1);
   await expect(
-    panel(page).getByRole("region", { name: "Retained source work" }),
+    panel(page).getByRole("region", { name: "Linked updates" }),
   ).toContainText("· refused");
   await close(page);
   await open(page, "Inbox");
