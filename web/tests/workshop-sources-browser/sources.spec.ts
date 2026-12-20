@@ -1279,6 +1279,21 @@ for (const source of ["Archive", "Inbox"] as const) {
     await page.reload();
     await expect(page.getByRole("button", { name: "Review save results", exact: true })).toBeVisible();
     await expect(page.locator("[data-occurrence]")).toHaveCount(order.track_uris.length);
+    const cooldownStart = Date.parse("2026-01-03T12:00:00Z");
+    if (archive) {
+      await page.clock.setFixedTime(cooldownStart);
+      await page.route("**/api/playlist/target/pending-raids", route => route.fulfill({
+        status: 429,
+        json: {
+          success: false, error_code: "source_unavailable", message: "Inbox read was rate limited.",
+          category: "error", retryable: false, retry_after: 3,
+        },
+      }));
+      await open(page, "Inbox");
+      await panel(page).getByRole("button", { name: "Refresh pending tracks", exact: true }).click();
+      await expect(panel(page).getByText("Wait 3 seconds before another request.")).toBeVisible();
+      await close(page);
+    }
     await page.getByRole("button", { name: "Review save results", exact: true }).click();
     await panel(page).getByRole("button", { name: `Review ${source} update`, exact: true }).click();
     await expect(panel(page).getByRole("link", { name: /View save #6001/ }))
@@ -1289,6 +1304,13 @@ for (const source of ["Archive", "Inbox"] as const) {
       name: archive ? "Finish updating Archive" : "Finish Inbox update", exact: true,
     });
     await expect(resume).toBeVisible();
+    if (archive) {
+      await expect(panel(page).getByRole("status"))
+        .toContainText("Wait 3 seconds before another request.");
+      await expect(resume).toBeDisabled();
+      await page.clock.setSystemTime(cooldownStart + 3200);
+    }
+    await expect(resume).toBeEnabled();
     await resume.dispatchEvent("click", { detail: 2 });
     await expect(resume).toBeVisible();
     expect(posts()).toHaveLength(1);

@@ -341,6 +341,7 @@ export function Continuations({
 }) {
   const { t, state } = useSources(c);
   const [acted, setActed] = useState(false);
+  const wait = useRetry(selection ? state.retryUntil : 0);
   const selected = selection && selectedStep(state, selection);
   if (selection && !selected) {
     return (
@@ -376,6 +377,9 @@ export function Continuations({
           The target save remains recorded. These steps affect only their captured
           source and inbox, never undoing that target save.
         </p>
+      )}
+      {wait > 0 && (
+        <p role="status">Wait {wait} {wait === 1 ? "second" : "seconds"} before another request.</p>
       )}
       {selection && acted && state.error && (
         <p role="status" className="sh-sources-error">
@@ -416,6 +420,7 @@ export function Continuations({
           )}
           {item.phase === "ready" && !blocked && (
             <Button
+              disabled={wait > 0}
               onClick={(event) => {
                 // A second click on Review can land on the newly opened action.
                 if (selection && event.detail > 1) return;
@@ -427,6 +432,7 @@ export function Continuations({
           )}
           {t.canReviewRetry(item.task.id) && (!selection || item.phase !== "unknown") && (
             <Button
+              disabled={wait > 0}
               variant="secondary"
               busy={state.busy}
               onClick={() => {
@@ -439,6 +445,7 @@ export function Continuations({
           )}
           {!["ready", "complete"].includes(item.phase) && (
             <Button
+              disabled={wait > 0}
               variant="secondary"
               onClick={() => {
                 if (selection) setActed(true);
