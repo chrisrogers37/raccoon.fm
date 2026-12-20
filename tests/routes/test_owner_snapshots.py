@@ -138,9 +138,12 @@ def test_create_binds_the_current_order_and_rotation_on_cli(db_app):
         private(receipt)
 
 
-@pytest.mark.parametrize("withdrawn", [False, True])
+@pytest.mark.parametrize("withdrawn", ["active", "before_worker", "after_prepare", "after_write"])
 def test_collaborative_restore_worker_rechecks_library_before_any_effect(db_app, worker, monkeypatch, withdrawn):
+    from raccoon.services.operations.runtime import OperationRuntime
     from raccoon.spotify.api import SpotifyAPI
+    from tests.services.operations.test_crash_recovery import Crash
+    from tests.services.operations.test_direct_worker_integration import expire
 
     with connected(db_app) as (_, workspace, token, world, _):
         save(workspace)
@@ -156,11 +159,29 @@ def test_collaborative_restore_worker_rechecks_library_before_any_effect(db_app,
         assert receipt["status"] == "accepted" and not world.writes
         job_id = JobExecution.query.one().id
         db.session.rollback()
-        if withdrawn:
-            visible.clear()  # The playlist still has readable collaborative metadata.
         repository = OperationRepository()
-        assert worker_for(db_app, repository, world).run_once(job_id)
-        if withdrawn:
+        runner = worker_for(db_app, repository, world)
+        if withdrawn in ("after_prepare", "after_write"):
+            hook, step = (("prepare", "direct.action.v1") if withdrawn == "after_prepare"
+                          else ("step", "direct.target.v1"))
+            original = getattr(OperationRuntime, hook)
+
+            def interrupt(runtime, name, callback):
+                result = original(runtime, name, callback)
+                if name == step:
+                    raise Crash()
+                return result
+
+            with monkeypatch.context() as patch:
+                patch.setattr(OperationRuntime, hook, interrupt)
+                with pytest.raises(Crash):
+                    runner.run_once(job_id)
+            assert len(world.writes) == int(withdrawn == "after_write")
+            expire(job_id)
+        if withdrawn != "active":
+            visible.clear()  # The playlist still has readable collaborative metadata.
+        assert runner.run_once(job_id)
+        if withdrawn in ("before_worker", "after_prepare"):
             assert not world.writes and target["track_uris"] == CURRENT
             assert repository.get(job_id).state == "failed"
             assert PlaylistSnapshot.query.count() == 1

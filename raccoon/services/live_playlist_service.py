@@ -107,6 +107,25 @@ class LivePlaylistService:
 
         propagate_control(error)
 
+    def _check_restore_access(self, runtime, playlist_id, metadata, owner):
+        if (metadata.get("owner") or {}).get("id") == owner:
+            return
+        # A fresh or resumed, unsent restore must still have Library access.
+        # Once a batch might have reached Spotify the journal must reconcile it.
+        if any(batch.get("state") in ("dispatched", "acknowledged")
+               for step in runtime.journal.doc.get("plans", []) for batch in step.get("batches", [])):
+            return
+        from raccoon.services.agent_read import ToolError
+        from raccoon.services.owner.library import require_collaboration
+        from raccoon.services.workshop_commit_service import IncompletePlaylistRead
+
+        try:
+            require_collaboration(self.api, owner, playlist_id)
+        except ToolError as error:
+            if error.code == "not_found":
+                raise PlaylistAccessError("This playlist is no longer editable.") from None
+            raise IncompletePlaylistRead("Could not verify Library access.") from None
+
     def _execute(self, kind, playlist_id, workspace, session, select, runtime, *, algorithm=None):
         """Freeze original observations once; replay only the journaled target effect."""
         from raccoon.services.state_service import UndoSelection
@@ -121,20 +140,6 @@ class LivePlaylistService:
                 )
                 if fresh.get("snapshot_id") != before.snapshot_id:
                     raise IncompletePlaylistRead("Playlist changed during preparation")
-                if kind == "snapshot_restore":
-                    # A collaborative playlist may remain readable after this workspace
-                    # loses editor access. Recheck before the auto-snapshot or any write.
-                    owner = workspace.spotify_connection.spotify_id
-                    if (fresh.get("owner") or {}).get("id") != owner:
-                        from raccoon.services.agent_read import ToolError
-                        from raccoon.services.owner.library import require_collaboration
-
-                        try:
-                            require_collaboration(self.api, owner, playlist_id)
-                        except ToolError as error:
-                            if error.code == "not_found":
-                                raise PlaylistAccessError("This playlist is no longer editable.") from None
-                            raise IncompletePlaylistRead("Could not verify Library access.") from None
                 desired, selection = select(before)
                 desired = list(desired)
                 self.validate_order(desired)
@@ -144,6 +149,8 @@ class LivePlaylistService:
 
             prepared = runtime.prepare("direct.action.v1", prepare)
             metadata, desired = prepared["metadata"], prepared["desired"]
+            if kind == "snapshot_restore":
+                self._check_restore_access(runtime, playlist_id, metadata, workspace.spotify_connection.spotify_id)
             raw = prepared["before"]
             before = ObservedPlaylist(raw["name"], tuple(raw["track_uris"]), tuple(raw["tracks"]),
                                       raw["loaded_at"], raw["snapshot_id"])

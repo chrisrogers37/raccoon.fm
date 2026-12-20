@@ -98,6 +98,25 @@ def test_catalog_copy_does_not_inherit_a_removed_source_task(choices, source, re
     assert edited["pending_count"] == int(source == "inbox" and not remove_source)
 
 
+def test_archive_bulk_uses_all_25_visible_positions_and_accepts_a_paged_pick(choices):
+    from tests.routes.test_owner_selections import _entry
+
+    _pair(choices)
+    choices.api.rows[ARCHIVE] = [_entry(i) for i in range(30, 56)]
+    args = {"playlist_ref": choices.target}
+    first = _read(choices, "list_archived_tracks", **args, limit=20)
+    last = _read(choices, "list_archived_tracks", **args, cursor=first["next_cursor"])
+    assert [r["position"] for r in last["items"]] == [22, 23, 24, 25, 26]
+    pick = last["items"][-1]["occurrence_ref"]
+    selected = _read(choices, "stage_archived", **_which(_stage(choices)), archive_revision=first["revision"],
+                     occurrence_refs=[pick])
+    assert selected["items"][-1]["source_position"] == 26
+    draft = _read(choices, "stage_archived", **_which(_stage(choices)), archive_revision=first["revision"], all=True)
+    tail = _read(choices, "get_draft", draft_ref=draft["draft_ref"], cursor=draft["next_cursor"])
+    assert draft["archive_count"] == 25 and draft["track_count"] == 28
+    assert [r["source_position"] for r in draft["items"][3:] + tail["items"]] == list(range(26, 1, -1))
+
+
 def test_archive_staging_refuses_ambiguous_or_already_present_individual_picks(choices):
     _pair(choices)
     draft = _stage(choices)
