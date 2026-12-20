@@ -12,6 +12,11 @@ from tests.e2e.conftest import APP, pid
 from tests.e2e.test_compatibility_and_dialogs import SIZES
 from tests.e2e.test_compatibility_and_dialogs import open_session as open_session
 from tests.e2e.test_direct_live_actions import direct_browser as direct_browser
+from tests.e2e.workshop_actions import active_panel as _panel
+from tests.e2e.workshop_actions import close_tool as _close_tool
+from tests.e2e.workshop_actions import draft_rows as _rows
+from tests.e2e.workshop_actions import open_tool as _open_tool
+from tests.e2e.workshop_actions import remove_draft_row as _remove_row
 from tests.paths import api_path
 
 MORNING_MIX = pid("alice-morning-mix")
@@ -24,14 +29,6 @@ DRAFT_NAME = "Weekday order"
 
 def _commit(playlist_id):
     return api_path(f"/workshop/{playlist_id}/commit")
-
-
-def _panel(page):
-    return page.locator("section.sh-task-panel:not([hidden])")
-
-
-def _rows(page):
-    return page.locator("ol[aria-label='Draft tracks'] > [data-occurrence]")
 
 
 def _shown(page):
@@ -49,36 +46,8 @@ def _no_sideways_scroll(page):
     return page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
 
 
-def _open_tool(page, name):
-    name = {
-        "options": "Shuffle options",
-        "add": "Add tracks",
-        "inbox": "Inbox",
-        "archive": "Archive",
-        "history": "Snapshots",
-    }.get(name, name)
-    button = page.get_by_role("button", name=name, exact=True)
-    if not button.is_visible():
-        page.get_by_role("button", name="Playlist tools", exact=True).click()
-    button.click()
-    expect(_panel(page).get_by_role("heading", name=name, exact=True)).to_be_visible()
-
-
-def _close_tool(page, name=None, *, one=False):
-    while _panel(page).count():
-        _panel(page).get_by_role("button", name="Close", exact=True).click()
-        if one:
-            break
-
-
 def _open_inbox(page):
     _open_tool(page, "Inbox")
-
-
-def _remove_row(page, index=0):
-    row = _rows(page).nth(index)
-    row.get_by_role("button", name=re.compile("^Actions for ")).click()
-    page.locator("#workshop-selection").get_by_role("button", name="Remove from draft", exact=True).click()
 
 
 def _preview(page):
@@ -263,7 +232,8 @@ def test_long_haul_scrolls_with_the_page_and_its_last_row_clears_the_footer(fake
     assert _no_sideways_scroll(page)
     unchanged = fake.playlist(LONG_HAUL)
     _remove_row(page, 249)
-    draft = _uris(page)
+    draft = unchanged["uris"][:-1]
+    assert _uris(page) == draft
     assert fake.playlist(LONG_HAUL) == unchanged
     _review(page)
     _close_tool(page)
@@ -313,8 +283,10 @@ def test_saved_order_with_duplicates_reloads_the_selected_copies(fake, open_sess
     s = open_session(width, height)
     page = s.page
     page.goto(f"{APP}/workshop/{ON_REPEAT}", wait_until="networkidle")
+    before = _shown(page)
     _remove_row(page)
-    saved = _uris(page)
+    assert _shown(page) == before[1:]
+    saved = unchanged["uris"][1:]
     _open_tool(page, "Saved drafts")
     page.get_by_label("Draft name", exact=True).fill(DRAFT_NAME)
     page.get_by_role("button", name="Save named draft", exact=True).click()
