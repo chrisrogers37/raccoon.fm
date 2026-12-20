@@ -29,6 +29,8 @@ class Playlist:
         cls,
         api: "SpotifyAPI",
         playlist_id: str,
+        *,
+        include_source_positions: bool = False,
     ) -> "Playlist":
         """Load a playlist and its tracks."""
         playlist_data = api.get_playlist(playlist_id)
@@ -46,6 +48,7 @@ class Playlist:
                     "duration_ms": track.get("duration_ms"),
                     "is_local": track.get("is_local", False),
                     "added_at": track.get("added_at"),
+                    **({"source_position": track.get("source_position")} if include_source_positions else {}),
                     "artists": [
                         artist.get("name") for artist in track.get("artists", [])
                     ],

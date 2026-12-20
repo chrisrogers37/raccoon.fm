@@ -22,14 +22,14 @@ function draftCounts(rows: readonly { uri: string }[]) {
 
 function ResultTrack({
   track,
-  sourcePosition,
+  sourceLabel,
   copies,
   allowed,
   reason,
   onAdd,
 }: {
   track: DeepReadonly<WorkshopTrack>;
-  sourcePosition?: number;
+  sourceLabel?: string;
   copies: number;
   allowed: boolean;
   reason: string;
@@ -37,9 +37,9 @@ function ResultTrack({
 }) {
   const rightsId = useId();
   const sourceId = useId();
-  const added = sourcePosition ? snapshotDate(track.added_at) : null;
+  const added = sourceLabel ? snapshotDate(track.added_at) : null;
   const description = [
-    sourcePosition && sourceId,
+    sourceLabel && sourceId,
     !allowed && rightsId,
   ].filter(Boolean).join(" ") || undefined;
   return (
@@ -58,9 +58,9 @@ function ResultTrack({
           {track.album_name ?? "Album unavailable"} ·{" "}
           {duration(track.duration_ms)}
         </p>
-        {sourcePosition && (
+        {sourceLabel && (
           <p id={sourceId} className="sh-tools-muted">
-            Source position {sourcePosition}
+            {sourceLabel}
             <br />
             {added ? (
               <time dateTime={added.toISOString()}>
@@ -337,7 +337,9 @@ export function ExternalTool(context: WorkshopToolContext) {
                   <ResultTrack
                     key={`${track.uri}-${index}`}
                     track={track}
-                    sourcePosition={index + 1}
+                    sourceLabel={result.sourcePositions?.[index]
+                      ? `Source position ${result.sourcePositions[index]}`
+                      : `Import row ${index + 1}`}
                     copies={counts.get(track.uri) ?? 0}
                     allowed={p.allowed}
                     reason={p.reason}

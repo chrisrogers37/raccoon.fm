@@ -443,14 +443,15 @@ class SpotifyAPI:
         tracks = []
 
         all_items = self._http.get_all_pages(f"/playlists/{playlist_id}/items")
-        for item in all_items:
+        for position, item in enumerate(all_items, 1):
             # The playlist-items resource names the nested object "track" on
             # the legacy shape and "item" on the current one. A single
             # playlist can return either, so both are read.
             track = item.get("track") or item.get("item")
             # Only include valid tracks (not None, not local-only)
             if track and track.get("uri"):
-                # Preserve added_at from the playlist item wrapper
+                # Positions belong to occurrences, including gaps left by unavailable items.
+                track = {**track, "source_position": position}
                 if "added_at" in item:
                     track["added_at"] = item["added_at"]
                 tracks.append(track)

@@ -54,11 +54,14 @@ function track(v: unknown): WorkshopTrack | null {
     track_url: url as string | null,
   };
 }
-function tracks(v: unknown): WorkshopTrack[] {
+function tracks(v: unknown, sourcePositions?: (number | null)[]): WorkshopTrack[] {
   if (!Array.isArray(v)) return fail("Track results are incomplete.");
   return v.flatMap((value) => {
     const t = track(value);
-    return t ? [t] : [];
+    if (!t) return [];
+    // Keep source positions aligned with visible results, outside the draft payload.
+    sourcePositions?.push(record(value) && id(value.source_position) ? value.source_position : null);
+    return [t];
   });
 }
 function lock(v: unknown, target: string, uri?: string): TrackLock {
@@ -247,12 +250,15 @@ export function createToolsClient(api: ApiClient, target: string) {
           return fail("Playlist results are incomplete.");
         return { mode: "search", playlists: v.playlists.map(choice) };
       }
-      if (v.mode === "tracks")
+      if (v.mode === "tracks") {
+        const sourcePositions: (number | null)[] = [];
         return {
           mode: "tracks",
           playlist: playlist(v.playlist),
-          tracks: tracks(v.tracks),
+          tracks: tracks(v.tracks, sourcePositions),
+          sourcePositions,
         };
+      }
       if (
         v.mode === "restricted" &&
         Array.isArray(v.tracks) &&

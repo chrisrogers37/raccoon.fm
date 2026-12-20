@@ -116,13 +116,15 @@ def test_generated_artifacts_and_closed_requests_match_the_server():
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("latest", [False, True], ids=["history", "latest"])
-@pytest.mark.parametrize("surface", ["web", "cli", "mcp"])
-def test_withdrawal_committed_during_history_read_hides_skips(postgres_app, surface, latest, monkeypatch):
+@pytest.mark.parametrize("resource", ["history", "latest", "activity"])
+@pytest.mark.parametrize("surface, at_lock", [
+    ("web", False), ("cli", False), ("mcp", False), ("cli", True), ("mcp", True),
+])
+def test_withdrawal_committed_during_history_read_hides_skips(postgres_app, surface, resource, at_lock, monkeypatch):
     from sqlalchemy import event
     from sqlalchemy.orm import Session
 
-    from raccoon.models.db import Workspace
+    from raccoon.models.db import ActivityLog, Workspace
     from raccoon.services.workspace_control import disconnect_workspace
     from tests.playlist_setup_fixtures import TARGET, SetupSpotify
     from tests.routes.test_mcp_playlist_targets import connected
@@ -136,40 +138,61 @@ def test_withdrawal_committed_during_history_read_hides_skips(postgres_app, surf
         engine = db.engine
         routine = saved(db.session.get(Workspace, wid), TARGET)
         sid, ref = routine.id, _args(routine)["routine_ref"]
-        db.session.add(JobExecution(workspace_id=wid, schedule_id=sid, status="skipped",
-                                    result_json={"schedule_skip_code": "misfire"}))
+        run = JobExecution(workspace_id=wid, schedule_id=sid, status="skipped",
+                           result_json={"schedule_skip_code": "misfire", "metadata": {"triggered_by": "scheduler"}})
+        db.session.add(run)
+        db.session.flush()
+        db.session.add(ActivityLog(workspace_id=wid, activity_type="schedule_run", description="Missed",
+                                   metadata_json={"execution_id": run.id, "triggered_by": "scheduler"}))
         db.session.commit()
 
     def read():
         if surface == "web":
             with serving(SetupSpotify(owner="owner-a")):
-                path = "latest-results" if latest else f"{sid}/history"
-                return browser.get(f"/api/schedules/{path}").json
-        name = "latest" if latest else "history"
-        args = {} if latest else {"routine_ref": ref}
+                path = {"latest": "schedules/latest-results", "history": f"schedules/{sid}/history",
+                        "activity": "activity/feed"}[resource]
+                return browser.get(f"/api/{path}").json
+        args = {"routine_ref": ref} if resource == "history" else {}
         if surface == "cli":
+            path = "activity/list" if resource == "activity" else f"routines/{resource}"
             return postgres_app.test_client().post(
-                f"/api/owner/v1/routines/{name}", json=args,
+                f"/api/owner/v1/{path}", json=args,
                 headers={"Authorization": f"Bearer {auth['access_token']}"},
             ).json
-        return call(postgres_app, token, f"list_routine_{name}", args)
+        name = "list_activity" if resource == "activity" else f"list_routine_{resource}"
+        return call(postgres_app, token, name, args)
 
     assert "scheduled_skip" in json.dumps(read())
     withdrawn = False
 
-    def withdraw(conn, cursor, statement, *args):
+    def withdraw():
         nonlocal withdrawn
-        if not withdrawn and "job_executions" in statement and "result_json" in statement:
-            withdrawn = True
+        if not withdrawn:
             with Session(engine) as other, other.begin():
                 other.connection().exec_driver_sql("SET LOCAL lock_timeout = '3s'")
                 disconnect_workspace(other, wid)
+            withdrawn = True
 
-    event.listen(engine, "before_cursor_execute", withdraw)
-    try:
+    def before_query(conn, cursor, statement, *args):
+        if "job_executions" in statement and "result_json" in statement:
+            withdraw()
+
+    if at_lock:
+        # The query has returned, but the first lock that serializes with disconnect has yet to be taken.
+        lock = agent_grants.lock_current_grant
+
+        def disconnect_first(*args, **kwargs):
+            withdraw()
+            return lock(*args, **kwargs)
+
+        monkeypatch.setattr(agent_grants, "lock_current_grant", disconnect_first)
         result = read()
-    finally:
-        event.remove(engine, "before_cursor_execute", withdraw)
+    else:
+        event.listen(engine, "before_cursor_execute", before_query)
+        try:
+            result = read()
+        finally:
+            event.remove(engine, "before_cursor_execute", before_query)
     assert withdrawn and "scheduled_skip" not in json.dumps(result)
     if surface == "web":
         assert result["error_code"] == "session_changed"

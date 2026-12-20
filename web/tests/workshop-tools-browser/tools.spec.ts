@@ -693,8 +693,9 @@ test("duplicate playlist names select exact source; restricted null count offers
     panel(page).locator('[data-loaded-source="sourceB"]'),
   ).toBeVisible();
   const imported = panel(page).locator(".sh-tools-track");
-  for (const [i, date] of ["2026-01-01", "2026-02-01"].entries()) {
-    const position = `Source position ${i + 2}`;
+  await expect(imported).toHaveCount(3);
+  for (const [slot, date] of [[3, "2026-01-01"], [5, "2026-02-01"]] as const) {
+    const position = `Source position ${slot}`;
     const copy = imported.filter({ hasText: position });
     const time = copy.locator("time");
     await expect(time).toBeVisible();
@@ -703,7 +704,7 @@ test("duplicate playlist names select exact source; restricted null count offers
       .toHaveAccessibleDescription(`${position} ${await time.innerText()}`);
   }
   await expect(imported.first().getByRole("button", { name: "Add another copy" }))
-    .toHaveAccessibleDescription(/^Source position 1 Added .+ UTC$/);
+    .toHaveAccessibleDescription(/^Import row 1 Added .+ UTC$/);
   await page
     .getByRole("button", { name: "Add missing tracks to draft", exact: true })
     .click();
