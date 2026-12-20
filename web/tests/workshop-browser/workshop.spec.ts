@@ -1995,3 +1995,32 @@ test("Playlist overview follows a run through a local move and Undo", async ({ p
   await expect(interior).toBeInViewport({ ratio: 1 });
   expect(calls).toEqual(initialCalls);
 });
+
+test("Playlist overview starts at its summary after an earlier visit scrolled down", async ({ page }) => {
+  const viewport = page.viewportSize()!;
+  await page.setViewportSize({ ...viewport, height: viewport.width > 600 ? 420 : 356 });
+  await start(page, "workshop-overview");
+  const tools = page.getByRole("button", { name: "Playlist tools", exact: true });
+  const overview = page.getByRole("button", { name: "Playlist overview", exact: true });
+  const panel = page.getByRole("region", { name: "Playlist overview" });
+  const title = panel.getByRole("heading", { name: "Playlist overview", exact: true });
+  const artists = panel.getByRole("button", { name: "First-listed artists · 16" });
+  const open = async () => {
+    await tools.click();
+    await overview.click();
+  };
+  await open();
+  await artists.click();
+  const pager = panel.getByRole("button", { name: "Next groups" });
+  await pager.click();
+  await expect(pager).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("Escape");
+  await expect(overview).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(tools).toBeFocused();
+  await open();
+  await expect(title).toBeFocused();
+  await expect(title).toBeInViewport({ ratio: 1 });
+  await expect(artists).toHaveAttribute("aria-expanded", "false");
+  await expect(artists).toBeInViewport({ ratio: 1 });
+});

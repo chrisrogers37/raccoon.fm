@@ -397,7 +397,8 @@ export function WorkshopPage({
     void tasks.openTask(
       {
         id: taskId(id),
-        scrollKey: `${c.actor}:${c.playlistId}:${id}`,
+        // Overview reveals the resumed control itself. Fresh opens start at the summary.
+        ...(id !== "overview" && { scrollKey: `${c.actor}:${c.playlistId}:${id}` }),
         title: tool.title,
         trigger,
         fallback: heading.current,
