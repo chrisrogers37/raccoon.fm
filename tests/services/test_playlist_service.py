@@ -4,6 +4,7 @@ Tests for PlaylistService.
 Tests cover playlist retrieval and updates.
 """
 
+from types import SimpleNamespace
 
 import pytest
 
@@ -263,6 +264,28 @@ class TestPlaylistServiceGetPlaylistMetadata:
         with pytest.raises(PlaylistNotFoundError):
             service.get_playlist_metadata("pl1")
         scraper.assert_called_once_with("pl1")
+
+    def test_get_metadata_falls_back_to_mixed_case_embed_script(self, mock_spotify_api, monkeypatch):
+        from raccoon.services import playlist_service
+        from raccoon.spotify.exceptions import SpotifyNotFoundError
+
+        response = SimpleNamespace(status_code=200, text="""
+            <ScRiPt id="__NEXT_DATA__" type="application/json">
+            {"entity":{"name":"Mixed Case","owner":{"id":"owner1"},
+                       "description":"Public playlist","trackList":[{}]}}
+            </sCrIpT >
+        """)
+        monkeypatch.setattr(playlist_service, "request_with_deadline", lambda *_args, **_kwargs: response)
+        mock_spotify_api.get_playlist.side_effect = SpotifyNotFoundError("Not found")
+
+        assert PlaylistService(mock_spotify_api).get_playlist_metadata("pl1") == {
+            "id": "pl1",
+            "name": "Mixed Case",
+            "owner_id": "owner1",
+            "description": "Public playlist",
+            "total_tracks": 1,
+            "scraped": True,
+        }
 
     def test_get_metadata_api_failure(self, mock_spotify_api):
         """Should raise PlaylistError on generic failure, chained, without the cause's text."""

@@ -264,6 +264,7 @@ SCRIPT_CLOSING_SUFFIXES = [
     pytest.param("\t\n", id="tab-and-newline"),
     pytest.param(" extra=value", id="attribute"),
     pytest.param(' extra="a>b" other=\'c>d\'', id="quoted-attributes"),
+    pytest.param(" extra=literal'quote", id="unquoted-literal-quote"),
     pytest.param("/", id="slash"),
 ]
 

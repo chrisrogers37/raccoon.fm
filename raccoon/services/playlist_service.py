@@ -18,6 +18,7 @@ from raccoon.services.source_resolver.base import (
 from raccoon.services.source_resolver.public_scraper_pathway import (
     EMBED_URL as _EMBED_URL,
 )
+from raccoon.services.source_resolver.public_scraper_pathway import NEXT_DATA_PATTERN
 from raccoon.spotify.api import SpotifyAPI, playlist_item_count
 from raccoon.spotify.exceptions import (
     SpotifyAPIError,
@@ -46,11 +47,6 @@ _SCRAPE_HEADERS = {
     ),
     "Accept-Language": "en-US,en;q=0.9",
 }
-_NEXT_DATA_RE = re.compile(
-    r'<script\s+id="__NEXT_DATA__"\s+type="application/json"'
-    r"[^>]*>(.*?)</script>",
-    re.DOTALL,
-)
 _OG_TITLE_RE = re.compile(
     r'<meta\s+property="og:title"\s+content="([^"]+)"',
 )
@@ -116,7 +112,7 @@ def _parse_next_data_metadata(
     html: str, playlist_id: str
 ) -> Optional[Dict[str, Any]]:
     """Extract playlist metadata from __NEXT_DATA__ JSON."""
-    match = _NEXT_DATA_RE.search(html)
+    match = NEXT_DATA_PATTERN.search(html)
     if not match:
         return None
 

@@ -84,8 +84,8 @@ CACHE_TTL = 3600  # 1 hour
 
 _TAG_NAME_END = r"(?=[\t\n\f\r />])"
 _TAG_TAIL = r"""(?:[^"'>]|"[^"]*"|'[^']*')*>"""
-# HTML parsers recognize script end tags even with stray attributes or a slash.
-_SCRIPT_END_TAG = rf"</script{_TAG_NAME_END}{_TAG_TAIL}"
+# Only the script body matters. Match the exact end tag and ignore its attributes.
+_SCRIPT_END_TAG = rf"</script{_TAG_NAME_END}[^>]*>"
 
 # Pattern to locate the __NEXT_DATA__ script tag on Spotify pages.
 # This contains a JSON blob with full playlist/track metadata.
