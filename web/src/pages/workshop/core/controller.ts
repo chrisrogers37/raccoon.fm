@@ -358,6 +358,9 @@ export function createWorkshopController(
   }
   const canUndoOrder = () => !!state.orderUndo && canStep();
   const canRedoOrder = () => !!state.orderRedo && canStep();
+  const inboxReleaseChanged = (pending: ReadonlyMap<number, string>) =>
+    "edits" in history && history.edits.some((edit) =>
+      edit.kind === "Inbox release" && (pending.get(edit.findId) ?? null) !== edit.observedUri);
   function applyInbox(edit: InboxEdit, undo: boolean, next: DraftHistory, notice: string) {
     if (publishing || !canStep() || state.working !== (undo ? edit.after : edit.before))
       return false;
@@ -1814,6 +1817,7 @@ export function createWorkshopController(
     clearOrderUndo,
     canUndoOrder,
     canRedoOrder,
+    inboxReleaseChanged,
     undoOrder: () => step("undo"),
     redoOrder: () => step("redo"),
     requestRemoval,

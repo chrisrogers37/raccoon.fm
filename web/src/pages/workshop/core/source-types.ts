@@ -22,8 +22,7 @@ export interface InboxStage {
   readonly archiveQueue: readonly string[];
   readonly archiveSource: DeepReadonly<PlaylistRef> | null;
 }
-export interface InboxEdit {
-  readonly kind: "Inbox group" | "Inbox release";
+interface InboxEditState {
   readonly before: readonly Occurrence[];
   readonly after: readonly Occurrence[];
   readonly previous: InboxStage;
@@ -32,6 +31,14 @@ export interface InboxEdit {
   readonly collectionId: string | null;
   readonly archiveId: string | null;
 }
+export type InboxEdit = InboxEditState & (
+  | { readonly kind: "Inbox group" }
+  | {
+      readonly kind: "Inbox release";
+      readonly findId: number;
+      readonly observedUri: string | null;
+    }
+);
 export interface PreparedInbox {
   readonly staging: readonly SourceStagingSnapshot[];
   /** All validation and allocation is complete. Install is one assignment. */

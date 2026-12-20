@@ -2145,6 +2145,47 @@ test("an unchanged Inbox refresh preserves release Undo and Redo while a differe
   assert.deepEqual(writes(), []);
 });
 
+for (const reassigned of [false, true]) {
+  test(`release Undo is invalidated when the released ID ${reassigned ? "belongs to a different song" : "returns"}`, async () => {
+    const { c, t, live, pick, writes } = await selectionHarness();
+    assert.equal(await t.confirmSelection(pick()), true);
+    const returning = live.rows.find((row) => row.id === 5);
+    live.rows = live.rows.filter((row) => row.id !== 5 && row.id !== 7);
+    await t.loadPending();
+    assert.equal(t.releasePending(5), true);
+    assert.equal(c.canUndoOrder(), true);
+    const staging = t.snapshot();
+    const { working, configRevision } = c.getSnapshot();
+    live.rows.push(reassigned ? { ...returning, track_uri: uri(905) } : returning);
+    await t.loadPending();
+    assert.equal(c.getSnapshot().configRevision, configRevision + 1);
+    assert.equal(c.canUndoOrder(), false);
+    assert.equal(c.undoOrder(), false);
+    assert.equal(c.getSnapshot().working, working);
+    assert.deepEqual(t.snapshot(), staging);
+    assert.deepEqual(t.getSnapshot().missingPending, [7]);
+    assert.deepEqual(writes(), []);
+  });
+}
+
+test("Save review invalidates release Undo if its raw Inbox read sees the ID return", async () => {
+  const { c, t, live, pick, writes } = await selectionHarness();
+  assert.equal(await t.confirmSelection(pick()), true);
+  const returning = live.rows.find((row) => row.id === 5);
+  live.rows = live.rows.filter((row) => row.id !== 5);
+  await t.loadPending();
+  assert.equal(t.releasePending(5), true);
+  const staging = t.snapshot();
+  const review = await c.prepareReview();
+  assert.equal(c.canUndoOrder(), true);
+  live.rows.push(returning);
+  await assert.rejects(c.prepareReview(), /Released Inbox finds changed/);
+  assert.equal(await c.submitReviewed(review.id), false);
+  assert.equal(c.canUndoOrder(), false);
+  assert.deepEqual(t.snapshot(), staging);
+  assert.deepEqual(writes(), []);
+});
+
 test("a missing unsent ID blocks old and new save reviews until explicitly released, with Undo", async () => {
   const { c, t, live, pick, writes } = await selectionHarness();
   assert.equal(await t.confirmSelection(pick()), true);
