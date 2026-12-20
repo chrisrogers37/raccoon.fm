@@ -210,7 +210,7 @@ def _start(visit, width=1440, *, archive=True):
 
 
 def _remove_and_archive(page):
-    _ui()._remove_row(page)
+    _ui()._remove_row(page, wait_for_removal=False)
     dialog = page.get_by_role("dialog")
     expect(dialog).to_contain_text("Morning Mix [Archive]")
     expect(_ui()._rows(page)).to_have_count(40)
@@ -465,8 +465,8 @@ def test_shared_collection_archive_browser_orders_all_source_effects(alice, fake
         visit.close()
 
 
-@pytest.mark.parametrize("added", [6, 0])
-def test_selected_inbox_review(alice, fake, recovery_browser, added):
+@pytest.mark.parametrize("added", [6, 0], ids=["six-additions", "all-already-present"])
+def test_selected_inbox_review_in_browser(alice, fake, recovery_browser, added):
     """Seven reviewed identities, including a track already present as two copies."""
     alice.write(f"/playlist/{TARGET}/raid-link", json={"create_new": False, "raid_playlist_id": ARCHIVE})
     source = add_playlist_source(alice, TARGET, pid("alice-long-haul"))

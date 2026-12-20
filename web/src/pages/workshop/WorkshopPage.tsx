@@ -653,7 +653,6 @@ export function WorkshopPage({
                         <Button
                           ref={undoButton}
                           variant="secondary"
-                          className="sh-workshop-history-control"
                           aria-label={undoLabel}
                           title={undoLabel}
                           onClick={() => stepOrderHistory("undo")}
@@ -665,7 +664,6 @@ export function WorkshopPage({
                         <Button
                           ref={redoButton}
                           variant="secondary"
-                          className="sh-workshop-history-control"
                           aria-label={redoLabel}
                           title={redoLabel}
                           onClick={() => stepOrderHistory("redo")}

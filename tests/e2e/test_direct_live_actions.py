@@ -9,6 +9,9 @@ from playwright.sync_api import expect
 
 from tests.e2e.conftest import APP, App, hold_playlist_lock, pid
 from tests.e2e.test_pages import CHROMIUM_ARGS, CHROMIUM_SANDBOX, Visit
+from tests.e2e.workshop_actions import close_tool as _close_tool
+from tests.e2e.workshop_actions import open_tool as _open_tool
+from tests.e2e.workshop_actions import remove_draft_row as _remove_row
 from tests.paths import api_path
 
 TARGET = pid("alice-morning-mix")
@@ -196,28 +199,6 @@ def _settled(page, count=None):
     expect(status).to_have_text(re.compile(r"^(succeeded|failed|rolled back|needs attention)$"), timeout=150000)
 
 
-def _open_tool(page, tool):
-    from tests.e2e.test_playlist_workspace import _open_tool as open_tool
-
-    open_tool(page, {"details": "Playlist details", "routines": "Routines"}.get(tool, tool))
-
-
-def _close_tool(page, tool=None):
-    from tests.e2e.test_playlist_workspace import _close_tool as close_tool
-
-    close_tool(page)
-
-
-def _open_inbox(page):
-    _open_tool(page, "inbox")
-
-
-def _remove_row(page, index=0):
-    from tests.e2e.test_playlist_workspace import _remove_row as remove_row
-
-    remove_row(page, index)
-
-
 def _lose_reply(posted):
     def handle(route):
         posted.append(route.request.url)
@@ -332,14 +313,15 @@ def test_workshop_privacy_preserves_draft_and_snapshot_requires_resolution(
         visit.log_in()
         page.goto(f"{APP}/workshop/{TARGET}", wait_until="networkidle")
         _remove_row(page)
-        draft = _uris(page)
-        _open_tool(page, "details")
+        draft = original[1:]
+        assert _uris(page) == draft
+        _open_tool(page, "Playlist details")
         run = _open_review(page, _panel(page).get_by_role("button", name=re.compile("^Review making playlist ")))
         _run_accepted(page, run, api_path(f"/playlist/{TARGET}/toggle-visibility"), alice)
         assert fake.playlist(TARGET)["public"] is not was_public
         assert fake.uris(TARGET) == original and _uris(page) == draft
         _close_tool(page)
-        _open_tool(page, "history")
+        _open_tool(page, "Snapshots")
         _panel(page).locator(f'[data-snapshot-id="{snapshot_id}"]').get_by_role(
             "button", name="Restore now", exact=True
         ).click()
@@ -378,7 +360,7 @@ def test_snapshot_restore_is_reviewed_against_fresh_spotify_and_refuses_a_later_
         visit.log_in()
         page.goto(f"{APP}/workshop/{TARGET}", wait_until="networkidle")
         other.write(f"/workshop/{TARGET}/commit", json={"baseline_track_uris": original, "track_uris": original[1:]})
-        _open_tool(page, "history")
+        _open_tool(page, "Snapshots")
         restore = (
             _panel(page)
             .locator(f'[data-snapshot-id="{snapshot_id}"]')
@@ -393,9 +375,11 @@ def test_snapshot_restore_is_reviewed_against_fresh_spotify_and_refuses_a_later_
         assert failed["result"]["operation"]["error_code"] == "resource_changed"
         assert fake.uris(TARGET) == original[2:]
         _close_tool(page)
-        _open_tool(page, "history")
-        restore = _panel(page).locator(f'[data-snapshot-id="{snapshot_id}"]').get_by_role(
-            "button", name="Restore now", exact=True
+        _open_tool(page, "Snapshots")
+        restore = (
+            _panel(page)
+            .locator(f'[data-snapshot-id="{snapshot_id}"]')
+            .get_by_role("button", name="Restore now", exact=True)
         )
         expect(restore).to_have_attribute("aria-disabled", "true")
         expect(_panel(page)).to_contain_text("Reconcile the retained operation")
@@ -406,7 +390,7 @@ def test_snapshot_restore_is_reviewed_against_fresh_spotify_and_refuses_a_later_
         from tests.e2e.test_playlist_workspace import _uris
 
         assert _uris(page) == original[2:]
-        _open_tool(page, "history")
+        _open_tool(page, "Snapshots")
         run = _open_review(
             page,
             _panel(page)
