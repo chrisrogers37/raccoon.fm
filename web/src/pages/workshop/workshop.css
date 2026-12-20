@@ -221,9 +221,6 @@
 .sh-workshop-draft-footer p {
   margin: 0;
 }
-.sh-workshop-history-control {
-  min-inline-size: 44px;
-}
 .sh-workshop-panel-stack {
   display: flex;
   flex-direction: column;

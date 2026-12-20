@@ -96,6 +96,35 @@ async function reload(h) {
   await h.t.loadLocks();
 }
 
+test("refreshing the same locks preserves both directions but invalidates pending previews", async () => {
+  for (const initial of [[], [lock(2)]]) {
+    let pins = initial;
+    const { c, t } = await harness((path) =>
+      path.endsWith("/locks") ? json({ success: true, locks: pins }) : null,
+    );
+    await t.loadLocks();
+    const { working } = c.getSnapshot();
+    for (let step = 0; step < 2; step++) {
+      const preview = c.getPreviewInput();
+      assert.equal(c.applyPreview(preview, preview.track_uris, [2, 1, 0]), true);
+    }
+    assert.equal(c.undoOrder(), true);
+    const input = c.getPreviewInput();
+    pins = pins.map((pin) => Object.fromEntries(Object.entries(pin).reverse()));
+    await t.loadLocks();
+    assert.equal(c.canUndoOrder(), true);
+    assert.equal(c.canRedoOrder(), true);
+    assert.equal(c.applyPreview(input, input.track_uris, [2, 1, 0]), false);
+    assert.equal(c.undoOrder(), true);
+    assert.deepEqual(c.getSnapshot().working, working);
+    assert.equal(c.redoOrder(), true);
+    pins = [lock(2, "super")];
+    await t.loadLocks();
+    assert.equal(c.canUndoOrder(), false);
+    assert.equal(c.canRedoOrder(), false);
+  }
+});
+
 function assertPinConflict(h, held = {}) {
   assert.deepEqual(h.c.getPreviewInput().locked_positions, held);
   assert.match(h.t.getSnapshot().locks.conflict, /cannot tell which copy/);
