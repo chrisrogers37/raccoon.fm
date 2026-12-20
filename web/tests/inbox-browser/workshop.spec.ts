@@ -306,9 +306,25 @@ for (const [interrupted, linked] of [
     await closeInbox(page);
     await page.getByRole("button", { name: "Review changes", exact: true }).click();
     await page.getByRole("button", { name: "Save to Spotify", exact: true }).click();
-    const retained = page.getByRole("region", { name: "Retained source work" });
+    const retained = page.getByRole("region", { name: "Linked updates" });
     await expect(retained).toContainText("· unknown");
-    await retained.getByRole("button", { name: "Open Inbox" }).click();
+    await retained.getByRole("button", { name: "Review Inbox update", exact: true }).click();
+    const step = page.getByRole("region", { name: "Review Inbox update", exact: true });
+    await expect(step.getByRole("heading", { name: "Review Inbox update" })).toBeFocused();
+    await expect(step.getByRole("link", { name: /View save #801 in Activity/ }))
+      .toHaveAttribute("href", "/activity#run-801");
+    const child = step.getByRole("link", { name: /Open source operation/ });
+    if (linked) await expect(child).toHaveAttribute("href", "/activity#run-802");
+    else await expect(child).toHaveCount(0);
+    await expect(step.getByRole("button", {
+      name: /Finish Inbox|Retry|Review failed|Check the same/,
+    })).toHaveCount(0);
+    await step.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(retained.getByRole("button", { name: "Review Inbox update" })).toBeFocused();
+    await page.getByRole("region", { name: "Save result", exact: true })
+      .getByRole("button", { name: "Close", exact: true }).click();
+    await page.getByRole("button", { name: "Playlist tools", exact: true }).click();
+    await page.getByRole("button", { name: "Inbox", exact: true }).click();
     await expect(panel.getByRole("heading", { name: "Left to review (0)" })).toBeVisible();
     await expect(panel).not.toContainText("No pending tracks");
     await expect(panel).toContainText("Workshop hasn’t confirmed the Inbox update.");
