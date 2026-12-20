@@ -15,6 +15,8 @@ from raccoon.services.source_resolver.base import (
     find_nested_key as _find_key,
 )
 from raccoon.services.source_resolver.public_scraper_pathway import (
+    NEXT_DATA_PATTERN,
+    TRACK_LIST_SCRIPT_PATTERN,
     PublicScraperPathway,
     _extract_from_next_data,
     _extract_from_track_list,
@@ -427,6 +429,36 @@ class TestExtractFromTrackList:
 ])
 def test_structured_extractors_reject_similar_tag_names(extract, html, old_tag, new_tag):
     assert extract(html.replace(old_tag, new_tag)) == []
+
+
+@pytest.mark.parametrize(("pattern", "attributes"), [
+    pytest.param(NEXT_DATA_PATTERN, ' id="__NEXT_DATA__" type="application/json"', id="next-data"),
+    pytest.param(TRACK_LIST_SCRIPT_PATTERN, "", id="track-list"),
+])
+@pytest.mark.parametrize("bare_quote_in", ["opening", "closing"])
+def test_script_match_spans_consume_complete_tag_attributes(pattern, attributes, bare_quote_in):
+    first_uri = "spotify:track:aaaaaaaaaaaaaaaaaaaaaa"
+    later_uri = "spotify:track:bbbbbbbbbbbbbbbbbbbbbb"
+    first_body = f'{{"trackList":[{{"uri":"{first_uri}"}}]}}'
+    later_body = f'{{"trackList":[{{"uri":"{later_uri}"}}]}}'
+    decoy_body = '{"trackList":[{"uri":"spotify:track:cccccccccccccccccccccc"}]}'
+    quoted_attribute = f" data-bait\t=\t'outside > <script{attributes}>{decoy_body}</script>'"
+    bare_attribute = " bare\t=\tvalue=lit'eral"
+    opening_bare = bare_attribute if bare_quote_in == "opening" else ""
+    closing_bare = bare_attribute if bare_quote_in == "closing" else ""
+    first_script = (
+        f"<ScRiPt{attributes}{quoted_attribute}{opening_bare}>{first_body}"
+        f"</sCrIpT{quoted_attribute}{closing_bare}>"
+    )
+    later_script = f"<script{attributes}>{later_body}</script>"
+    html = first_script + later_script
+
+    matches = list(pattern.finditer(html))
+    assert [(match.span(), match.group(1)) for match in matches] == [
+        ((0, len(first_script)), first_body),
+        ((len(first_script), len(html)), later_body),
+    ]
+    assert _extract_from_track_list(html) == [first_uri, later_uri]
 
 
 # ======================================================================
