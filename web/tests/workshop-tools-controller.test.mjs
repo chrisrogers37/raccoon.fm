@@ -96,6 +96,35 @@ async function reload(h) {
   await h.t.loadLocks();
 }
 
+test("refreshing the same locks preserves both directions but invalidates pending previews", async () => {
+  for (const initial of [[], [lock(2)]]) {
+    let pins = initial;
+    const { c, t } = await harness((path) =>
+      path.endsWith("/locks") ? json({ success: true, locks: pins }) : null,
+    );
+    await t.loadLocks();
+    const { working } = c.getSnapshot();
+    for (let step = 0; step < 2; step++) {
+      const preview = c.getPreviewInput();
+      assert.equal(c.applyPreview(preview, preview.track_uris, [2, 1, 0]), true);
+    }
+    assert.equal(c.undoOrder(), true);
+    const input = c.getPreviewInput();
+    pins = pins.map((pin) => Object.fromEntries(Object.entries(pin).reverse()));
+    await t.loadLocks();
+    assert.equal(c.canUndoOrder(), true);
+    assert.equal(c.canRedoOrder(), true);
+    assert.equal(c.applyPreview(input, input.track_uris, [2, 1, 0]), false);
+    assert.equal(c.undoOrder(), true);
+    assert.deepEqual(c.getSnapshot().working, working);
+    assert.equal(c.redoOrder(), true);
+    pins = [lock(2, "super")];
+    await t.loadLocks();
+    assert.equal(c.canUndoOrder(), false);
+    assert.equal(c.canRedoOrder(), false);
+  }
+});
+
 function assertPinConflict(h, held = {}) {
   assert.deepEqual(h.c.getPreviewInput().locked_positions, held);
   assert.match(h.t.getSnapshot().locks.conflict, /cannot tell which copy/);
@@ -1055,7 +1084,32 @@ test("changing shuffle options keeps the last move or shuffle undoable", async (
   assert.equal(c.getSnapshot().orderUndo.kind, "shuffle");
   assert.equal(c.undoOrder(), true);
   assert.deepEqual(c.getSnapshot().working, beforeShuffle);
+  const count = calls.length;
+  assert.equal(c.redoOrder(), true);
+  assert.deepEqual(c.getSnapshot().working, shuffled);
+  assert.equal(calls.length, count);
   assert.equal(calls.filter(({ path }) => path.endsWith("/preview-shuffle")).length, 1);
+});
+test("a late shuffle after undo and redo cannot replace the same order at a new revision", async () => {
+  const pending = deferred();
+  const { c, t, calls } = await harness((path) =>
+    path.endsWith("/preview-shuffle") ? pending.promise : null,
+  );
+  await t.initialize();
+  c.moveOccurrence(c.getSnapshot().working[2].key, 1);
+  const preview = t.preview();
+  const moved = c.getSnapshot().working;
+  assert.equal(c.undoOrder(), true);
+  assert.equal(c.redoOrder(), true);
+  pending.resolve(json({
+    success: true, shuffled_uris: [uri(2), uri(1), uri(1)],
+    shuffled_sources: [2, 1, 0], algorithm_name: "Basic",
+  }));
+  assert.equal(await preview, false);
+  assert.deepEqual(c.getSnapshot().working, moved);
+  assert.equal(c.getSnapshot().orderUndo.kind, "move");
+  assert.deepEqual(calls.filter(({ init }) => init.method !== "GET").map(({ path }) => path),
+    ["/api/workshop/target/preview-shuffle"]);
 });
 test("preview skips the request when there are fewer than two draft tracks", async () => {
   const { c, t, calls } = await harness();

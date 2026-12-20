@@ -630,7 +630,10 @@ export function ReviewPanel({
                 )}
 
                 {r.kind === "commit" && (
-                  <p>Spotify changes only when you save.</p>
+                  <p>
+                    Spotify changes only when you save. Submitting clears Undo and Redo,
+                    even if the save fails.
+                  </p>
                 )}
                 <Button
                   disabled={

@@ -886,23 +886,94 @@ test("a settled blocking ID cannot adopt another action as this refused Workshop
   assert.equal(t.c.permission("review").allowed, true);
 });
 
-test("undo restores the exact pre-shuffle copies and keeps preceding changes", async () => {
-  const { c, calls } = await harness();
-  const size = calls.length,
-    original = c.getSnapshot().working;
+test("undo and redo replay the exact move and shuffle, including identical copies", async () => {
+  const { c, calls } = await harness((path) => path === "/api/workshop/target"
+    ? json({ ...context(), tracks: [track(1), track(2), track(1)], snapshot_id: "same-copy" })
+    : null);
+  const original = c.getSnapshot().working;
   c.moveOccurrence(original[2].key, 2);
   const prior = c.getSnapshot().working;
   const input = c.getPreviewInput();
-  assert.equal(
-    c.applyPreview(input, [uri(2), uri(1), uri(1)], [2, 1, 0]),
-    true,
-  );
+  // Only the two identical copies trade places.
+  assert.equal(c.applyPreview(input, input.track_uris, [1, 0, 2]), true);
+  const shuffled = c.getSnapshot().working;
+  assert.deepEqual(shuffled, [original[2], original[0], original[1]]);
+  assert.equal(c.getCommitPreflight().error, "indistinguishable_occurrences");
+  const review = await c.prepareReview();
+  assert.equal(await c.submitReviewed(review.id), false);
+  const size = calls.length;
   assert.equal(c.getSnapshot().orderUndo.kind, "shuffle");
-  c.moveOccurrence(prior[2].key, 1);
   assert.equal(c.undoOrder(), true);
   assert.deepEqual(c.getSnapshot().working, prior);
+  assert.equal(c.getSnapshot().review, null);
+  assert.equal(c.undoOrder(), true);
+  assert.equal(c.undoOrder(), false);
+  assert.deepEqual(c.getSnapshot().working, original);
+  assert.equal(c.hasDraft(), false);
+  assert.equal(c.getSnapshot().orderRedo.kind, "move");
+  assert.equal(c.redoOrder(), true);
+  assert.deepEqual(c.getSnapshot().working, prior);
+  assert.equal(c.getSnapshot().orderRedo.kind, "shuffle");
+  assert.equal(c.redoOrder(), true);
+  assert.equal(c.redoOrder(), false);
+  assert.deepEqual(c.getSnapshot().working, shuffled);
+  assert.match(c.getSnapshot().notice, /Spotify cannot verify a swap/);
+  assert.equal(c.getSnapshot().revision, review.revision + 4);
+  assert.equal(c.hasDraft(), true);
+  assert.equal(calls.length, size);
+});
+
+test("21 moves evict only the oldest whole edit and keep 20 steps in both directions", async () => {
+  const { c, calls } = await harness();
+  const size = calls.length;
+  const start = c.getSnapshot().revision;
+  const states = [c.getSnapshot().working];
+  for (let i = 1; i <= 21; i++) {
+    c.moveOccurrence(c.getSnapshot().working[0].key, 3);
+    states.push(c.getSnapshot().working);
+  }
+  for (let i = 20; i >= 1; i--) {
+    assert.equal(c.undoOrder(), true);
+    assert.deepEqual(c.getSnapshot().working, states[i]);
+  }
   assert.equal(c.undoOrder(), false);
   assert.equal(c.hasDraft(), true);
+  for (let i = 2; i <= 21; i++) {
+    assert.equal(c.redoOrder(), true);
+    assert.deepEqual(c.getSnapshot().working, states[i]);
+  }
+  assert.equal(c.redoOrder(), false);
+  assert.equal(c.getSnapshot().revision, start + 61);
+  assert.equal(calls.length, size);
+});
+
+test("only an applied change after undo replaces the future", async () => {
+  const { c, calls } = await harness();
+  const size = calls.length;
+  const [a, b, twin] = c.getSnapshot().working;
+  c.moveOccurrence(twin.key, 2);
+  c.moveOccurrence(b.key, 1);
+  c.undoOrder();
+  const { working, revision } = c.getSnapshot();
+  const input = c.getPreviewInput();
+  assert.equal(c.moveOccurrence(a.key, 1), true);
+  assert.equal(c.moveOccurrence("missing", 2), false);
+  assert.equal(c.appendTracks([track(2)], { mode: "append-missing", origin: "test" }), true);
+  assert.equal(c.applyPreview(input, input.track_uris, [0, 1, 2]), true);
+  assert.equal(c.applyPreview(input, input.track_uris, [0, 0, 2]), false);
+  assert.equal(c.applyPreview(input, [uri(2), uri(1), uri(1)]), false);
+  assert.equal(c.getSnapshot().revision, revision);
+  assert.deepEqual(c.getSnapshot().working, working);
+  assert.equal(c.redoOrder(), true);
+  assert.deepEqual(c.getSnapshot().working, [b, a, twin]);
+  assert.equal(c.undoOrder(), true);
+  assert.equal(c.moveOccurrence(a.key, 3), true);
+  assert.equal(c.redoOrder(), false);
+  assert.deepEqual(c.getSnapshot().working, [twin, b, a]);
+  assert.equal(c.undoOrder(), true);
+  assert.deepEqual(c.getSnapshot().working, working);
+  assert.equal(c.undoOrder(), true);
+  assert.equal(c.hasDraft(), false);
   assert.equal(calls.length, size);
 });
 test("configuration changes invalidate a review while keeping its draft reorder undoable", async () => {
@@ -920,11 +991,34 @@ test("configuration changes invalidate a review while keeping its draft reorder 
   assert.equal(c.undoOrder(), true);
   assert.deepEqual(c.getSnapshot().working, original);
 });
-test("undo ends at changes to locks, source staging, draft content, session or submission", async () => {
+test("a held destination and a rejected shuffle preserve redo, while a valid shuffle branches", async () => {
+  const { c, calls } = await harness();
+  const size = calls.length;
+  const [a, held, twin] = c.getSnapshot().working;
+  c.setLocks({ [held.key]: true });
+  c.moveOccurrence(a.key, 3);
+  c.undoOrder();
+  const input = c.getPreviewInput();
+  assert.equal(c.moveOccurrence(twin.key, 2), false);
+  assert.equal(c.applyPreview(input, [uri(2), uri(1), uri(1)], [1, 0, 2]), false);
+  assert.equal(c.getSnapshot().orderRedo.kind, "move");
+  assert.equal(c.applyPreview(input, input.track_uris, [2, 1, 0]), true);
+  assert.equal(c.redoOrder(), false);
+  assert.deepEqual(c.getSnapshot().working, [twin, held, a]);
+  assert.equal(c.undoOrder(), true);
+  assert.equal(c.redoOrder(), true);
+  assert.deepEqual(c.getSnapshot().working, [twin, held, a]);
+  assert.equal(calls.length, size);
+});
+
+test("neither direction crosses a lock, staging, membership, baseline, editor or session boundary", async () => {
   for (const mutate of [
     (c) => c.setLocks({}),
     (c) => c.discardLocal(),
     (c) => c.clearOrderUndo(),
+    (c) => c.invalidateBaselineSnapshot(c.getSnapshot().baseline),
+    (c) => c.appendTracks([track(3)], { mode: "append", origin: "test" }),
+    (c) => c.replaceDraftOrder([uri(2)], { expectedRevision: c.getSnapshot().revision }),
     (_, change) => change("another"),
     (c) =>
       c.registerSourceCoordinator({
@@ -938,17 +1032,111 @@ test("undo ends at changes to locks, source staging, draft content, session or s
         subscribe: () => () => {},
         discard: () => {},
       }),
-    async (c) => {
-      const r = await c.prepareReview();
-      await c.submitReviewed(r.id);
-    },
   ]) {
     const { c, changeActor } = await harness();
     c.moveOccurrence(c.getSnapshot().working[2].key, 1);
+    c.moveOccurrence(c.getSnapshot().working[0].key, 2);
+    c.undoOrder();
     assert.equal(c.canUndoOrder(), true);
+    assert.equal(c.canRedoOrder(), true);
     await mutate(c, changeActor);
     assert.equal(c.undoOrder(), false);
+    assert.equal(c.redoOrder(), false);
     assert.equal(c.getSnapshot().orderUndo, null);
+    assert.equal(c.getSnapshot().orderRedo, null);
+  }
+});
+
+test("leaving with only redo clears it and expires a pending preview on the retained controller", async () => {
+  const { c } = await harness();
+  c.moveOccurrence(c.getSnapshot().working[0].key, 2);
+  c.undoOrder();
+  const input = c.getPreviewInput();
+  c.clearOrderUndo();
+  assert.equal(c.redoOrder(), false);
+  assert.equal(c.applyPreview(input, input.track_uris, [2, 1, 0]), false);
+  assert.equal(c.hasDraft(), false);
+});
+
+test("removal keeps its one-shot undo and cannot replay or cross earlier moves", async () => {
+  const { c, calls } = await harness();
+  const size = calls.length;
+  const [a, , twin] = c.getSnapshot().working;
+  c.moveOccurrence(twin.key, 1);
+  const moved = c.getSnapshot().working;
+  c.moveOccurrence(a.key, 3);
+  c.undoOrder();
+  assert.equal(c.removeOccurrence(twin.key), true);
+  assert.equal(c.getSnapshot().orderUndo.kind, "remove");
+  assert.equal(c.redoOrder(), false);
+  assert.equal(c.undoOrder(), true);
+  assert.deepEqual(c.getSnapshot().working, moved);
+  assert.equal(c.undoOrder(), false);
+  assert.equal(c.redoOrder(), false);
+  assert.equal(calls.length, size);
+});
+
+test("draft resource claims block both directions while unrelated claims leave them usable", async () => {
+  const { c } = await harness();
+  c.moveOccurrence(c.getSnapshot().working[0].key, 2);
+  c.moveOccurrence(c.getSnapshot().working[0].key, 3);
+  c.undoOrder();
+  const before = c.getSnapshot().working;
+  const claim = (resource) => c.claim({ owner: "test", resource, access: "write", reason: "Busy" });
+  const releaseOther = claim("tracks:other");
+  assert.equal(c.canUndoOrder(), true);
+  assert.equal(c.canRedoOrder(), true);
+  releaseOther();
+  const preview = c.getPreviewInput();
+  const release = claim("tracks:target");
+  assert.equal(c.undoOrder(), false);
+  assert.equal(c.redoOrder(), false);
+  assert.deepEqual(c.getSnapshot().working, before);
+  release();
+  assert.equal(c.applyPreview(preview, [...preview.track_uris].reverse(), [2, 1, 0]), false);
+  assert.equal(c.redoOrder(), true);
+});
+
+test("a review cannot submit after undo and redo to the same order", async () => {
+  const { c, calls } = await harness();
+  c.moveOccurrence(c.getSnapshot().working[0].key, 2);
+  const review = await c.prepareReview();
+  const size = calls.length;
+  c.undoOrder();
+  c.redoOrder();
+  assert.deepEqual(c.getSnapshot().working, review.desired);
+  assert.equal(await c.submitReviewed(review.id), false);
+  assert.equal(c.canUndoOrder(), true);
+  assert.equal(calls.length, size);
+});
+
+test("submission clears both directions immediately, even on refusal or a lost reply", async () => {
+  for (const outcome of ["refused", "unknown"]) {
+    let resolve;
+    const pending = new Promise((done) => { resolve = done; });
+    const { c, calls } = await harness((path) => path.endsWith("/commit") ? pending : null);
+    c.moveOccurrence(c.getSnapshot().working[0].key, 2);
+    c.moveOccurrence(c.getSnapshot().working[0].key, 3);
+    c.undoOrder();
+    const input = c.getPreviewInput();
+    const review = await c.prepareReview();
+    assert.equal(c.canUndoOrder(), true);
+    assert.equal(c.canRedoOrder(), true);
+    const submitted = c.submitReviewed(review.id);
+    assert.equal(c.getSnapshot().receipt.status, "submitting");
+    assert.equal(c.getSnapshot().orderUndo, null);
+    assert.equal(c.getSnapshot().orderRedo, null);
+    resolve(outcome === "refused" ? json({
+      success: false, error_code: "playlist_busy", category: "error",
+      message: "Busy.", operation_id: 7777,
+    }, 409) : new Response("lost reply"));
+    await submitted;
+    assert.equal(c.getSnapshot().receipt.status, outcome);
+    assert.equal(c.undoOrder(), false);
+    assert.equal(c.redoOrder(), false);
+    assert.equal(c.applyPreview(input, [...input.track_uris].reverse(), [2, 1, 0]), false);
+    assert.deepEqual(c.getSnapshot().working, review.desired);
+    assert.equal(calls.filter(({ path }) => path.endsWith("/commit")).length, 1);
   }
 });
 

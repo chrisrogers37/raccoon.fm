@@ -116,6 +116,8 @@ export function WorkshopPage({
     heading = useRef<HTMLHeadingElement>(null),
     toolsButton = useRef<HTMLButtonElement>(null),
     status = useRef<HTMLParagraphElement>(null),
+    undoButton = useRef<HTMLButtonElement>(null),
+    redoButton = useRef<HTMLButtonElement>(null),
     decision = useDraftDecision(),
     notice = useRef(""),
     events = useRef(0);
@@ -231,6 +233,35 @@ export function WorkshopPage({
   }
   function openReview(r: ReviewedAction) {
     openIntent({ mode: "review", reviewId: r.id });
+  }
+  function stepOrderHistory(direction: "undo" | "redo") {
+    const startingPanel = panelStack.current;
+    const startingFocus = document.activeElement;
+    if (!(direction === "undo" ? c.undoOrder() : c.redoOrder())) return;
+    requestAnimationFrame(() => {
+      const footer = status.current?.closest("footer");
+      const active = document.activeElement;
+      if (
+        !footer ||
+        footer.closest("[hidden],[inert]") ||
+        panelStack.current !== startingPanel ||
+        document.querySelector("dialog:modal") ||
+        active?.closest('.sh-task-panel,[role="dialog"]') ||
+        (active !== document.body && active !== startingFocus)
+      )
+        return;
+
+      const songControl = footer.querySelector<HTMLElement>(
+        '.sh-workshop-selection button:enabled:not([aria-disabled="true"])',
+      );
+      const historyControl =
+        direction === "undo"
+          ? undoButton.current ?? redoButton.current
+          : redoButton.current ?? undoButton.current;
+      (songControl ?? historyControl ?? status.current)?.focus({
+        preventScroll: true,
+      });
+    });
   }
   async function review(destination?: PlaylistDestination) {
     const startingPanel = panelStack.current;
@@ -453,6 +484,12 @@ export function WorkshopPage({
     busy =
       receipt &&
       (receipt.status === "submitting" || receipt.status === "accepted");
+  const undoLabel =
+    s.orderUndo && c.canUndoOrder()
+      ? `Undo ${s.orderUndo.kind === "remove" ? "removal" : s.orderUndo.kind}`
+      : null;
+  const redoLabel =
+    s.orderRedo && c.canRedoOrder() ? `Redo ${s.orderRedo.kind}` : null;
   return (
     <WorkshopWorkspaceContext value={toolContext}>
       <div className="sh-workshop-page">
@@ -610,26 +647,26 @@ export function WorkshopPage({
                       </strong>
                     </p>
                     <div className="sh-workshop-action-buttons">
-                      {s.orderUndo && c.canUndoOrder() && (
+                      {undoLabel && (
                         <Button
+                          ref={undoButton}
                           variant="secondary"
-                          onClick={() => {
-                            if (!c.undoOrder()) return;
-                            requestAnimationFrame(() => {
-                              const footer = status.current?.closest("footer");
-                              const control =
-                                footer?.querySelector<HTMLElement>(
-                                  ".sh-workshop-selection button:not(:disabled)",
-                                );
-                              (control ?? status.current)?.focus({
-                                preventScroll: true,
-                              });
-                            });
-                          }}
+                          aria-label={undoLabel}
+                          title={undoLabel}
+                          onClick={() => stepOrderHistory("undo")}
                         >
-                          {s.orderUndo.kind === "remove"
-                            ? "Undo removal"
-                            : s.orderUndo.kind === "move" ? "Undo move" : "Undo shuffle"}
+                          Undo
+                        </Button>
+                      )}
+                      {redoLabel && (
+                        <Button
+                          ref={redoButton}
+                          variant="secondary"
+                          aria-label={redoLabel}
+                          title={redoLabel}
+                          onClick={() => stepOrderHistory("redo")}
+                        >
+                          Redo
                         </Button>
                       )}
                       {(receipt || c.hasRetainedSourceWork()) && (

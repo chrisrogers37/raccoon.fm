@@ -1,5 +1,12 @@
 import { pendingSave, sourcePlan } from "./recovery.ts";
 import {
+  emptyHistory,
+  recordReorder,
+  redoEntry,
+  undoEntry,
+  type DraftHistory,
+} from "./draft-history.ts";
+import {
   encodeDraft,
   recoverDraftWrite,
   rememberDraftWrite,
@@ -116,6 +123,7 @@ export function createWorkshopController(
     sourceHandoff: null,
     sourceError: "",
     orderUndo: null,
+    orderRedo: null,
     reviewing: false,
     review: null,
     receipt: null,
@@ -138,17 +146,35 @@ export function createWorkshopController(
   let atomicDepth = 0,
     notificationPending = false;
   let resolveHeldRows: ResolveHeldRows | null = null;
-  const update = (patch: Partial<WorkshopState>) => {
+  // Keep the sequence outside the recursively frozen, observable snapshot.
+  // Only the current actions are public. Submit can end an edit lifetime
+  // without advancing the draft revision used to reconcile its receipt.
+  let history: DraftHistory = emptyHistory;
+  let previewGeneration = 0;
+  const update = (patch: Partial<WorkshopState>, replacement?: DraftHistory) => {
     const next = { ...state, ...patch };
-    if (
-      next.orderUndo &&
-      (patch.baseline ||
-        next.phase !== "ready" ||
-        !authenticated() ||
-        next.receipt?.status === "submitting" ||
-        !undoMatches(next))
-    )
-      next.orderUndo = null;
+    const boundary =
+      next.phase !== "ready" ||
+      !authenticated() ||
+      patch.baseline !== undefined ||
+      "baselineSnapshotId" in patch ||
+      next.receipt?.status === "submitting" ||
+      // Entering retained work ends the old sequence. New local edits
+      // can be recorded while cleanup pauses both history controls.
+      (!hasSourceWork(state) && hasSourceWork(next)) ||
+      next.lockRevision !== state.lockRevision ||
+      next.sourceRevision !== state.sourceRevision ||
+      (patch.working !== undefined && !replacement);
+    const configChanged = next.configRevision !== state.configRevision;
+    const clearRemoval = state.orderUndo?.kind === "remove" && configChanged;
+    const nextHistory = boundary || clearRemoval
+      ? emptyHistory
+      : replacement ?? history;
+    if (nextHistory !== history) {
+      const undo = undoEntry(nextHistory), redo = redoEntry(nextHistory);
+      next.orderUndo = undo ? { kind: undo.kind } : null;
+      next.orderRedo = redo ? { kind: redo.kind } : null;
+    }
     // Publish the new rows and their holds together. An observation can reuse a
     // draft key for a different occurrence of the same Spotify track.
     if (
@@ -161,6 +187,10 @@ export function createWorkshopController(
       next.locks = resolveHeldRows(next);
     }
     state = freeze(next) as WorkshopState;
+    history = nextHistory;
+    // Temporary claims pause the cursor but invalidate previews in flight.
+    if (boundary || configChanged || (patch.claims && !permission("preview").allowed))
+      previewGeneration++;
     if (atomicDepth) notificationPending = true;
     else listeners.forEach((fn) => fn());
   };
@@ -193,10 +223,11 @@ export function createWorkshopController(
     workspaceId !== null &&
     confirmedWorkspace(session.getSnapshot(), actor) === workspaceId;
   const accessConfirmed = () => state.phase === "ready" && authenticated();
-  const hasRetainedSourceWork = () =>
-    !!state.sourceHandoff ||
-    !!state.sourceError ||
-    state.retainedSourceWork.some((x) => x.status !== "complete");
+  function hasSourceWork(view: WorkshopState) {
+    return !!view.sourceHandoff || !!view.sourceError ||
+      view.retainedSourceWork.some((x) => x.status !== "complete");
+  }
+  const hasRetainedSourceWork = () => hasSourceWork(state);
   const permission = (group: PermissionGroup, subject?: string) => {
     if (
       ["save", "review", "snapshot", "metadata"].includes(group) &&
@@ -286,22 +317,12 @@ export function createWorkshopController(
     receiptNeedsAttention(state.receipt);
   const hasRetainedWork = () =>
     hasDraft() || hasRetainedSourceWork() || hasUnresolvedReceipt();
-  function undoMatches(s: WorkshopState) {
-    const token = s.orderUndo;
-    return (
-      token &&
-      token.revision === s.revision &&
-      (token.kind !== "remove" || token.configRevision === s.configRevision) &&
-      token.lockRevision === s.lockRevision &&
-      token.sourceRevision === s.sourceRevision
-    );
-  }
   function clearOrderUndo() {
-    if (state.orderUndo) update({ orderUndo: null });
+    previewGeneration++;
+    if (state.orderUndo || state.orderRedo) update({}, emptyHistory);
   }
-  function canUndoOrder() {
+  function canStep() {
     return (
-      !!undoMatches(state) &&
       accessConfirmed() &&
       permission("draft").allowed &&
       !state.reviewing &&
@@ -309,49 +330,61 @@ export function createWorkshopController(
       !hasRetainedSourceWork()
     );
   }
-  function undoOrder() {
-    const token = state.orderUndo;
-    if (!token || !canUndoOrder()) return false;
-    if (token.kind === "remove") {
+  const canUndoOrder = () => !!state.orderUndo && canStep();
+  const canRedoOrder = () => !!state.orderRedo && canStep();
+  function step(direction: "undo" | "redo") {
+    if (!canStep()) return false;
+    if ("kind" in history) {
+      if (direction === "redo") return false;
+      const removal = history;
       atomic(() => {
-        changed(token.before);
-        token.restoreStaging?.();
+        changed(removal.before);
+        removal.restoreStaging?.();
         update({ review: null, notice: "Removed song restored to its original position." });
       });
       return true;
     }
-    // Validate a reorder as a permutation of the exact original occurrences.
-    const remaining = new Map(state.working.map((row) => [row.key, row.uri]));
-    if (
-      remaining.size !== state.working.length ||
-      token.before.length !== remaining.size
-    )
-      return false;
-    for (const row of token.before) {
-      if (remaining.get(row.key) !== row.uri) return false;
-      remaining.delete(row.key);
-    }
+    const undo = direction === "undo";
+    const edit = history.edits[history.cursor - (undo ? 1 : 0)];
+    // Each side is the frozen array installed for that exact draft, including
+    // occurrence identities and metadata even when two URIs are identical.
+    if (!edit || state.working !== (undo ? edit.after : edit.before)) return false;
+    const name = edit.kind === "move" ? "Move" : "Shuffle";
+    const cursor = history.cursor + (undo ? -1 : 1);
+    const remaining = undo ? cursor : history.edits.length - cursor;
+    const action = `${name} ${undo ? "undone" : "redone"}.`;
+    const notice = remaining
+      ? `${action} ${remaining} more ${remaining === 1 ? "edit" : "edits"} to ${direction}.`
+      : action;
+    const nextHistory = { ...history, cursor };
     atomic(() => {
-      changed(token.before);
-      update({ review: null, notice: "Last reorder undone." });
+      update(
+        {
+          working: undo ? edit.before : edit.after,
+          revision: state.revision + 1,
+          review: null,
+          notice,
+        },
+        nextHistory,
+      );
+      if (!undo && edit.kind === "shuffle") warnAboutShuffle(action);
     });
     return true;
   }
-  const changed = (rows: readonly Occurrence[], kind?: "move" | "shuffle") =>
-    update({
-      orderUndo: kind
-        ? {
-            kind,
-            before: state.working,
-            revision: state.revision + 1,
-            lockRevision: state.lockRevision,
-            sourceRevision: state.sourceRevision,
-          }
-        : null,
-      working: [...rows],
-      revision: state.revision + 1,
-      notice: "Draft changes are local until you review and save.",
-    });
+  function changed(rows: readonly Occurrence[], kind?: "move" | "shuffle") {
+    const working = [...rows];
+    const nextHistory = kind
+      ? recordReorder(history, { kind, before: state.working, after: working })
+      : undefined;
+    update(
+      {
+        working,
+        revision: state.revision + 1,
+        notice: "Draft changes are local until you review and save.",
+      },
+      nextHistory,
+    );
+  }
   function refreshStaging() {
     const staging = source
       ? structuredClone(source.snapshot())
@@ -494,13 +527,7 @@ export function createWorkshopController(
         afterRevision: state.revision + 1,
       });
       if (!state.sourceError && (!source?.manualDraftMutation || restoreStaging))
-        update({
-          orderUndo: {
-            kind: "remove", before, ...(restoreStaging && { restoreStaging }), revision: state.revision,
-            lockRevision: state.lockRevision, sourceRevision: state.sourceRevision,
-            configRevision: state.configRevision,
-          },
-        });
+        update({}, { kind: "remove", before, ...(restoreStaging && { restoreStaging }) });
     });
     return true;
   }
@@ -509,7 +536,6 @@ export function createWorkshopController(
     args: {
       expectedRevision: number;
       expectedLockRevision?: number;
-      undoKind?: "shuffle";
       tracks?: readonly DeepReadonly<WorkshopTrack>[];
       discardStaging?: boolean;
       /** Rows already matched to `next` by identity; skips URI matching. */
@@ -538,8 +564,7 @@ export function createWorkshopController(
     const replacement = args.rows
       ? [...args.rows]
       : remap(state.working, next, args.tracks);
-    if (!args.undoKind || !sameRows(state.working, replacement))
-      changed(replacement, args.undoKind);
+    changed(replacement);
     return true;
   }
   function append(
@@ -577,6 +602,7 @@ export function createWorkshopController(
   }
   function getPreviewInput(): PreviewInput {
     return freeze({
+      previewGeneration,
       draftRevision: state.revision,
       lockRevision: state.lockRevision,
       keys: state.working.map((r) => r.key),
@@ -606,58 +632,55 @@ export function createWorkshopController(
       });
       return false;
     };
-    const a = [...input.track_uris].sort(),
-      b = [...next].sort();
+    const current = state.working;
     if (
-      !sameOrder(a, b) ||
-      Object.entries(input.locked_positions).some(
-        ([i, uri]) => next[Number(i)] !== uri,
-      )
-    )
-      return refused();
-    let rows: Occurrence[] | undefined;
-    if (state.revision === input.draftRevision) {
-      const byKey = new Map(state.working.map((r) => [r.key, r]));
-      const held = new Set(Object.keys(input.locked_positions).map(Number));
-      if (sources) {
-        const taken = new Set<number>();
-        if (sources.length !== next.length) return refused();
-        const placed: Occurrence[] = [];
-        for (const [i, s] of sources.entries()) {
-          const row = byKey.get(input.keys[s] ?? "");
-          if (!row || taken.has(s) || row.uri !== next[i]) return refused();
-          taken.add(s);
-          placed.push(row);
-        }
-        rows = placed;
-      } else {
-        // Reserve held rows before handing the remaining copies out by URI.
-        const free = remap(
-          state.working.filter((_, i) => !held.has(i)),
-          next.filter((_, i) => !held.has(i)),
-        );
-        let slot = 0;
-        rows = next.map((_, i) =>
-          held.has(i) ? state.working[i]! : free[slot++]!,
-        );
-      }
-      if (held.size && [...held].some((i) => rows![i]?.key !== input.keys[i]))
-        return refused();
+      input.previewGeneration !== previewGeneration ||
+      input.draftRevision !== state.revision ||
+      input.lockRevision !== state.lockRevision ||
+      input.keys.length !== current.length ||
+      current.some((row, i) => input.keys[i] !== row.key)
+    ) {
+      update({ notice: "The draft changed while this read was running. Its result was not applied." });
+      return false;
     }
-    return atomic(() => {
-      const applied = replace(next, {
-        expectedRevision: input.draftRevision,
-        expectedLockRevision: input.lockRevision,
-        undoKind: "shuffle",
-        ...(rows ? { rows } : {}),
-      });
-      if (applied) {
-        const preflight = getCommitPreflight();
-        if ("error" in preflight)
-          update({ notice: `Shuffle preview applied to this draft. ${preflight.message}` });
+    if (next.length !== current.length || !next.every(trackURI)) return refused();
+    let indexes = sources;
+    if (!indexes) {
+      // Reserve held rows first. URI alone cannot identify two free copies.
+      const free = new Map<string, number>();
+      for (const [i, row] of current.entries()) {
+        if (state.locks[row.key]) continue;
+        if (free.has(row.uri)) {
+          update({ notice: "The preview could not identify each copy. Preview the shuffle again." });
+          return false;
+        }
+        free.set(row.uri, i);
       }
-      return applied;
+      indexes = next.map((uri, i) =>
+        state.locks[current[i]!.key] ? i : free.get(uri) ?? -1,
+      );
+    }
+    if (indexes.length !== current.length || new Set(indexes).size !== current.length)
+      return refused();
+    const rows: Occurrence[] = [];
+    for (const [i, index] of indexes.entries()) {
+      const row = current[index];
+      if (
+        !Number.isInteger(index) || !row || row.uri !== next[i] ||
+        (state.locks[row.key] && index !== i)
+      ) return refused();
+      rows.push(row);
+    }
+    if (sameRows(current, rows)) return true;
+    return atomic(() => {
+      changed(rows, "shuffle");
+      warnAboutShuffle("Shuffle preview applied to this draft.");
+      return true;
     });
+  }
+  function warnAboutShuffle(action: string) {
+    const preflight = getCommitPreflight();
+    if ("error" in preflight) update({ notice: `${action} ${preflight.message}` });
   }
   function setLocks(
     locks: WorkshopState["locks"] | ResolveHeldRows,
@@ -1325,7 +1348,7 @@ export function createWorkshopController(
           revision: state.revision + 1,
           review: null,
           notice:
-            "This view now uses the inspected Spotify order. No Spotify write or history reset was made.",
+            "This view now uses the inspected Spotify order. Local Undo and Redo were cleared. Spotify is unchanged.",
         },
         "reload",
       );
@@ -1590,6 +1613,7 @@ export function createWorkshopController(
   const registerSourceCoordinator = (coordinator: SourceCoordinator) => {
     if (source && source !== coordinator)
       throw Error("Only one source coordinator may own this target.");
+    if (source !== coordinator) clearOrderUndo();
     source = coordinator;
     sourceOff?.();
     sourceOff = coordinator.subscribe(refreshStaging);
@@ -1599,6 +1623,7 @@ export function createWorkshopController(
       sourceOff = null;
       source =
         null; /* Keep staging until an explicit coordinator discard/reconciliation. */
+      clearOrderUndo();
     };
   };
   const claim = (c: ResourceClaim) => {
@@ -1647,7 +1672,9 @@ export function createWorkshopController(
     moveOccurrence: move,
     clearOrderUndo,
     canUndoOrder,
-    undoOrder,
+    canRedoOrder,
+    undoOrder: () => step("undo"),
+    redoOrder: () => step("redo"),
     removeOccurrence: remove,
     appendTracks: append,
     replaceDraftOrder: replace,
