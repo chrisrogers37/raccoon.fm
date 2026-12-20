@@ -45,6 +45,7 @@
     }
   },
   "inventory": {
+    "verified_at": "2026-12-15T14:25:10Z",
     "complete": true,
     "old_consumers_terminated": true,
     "old_consumers_restart_prevented": true,
@@ -72,12 +73,14 @@
     ]
   },
   "database": {
+    "verified_at": "2026-12-15T14:25:10Z",
     "database_id": "fixture-db",
     "committed_revision": "c85ca8307c16",
     "objects_match": true,
     "evidence_id": "fixture-schema-inspection"
   },
   "api": {
+    "verified_at": "2026-12-15T14:25:10Z",
     "database_id": "fixture-db",
     "deployment_id": "api-candidate",
     "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -90,6 +93,7 @@
     "route_healthy": true
   },
   "worker": {
+    "verified_at": "2026-12-15T14:25:10Z",
     "database_id": "fixture-db",
     "deployment_id": "worker-candidate",
     "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -103,6 +107,7 @@
     "last_queue_success_at": "2026-12-15T14:25:09Z",
     "last_queue_success_boot_id": "fixture-worker-boot",
     "scheduler": {
+      "verified_at": "2026-12-15T14:25:10Z",
       "database_id": "fixture-db",
       "leader_deployment_id": "worker-candidate",
       "leader_boot_id": "fixture-worker-boot",
@@ -114,6 +119,7 @@
     }
   },
   "web": {
+    "verified_at": "2026-12-15T14:25:10Z",
     "deployment_id": "web-candidate",
     "digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
     "build_id": "fixture-web-build",

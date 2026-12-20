@@ -46,6 +46,14 @@ def _timestamp(value):
         raise ValueError("expected an explicit, valid timestamp") from None
 
 
+def _snapshot_fields(proof, keys, observed_at):
+    status._fields(proof, (*keys, "verified_at"))
+    _require(
+        _timestamp(proof["verified_at"]) == observed_at,
+        "the runtime proof was not verified at the current observation",
+    )
+
+
 def _bound_observation(binding, observation):
     status._fields(binding, (*_OBSERVATION_KEYS, "observed_at"))
     status._number(binding["sequence"])
@@ -67,6 +75,7 @@ def _tested_candidate(checks, target):
         _identifier(check_run_id)
     status._number(checks["skipped_count"])
     tested = {"candidate_sha": checks["tested_sha"], "candidate_tree": checks["tested_tree"]}
+    _require("0" * 40 not in tested.values(), "a null Git object ID cannot identify tested code")
     _require(
         _same_fields(tested, target, tested)
         and target["candidate_sha"].lower() == target["tested_merge_sha"].lower(),
@@ -108,10 +117,10 @@ def _build_provenance(artifacts, target):
     status._pattern(artifacts["web"]["asset_digest"], _DIGEST)
 
 
-def _serving_inventory(inventory, artifacts, observation, before_promotion):
-    status._fields(inventory, (
+def _serving_inventory(inventory, artifacts, observation, before_promotion, observed_at):
+    _snapshot_fields(inventory, (
         "complete", "old_consumers_terminated", "old_consumers_restart_prevented", "serving",
-    ))
+    ), observed_at)
     _require(inventory["complete"] is True, "serving inventory is incomplete")
     _require(
         inventory["old_consumers_terminated"] is True
@@ -155,8 +164,8 @@ def _consistent_build_ids(artifacts, serving):
         _require(previous == digest, "a build ID identifies more than one artifact digest")
 
 
-def _database_ready(database, target, observation):
-    status._fields(database, ("database_id", "committed_revision", "objects_match", "evidence_id"))
+def _database_ready(database, target, observation, observed_at):
+    _snapshot_fields(database, ("database_id", "committed_revision", "objects_match", "evidence_id"), observed_at)
     _identifier(database["committed_revision"])
     _identifier(database["evidence_id"])
     _require(
@@ -167,10 +176,10 @@ def _database_ready(database, target, observation):
     )
 
 
-def _api_ready(api, serving, database, web_artifact):
-    status._fields(api, (
+def _api_ready(api, serving, database, web_artifact, observed_at):
+    _snapshot_fields(api, (
         *_BOOT_KEYS, "database_id", "origin_id", "booted", "started", "schema_revision", "route_healthy",
-    ))
+    ), observed_at)
     _require(_same_fields(api, serving, _BOOT_KEYS), "API proof is for a different serving boot")
     _require(api["database_id"] == database["database_id"], "API boot is connected to a different database")
     _require(
@@ -182,10 +191,10 @@ def _api_ready(api, serving, database, web_artifact):
 
 
 def _worker_ready(worker, serving, database_id, observed_at, now):
-    status._fields(worker, (
+    _snapshot_fields(worker, (
         *_BOOT_KEYS, "database_id", "booted", "commands_compatible", "backlog_compatible", "queue_healthy",
         "boot_started_at", "last_queue_success_at", "last_queue_success_boot_id", "scheduler",
-    ))
+    ), observed_at)
     _require(_same_fields(worker, serving, _BOOT_KEYS), "worker proof is for a different serving boot")
     _require(worker["database_id"] == database_id, "worker queue is connected to a different database")
     _require(
@@ -198,15 +207,15 @@ def _worker_ready(worker, serving, database_id, observed_at, now):
     queue_success = _timestamp(worker["last_queue_success_at"])
     _require(
         worker["last_queue_success_boot_id"] == serving["boot_id"]
-        and boot_started <= queue_success <= _timestamp(observed_at)
+        and boot_started <= queue_success <= observed_at
         and now - queue_success <= status.MAX_AGE,
         "the queue success must be recent and occur during the current serving boot",
     )
     scheduler = worker["scheduler"]
-    status._fields(scheduler, (
+    _snapshot_fields(scheduler, (
         "database_id", "leader_deployment_id", "leader_boot_id", "connected", "connected_generation",
         "registered_generation", "registration_refreshed", "scheduler_running",
-    ))
+    ), observed_at)
     _require(scheduler["database_id"] == database_id, "scheduler is connected to a different database")
     _identifier(scheduler["connected_generation"])
     _require(
@@ -220,8 +229,8 @@ def _worker_ready(worker, serving, database_id, observed_at, now):
     )
 
 
-def _web_ready(web, web_artifact, live_web):
-    status._fields(web, (*_ARTIFACT_KEYS, *_WEB_KEYS, "live_deployment_id", "route_verified"))
+def _web_ready(web, web_artifact, live_web, observed_at):
+    _snapshot_fields(web, (*_ARTIFACT_KEYS, *_WEB_KEYS, "live_deployment_id", "route_verified"), observed_at)
     _require(
         _same_fields(web, web_artifact, (*_ARTIFACT_KEYS, *_WEB_KEYS))
         and web["live_deployment_id"] == live_web["deployment_id"]
@@ -266,24 +275,29 @@ def evaluate(ledger, evidence, now):
         status._version(evidence["schema_version"])
         section = "Observation"
         _bound_observation(evidence["observation"], observation)
+        observed_at = _timestamp(observation["observed_at"])
         section = "Candidate checks"
         _tested_candidate(evidence["checks"], target)
         section = "Build provenance"
         _build_provenance(evidence["artifacts"], target)
         section = "Serving inventory"
-        serving = _serving_inventory(evidence["inventory"], evidence["artifacts"], observation, before_promotion)
+        serving = _serving_inventory(
+            evidence["inventory"], evidence["artifacts"], observation, before_promotion, observed_at,
+        )
         _consistent_build_ids(evidence["artifacts"], serving)
         section = "Database"
-        _database_ready(evidence["database"], target, observation)
+        _database_ready(evidence["database"], target, observation, observed_at)
         section = "API"
-        _api_ready(evidence["api"], serving["api"], evidence["database"], evidence["artifacts"]["web"])
+        _api_ready(
+            evidence["api"], serving["api"], evidence["database"], evidence["artifacts"]["web"], observed_at,
+        )
         section = "Worker"
         _worker_ready(
             evidence["worker"], serving["worker"], evidence["database"]["database_id"],
-            observation["observed_at"], now,
+            observed_at, now,
         )
         section = "Web"
-        _web_ready(evidence["web"], evidence["artifacts"]["web"], serving["web"])
+        _web_ready(evidence["web"], evidence["artifacts"]["web"], serving["web"], observed_at)
     except ValueError as error:
         return _report(f"{section}: {error}.", p1)
     return _report(p1=p1)

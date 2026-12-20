@@ -14,6 +14,7 @@ from scripts.release_evidence import evaluate
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures" / "releases"
 PROOF = FIXTURES / "390-evidence.json"
+RUNTIME_SECTIONS = ("inventory", "database", "api", "worker", "web", "scheduler")
 
 
 @pytest.fixture
@@ -55,9 +56,15 @@ def _serving(evidence, role):
     return next(row for row in evidence["inventory"]["serving"] if row["role"] == role)
 
 
+def _runtime_section(evidence, name):
+    return evidence["worker"]["scheduler"] if name == "scheduler" else evidence[name]
+
+
 def _bind_snapshot(scenario, evidence, length):
     latest = scenario["timeline"][length - 1]["observation"]
     evidence["observation"] = {key: latest[key] for key in evidence["observation"]}
+    for name in RUNTIME_SECTIONS:
+        _runtime_section(evidence, name)["verified_at"] = latest["observed_at"]
 
 
 def test_staged_build_matches_without_releasing_the_live_hold(scenario, evidence):
@@ -85,6 +92,22 @@ def test_live_alias_needs_fresh_candidate_inventory(scenario, evidence, length, 
     _check(scenario, evidence, length=length)
 
 
+@pytest.mark.parametrize("section", RUNTIME_SECTIONS)
+def test_fresh_wrapper_cannot_reuse_earlier_runtime_evidence(scenario, evidence, section):
+    stale_at = evidence["observation"]["observed_at"]
+    latest = scenario["timeline"][9]["observation"]
+    latest["observed_at"] = "2026-12-15T14:25:30Z"
+    _bind_snapshot(scenario, evidence, 10)
+    evidence["worker"]["last_queue_success_at"] = "2026-12-15T14:25:29Z"
+    _check(scenario, evidence, expected="MATCHED")
+
+    old = _runtime_section(evidence, section)
+    old["verified_at"] = stale_at
+    _check(scenario, evidence)
+    del old["verified_at"]
+    _check(scenario, evidence)
+
+
 def test_matching_artifacts_cannot_override_an_unknown_promotion(scenario, evidence):
     _bind_snapshot(scenario, evidence, 11)
     _check(scenario, evidence, length=11)
@@ -94,6 +117,21 @@ def test_matching_artifacts_cannot_override_an_unknown_promotion(scenario, evide
 def test_a_different_commit_with_the_same_tree_is_not_the_candidate(scenario, evidence, record, field):
     receipt = evidence["checks"] if record == "checks" else scenario["target"]
     receipt[field] = scenario["target"]["tested_pr_head_sha"]
+    _check(scenario, evidence)
+
+
+@pytest.mark.parametrize("target_field, tested_field", [
+    ("candidate_sha", "tested_sha"), ("candidate_tree", "tested_tree"),
+])
+def test_null_git_object_ids_are_not_tested_code(scenario, evidence, target_field, tested_field):
+    null = "0" * 40
+    scenario["target"][target_field] = evidence["checks"][tested_field] = null
+    for artifact in evidence["artifacts"].values():
+        artifact[target_field] = null
+    if target_field == "candidate_sha":
+        scenario["target"]["tested_merge_sha"] = evidence["observation"]["candidate_sha"] = null
+        for entry in scenario["timeline"]:
+            entry["observation"]["candidate_sha"] = null
     _check(scenario, evidence)
 
 

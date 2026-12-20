@@ -374,7 +374,10 @@ revision unchanged. The fixture exercises the checker with invented evidence.
 ### Check the candidate against the serving inventory
 
 At promotion review or after verifying live routing, compare the latest ledger
-snapshot with independently collected, redacted evidence from the same instant.
+snapshot with independently collected, redacted evidence. Use the snapshot time
+as `verified_at` for each inventory, database, API, worker, scheduler and web
+record after verifying it for that observation. Keep original verification times
+with earlier records.
 
 ```sh
 python3 -m scripts.release_evidence "$ledger" "$evidence"
