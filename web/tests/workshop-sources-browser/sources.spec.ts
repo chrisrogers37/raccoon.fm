@@ -483,6 +483,7 @@ test("opening an Archive step with a lost reply cannot resend it or invent a chi
   });
   await page.locator("[data-occurrence]").first().locator("[data-row-actions]").click();
   await page.getByRole("button", { name: "Remove from draft", exact: true }).click();
+  await confirmArchive(page);
   await page.getByRole("button", { name: "Review changes", exact: true }).click();
   await panel(page).getByRole("button", { name: "Save to Spotify", exact: true }).click();
   await panel(page).getByRole("button", { name: "Review Archive update" }).click();
