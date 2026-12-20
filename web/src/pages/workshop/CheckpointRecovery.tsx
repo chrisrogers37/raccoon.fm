@@ -24,18 +24,30 @@ export function CheckpointRecovery({ c, ready }: { c: WorkshopController; ready:
   const workspace = fresh?.signed_in && fresh.user.id === c.actor &&
     fresh.setup.spotify_grant_scope === c.grant && fresh.workspace.id === c.workspaceId
     ? fresh.workspace.id : null;
+  const failed = authority.failed;
   useLayoutEffect(() => {
-    if (!signal || workspace === null || !c.grant) return;
-    const proof = { actor: c.actor, workspaceId: workspace, grantScope: c.grant, consentEpoch: 1 };
-    return c.checkpoints.connect(proof, () => {
+    if (!c.grant || c.workspaceId === null) return;
+    if (!failed && (!signal || workspace === null)) {
+      c.checkpoints.suspendAuthority();
+      return;
+    }
+    const proof = { actor: c.actor, workspaceId: c.workspaceId, grantScope: c.grant, consentEpoch: 1 };
+    const current = () => {
       const snapshot = store.getSnapshot();
-      if (signal.aborted || !c.accessConfirmed() || snapshot.status !== "ready") return null;
+      if (signal?.aborted || !c.accessConfirmed() || snapshot.status !== "ready") return null;
       const { session } = snapshot;
       return session.signed_in && session.user.id === proof.actor &&
         session.workspace.id === proof.workspaceId && session.setup.spotify_connected &&
         session.setup.spotify_grant_scope === proof.grantScope ? proof : null;
-    });
-  }, [signal, workspace, c, store]);
+    };
+    if (failed) {
+      // Read only consent to decide whether the ordinary save path can proceed.
+      // A failed authority check must never reveal stored orders or receipts.
+      void c.checkpoints.inspectUnverifiedAuthority(proof, current);
+      return c.checkpoints.suspendAuthority;
+    }
+    return c.checkpoints.connect(proof, current);
+  }, [failed, signal, workspace, c, store]);
 
   if (authority.failed)
     return <Button variant="secondary" onClick={() => authority.recheck()}>Check browser order access</Button>;
@@ -67,13 +79,15 @@ export function CheckpointRecovery({ c, ready }: { c: WorkshopController; ready:
     const result = await c.restoreCheckpoint(order.version, signal, earlier);
     if ("message" in result) return result.message;
     requestAnimationFrame(() => {
-      if (signal.aborted || document.querySelector("dialog:modal") ||
-          (document.activeElement !== document.body && document.activeElement !== trigger)) return;
       const content = document.querySelector(".sh-workshop-content");
+      const heading = content?.querySelector<HTMLElement>("h1");
+      const active = document.activeElement;
+      if (signal.aborted || document.querySelector("dialog:modal") ||
+          (active !== document.body && active !== trigger && active !== heading)) return;
       const target = result.focus
         ? content?.querySelector<HTMLElement>(`[data-occurrence="${CSS.escape(result.focus)}"] [data-row-actions]`)
         : null;
-      const focus = target ?? content?.querySelector<HTMLElement>("h1");
+      const focus = target ?? heading;
       focus?.focus({ preventScroll: true });
       focus?.scrollIntoView({ block: "center", behavior: "instant" });
     });

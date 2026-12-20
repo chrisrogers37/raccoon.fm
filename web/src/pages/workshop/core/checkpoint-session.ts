@@ -6,6 +6,7 @@ import type { WorkshopState } from "./types.ts";
 
 type Store = ReturnType<typeof checkpointStore>;
 type Entry = Extract<CheckpointRead, { version: CheckpointVersion }>;
+type LocalSubmission = { key: string; version: CheckpointVersion; previous: View };
 type View = {
   mode: "checking" | "off" | "ready" | "kept" | "offer" | "review" | "warning";
   message?: string;
@@ -26,15 +27,19 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
   const listeners = new Set<() => void>();
   let view = checking;
   let store: Store | null = null;
+  let proofNow: (() => BrowserProof | null) | null = null;
   let version: CheckpointVersion | null = null;
   let ownsVersion = false;
   let enabled = false;
+  let authorityPending = true;
+  let authorityTicket = 0;
   let retained = false;
   let incomplete = false;
   let replaceEarlier = false;
   let queue = Promise.resolve();
   let editTicket = 0;
-  let submission: { key: string; version: CheckpointVersion; previous: View } | null = null;
+  let submission: LocalSubmission | null = null;
+  let advancedSubmission: LocalSubmission | null = null;
 
   const set = (next: View) => {
     view = next;
@@ -67,7 +72,10 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
   function observe(entry: Entry) {
     // The conditional revision is authoritative even if another tab settles
     // the request before this editor receives its original operation receipt.
-    if (submission && !sameCheckpoint(submission.version, entry.version)) submission = null;
+    if (submission && !sameCheckpoint(submission.version, entry.version)) {
+      advancedSubmission = submission;
+      submission = null;
+    }
     if (version && !sameCheckpoint(version, entry.version) && dirty()) {
       ownsVersion = false;
       retained = entry.kind !== "empty";
@@ -86,14 +94,20 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
     }
     install(entry);
   }
-  async function open(active: Store, enable = false) {
+  async function open(active: Store, current: () => BrowserProof | null, enable = false) {
     await afterWrites(async () => {
       if (store !== active) return;
       const consent = await (enable ? active.optIn() : active.visit());
-      if (store !== active) return;
+      if (store !== active || !current()) return;
+      authorityPending = false;
       if (consent.kind === "off") {
+        enabled = retained || !!submission;
+        if (enabled) {
+          warn("Browser recovery could not verify the previously kept draft.");
+          return;
+        }
         version = null;
-        ownsVersion = retained = incomplete = replaceEarlier = false;
+        ownsVersion = incomplete = replaceEarlier = false;
         set({ mode: "off" });
         return;
       }
@@ -113,19 +127,36 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
   }
   function connect(proof: BrowserProof, current: () => BrowserProof | null) {
     const active = checkpointStore(proof, current);
+    authorityTicket++;
+    authorityPending = true;
     store = active;
-    void open(active);
-    const unsubscribe = onCheckpointChange(() => { void open(active); });
+    proofNow = current;
+    void open(active, current);
+    const unsubscribe = onCheckpointChange(() => { void open(active, current); });
     return () => {
       unsubscribe();
-      if (store === active) store = null;
+      if (store === active) {
+        store = proofNow = null;
+        suspendAuthority();
+      }
     };
   }
+  function suspendAuthority() {
+    authorityTicket++;
+    authorityPending = true;
+  }
+  async function inspectUnverifiedAuthority(proof: BrowserProof, current: () => BrowserProof | null) {
+    const ticket = ++authorityTicket;
+    const consent = await checkpointStore(proof, current).visit();
+    if (ticket !== authorityTicket || !current()) return;
+    enabled = consent.kind === "enabled" || retained || !!submission;
+    authorityPending = false;
+  }
   function enable() {
-    if (store) return open(store, true);
+    if (store && proofNow) return open(store, proofNow, true);
   }
   function recheck() {
-    if (store) return open(store);
+    if (store && proofNow) return open(store, proofNow);
   }
   function capture(clean: boolean, key?: string, unsupported = false) {
     const active = store;
@@ -224,6 +255,7 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
     return afterWrites(async () => {
       if (!valid()) return false;
       // Recovery is optional until this editor has observed browser consent.
+      if (authorityPending) return false;
       if (!enabled) return true;
       const active = store;
       if (!version || submission) return false;
@@ -264,18 +296,36 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
     const active = store;
     void afterWrites(async () => {
       if (!active || active !== store) return;
-      const original = submission?.key === key ? submission : null;
+      const local = submission ?? advancedSubmission;
+      const original = local?.key === key ? local : null;
       const pending = original ?? (view.entry?.kind === "submission"
         ? { key: view.entry.submission.key, version: view.entry.version } : null);
       if (pending?.key !== key) return;
       const result = await active.resolveSubmission(playlist, pending.version, saved);
       if (result.kind === "conflict") {
         const latest = await read(active);
-        if (store === active && "version" in latest) observe(latest);
+        if (store !== active || !("version" in latest)) return;
+        const successor = original?.version && {
+          ...original.version,
+          revision: original.version.revision + 1,
+        };
+        if (successor && sameCheckpoint(successor, latest.version) &&
+            (saved ? latest.kind === "empty" : latest.kind !== "empty" && latest.kind !== "submission")) {
+          // A different tab resolved the same marker. The original editor's
+          // receipt authorizes using that resolved slot, never a newer one.
+          submission = advancedSubmission = null;
+          install(latest);
+          if (!saved && original) {
+            ownsVersion = true;
+            set(original.previous);
+          }
+        } else {
+          observe(latest);
+        }
         return;
       }
       if (result.kind !== "committed") return;
-      submission = null;
+      submission = advancedSubmission = null;
       version = result.version;
       if (saved) install({ kind: "empty", version });
       else if (original && ownsVersion) {
@@ -287,7 +337,7 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
     });
   }
   return {
-    connect, enable, recheck, capture, remove, retire, adopt, verify, fence, resolve,
+    connect, suspendAuthority, inspectUnverifiedAuthority, enable, recheck, capture, remove, retire, adopt, verify, fence, resolve,
     deleteVersion: () => retained && view.entry?.kind !== "submission" &&
       (ownsVersion || view.mode === "offer") ? version : null,
     canLeave: async (revision: number) => {

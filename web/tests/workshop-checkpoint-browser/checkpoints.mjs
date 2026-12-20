@@ -58,13 +58,14 @@ async function tab(context, changes = {}, size = 555) {
     window.active = proof;
     window.time = start;
     window.createStore = (check = () => active) => checkpointStore(active, check, () => time);
-    window.connectEditor = async () => {
+    window.connectEditor = async (connect = true) => {
       const { createCheckpointSession } = await import("/src/pages/workshop/core/checkpoint-session.ts");
       const state = { baseline, working: baseline, baselineSnapshotId: "fixture-snapshot",
         staging: [], sourceError: "", revision: 0 };
       Date.now = () => time;
       const editor = createCheckpointSession("fixture-target", () => state, () => state.working !== baseline);
-      const disconnect = editor.connect(proof, () => active);
+      if (connect) editor.connect(proof, () => active);
+      window.openEditor = () => editor.connect(proof, () => active);
       window.editor = editor;
       window.cleanEditor = () => { state.working = baseline; };
       window.edit = () => {
@@ -76,7 +77,6 @@ async function tab(context, changes = {}, size = 555) {
         const desired = state.working.map(row => row.uri);
         return editor.fence(key, { track_uris: desired }, desired, () => true, independent);
       };
-      window.disconnectEditor = disconnect;
     };
     window.store = createStore();
     window.read = (id = "fixture-target", snapshot = "fixture-snapshot", adapter = store) =>
@@ -573,11 +573,15 @@ test("an editor drops its in-memory fence after another tab settles that revisio
   const b = await tab(context, {}, 3);
   const pending = await b.evaluate(() => read());
   assert.equal(pending.submission.key, "original");
-  await a.evaluate(() => cleanEditor());
   const settled = await b.evaluate(({ version }) =>
     store.resolveSubmission("fixture-target", version, true), pending);
   assert.equal(settled.kind, "committed");
-  await a.evaluate(() => editor.resolve("original", true));
+  // The durable change reaches this editor while its old receipt is pending.
+  await a.waitForFunction(() => editor.getSnapshot().mode === "warning");
+  await a.evaluate(() => {
+    cleanEditor();
+    editor.resolve("original", true);
+  });
   await a.waitForFunction(() => editor.getSnapshot().mode === "ready");
   await a.evaluate(() => edit());
   await a.waitForFunction(() => editor.getSnapshot().mode === "kept");
@@ -631,4 +635,24 @@ test("a marker replacement during independent preflight blocks a second dispatch
   assert.equal(changed.kind, "committed");
   assert.equal(await b.evaluate(() => { allow(true); return dispatch; }), false);
   assert.equal((await a.evaluate(() => read())).submission.key, "replacement");
+});
+
+test("an editor waits for initial recovery authority and saves normally after verified consent is off", async t => {
+  const context = await isolated(t);
+  const page = await tab(context, {}, 3);
+  const empty = await optIn(page);
+  await page.evaluate(() => connectEditor(false));
+  assert.equal(await page.evaluate(() => fenceEditor("pending-authority")), false);
+  await page.evaluate(() => openEditor());
+  await page.waitForFunction(() => editor.getSnapshot().mode === "ready");
+  assert.equal(await page.evaluate(() => fenceEditor("empty-slot")), true);
+  await page.evaluate(() => new Promise((resolve, reject) => {
+    const request = indexedDB.deleteDatabase("raccoon.fm.workshop.checkpoints");
+    request.onsuccess = () => resolve();
+    request.onerror = () => reject(request.error);
+  }));
+  await page.evaluate(() => editor.recheck());
+  assert.equal(await page.evaluate(() => editor.getSnapshot().mode), "off");
+  assert.equal(await page.evaluate(() => fenceEditor("consent-is-off")), true);
+  assert.equal(empty.revision, 0);
 });
