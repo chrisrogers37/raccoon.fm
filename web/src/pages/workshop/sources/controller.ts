@@ -458,7 +458,7 @@ export function createSourcesController(
       (collection(state)?.id ?? null) === (review.collection?.id ?? null) &&
       !!matchPendingRows(visiblePending(), review.rows);
   }
-  type SourceLinks = { collectionId: string; archiveId: string };
+  type SourceLinks = { collectionId: string | null; archiveId: string };
   type RestoreRow = Pick<WorkshopTrack, "uri">;
   function interactingSources(
     collectionId: string | null | undefined,
@@ -466,10 +466,12 @@ export function createSourcesController(
     finds: readonly PendingIdentity[],
     restores: readonly RestoreRow[],
   ): SourceLinks | null {
-    if (!collectionId || !archiveId || !finds.length || !restores.length) return null;
+    if (!archiveId || !finds.length || !restores.length) return null;
     if (collectionId === archiveId) return { collectionId, archiveId };
     const restored = new Set(restores.map((row) => row.uri));
-    return finds.some((row) => restored.has(row.track_uri)) ? { collectionId, archiveId } : null;
+    return finds.some((row) => restored.has(row.track_uri))
+      ? { collectionId: collectionId ?? null, archiveId }
+      : null;
   }
   function reviewInboxRemovals(source: ObservedSource, rows: readonly PendingIdentity[]) {
     return reviewSourceRemoval(source, rows.map((row) => row.track_uri), "raid_promotion");
@@ -481,14 +483,16 @@ export function createSourcesController(
     restores: readonly RestoreRow[],
   ) {
     const { raid, archive } = scope;
-    if (raid?.id !== links.collectionId || archive?.id !== links.archiveId)
+    if ((raid?.id ?? null) !== links.collectionId || archive?.id !== links.archiveId)
       throw Error("The linked sources changed. Refresh Inbox and Archive and try again.");
-    const shared = raid.id === archive.id;
-    if (shared && (raid.snapshot_id !== archive.snapshot_id ||
-        !sameOrder(raid.baseline_track_uris, archive.baseline_track_uris)))
-      throw Error("The shared playlist changed. Refresh Inbox and Archive and try again.");
-    const inbox = reviewInboxRemovals(raid, finds);
-    if (shared && inbox.track_uris.length) throw Error(sharedRestoreConflict);
+    if (raid) {
+      const shared = raid.id === archive.id;
+      if (shared && (raid.snapshot_id !== archive.snapshot_id ||
+          !sameOrder(raid.baseline_track_uris, archive.baseline_track_uris)))
+        throw Error("The shared playlist changed. Refresh Inbox and Archive and try again.");
+      if (reviewInboxRemovals(raid, finds).track_uris.length && shared)
+        throw Error(sharedRestoreConflict);
+    }
     reviewSourceRemoval(archive, restores.map((row) => row.uri), "archive_restore");
   }
   function captureJointSourceCheck(links: SourceLinks) {
@@ -503,7 +507,7 @@ export function createSourcesController(
           selectionRevision !== state.selectionRevision ||
           reads.some(([kind, ticket, phase]) => reading.get(kind) !== ticket || state[kind].phase !== phase) ||
           state.archive.phase === "loading" || state.status.phase !== "ready" ||
-          collection(state)?.id !== links.collectionId || state.pair.value?.archive_playlist_id !== links.archiveId)
+          (collection(state)?.id ?? null) !== links.collectionId || state.pair.value?.archive_playlist_id !== links.archiveId)
         throw Error("The draft or its sources changed. Refresh Inbox and Archive and try again.");
     };
   }
