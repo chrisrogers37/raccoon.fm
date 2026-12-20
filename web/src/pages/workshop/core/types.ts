@@ -277,6 +277,7 @@ export type NamedDraftWrite =
   | { kind: "delete"; writeId: string; id: number; revision: string };
 export type ToolId =
   | "algorithms"
+  | "overview"
   | "locks"
   | "catalog"
   | "external"

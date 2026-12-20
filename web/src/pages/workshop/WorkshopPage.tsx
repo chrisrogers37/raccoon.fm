@@ -6,6 +6,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
 } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { ApiRequestError } from "../../api/errors";
@@ -38,6 +39,7 @@ import { NamedDrafts } from "./NamedDrafts";
 import { HoldReviewLink, PlaylistHold } from "./PlaylistHold";
 import { PlaylistPicker } from "./PlaylistPicker";
 import { useDraftDecision } from "./DraftDecision";
+import type { OverviewView } from "./tools/overview-view";
 import "./workshop.css";
 const noTools: readonly WorkshopTool[] = [];
 export function useWorkshopEntryController() {
@@ -121,6 +123,11 @@ export function WorkshopPage({
     decision = useDraftDecision(),
     notice = useRef(""),
     events = useRef(0);
+  const [overviewReturn, setOverviewReturn] = useState<{
+    view: OverviewView;
+    rowKey: string | null;
+  } | null>(null);
+  const taskId = (id: ToolId | "tools") => `workshop-${c.actor}-${c.playlistId}-${id}`;
   const panelStack = useRef<typeof tasks.stack | null>(tasks.stack);
   useLayoutEffect(() => {
     panelStack.current = tasks.stack;
@@ -380,26 +387,78 @@ export function WorkshopPage({
     id: ToolId,
     trigger: HTMLElement | null = toolsButton.current,
     mode: "push" | "replace" = "replace",
+    resume: OverviewView | null = null,
   ) {
     const tool = tools.find((t) => t.id === id);
     if (!tool) return;
+    const context = id === "overview"
+      ? { ...toolContext, overview: { resume, showOccurrence: showOverviewOccurrence } }
+      : toolContext;
     void tasks.openTask(
       {
-        id: `workshop-${c.actor}-${c.playlistId}-${id}`,
-        scrollKey: `${c.actor}:${c.playlistId}:${id}`,
+        id: taskId(id),
+        // Overview reveals the resumed control itself. Fresh opens start at the summary.
+        ...(id !== "overview" && { scrollKey: `${c.actor}:${c.playlistId}:${id}` }),
         title: tool.title,
         trigger,
         fallback: heading.current,
         content: (
           <ActorTask actor={c.actor}>
-            <WorkshopWorkspaceContext value={toolContext}>
-              {tool.render(toolContext)}
+            <WorkshopWorkspaceContext value={context}>
+              {tool.render(context)}
             </WorkshopWorkspaceContext>
           </ActorTask>
         ),
       },
       mode,
     );
+  }
+  async function showOverviewOccurrence(key: string, view: OverviewView) {
+    const entries = panelStack.current;
+    if (!c.accessConfirmed() || entries?.at(-1)?.id !== taskId("overview")) return;
+    const chooser = entries.length === 2 && entries[0]?.id === taskId("tools");
+    if (!chooser && entries.length !== 1) return;
+    const { working } = c.getSnapshot();
+    const index = working.findIndex((row) => row.key === key);
+    if (index < 0 || !(await tasks.closeTask())) return;
+    if (chooser) {
+      const parent = panelStack.current?.at(-1)?.id;
+      if (parent !== taskId("overview") && parent !== taskId("tools")) return;
+      if (!(await tasks.closeTask())) return;
+    }
+    // The task host restores the trigger and primary scroll in its own frame.
+    requestAnimationFrame(() => {
+      const primary = toolsButton.current?.closest(".sh-workshop-content");
+      if (
+        !c.accessConfirmed() ||
+        panelStack.current?.length !== 0 ||
+        !primary?.isConnected ||
+        primary.closest("[hidden],[inert]") ||
+        document.querySelector("dialog:modal")
+      ) return;
+      const candidates = [key, working[index + 1]?.key, working[index - 1]?.key];
+      const row = candidates.map((candidate) => candidate && primary.querySelector(
+        `[data-occurrence="${CSS.escape(candidate)}"]`,
+      )).find(Boolean);
+      const focus = (row && row.querySelector<HTMLElement>("[data-row-actions]")) ||
+        primary.querySelector<HTMLElement>("#workshop-tracks-heading");
+      focus?.focus({ preventScroll: true });
+      if (row) row.scrollIntoView({ block: "center", behavior: "instant" });
+      const actualKey = row ? row.getAttribute("data-occurrence") : null;
+      setOverviewReturn({ view, rowKey: actualKey });
+      const actualPosition = c.getSnapshot().working.findIndex((item) => item.key === actualKey) + 1;
+      if (actualKey !== key) {
+        announce(
+          actualPosition
+            ? `That track is no longer in the draft. Showing nearby track ${actualPosition}.`
+            : "That track is no longer in the draft.",
+          `workshop-inspect-${++events.current}`,
+        );
+      }
+    });
+  }
+  function returnToOverview(trigger: HTMLElement) {
+    if (overviewReturn) openTool("overview", trigger, "replace", overviewReturn.view);
   }
   function openTools(trigger: HTMLElement) {
     const group = (ids: ToolId[]) =>
@@ -418,7 +477,7 @@ export function WorkshopPage({
         );
       });
     void tasks.openTask({
-      id: `workshop-${c.actor}-${c.playlistId}-tools`,
+      id: taskId("tools"),
       scrollKey: `${c.actor}:${c.playlistId}:tools`,
       title: "Playlist tools",
       trigger,
@@ -427,11 +486,11 @@ export function WorkshopPage({
         <ActorTask actor={c.actor}>
           <div className="sh-workshop-panel-stack sh-workshop-chooser">
             {tools.some((t) =>
-              ["algorithms", "locks", "external"].includes(t.id),
+              ["overview", "algorithms", "locks", "external"].includes(t.id),
             ) && (
               <section aria-label="Arrange">
                 <h3>Arrange</h3>
-                {group(["algorithms", "locks", "external"])}
+                {group(["overview", "algorithms", "locks", "external"])}
               </section>
             )}
             {tools.some((t) =>
@@ -630,6 +689,18 @@ export function WorkshopPage({
                   )}
                   <TrackList
                     controller={c}
+                    rowReturn={overviewReturn?.rowKey ? {
+                      key: overviewReturn.rowKey,
+                      content: (
+                        <Button
+                          className="sh-overview-row-return"
+                          variant="secondary"
+                          onClick={(event) => returnToOverview(event.currentTarget)}
+                        >
+                          Return to overview
+                        </Button>
+                      ),
+                    } : undefined}
                     renderActions={(row) =>
                       tools.map((tool) =>
                         tool.rowActions ? (
@@ -652,6 +723,14 @@ export function WorkshopPage({
                       </strong>
                     </p>
                     <div className="sh-workshop-action-buttons">
+                      {overviewReturn && tools.some((tool) => tool.id === "overview") && (
+                        <Button
+                          variant="secondary"
+                          onClick={(event) => returnToOverview(event.currentTarget)}
+                        >
+                          Back to overview
+                        </Button>
+                      )}
                       {undoLabel && (
                         <Button
                           ref={undoButton}
