@@ -304,7 +304,7 @@ export function describePendingDraft(
   return missing ? `${summary} · ${missing} missing from draft` : summary;
 }
 
-export function pendingTrack(track: PendingTrack): WorkshopTrack {
+export function pendingTrack(track: PendingTrack): WorkshopTrack & { ambiguousPrimary?: true } {
   return {
     id: track.track_uri.split(":").pop()!,
     uri: track.track_uri,
@@ -318,7 +318,7 @@ export function pendingTrack(track: PendingTrack): WorkshopTrack {
     added_at: null,
     artist_urls: [],
     track_url: `https://open.spotify.com/track/${track.track_uri.split(":").pop()}`,
-  } as WorkshopTrack;
+  };
 }
 export const taskPath = (target: string, kind: SourceTask["kind"]) =>
   `/api/playlist/${encodeURIComponent(target)}` +

@@ -27,7 +27,8 @@ export interface Occurrence {
   readonly exactPrimary?: true;
   readonly key: string;
   readonly uri: string;
-  readonly track: DeepReadonly<WorkshopTrack>;
+  /** A flattened Inbox display label cannot prove primary artist boundaries. */
+  readonly track: DeepReadonly<WorkshopTrack> & { readonly ambiguousPrimary?: true };
 }
 export type SourceStagingSnapshot =
   | {
