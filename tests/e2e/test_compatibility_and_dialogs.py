@@ -145,18 +145,20 @@ def _no_sideways(page):
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 
-def _running(alice, operation_id):
+def _wait_for_held_write(alice, fake, operation_id):
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         operation = alice.ok("get", f"/operations/{operation_id}")["operation"]
-        if operation["state"] == "running":
-            return operation
-        assert operation["state"] == "queued", operation
+        assert operation["state"] in {"queued", "running"}, operation
+        # A running worker may still hold the execution row while it prepares
+        # the write. Each run arms its own slow request before admission.
+        if operation["state"] == "running" and fake.faults()[-1]["fired"] == 1:
+            return
         time.sleep(0.025)
     raise AssertionError(f"Operation {operation_id} did not start its held write")
 
 
-def _start_run(page, alice, trigger, path):
+def _start_run(page, alice, fake, trigger, path):
     trigger.click()
     expect(_panel(page).get_by_role("button", name="Run reviewed action", exact=True)).to_be_visible()
     with page.expect_response(
@@ -167,7 +169,7 @@ def _start_run(page, alice, trigger, path):
     body = response.value.json()
     operation_id = body["operation_id"]
     assert body["operation"]["id"] == operation_id
-    _running(alice, operation_id)
+    _wait_for_held_write(alice, fake, operation_id)
     _close_all_panels(page)
     return operation_id
 
@@ -263,6 +265,7 @@ def test_a_lock_is_saved_while_collect_runs_but_refused_while_drip_runs(alice, f
     collect = _start_run(
         page,
         alice,
+        fake,
         inbox.get_by_role("button", name="Collect for review", exact=True),
         api_path(f"/playlist/{TARGET}/raid-now"),
     )
@@ -285,6 +288,7 @@ def test_a_lock_is_saved_while_collect_runs_but_refused_while_drip_runs(alice, f
     drip = _start_run(
         page,
         alice,
+        fake,
         inbox.get_by_role("button", name="Add collected tracks now", exact=True),
         api_path(f"/playlist/{TARGET}/drip-now"),
     )
@@ -322,6 +326,7 @@ def test_raid_routine_pauses_and_resumes_while_collect_runs(alice, fake, open_se
     operation_id = _start_run(
         page,
         alice,
+        fake,
         inbox.get_by_role("button", name="Collect for review", exact=True),
         api_path(f"/playlist/{TARGET}/raid-now"),
     )
