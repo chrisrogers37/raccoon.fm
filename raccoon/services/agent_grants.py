@@ -50,7 +50,7 @@ LAST_USED_GRANULARITY = timedelta(minutes=1)
 MAX_LABEL = 40
 WRITE_ERRORS = (
     "review_changed", "review_expired", "pin_unresolved", "missing_date", "playlist_busy", "too_many_moves",
-    "unsupported_order", "check_playlist", "ambiguous_copy", "setup_prerequisites",
+    "unsupported_order", "empty_snapshot", "check_playlist", "ambiguous_copy", "setup_prerequisites",
     "unsupported_change", "existing_routine", "routine_graph_linked", "workspace_paused",
 )
 RESULT_CLASSES = frozenset({

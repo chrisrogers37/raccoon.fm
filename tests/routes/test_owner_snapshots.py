@@ -275,6 +275,60 @@ def test_local_snapshot_storage_does_not_reveal_foreign_writes_or_attention(db_a
         assert not world.writes
 
 
+def test_empty_snapshot_has_a_specific_restore_error_on_both_owner_transports(db_app):
+    with connected(db_app) as (owner, workspace, token, world, playlist):
+        save(workspace, [])
+        choice = selected(db_app, token, playlist)
+        rejected = call(db_app, token, "preview_snapshot_restore", choice)
+        assert rejected["error"]["code"] == "empty_snapshot"
+        cli = device(db_app, owner)
+        target = device_call(db_app, cli, "/playlists/resolve", {"url": URL})["data"]
+        rows = device_call(db_app, cli, "/snapshots/list", {"playlist_ref": target["playlist_ref"]})
+        row, = rows["data"]["items"]
+        choice = {"snapshot_ref": row["snapshot_ref"], "expected_revision": row["revision"]}
+        rejected = device_call(db_app, cli, "/snapshots/restore/preview", choice)
+        assert rejected["error"]["code"] == "empty_snapshot"
+        assert not JobExecution.query.count() and not world.writes
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("claimed_first", [False, True])
+def test_web_delete_serializes_the_queued_source_exception_with_claim(postgres_app, monkeypatch, claimed_first):
+    from sqlalchemy.orm import Session
+
+    from raccoon.services.workspace_control import lock_claim_control
+    from tests.routes.live_review_helpers import serving
+
+    with connected(postgres_app) as (owner, workspace, token, world, playlist):
+        source = save(workspace)
+        choice = selected(postgres_app, token, playlist)
+        restore = reviewed(postgres_app, token, "preview_snapshot_restore", choice)
+        assert call(postgres_app, token, "apply_preview", restore)["data"]["status"] == "accepted"
+        operation = JobExecution.query.one().id
+        db.session.rollback()
+        repo = OperationRepository()
+        if claimed_first:
+            assert repo.claim(operation_id=operation).operation_id == operation
+        original = OperationRepository.snapshot_blocked_reason
+        blocked = []
+
+        def check(self, *args, **kwargs):
+            result = original(self, *args, **kwargs)
+            # Try the worker's actual SHARE lock between the eligibility check and delete.
+            with Session(db.engine) as claimant:
+                blocked.append(lock_claim_control(claimant, workspace, nowait=True) is None)
+            return result
+
+        monkeypatch.setattr(OperationRepository, "snapshot_blocked_reason", check)
+        with serving(api_for(world)):
+            response = owner.delete(f"/api/snapshots/{source}")
+        assert blocked == [True]
+        assert response.status_code == (409 if claimed_first else 200)
+        assert PlaylistSnapshot.query.count() == int(claimed_first) and not world.writes
+        if not claimed_first:
+            assert repo.claim(operation_id=operation).operation_id == operation
+
+
 def test_only_the_snapshot_captured_by_a_queued_restore_can_be_deleted(db_app):
     with connected(db_app) as (_, workspace, token, world, playlist):
         keep = save(workspace, CURRENT)

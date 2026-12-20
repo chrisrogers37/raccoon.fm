@@ -43,7 +43,7 @@ from raccoon.services.live_review_bindings import (
 from raccoon.services.live_review_context import context_unavailable
 from raccoon.services.operations.commands.schemas import SnapshotRestoreCommand
 from raccoon.services.operations.repository import OperationRepository
-from raccoon.services.storage_limits import StorageLimitReached
+from raccoon.services.storage_limits import StorageLimitReached, lock_storage_inventory
 
 logger = logging.getLogger(__name__)
 
@@ -213,6 +213,8 @@ def delete_snapshot(
 ):
     """Delete a snapshot."""
     try:
+        # Serialize the captured-source exception with the worker's workspace claim lock.
+        lock_storage_inventory(db.session, workspace.id)
         snapshot = PlaylistSnapshotService.get_snapshot(snapshot_id, workspace.id)
         if blocked := _snapshot_blocker(workspace.id, snapshot.playlist_id, deleting=snapshot_id):
             return blocked
