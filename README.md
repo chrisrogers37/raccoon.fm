@@ -19,9 +19,9 @@ and add** routine. You choose how many tracks to add per run.
 
 ## Use your own agent
 
-Raccoon hosts the MCP endpoint at `/mcp`. You bring Claude or Codex. Your agent
-interprets your request and sends structured choices to Raccoon. Raccoon checks
-those choices against the site's playlist rules. Raccoon validates dependencies
+raccoon.fm hosts the MCP endpoint at `/mcp`. You bring Claude or Codex. Your agent
+interprets your request and sends structured choices to raccoon.fm. raccoon.fm checks
+those choices against the site's playlist rules. raccoon.fm validates dependencies
 and manages schedules, execution, verification and recovery for saved work.
 The Spotify adapter handles the underlying playlist reads and writes.
 A dependent routine waits for every upstream routine to succeed in the same run.
@@ -40,7 +40,7 @@ Your agent can ask for missing details and revise the draft. Connections
 start read-only. Turn on **Allow confirmed changes** for a trusted connection
 to save settings, activate a routine or reorder an owned playlist newest first.
 Review each preview and say yes to apply it. The agent reports your decision
-to Raccoon. You can turn writes off again without stopping saved routines.
+to raccoon.fm. You can turn writes off again without stopping saved routines.
 See [agent access and tool availability](documentation/guides/production.md#workspace-agent-access)
 for setup, privacy and release limits.
 

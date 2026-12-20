@@ -72,9 +72,9 @@ def readable(data):
             if data.get("run_ref") and data.get("reason") in (
                 "private_metadata", "large_scope", "private_metadata_or_large_scope",
             ):
-                lines.append("Review this restore privately in Raccoon. No restore was queued.")
+                lines.append("Review this restore privately in raccoon.fm. No restore was queued.")
             else:
-                lines.append("Continue privately in Raccoon. This request made no change.")
+                lines.append("Continue privately in raccoon.fm. This request made no change.")
         elif key == "changes_schedule" and value is False:
             lines.append("One manual run. The saved schedule stays unchanged.")
         elif key == "next_cursor" and value is None:

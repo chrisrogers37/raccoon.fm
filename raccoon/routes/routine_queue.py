@@ -46,7 +46,7 @@ def remember_review(workspace, schedule_id, api, review):
                                 kind="schedule")
     # Earlier web clients ignore the date warning. Never issue a replacement review to them.
     if plan.get("exact_order_method") == "replace" and request.headers.get("X-Run-Review-Version") != "2":
-        return context_rejected("review_changed", 409, "Refresh Raccoon to review how Date Added will change.",
+        return context_rejected("review_changed", 409, "Refresh raccoon.fm to review how Date Added will change.",
                                 kind="schedule")
     ref = secrets.token_hex(32)
     now = utc_text(datetime.now(timezone.utc))

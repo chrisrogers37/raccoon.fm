@@ -32,7 +32,7 @@ function ClientSteps({ client, endpoint }: { client: OauthClient; endpoint: stri
   const [direct, setDirect] = useState(false);
   const setup = client === "claude" || client === "claude-desktop" ? claudeConnectorSetup(endpoint) : null;
   if (client === "claude-desktop" && !setup) {
-    return <p role="status">Claude Desktop setup requires the public Raccoon endpoint.</p>;
+    return <p role="status">Claude Desktop setup requires the public raccoon.fm endpoint.</p>;
   }
   const account = setup !== null && !direct;
   const name = oauthClients[client].name;
@@ -61,25 +61,25 @@ function ClientSteps({ client, endpoint }: { client: OauthClient; endpoint: stri
       )}
       {account ? (
         <>
-          <p>Add Raccoon or choose the connector with this exact URL. If it has another name, use that name in the steps below.</p>
+          <p>Add raccoon.fm or choose the connector with this exact URL. If it has another name, use that name in the steps below.</p>
           <CopyValue label="Public MCP endpoint" value={setup.endpoint} />
           {client === "claude-desktop" && (
             <details>
-              <summary>Can’t find Raccoon in Claude Desktop?</summary>
+              <summary>Can’t find raccoon.fm in Claude Desktop?</summary>
               <p>Open Plugins or Customize in the sidebar and search your connectors. Check the account and organization before adding a second connection.
-                If Raccoon is missing, choose <strong>Add → Add custom connector</strong>, paste the URL above and select Continue.</p>
+                If raccoon.fm is missing, choose <strong>Add → Add custom connector</strong>, paste the URL above and select Continue.</p>
             </details>
           )}
           <p>If asked, choose <strong>OAuth</strong> → <strong>Claude’s OAuth client (CIMD)</strong>.</p>
-          <p>Select <strong>Connect</strong> and confirm the workspace in Raccoon.</p>
+          <p>Select <strong>Connect</strong> and confirm the workspace in raccoon.fm.</p>
           <details>
             <summary>Can’t add a connector at work?</summary>
-            <p>Ask an admin to add this URL in Organization settings → Connectors. Then choose Raccoon from your connectors and select Connect.</p>
+            <p>Ask an admin to add this URL in Organization settings → Connectors. Then choose raccoon.fm from your connectors and select Connect.</p>
           </details>
-          {client === "claude" && <p>In a new Claude Code session, check that the connector is active under claude.ai in <code>/mcp</code>. If it’s still starting, wait until it connects before asking Claude to find Raccoon’s tools.</p>}
+          {client === "claude" && <p>In a new Claude Code session, check that the connector is active under claude.ai in <code>/mcp</code>. If it’s still starting, wait until it connects before asking Claude to find raccoon.fm’s tools.</p>}
         </>
       ) : client !== "claude-desktop" && <DirectSteps client={client} endpoint={endpoint} />}
-      <CheckAgentRead connector={account ? "Raccoon" : oauthEntry} clientName={name} sharedClaude={account} />
+      <CheckAgentRead connector={account ? "raccoon.fm" : oauthEntry} clientName={name} sharedClaude={account} />
       {(client === "codex" || client === "codex-desktop") && (
         <p className="sh-field-help">
           {client === "codex" && "Use an interactive Codex session for previews. "}
@@ -98,7 +98,7 @@ function DirectSteps({ client, endpoint }: { client: Exclude<OauthClient, "claud
         <p>If <code>{oauthEntry}</code> is listed, check that its URL matches the one below. Correct a different URL before authenticating.</p>
         <p>If the entry is missing, select <strong>Add server → Streamable HTTP</strong>. Enter <code>{oauthEntry}</code> and this URL, select <strong>Save</strong>, then <strong>Restart</strong>.</p>
         <CopyValue label="Codex Desktop MCP endpoint" value={endpoint} />
-        <p>Select <strong>Authenticate</strong> if prompted, then review access in Raccoon.</p>
+        <p>Select <strong>Authenticate</strong> if prompted, then review access in raccoon.fm.</p>
       </>
     );
   }
@@ -132,7 +132,7 @@ export function CheckAgentRead({ connector, clientName = "agent", sharedClaude =
   return (
     <>
       <h3>Check access</h3>
-      <p>In a new {clientName} session, ask “Use {connector} to check whether my Raccoon workspace is set up.”</p>
+      <p>In a new {clientName} session, ask “Use {connector} to check whether my raccoon.fm workspace is set up.”</p>
       <p className="sh-field-help">
         {sharedClaude
           ? "Select Refresh under Connections and look for a new successful setup read from Claude in History."

@@ -392,7 +392,9 @@ def read_starter_playlist(api, workspace, target_id):
             target_id, workspace.spotify_connection.spotify_id, require_owner=True,
         )
     except (PlaylistAccessError, UnsupportedPlaylistItems) as exc:
-        raise DefinitionError("definition.target_playlist_id", "Choose an owned playlist Raccoon can reorder.") from exc
+        raise DefinitionError(
+            "definition.target_playlist_id", "Choose an owned playlist raccoon.fm can reorder."
+        ) from exc
     try:
         positions = TrackLockService.get_observed_locked_positions(
             workspace.id, target_id, playlist.tracks, playlist.snapshot_id,

@@ -123,7 +123,7 @@ test("a target that has become unusable gives the owner another playlist choice"
   await page.goto("/routines/starter?scenario=starter-stale");
   const picker = page.getByRole("region", { name: "Choose a playlist" }).getByLabel("Playlist", { exact: true });
   await picker.selectOption("stale");
-  await expect(page.getByText("Choose an owned playlist Raccoon can reorder.")).toBeVisible();
+  await expect(page.getByText("Choose an owned playlist raccoon.fm can reorder.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Review", exact: true })).toHaveCount(0);
   await picker.selectOption("target1");
   await expect(page.getByRole("heading", { name: "Shuffle example for Evening collection" })).toBeVisible();

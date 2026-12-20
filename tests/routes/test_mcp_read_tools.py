@@ -579,7 +579,7 @@ def test_an_oversized_result_becomes_unavailable_not_a_truncated_page(mcp_app):
     assert result["error"]["code"] == "unavailable"
 
 
-# --- merged feed, projection, references and links (Raccoon #121 r4 phase02) -----------
+# --- merged feed, projection, references and links (raccoon.fm #121 r4 phase02) -----------
 
 
 def add_log(workspace_id, *, minutes=0, activity_type="shuffle", metadata=None):
@@ -754,7 +754,7 @@ def test_links_use_only_the_configured_https_origin_and_never_the_host(mcp_app):
 def test_the_server_names_itself_raccoon(mcp_app):
     _, _, token = owner_token(mcp_app)
     result = rpc(mcp_app, token, "initialize", {"protocolVersion": "2025-06-18"}).json["result"]
-    assert result["serverInfo"]["name"] == "raccoon" and "Raccoon" in result["instructions"]
+    assert result["serverInfo"]["name"] == "raccoon" and "raccoon.fm" in result["instructions"]
     text = json.dumps(rpc(mcp_app, token, "tools/list").json["result"]) + json.dumps(
         call(mcp_app, token, "get_setup_status"))
     assert "Shuffify" not in text
@@ -1019,7 +1019,7 @@ def test_a_paused_connected_workspace_is_not_ready(mcp_app):
     data = call(mcp_app, token, "get_setup_status")["data"]
     assert data["step"] == "paused" and data["paused_routines"] == 1
     assert data["web_url"] == ORIGIN + "/settings"
-    assert data["next_action"] == "Ask the workspace owner to resume the workspace in Raccoon settings."
+    assert data["next_action"] == "Ask the workspace owner to resume the workspace in raccoon.fm settings."
     with mcp_app.app_context():
         set_workspace_paused(db.session, workspace_id, False)
         db.session.commit()

@@ -1,4 +1,4 @@
-"""Read-only, grant-bound playlist references and Raccoon setup checks. No playlist metadata leaves here."""
+"""Read-only, grant-bound playlist references and raccoon.fm setup checks. No playlist metadata leaves here."""
 
 import secrets
 import struct

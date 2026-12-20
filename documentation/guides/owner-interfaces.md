@@ -1,4 +1,4 @@
-# Use Raccoon from the web, a terminal or an assistant
+# Use raccoon.fm from the web, a terminal or an assistant
 
 These instructions apply to builds with the owner API. Check your server supports these commands before upgrading a client. The [standalone CLI](../../cli/README.md) installs from a checkout. The Flask commands are for operators.
 

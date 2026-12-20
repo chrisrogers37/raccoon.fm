@@ -115,7 +115,7 @@ def _order_review(api, workspace, command, pins, review):
         uris = [track["uri"] for track in observed.tracks]
         occurrence_only = bool(moves) and uris == [uris[source] for source in sources]
         extras = {"track_count": len(sources), "move_count": moves, "order_method": planned.method,
-                  "date_warning": ("Spotify will reset Date Added when Raccoon replaces these tracks in batches. "
+                  "date_warning": ("Spotify will reset Date Added when raccoon.fm replaces these tracks in batches. "
                                    "Undo and snapshots cannot restore those dates."
                                    if planned.method == "replace" else None),
                   "occurrence_only": occurrence_only,

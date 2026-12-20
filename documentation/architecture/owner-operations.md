@@ -1,6 +1,6 @@
 # Owner operations
 
-The website, the standalone [Raccoon CLI](../../cli/README.md) and hosted MCP all use the hosted workspace. An operation has one server implementation. The operator commands in `raccoon/cli.py` are separate. The CLI never opens the application database and MCP never invokes the CLI.
+The website, the standalone [raccoon.fm CLI](../../cli/README.md) and hosted MCP all use the hosted workspace. An operation has one server implementation. The operator commands in `raccoon/cli.py` are separate. The CLI never opens the application database and MCP never invokes the CLI.
 
 See [Using the owner interfaces](../guides/owner-interfaces.md) for a saved run, Workshop and connection migration.
 

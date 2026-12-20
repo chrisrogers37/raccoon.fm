@@ -54,7 +54,7 @@ export function RunPreview({ review }: { review: Record<string, unknown> }) {
       {exact && (
         <p>{proof.move_count === 0
           ? "Already in order. Running still checks the playlist and records the result."
-          : `${proof.move_count} ${proof.move_count === 1 ? "move" : "moves"} across ${proof.track_count} tracks. A move can include adjacent tracks. Raccoon checks the original add dates after the run.`}</p>
+          : `${proof.move_count} ${proof.move_count === 1 ? "move" : "moves"} across ${proof.track_count} tracks. A move can include adjacent tracks. raccoon.fm checks the original add dates after the run.`}</p>
       )}
       {Array.isArray(proof.position_mapping) && proof.position_mapping.length > 0 && (
         <details>

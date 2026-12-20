@@ -33,7 +33,7 @@ def operations(operation):
 
 
 def _form(command, tool, model, description):
-    _FORMS[command] = (tool, model, description + " Only the owner can finish this in Raccoon.")
+    _FORMS[command] = (tool, model, description + " Only the owner can finish this in raccoon.fm.")
 
     def review(context, args):
         from raccoon.services.agent_read import ToolError

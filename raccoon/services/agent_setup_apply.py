@@ -295,9 +295,9 @@ def _safe_summary(playlist_ref, proposal, observation, *, create_another):
                              ("trigger", "steps", "nodes", "prerequisites", "release_rule") if key in routine}
         if create_another:
             public["create_another"] = True
-            public["consequences"] = ["Confirmation creates and enables a separate routine in Raccoon."]
+            public["consequences"] = ["Confirmation creates and enables a separate routine in raccoon.fm."]
         else:
-            public["consequences"] = ["Confirmation saves and enables this recurring work in Raccoon."]
+            public["consequences"] = ["Confirmation saves and enables this recurring work in raccoon.fm."]
         public["consequences"].extend(_date_notices(routine))
         if len(routine.get("nodes", [])) > 1:
             public["consequences"].extend([

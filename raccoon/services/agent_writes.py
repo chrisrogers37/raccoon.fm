@@ -52,7 +52,7 @@ INSTRUCTIONS = (
     "Accepted runs, restores and reorders are queued. Use get_run to verify each effect before reporting success. "
     "A preview's move_count counts contiguous range moves. Compare positions to explain which rows change. "
     "For an immediate collection action, use preview_collection_run. inbox_verified means tracks were staged "
-    "in the Inbox without a playlist write. Approved routines continue in Raccoon when the agent is disconnected."
+    "in the Inbox without a playlist write. Approved routines continue in raccoon.fm when the agent is disconnected."
 )
 _DESCRIPTION = {
     **{op.tool: op.description for op in (*CONFIGURATION, *QUEUED)},

@@ -37,6 +37,7 @@ _PORT = r"([1-9][0-9]{0,4})"
 # Keep the public client metadata pinned here. Never fetch a client-supplied URL.
 _CLAUDE_HOSTED_ID = "https://claude.ai/oauth/mcp-oauth-client-metadata"
 _CLAUDE_HOSTED_CALLBACK = "https://claude.ai/api/mcp/auth_callback"
+# The pre-cutover web app uses the CLI label to select its consent flow.
 _LOOPBACK_CLIENTS = (
     ("Raccoon CLI", re.compile(re.escape(CLI_CLIENT_ID)), re.compile(rf"http://127\.0\.0\.1:{_PORT}/callback")),
     ("Claude Code", re.compile(r"https://claude\.ai/oauth/claude-code-client-metadata"),

@@ -1,7 +1,7 @@
 """Model-safe read tools for workspace agents: setup status, recent activity and one operation's status.
 
 The base tools read local rows. The playlist tools read Spotify to resolve a
-user-supplied name or URL and check Raccoon setup, and the draft tools only propose.
+user-supplied name or URL and check raccoon.fm setup, and the draft tools only propose.
 No Spotify identifier, playlist name, track, user label or provider text reaches a result:
 each field below is built from a closed enum, a time, a count, an opaque
 reference or a fixed string. Browser serializers are not reused for output.
@@ -38,7 +38,7 @@ from raccoon.services.agent_grants import SCOPE_READ, WRITE_ERRORS
 from raccoon.services.agent_playlist_match import MAX_NAME_LENGTH, MAX_URL_LENGTH
 from raccoon.services.owner.bindings import READS
 
-INSTRUCTIONS = "Read-only access to one Raccoon workspace, its playlists, saved routines, settings and activity."
+INSTRUCTIONS = "Read-only access to one raccoon.fm workspace, its playlists, saved routines, settings and activity."
 LOOKUP_TOOLS = ("resolve_playlist", "get_playlist_setup")
 PUBLIC_READS = {operation.tool: operation for operation in READS}
 OWNER_READS = {op.tool: (op.request, op.result, op.description) for op in READS if op.domain in ("routines", "graphs")}
@@ -83,11 +83,11 @@ ERROR_CODES = ("invalid_input", "invalid_cursor", "scope_denied", "not_found", "
 
 _SETUP_TEXT = {
     "app_setup": "Ask the owner to set up Spotify, or finish in the same browser if they already saved an app.",
-    "connect_spotify": "Ask the workspace owner to connect Spotify in Raccoon.",
-    "reconnect_spotify": "Ask the workspace owner to reconnect Spotify in Raccoon.",
-    "withdrawal_cleanup": "Wait for Raccoon to finish removing data from the previous Spotify connection. "
+    "connect_spotify": "Ask the workspace owner to connect Spotify in raccoon.fm.",
+    "reconnect_spotify": "Ask the workspace owner to reconnect Spotify in raccoon.fm.",
+    "withdrawal_cleanup": "Wait for raccoon.fm to finish removing data from the previous Spotify connection. "
                           "Check progress in Settings.",
-    "paused": "Ask the workspace owner to resume the workspace in Raccoon settings.",
+    "paused": "Ask the workspace owner to resume the workspace in raccoon.fm settings.",
     "ready": "Nothing to set up.",
 }
 _ACTION_OF = {
@@ -165,7 +165,7 @@ def utc_text(value):
 
 
 def public_origin():
-    """The configured Raccoon origin, or None when it is not a safe one. The request's Host is never used.
+    """The configured raccoon.fm origin, or None when it is not a safe one. The request's Host is never used.
 
     Safe means an HTTPS origin with no credentials, path, query or fragment. A bare loopback http origin
     is accepted outside production, which is how the local test harness serves the site.
@@ -292,7 +292,7 @@ def setup_status(context):
         step = "app_setup"
     next_action = _SETUP_TEXT[step]
     if step == "reconnect_spotify" and not app_verified:
-        next_action = "Ask the workspace owner to set up a Spotify app and authorize Spotify again in Raccoon."
+        next_action = "Ask the workspace owner to set up a Spotify app and authorize Spotify again in raccoon.fm."
     return {
         "step": step,
         "paused_routines": 0 if step == "ready" else SchedulerService.count_enabled_schedules(workspace.id),
@@ -935,7 +935,7 @@ _INPUT = {
     "get_operation_status": _obj({"run_ref": _REF}),
 }
 _DESCRIPTION = {
-    "get_setup_status": "Read-only. Where this Raccoon workspace is in setup, and where its owner can finish it.",
+    "get_setup_status": "Read-only. Where this raccoon.fm workspace is in setup, and where its owner can finish it.",
     "list_recent_activity": "Read-only. Recent operations in this workspace, newest first, without playlist details.",
     "get_operation_status": "Read-only. State, verified effect and next step for one operation from recent activity.",
 }
@@ -1059,7 +1059,7 @@ for _name, _module, _text in (
     _DESCRIPTION[_name] = _TARGETED + _STEPS_HINT + _text
 LOOKUP_INSTRUCTIONS = (
     " Playlist lookup: send resolve_playlist only an exact playlist name or canonical link the user supplied, "
-    "without share parameters. Its results are Raccoon references and counts, never playlist content to repeat. "
+    "without share parameters. Its results are raccoon.fm references and counts, never playlist content to repeat. "
     "When it returns ambiguous, ask the user for the playlist link. A verified pin refers only to the stored "
     "copy currently at the requested slot. Do not promise it will stay there or infer its title. "
 )

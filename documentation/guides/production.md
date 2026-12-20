@@ -17,7 +17,7 @@ is gone.
 | Redis | Same environment, service `redis` | Sessions, short-lived Spotify authorization state, rate-limit counters and Spotify caching. |
 | Database | Neon project `shuffify-db`, branch `production`, database `neondb` | The API, its pre-deploy migration and the worker use the branch's pooled endpoint; the worker's `LISTEN` connection, scheduler lock and operation target locks use its direct host, without `-pooler`. Schema head `e1f2a3b4c5d6`. |
 
-Railway builds the API and worker from `main` of `chrisrogers37/shuffify`. Both services receive `REDIS_URL` from the Redis service. The API, its pre-deploy migration and the worker each verify that Redis answers a ping and accepts a rate-limit counter write at startup. Failure blocks startup until writable Redis is available.
+Railway builds the API and worker from `main` of `chrisrogers37/raccoon.fm`. Both services receive `REDIS_URL` from the Redis service. The API, its pre-deploy migration and the worker each verify that Redis answers a ping and accepts a rate-limit counter write at startup. Failure blocks startup until writable Redis is available.
 
 The `production` environment's required shared variables for
 `.railway/railway.ts` are:
@@ -173,8 +173,8 @@ time and check that the copy I pinned is still at position 2.”
   site's default. When `requires_limit_update` is true, the requested count
   needs a follow-up change after creation.
 
-Raccoon is playlist management and scheduling software. The user supplies
-the agent that translates language into typed requests. Raccoon hosts the API,
+raccoon.fm is playlist management and scheduling software. The user supplies
+the agent that translates language into typed requests. raccoon.fm hosts the API,
 validates the rules and uses its existing scheduler and operation engine for
 saved work. The connector has no language model or prompt store. Spotify
 handles the underlying playlist operations. A draft leaves schedules and
@@ -185,7 +185,7 @@ A pin check describes the current slot only.
 
 On **Settings → Agent connections**, turn on **Allow confirmed changes**
 for one trusted connection. Both OAuth and manual connections start read-only.
-The owner controls write permission separately in Raccoon. Replacing a token or
+The owner controls write permission separately in raccoon.fm. Replacing a token or
 connecting a new client starts over. A client may need a tool refresh or new chat.
 
 - `preview_reorder` calculates Newest First from a fresh observation. The agent
@@ -200,7 +200,7 @@ connecting a new client starts over. A client may need a tool refresh or new cha
   the existing routine and add a separate one.
 - Show the proposal and ask “Apply it?” or “Save this routine?” once. The agent
   calls `apply_preview` with the reference and an affirmative decision only after
-  the user says yes. Raccoon checks the exact plan, account, grant and current
+  the user says yes. raccoon.fm checks the exact plan, account, grant and current
   state. It trusts the agent to relay the decision. No independent human
   identity check takes place. A reorder receipt means the worker accepted the
   job. Check `get_operation_status` for the verified outcome.
@@ -208,7 +208,7 @@ connecting a new client starts over. A client may need a tool refresh or new cha
   or sooner when their authority ends. Changing permissions invalidates them.
   An applied or cancelled preview retains a content-free receipt for 24 hours
   so the same decision can be retried. Already admitted jobs finish through
-  the worker, and approved routines remain in Raccoon after disconnection.
+  the worker, and approved routines remain in raccoon.fm after disconnection.
   Pause or delete them separately.
 
 Apply the database migrations before starting the new processes. During a
