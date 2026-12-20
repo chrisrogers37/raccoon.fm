@@ -440,7 +440,15 @@ def test_dismiss_all_asks_first_and_dismisses_only_the_unstaged_rows(alice, fake
     operation_id = reply.value.json()["operation_id"]
     assert alice.wait_operation(api_path(f"/operations/{operation_id}"), operation_id)["state"] == "succeeded"
     expect(rows).to_have_count(0)
-    expect(inbox).to_contain_text("1 pending IDs staged for the next reviewed save.")
+    expect(
+        inbox.get_by_text("1 find reviewed · 1 song added to draft · 0 already present", exact=True)
+    ).to_be_visible()
+    expect(
+        inbox.get_by_text(
+            "Reviewed finds stay pending until the playlist is saved and any required collection cleanup succeeds.",
+            exact=True,
+        )
+    ).to_be_visible()
     sent = session.writes("POST", dismiss_path)
     assert len(sent) == 1 and sorted(json.loads(sent[0])["track_ids"]) == others
     assert session.writes("POST", api_path(f"/playlist/{TARGET}/pending-raids/dismiss-all")) == []
