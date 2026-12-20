@@ -3,11 +3,13 @@
 import json
 import sys
 from copy import deepcopy
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
+from flask import session
 
-from raccoon.models.db import JobExecution, db
+from raccoon.models.db import ActivityLog, JobExecution, db
 from raccoon.schemas.requests import ShuffleRequest
 from raccoon.services import agent_grants, agent_playlist_targets, agent_read
 from raccoon.services.operations.repository import OperationRepository
@@ -149,6 +151,8 @@ def test_library_shuffle_confirms_a_frozen_sample_and_replays_once(agent, browse
     assert _dispatch(agent, job.id).state == "succeeded"
     assert world.rows() == [before[pos - 1] for pos in order["position_mapping"]]
     assert world.rows()[1] == before[1] and all("range_start" in body for _, body in world.requests)
+    assert ActivityLog.query.filter_by(playlist_id=PLAYLIST, activity_type="shuffle").count() == 1
+    advance_review_clock(monkeypatch)
     assert confirm_shuffle(browser, order).json["operation_id"] == job.id
     assert len(samples) == 1 and JobExecution.query.count() == 1
 
@@ -178,7 +182,7 @@ def test_library_review_does_not_issue_confirmation_for_no_change(agent, browser
 
 
 @pytest.mark.parametrize("change", ["expiry", "pin", "grant"])
-def test_library_confirmation_refuses_stale_review_before_admission(agent, browser, worker, change):
+def test_library_confirmation_refuses_stale_review_before_admission(agent, browser, worker, change, monkeypatch):
     order = browser_shuffle(agent, browser)
     if change == "pin":
         agent.pin(1)
@@ -186,11 +190,78 @@ def test_library_confirmation_refuses_stale_review_before_admission(agent, brows
         agent.queued.workspace.spotify_connection.credential_generation += 1
         db.session.commit()
     else:
-        with browser.session_transaction() as state:
-            reviews = state["library_shuffle_reviews"]
-            reviews[order["preview_ref"]]["expires"] = 0
-            state["library_shuffle_reviews"] = reviews
-    assert confirm_shuffle(browser, order).status_code == 409
+        advance_review_clock(monkeypatch)
+    refused = confirm_shuffle(browser, order)
+    assert refused.status_code == 409
+    assert (refused.json["error_code"] == "shuffle_not_admitted") is (change == "expiry")
+    assert not agent.queued.world.requests and not JobExecution.query.first()
+
+
+def advance_review_clock(monkeypatch):
+    later = agent_grants.utcnow() + timedelta(hours=1)
+    monkeypatch.setattr(agent_grants, "utcnow", lambda: later)
+
+
+def test_library_authenticates_expiry_and_refuses_cross_login_proofs(agent, browser, monkeypatch):
+    order = browser_shuffle(agent, browser)
+    advance_review_clock(monkeypatch)
+    assert confirm_shuffle(browser, order, key="d" * 64).json["error_code"] != "shuffle_not_admitted"
+    assert confirm_shuffle(browser, order).json["error_code"] == "shuffle_not_admitted"
+    with browser.session_transaction() as state:
+        agent.queued.app.session_interface.regenerate(state)
+    assert confirm_shuffle(browser, order).json["error_code"] != "shuffle_not_admitted"
+    assert not JobExecution.query.first()
+
+
+def test_library_late_preview_does_not_recreate_a_retired_login(agent, browser, monkeypatch):
+    from raccoon.routes import shuffle
+
+    interface = agent.queued.app.session_interface
+    with browser.session_transaction() as state:
+        login = interface._get_store_id(state.sid)
+    sample = shuffle.sample_shuffle
+
+    def retire(*args):
+        result = sample(*args)
+        assert session.sid and interface._get_store_id(session.sid) == login
+        interface._delete_session(login)
+        return result
+
+    monkeypatch.setattr(shuffle, "sample_shuffle", retire)
+    browser_shuffle(agent, browser)
+    assert interface._retrieve_session_data(login) is None
+
+
+def test_library_editable_collaborator_can_review_and_confirm(agent, browser, worker):
+    world = agent.queued.world
+    world.owner = "someone-else"
+    world.collaborative = True
+    before = world.rows()
+    order = browser_shuffle(agent, browser)
+    accepted = confirm_shuffle(browser, order)
+    assert accepted.status_code == 202
+    assert _dispatch(agent, accepted.json["operation_id"]).state == "succeeded"
+    assert world.rows() == [before[i - 1] for i in order["position_mapping"]]
+
+
+@pytest.mark.parametrize("code,retry", [
+    ("pin_unresolved", False), ("indistinguishable_copies", False),
+    ("playlist_busy", True), ("too_many_moves", False),
+])
+def test_library_review_keeps_specific_decisions(agent, browser, monkeypatch, code, retry):
+    from raccoon.routes import shuffle
+
+    def refuse(*args):
+        raise shuffle.ReorderRejected(code, retryable=retry)
+
+    monkeypatch.setattr(shuffle, "sample_shuffle", refuse)
+    with serving(agent.queued.api):
+        response = browser.post(f"/api/playlist/{PLAYLIST}/live-context", json={
+            "kind": "shuffle", "form": {"algorithm": "NewestFirstShuffle", "jitter": "1"}, "exact_order": True,
+        })
+    assert response.status_code == 409
+    expected = "ambiguous_copy" if code == "indistinguishable_copies" else code
+    assert response.json["error_code"] == expected and response.json["retryable"] is retry
     assert not agent.queued.world.requests and not JobExecution.query.first()
 
 
@@ -222,6 +293,7 @@ def test_shuffle_is_sampled_once_and_keeps_pinned_duplicate_dates(agent, worker,
     assert world.rows()[:2] == [(X, STAMPS["N"]), (X, STAMPS["O"])]
     assert all("range_start" in body for _, body in world.requests)
     assert call(app, token, "get_run", {"run_ref": receipt["run_ref"]})["data"]["effect"] == "target_verified"
+    assert ActivityLog.query.filter_by(playlist_id=PLAYLIST, activity_type="shuffle").count() == 1
     assert samples == ["NewestFirstShuffle"]
 
 

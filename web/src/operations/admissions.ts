@@ -481,10 +481,14 @@ export function createAdmissionRegistry(
         Number.isSafeInteger(error.error.operation_id)
           ? error.error.operation_id
           : null;
-      const refused = !wasUnknown && !isOutcomeUnknown(error);
+      // Only this decision is returned after the original grant, key, expiry and queue lookup agree.
+      const absent = wasUnknown && r.feature === "library" && r.expected.kind === "workshop_commit" &&
+        r.body.encoding === "json" && record(r.body.value) && digest(r.body.value.preview_ref) &&
+        error instanceof ConflictError && error.error.error_code === "shuffle_not_admitted" && busy === null;
+      const refused = absent || (!wasUnknown && !isOutcomeUnknown(error));
       update(r.key, {
         ...a,
-        status: wasUnknown
+        status: wasUnknown && !absent
           ? "unknown"
           : busy
             ? "accepted"

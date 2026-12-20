@@ -55,6 +55,7 @@ instance/
 .webassets-cache
 .flask_session/
 .flask_session_spotify_oauth/
+.flask_session_library/
 *.db
 
 # Logs

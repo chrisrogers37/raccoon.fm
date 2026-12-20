@@ -74,7 +74,7 @@ Run the [Linux harness](../guides/testing-harness.md) for changes affecting sign
 
 The Library requests an exact order from the same planner as the standalone CLI and hosted MCP. The review samples once, identifies pins by dated occurrence and shows the original positions in their proposed order. An unchanged sample issues no confirmation. An ambiguous copy, unresolved pin or move plan outside the worker budget requires a different review.
 
-The browser keeps the frozen command in its short-lived server session. A confirmation requires the same grant, playlist, review reference and request key. Replay recovery precedes expiry checks. The existing positional Workshop worker checks the baseline and pins before moving tracks, verifies the dated order and records history within the originating session. Undo still selects that session’s previous URI order. A legacy form request does not represent an exact review.
+The server stores up to five short-lived commands separately from the browser login. An editable collaborator retains web access. Delegated direct shuffles still require ownership. A confirmation requires the same grant, playlist, review reference and request key. Replay recovery precedes expiry checks. After a lost response, only a matching expired decision with no stored operation releases the browser to start again. The existing positional Workshop worker checks the baseline and pins before moving tracks, verifies the dated order and records history within the originating session. Undo still selects that session’s previous URI order. A legacy form request does not represent an exact review.
 
 ## Scheduled Newest First
 

@@ -171,6 +171,27 @@ test("unknown admission blocks new work; explicit retry reuses exact frozen body
   assert.equal(t.c.getSnapshot().receipts.get(id).operationId, 1);
   assert.equal(t.c.blocked(), false);
 });
+test("only proven non-admission after expiry releases a lost shuffle request", async () => {
+  let attempts = 0;
+  const t = setup(async () => {
+    if (++attempts === 1) throw Error("dropped on the way to the server");
+    return Response.json({
+      success: false, category: "error", message: "Review again.", retryable: false,
+      error_code: attempts === 2 ? "session_changed" : "shuffle_not_admitted",
+    }, { status: 409 });
+  });
+  await t.c.load();
+  const id = await t.c.begin("alice-mix", "shuffle");
+  await wait();
+  await t.c.dispatch(id);
+  await t.c.dispatch(id, true);
+  assert.equal(t.c.getSnapshot().receipts.get(id).status, "unknown");
+  assert.equal(t.c.blocked(), true);
+  await t.c.dispatch(id, true);
+  assert.equal(t.c.getSnapshot().receipts.get(id).status, "refused");
+  assert.equal(t.c.blocked(), false);
+  assert.equal(attempts, 3);
+});
 test("synchronous duplicate dispatch guard allows one command, accepted work survives panel closure", async () => {
   let release;
   const t = setup(async (path) => {

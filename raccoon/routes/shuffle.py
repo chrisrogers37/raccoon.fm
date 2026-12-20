@@ -1,17 +1,16 @@
 """Shuffle and undo form actions with verified direct track and history outcomes."""
 
-import secrets
-import time
 from contextlib import ExitStack
 
-from flask import jsonify, request, session
+from flask import g, jsonify, request
 from pydantic import ValidationError
 
+from raccoon.error_handlers import json_error_response
 from raccoon.routes import api_bp, json_error, json_reply, require_session_and_db
 from raccoon.routes.proof_scope import spotify_grant_scope
 from raccoon.routes.queue import AdmissionRejected, capture_direct_history, enqueue_command
 from raccoon.schemas import parse_shuffle_request
-from raccoon.services import agent_reorder
+from raccoon.services import agent_reorder, library_review
 from raccoon.services.agent_read import ToolError, utc_text
 from raccoon.services.agent_reorder_preview import ReorderRejected
 from raccoon.services.agent_reorder_reader import read_preview_baseline
@@ -37,18 +36,20 @@ from raccoon.services.owner.direct import sample_shuffle
 from raccoon.services.playlist_lock import lock_configuration_targets
 from raccoon.services.state_service import StateError, StateService
 
-_REVIEWS = "library_shuffle_reviews"
 _CHANGED = "This shuffle changed or expired. Review the playlist again."
 
 
 def review_shuffle(playlist_id, workspace, api, algorithm, options):
     from raccoon.routes.owner import BrowserRead
 
+    g.exact_shuffle_review = True
     login = spotify_grant_scope(workspace)
     if not login:
         return json_error(_CHANGED, 409)
     try:
-        observed = read_preview_baseline(api, playlist_id, workspace.spotify_connection.spotify_id)
+        observed = read_preview_baseline(
+            api, playlist_id, workspace.spotify_connection.spotify_id, require_owner=False,
+        )
         view = LiveActionContextService._shuffle(playlist_id, observed, algorithm, options)
         order, sources, pins, expires = sample_shuffle(
             BrowserRead(workspace.id), playlist_id, observed, algorithm, options,
@@ -56,15 +57,24 @@ def review_shuffle(playlist_id, workspace, api, algorithm, options):
         view["action"]["order"] = order
         if order["changes_spotify"]:
             command = agent_reorder.reorder_command(playlist_id, observed, sources, pins, triggered_by=None)
-            ref, key = secrets.token_hex(32), secrets.token_hex(32)
-            now = time.time()
-            pending = {k: v for k, v in session.get(_REVIEWS, {}).items() if v["expires"] > now and v["login"] == login}
-            pending[ref] = {"login": login, "expires": expires.timestamp(), "key": key,
-                            "command": command.model_dump(mode="json")}
-            session[_REVIEWS] = dict(list(pending.items())[-5:])
+            ref, key = library_review.save(login, command, expires)
             order.update(preview_ref=ref, request_key=key, expires_at=utc_text(expires))
         return jsonify(success=True, context=view)
-    except (ReorderRejected, ToolError, ValidationError):
+    except (ReorderRejected, ToolError) as error:
+        code = {"indistinguishable_copies": "ambiguous_copy", "playlist_needs_review": "check_playlist"}.get(
+            error.code, error.code,
+        )
+        message = {
+            "ambiguous_copy": "Two copies have the same added date. Their positions cannot be verified.",
+            "pin_unresolved": "Check the pinned tracks in Workshop before shuffling.",
+            "too_many_moves": "This shuffle needs too many moves. Try a smaller change.",
+            "missing_date": "Some tracks have no added date. Their positions cannot be verified.",
+            "playlist_busy": "An operation is using this playlist. Try again shortly.",
+            "check_playlist": "Check this playlist in Activity before shuffling.",
+        }.get(code, "Cannot verify this order. Check the playlist and recent activity.")
+        return json_error_response(message, 409, error_code=code, retryable=error.retryable,
+                                   retry_after=error.retry_after_s)
+    except ValidationError:
         return json_error("Cannot verify this order. Check the pins, playlist and recent activity.", 409)
     except Exception as error:
         return json_reply(failure_rejected("shuffle", read_failure(error)))
@@ -80,25 +90,30 @@ def _confirm_order(playlist_id, workspace):
         return json_error("Confirm the exact shuffle shown in the review.", 400)
     ref = decision["preview_ref"]
     login, key = spotify_grant_scope(workspace), request.headers.get("Idempotency-Key")
-    if not login or not key:
+    if not login or not library_review.matches(login, playlist_id, key, ref):
         return json_error(_CHANGED, 409)
-    saved = session.get(_REVIEWS, {}).get(ref)
     with ExitStack() as locks:
         def build(storage):
             # The repository resolves an identical replay before consulting the short-lived review.
-            if (not saved or saved["expires"] <= time.time() or saved["login"] != login or saved["key"] != key
-                    or saved["command"]["playlist_id"] != playlist_id):
+            if library_review.expired(key):
+                # Only a matching, retired decision with no receipt may release an unknown retry.
+                raise AdmissionRejected(json_error_response(
+                    _CHANGED, 409, error_code="shuffle_not_admitted", retryable=False,
+                ))
+            saved = library_review.load(login, ref)
+            if not saved or saved["playlist_id"] != playlist_id:
                 raise AdmissionRejected(json_error(_CHANGED, 409))
             if not lock_configuration_targets(locks, [playlist_id], session=storage):
                 raise AdmissionRejected(json_error("Playlist busy. Try again shortly.", 409))
-            command = WorkshopCommitCommand.model_validate(saved["command"])
+            command = WorkshopCommitCommand.model_validate(saved)
             pins = agent_reorder._pins(storage, BrowserRead(workspace.id), playlist_id)
             if fingerprint(pin_evidence(pins)) != command.reviewed_pin_revision:
                 raise AdmissionRejected(json_error(_CHANGED, 409))
             binding, _ = capture_direct_history(workspace, playlist_id, "shuffle", storage=storage)
             return command, binding
 
-        intent = {"playlist_id": playlist_id, "reviewed_scope": fingerprint(["library-shuffle", ref, login])}
+        intent = {"playlist_id": playlist_id, "action": "playlist.shuffle",
+                  "reviewed_scope": fingerprint(["library-shuffle", ref, login])}
         return enqueue_command(workspace, "workshop_commit", intent, build)
 
 

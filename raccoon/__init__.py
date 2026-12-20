@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import msgspec
 import redis
-from flask import Flask, Request, current_app, request
+from flask import Flask, Request, current_app, g, request
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from flask_migrate import Migrate
@@ -190,6 +190,10 @@ def _init_login_session(app):
     save_session = interface.save_session
 
     def save_login_session(app, session, response):
+        if request.endpoint == "api.live_context" and g.get("exact_shuffle_review"):
+            # The frozen sample is stored separately. A late read must never revive a retired login.
+            response.vary.add("Cookie")
+            return
         if request.endpoint == "api.claim_waitlist_invitation":
             # Claiming an invitation uses its own cookie. A claim that raced
             # logout or SID rotation must never resave the old login session.
@@ -205,9 +209,11 @@ def _init_login_session(app):
 
     interface.save_session = save_login_session
 
+    from raccoon.services.library_review import init_library_reviews
     from raccoon.services.spotify_connect_flow import init_spotify_flow_store
 
     init_spotify_flow_store(app)
+    init_library_reviews(app)
 
 
 def _address_key():

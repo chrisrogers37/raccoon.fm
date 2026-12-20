@@ -743,10 +743,13 @@ class WorkshopCommitService:
             )
             facts["locks"] = locks["status"]
             if status == "saved":
+                intent = execution.operation.payload.get("intent") or {}
+                shuffle = intent.get("action") == "playlist.shuffle"
                 activity = WorkshopCommitService._optional_local_step(
                     execution, "activity", lambda bookkeeping: bookkeeping.activity(
-                        ActivityType.WORKSHOP_COMMIT,
-                        f"Committed workshop changes to '{observed.name}'",
+                        ActivityType.SHUFFLE if shuffle else ActivityType.WORKSHOP_COMMIT,
+                        f"Shuffle completed for '{observed.name}'" if shuffle
+                        else f"Committed workshop changes to '{observed.name}'",
                         playlist_id=playlist_id, playlist_name=observed.name,
                         metadata={"track_count": len(observed.track_uris)},
                     ),
