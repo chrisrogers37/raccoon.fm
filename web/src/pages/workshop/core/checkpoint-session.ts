@@ -18,6 +18,7 @@ type CompletedEdit = Pick<WorkshopState, "baseline" | "working" | "baselineSnaps
   clean: boolean;
   mixed: boolean;
   focusSlot: number;
+  capturedAt: number;
 };
 const checking: View = { mode: "checking" };
 
@@ -47,6 +48,7 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
   let editTicket = 0;
   let pendingEdits: CompletedEdit[] = [];
   let submission: LocalSubmission | null = null;
+  let settlement: { key: string; saved: boolean } | null = null;
   const holdsDraft = () => retained || submission?.live === true;
 
   const set = (next: View) => {
@@ -92,6 +94,7 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
     if (entry.kind === "empty" && !ownsVersion && dirty() && version) return;
     if (ownsVersion && version && sameCheckpoint(version, entry.version)) {
       if (submission?.live || entry.kind === "submission") set({ mode: "review", entry });
+      else if (entry.kind === "unverified") set({ mode: "offer", entry });
       else if (incomplete) warn("Only the earlier order is kept. Source changes stay in this tab.");
       else if (retained) set({ mode: "kept", entry, ...(view.covered !== undefined && { covered: view.covered }) });
       else set({ mode: "ready" });
@@ -132,9 +135,15 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
       observe(entry);
       const waiting = pendingEdits;
       pendingEdits = [];
-      if (!enable && entry.kind === "empty" && ownsVersion) {
-        for (const edit of waiting) recordEdit(active, edit);
+      if (!enable && entry.kind === "empty" && ownsVersion && entry.enabledAt !== undefined) {
+        const current = state();
+        for (const edit of waiting) {
+          if (entry.enabledAt < edit.capturedAt && edit.baseline === current.baseline &&
+              edit.baselineSnapshotId === current.baselineSnapshotId)
+            recordEdit(active, edit);
+        }
       }
+      settleWhenConnected();
     });
   }
   function connect(proof: BrowserProof, current: () => BrowserProof | null) {
@@ -179,10 +188,16 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
     const { baseline, working, baselineSnapshotId, staging, revision, sourceError } = state();
     const mixed = unsupported || !!sourceError || staging.length > 0;
     const focusSlot = key === undefined ? -1 : working.findIndex(row => row.key === key);
-    const edit = { baseline, working, baselineSnapshotId, staging, revision, clean, mixed, focusSlot };
+    const edit = {
+      baseline, working, baselineSnapshotId, staging, revision, clean, mixed, focusSlot, capturedAt: Date.now(),
+    };
     if (authorityPending || (store && enabled && !version)) {
       // Keep at most the latest safe edit and the first unsupported successor.
       // They may only enter an empty slot belonging to previously opted-in storage.
+      if (clean && !mixed) {
+        pendingEdits = [];
+        return;
+      }
       if (pendingEdits.at(-1)?.mixed) return;
       if (mixed) {
         pendingEdits.push(edit);
@@ -257,6 +272,7 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
     });
   }
   function retire() {
+    pendingEdits = [];
     const active = store;
     void afterWrites(async () => {
       if (!active || store !== active || !ownsVersion || !version || !retained || submission?.live) return;
@@ -330,17 +346,30 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
     });
   }
   function resolve(key: string, saved: boolean) {
+    if (submission?.key !== key &&
+        (view.entry?.kind !== "submission" || view.entry.submission.key !== key)) return;
+    settlement = { key, saved };
+    settleWhenConnected();
+  }
+  function settleWhenConnected() {
     const active = store;
+    if (!active || !settlement) return;
     void afterWrites(async () => {
-      if (!active || active !== store) return;
+      if (active !== store || !settlement) return;
+      const confirmed = settlement;
+      const { key, saved } = confirmed;
       const original = submission?.key === key ? submission : null;
       const pending = original ?? (view.entry?.kind === "submission"
         ? { key: view.entry.submission.key, version: view.entry.version } : null);
-      if (pending?.key !== key) return;
+      if (pending?.key !== key) {
+        settlement = null;
+        return;
+      }
       const result = await active.resolveSubmission(playlist, pending.version, saved);
       if (result.kind === "conflict") {
         const latest = await read(active);
         if (store !== active || !("version" in latest)) return;
+        if (settlement === confirmed) settlement = null;
         const successor = original && {
           ...original.version,
           revision: original.version.revision + 1,
@@ -360,7 +389,8 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
         }
         return;
       }
-      if (result.kind !== "committed") return;
+      if (result.kind !== "committed" || store !== active) return;
+      if (settlement === confirmed) settlement = null;
       submission = null;
       version = result.version;
       if (saved) install({ kind: "empty", version });

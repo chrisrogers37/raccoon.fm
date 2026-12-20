@@ -64,8 +64,8 @@ async function tab(context, changes = {}, size = 555) {
         staging: [], sourceError: "", revision: 0 };
       Date.now = () => time;
       const editor = createCheckpointSession("fixture-target", () => state, () => state.working !== baseline);
-      if (connect) editor.connect(proof, () => active);
-      window.openEditor = () => editor.connect(proof, () => active);
+      window.openEditor = () => { window.closeEditor = editor.connect(proof, () => active); };
+      if (connect) window.openEditor();
       window.editor = editor;
       window.cleanEditor = () => { state.working = baseline; };
       window.edit = () => {
@@ -687,6 +687,7 @@ test("an early edit enters a previously opted-in empty slot only", async t => {
     if (optedIn) await optIn(page);
     await page.evaluate(async () => {
       await connectEditor(false);
+      time++;
       edit();
       openEditor();
     });
@@ -698,4 +699,62 @@ test("an early edit enters a previously opted-in empty slot only", async t => {
       assert.equal((await page.evaluate(() => inspect())).kind, "empty");
     }
   }
+});
+
+test("a conclusive refusal while recovery is suspended settles after authority returns", async t => {
+  const context = await isolated(t);
+  const page = await tab(context, {}, 3);
+  await optIn(page);
+  await page.evaluate(() => connectEditor());
+  await page.waitForFunction(() => editor.getSnapshot().mode === "ready");
+  await page.evaluate(() => edit());
+  await page.waitForFunction(() => editor.getSnapshot().mode === "kept");
+  assert.equal(await page.evaluate(() => fenceEditor("before-hide")), true);
+
+  await page.evaluate(() => {
+    closeEditor();
+    editor.resolve("before-hide", false);
+  });
+  assert.equal((await page.evaluate(() => read())).submission.key, "before-hide");
+  await page.evaluate(() => openEditor());
+  await page.waitForFunction(() => editor.getSnapshot().mode === "kept");
+  assert.deepEqual((await page.evaluate(() => inspect())).sources, [2, 0, 1]);
+  assert.equal(await page.evaluate(() => fenceEditor("fresh-review")), true);
+  assert.equal((await page.evaluate(() => read())).submission.key, "fresh-review");
+});
+
+test("discarding an early edit removes the buffer before recovery authority returns", async t => {
+  const context = await isolated(t);
+  const page = await tab(context, {}, 3);
+  await optIn(page);
+  await page.evaluate(async () => {
+    await connectEditor(false);
+    edit();
+    cleanEditor();
+    editor.retire();
+    openEditor();
+  });
+  await page.waitForFunction(() => editor.getSnapshot().mode === "ready");
+  assert.equal((await page.evaluate(() => inspect())).kind, "empty");
+});
+
+test("an opt-in in another tab never records an earlier buffered edit", async t => {
+  const context = await isolated(t);
+  const a = await tab(context, {}, 3);
+  await a.evaluate(async () => {
+    await connectEditor(false);
+    time++;
+    edit();
+  });
+  const b = await tab(context, {}, 3);
+  await b.evaluate(() => { time += 2; });
+  await optIn(b);
+  await a.evaluate(() => {
+    time += 2;
+    openEditor();
+  });
+  await a.waitForFunction(() => editor.getSnapshot().mode === "ready");
+  assert.equal((await a.evaluate(() => inspect())).kind, "empty");
+  await a.evaluate(() => edit());
+  await a.waitForFunction(() => editor.getSnapshot().mode === "kept");
 });

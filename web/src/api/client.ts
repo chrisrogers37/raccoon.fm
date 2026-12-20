@@ -380,7 +380,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
       return { status: "accepted", operation: data.operation };
     }
     // Admission envelopes must never become completed writes merely because their status changed.
-    const requestStatus = (init.method ?? "GET") === "GET" &&
+    const requestStatus = method === "GET" &&
       /^\/api\/workshop\/[^/?]+\/request-status\?kind=workshop_commit$/u.test(path);
     if ("operation_id" in data && !requestStatus)
       throw new ProtocolError(

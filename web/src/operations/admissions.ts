@@ -3,6 +3,7 @@ import type {
   UnidentifiedCreationAcknowledgement,
   UnidentifiedCreatorKind,
 } from "./domain-evidence.ts";
+import { spotifyGrantHeaders } from "../api/client.ts";
 import type { ApiClient, ApiResult } from "../api/client.ts";
 import { terminalOperationStates } from "../api/contracts.ts";
 import type { JsonValue, Operation } from "../api/contracts.ts";
@@ -466,7 +467,7 @@ export function createAdmissionRegistry(
         method: "POST",
         headers: {
           "Idempotency-Key": r.key,
-          ...(r.workshopGrant && { "X-Spotify-Grant-Scope": r.workshopGrant }),
+          ...spotifyGrantHeaders(r.workshopGrant),
           ...(a.continuation && { "X-Workshop-Parent": a.continuation.parentKey }),
         },
         ...(body ? { body } : { json: r.body.value }),

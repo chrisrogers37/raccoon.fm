@@ -213,7 +213,10 @@ def test_workshop_browser_save_fence_survives_lost_admission_reply(
         visit.close()
 
 
-def test_workshop_confirmed_refusal_preserves_the_current_browser_draft(fake, recovery_browser):
+@pytest.mark.parametrize("hide_during_reply", [False, True], ids=["visible", "suspended"])
+def test_workshop_confirmed_refusal_preserves_the_current_browser_draft(
+    fake, recovery_browser, hide_during_reply,
+):
     visit = Visit(recovery_browser, "desktop")
     try:
         visit.log_in()
@@ -224,15 +227,30 @@ def test_workshop_confirmed_refusal_preserves_the_current_browser_draft(fake, re
         expect(page.get_by_text("Draft kept on this browser for 7 days.", exact=True)).to_be_visible()
         desired = _uris(page)
         unchanged = fake.uris(TARGET)
-        page.route(COMMIT, lambda route: route.fulfill(status=400, json={
-            "success": False,
-            "category": "error",
-            "error_code": "fixture_refused",
-            "message": "The harness refused this request before any write.",
-        }), times=1)
+
+        def refuse_before_admission(route):
+            if hide_during_reply:
+                page.evaluate("""() => {
+                    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+                    document.dispatchEvent(new Event('visibilitychange'));
+                }""")
+            route.fulfill(status=400, json={
+                "success": False,
+                "category": "error",
+                "error_code": "fixture_refused",
+                "message": "The harness refused this request before any write.",
+            })
+
+        page.route(COMMIT, refuse_before_admission, times=1)
         with page.expect_response(lambda response: response.url == COMMIT) as declined:
             _review_and_send(page)
         assert declined.value.status == 400
+        expect(_panel(page).get_by_text("The harness refused this request", exact=False).first).to_be_visible()
+        if hide_during_reply:
+            page.evaluate("""() => {
+                delete document.visibilityState;
+                document.dispatchEvent(new Event('visibilitychange'));
+            }""")
         close_tool(page)
         expect(page.get_by_text("Draft kept on this browser for 7 days.", exact=True)).to_be_visible()
         assert _uris(page) == desired and fake.uris(TARGET) == unchanged

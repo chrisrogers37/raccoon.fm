@@ -20,7 +20,7 @@ export type BrowserProof = Omit<CheckpointScope, "playlistId"> & {
   readonly consentEpoch: number;
 };
 
-type Consent = { epoch: number; activation: string | null };
+type Consent = { epoch: number; activation: string | null; enabledAt?: number };
 export type CheckpointVersion = { readonly activation: string; readonly playlist: string; readonly revision: number };
 export type CheckpointSubmission = {
   readonly key: string;
@@ -61,7 +61,8 @@ type UnverifiedSlot = { revision: number; unverified: true };
 type Failure = { kind: "off" | "conflict" | "invalid" | "unavailable" | "incomplete" };
 type WriteResult = Failure | { kind: "committed"; version: Version };
 export type CheckpointRead = Failure |
-  { kind: "empty" | "staged-only" | "unverified"; version: Version } |
+  { kind: "empty"; version: Version; enabledAt?: number } |
+  { kind: "staged-only" | "unverified"; version: Version } |
   { kind: "submission"; version: Version; submission: CheckpointSubmission } | {
   kind: "order";
   version: Version;
@@ -83,7 +84,8 @@ function consent(value: unknown): Consent | null {
   if (!record(value) || !id(value.epoch) ||
       !(value.activation === null || (typeof value.activation === "string" && value.activation)))
     throw new Error("Invalid local consent");
-  return { epoch: value.epoch, activation: value.activation };
+  return { epoch: value.epoch, activation: value.activation,
+    ...(count(value.enabledAt) && { enabledAt: value.enabledAt }) };
 }
 
 function isSubmission(value: unknown): value is CheckpointSubmission {
@@ -163,7 +165,7 @@ export function checkpointStore(
         if (prior && prior.epoch >= epoch) return prior.epoch === epoch && !!prior.activation;
         if (!enable) return false;
         orders.delete(IDBKeyRange.bound([key], [key, []]));
-        settings.put({ epoch, activation: crypto.randomUUID() }, key);
+        settings.put({ epoch, activation: crypto.randomUUID(), enabledAt: now() }, key);
         return true;
       });
       return { kind: result && current() ? "enabled" : "off" };
@@ -202,7 +204,7 @@ export function checkpointStore(
   }
 
   async function access(playlistId: string, change?: Change): Promise<
-    Failure | { kind: "slot"; slot: Slot | UnverifiedSlot; version: Version }
+    Failure | { kind: "slot"; slot: Slot | UnverifiedSlot; version: Version; enabledAt?: number }
   > {
     if (!current()) return { kind: "off" };
     if (!playlistId.trim() || playlistId.length > 255) return { kind: "invalid" };
@@ -250,7 +252,8 @@ export function checkpointStore(
         }
         orders.put(slot, address);
       }
-      return { slot, version: { activation, playlist, revision: slot.revision } };
+      return { slot, version: { activation, playlist, revision: slot.revision },
+        ...(local.enabledAt !== undefined && local.enabledAt <= time && { enabledAt: local.enabledAt }) };
     });
     if (!current()) return { kind: "off" };
     return typeof result === "string" ? { kind: result } : { kind: "slot", ...result };
@@ -268,7 +271,11 @@ export function checkpointStore(
       const { slot, version } = entry;
       if ("unverified" in slot) return { kind: "unverified", version };
       if (slot.submission) return { kind: "submission", version, submission: slot.submission };
-      if (!slot.order) return { kind: slot.incomplete ? "staged-only" : "empty", version };
+      if (!slot.order) {
+        if (slot.incomplete) return { kind: "staged-only", version };
+        return { kind: "empty", version,
+          ...(entry.enabledAt !== undefined && { enabledAt: entry.enabledAt }) };
+      }
       const rows = await restoreStoredOrder(slot.order, {
         scope: { ...owner!, playlistId }, baseline, snapshot, generation: slot.order.generation,
       });

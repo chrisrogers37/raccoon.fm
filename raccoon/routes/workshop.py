@@ -276,9 +276,10 @@ def workshop_current_state(playlist_id, api=None, workspace=None):
     if result.http_status == 200 and "X-Spotify-Grant-Scope" in request.headers:
         if proof_read_scope_changed(workspace):
             return proof_read_scope_error()
-        pending = pending_source_save(db.session, workspace, playlist_id)
-        data["recovery_blocked"] = bool(pending) or OperationRepository().workshop_recovery_blocked(
-            workspace.id, playlist_id,
+        # The receipt lookup can walk the whole save history, so it runs only if nothing else blocks.
+        data["recovery_blocked"] = (
+            OperationRepository().workshop_recovery_blocked(workspace.id, playlist_id)
+            or pending_source_save(db.session, workspace, playlist_id) is not None
         )
     return jsonify(data), result.http_status
 
