@@ -35,6 +35,7 @@ import {
   prepareTasks,
   records,
   removeArchiveCopy,
+  retainedOutcome,
   sourceResult,
   taskOperationKind,
   taskPath,
@@ -1171,7 +1172,7 @@ export function createSourcesController(
           label: x.task.label,
           source: x.task.source,
           operationId: actionFor(x.task.id)?.operationId ?? null,
-          status: x.phase === "refused" ? ("failed" as const) : x.phase,
+          status: retainedOutcome(x),
         })),
       ...state.actions
         .filter(

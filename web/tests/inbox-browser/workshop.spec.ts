@@ -227,6 +227,89 @@ for (const added of [6, 0]) {
   });
 }
 
+for (const interrupted of ["a lost reply", "an unknown Inbox update"]) {
+  test(`retained finds stay separate from the review count after ${interrupted}`, async ({
+    page, backend,
+  }) => {
+    backend.rows = [pending("target", 1, "First Light")];
+    const linked = interrupted === "an unknown Inbox update";
+    const raid = linked ? {
+      id: "collection", name: "Collected discoveries",
+      snapshot_id: "collection-1", baseline_track_uris: [workshopTrack(1).uri],
+    } : null;
+    if (!linked) {
+      await page.route("**/api/playlist/target/raid-status", (route) => route.fulfill({
+        json: { success: true, raid_status: {
+          sources: [], raid_link: null, source_count: 0, max_sources: 10,
+          raid_count_range: [1, 100], drip_count_range: [1, 50],
+        } },
+      }));
+    }
+    await page.route("**/api/workshop/target/source-context?*", (route) => route.fulfill({
+      json: { success: true, target: { id: "target", name: evening }, raid, archive: null },
+    }));
+    const writes: number[] = [];
+    for (const [id, path, kind] of [
+      [801, "workshop/target/commit", "workshop_commit"],
+      [802, "playlist/target/pending-raids/finalize", "workshop_finalize_raids"],
+    ] as const) {
+      const operation = {
+        id, kind, state: "queued", targets: id === 801 ? ["target"] : ["target", "collection"],
+        started_at: null, completed_at: null, progress: {}, result: null,
+        recovery: { available: false, action: null, reason: null },
+      };
+      await page.route(`**/api/${path}`, (route) => {
+        writes.push(id);
+        if (id === 802) {
+          expect(route.request().postDataJSON()).toMatchObject({
+            track_ids: [1], source_playlist_id: raid?.id ?? null,
+          });
+          if (!linked) return fulfill(route, error(503, "Source admission reply unavailable.", "upstream"));
+        }
+        return route.fulfill({ status: 202, json: { success: true, operation_id: id, operation } });
+      });
+      await page.route(`**/api/operations/${id}`, (route) => route.fulfill({
+        json: { success: true, operation: {
+          ...operation,
+          state: id === 801 ? "succeeded" : "needs_attention",
+          result: id === 801 ? {
+            success: true, target_status: "saved", confirmed_batches: 1, total_batches: 1,
+            saved_track_uris: workshopContext().tracks.map(({ uri }) => uri),
+            message: "Target order verified.",
+          } : {
+            success: false, resource: raid?.id, status: "unknown", retryable: false,
+            source_status: "complete", database_status: "unknown", error_code: "database_update_pending",
+            message: "Source removal is verified. The inbox update still needs review.",
+          },
+        } },
+      }));
+    }
+
+    await page.goto("/workshop/target?tool=inbox");
+    const panel = inboxPanel(page);
+    await panel.getByRole("button", { name: "Add all to draft" }).click();
+    await closeInbox(page);
+    await page.getByRole("button", { name: "Review changes", exact: true }).click();
+    await page.getByRole("button", { name: "Save to Spotify", exact: true }).click();
+    const retained = page.getByRole("region", { name: "Retained source work" });
+    await expect(retained).toContainText("· unknown");
+    await retained.getByRole("button", { name: "Open Inbox" }).click();
+    await expect(panel.getByRole("heading", { name: "Left to review (0)" })).toBeVisible();
+    await expect(panel).not.toContainText("No pending tracks");
+    await expect(panel).toContainText("Workshop hasn’t confirmed the Inbox update.");
+    await expect(panel).toContainText("1 selected · unknown");
+    if (linked) {
+      const facts = panel.locator("dl").first();
+      await expect(facts.locator("div").filter({ hasText: "Source playlist" }).locator("dd")).toHaveText("complete");
+      await expect(facts.locator("div").filter({ hasText: "Inbox / database" }).locator("dd")).toHaveText("unknown");
+      await expect(panel.getByText("failed", { exact: true })).toHaveCount(0);
+      await expect(panel.getByRole("button", { name: /Retry|Review failed|Check the same/ })).toHaveCount(0);
+    }
+    await expect(panel.locator("[data-pending-id]")).toHaveCount(0);
+    expect(writes).toEqual([801, 802]);
+  });
+}
+
 for (const timing of [
   "immediately after editing",
   "after row focus returns",

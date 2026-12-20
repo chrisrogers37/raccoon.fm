@@ -6,6 +6,7 @@ import { count, id as positive, record } from "../../../api/guards.ts";
 import type {
   ArchiveReturnReview,
   QueuedAction,
+  RetainedTask,
   SourceContext,
   SourceResult,
   SourceTask,
@@ -211,6 +212,13 @@ export function confirmedDismissal(
     );
   return facts.dismissed_ids;
 }
+// A terminal operation can still leave the Inbox outcome unknown. Keep
+// request phases separate so displaying that fact never enables a replay.
+export function retainedOutcome(item: RetainedTask) {
+  if (item.phase === "failed" && item.result?.status === "unknown") return "unknown";
+  return item.phase === "refused" ? "failed" : item.phase;
+}
+
 export function sourceResult(
   task: Pick<SourceTask, "source">,
   facts: unknown,
