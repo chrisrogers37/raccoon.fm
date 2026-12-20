@@ -7,9 +7,9 @@ from unittest.mock import patch
 
 import pytest
 
-from shuffify.models.agent_preview import AgentPreview
-from shuffify.models.db import JobExecution, Schedule, UpstreamSource, Workspace, db
-from shuffify.models.routine_graph import RoutineGraph
+from raccoon.models.agent_preview import AgentPreview
+from raccoon.models.db import JobExecution, Schedule, UpstreamSource, Workspace, db
+from raccoon.models.routine_graph import RoutineGraph
 from tests.playlist_setup_fixtures import TARGET, SetupSpotify, add_link, add_source
 from tests.routes.test_agent_confirmed_changes import set_write
 from tests.routes.test_agent_oauth import ORIGIN
@@ -35,8 +35,8 @@ def author(db_app):
     workspace = db.session.get(Workspace, wid)
     api = SetupSpotify(owner="owner-a")
     read = observed(("spotify:track:x", "2026-01-01T00:00:00Z"))
-    with (provider(api), patch("shuffify.routes.require_auth", return_value=api),
-          patch("shuffify.services.workshop_commit_service.WorkshopCommitService.read_complete", return_value=read)):
+    with (provider(api), patch("raccoon.routes.require_auth", return_value=api),
+          patch("raccoon.services.workshop_commit_service.WorkshopCommitService.read_complete", return_value=read)):
         yield client, workspace, token, api
 
 
@@ -165,7 +165,7 @@ def test_unsafe_graph_cannot_activate(author, case, monkeypatch):
         approval = reply.json["approval"]
         headers = {}
         if case == "expired":
-            monkeypatch.setattr("shuffify.services.signed_digest._now",
+            monkeypatch.setattr("raccoon.services.signed_digest._now",
                                 lambda now: approval["signature"]["issued_at"] + 601)
         elif case == "changed":
             add_source(workspace, "src2")
@@ -208,8 +208,8 @@ def test_setup_alone_compares_source_limits_and_explicit_false_without_a_save(au
 
 @pytest.mark.parametrize("field", ["source", "collection", "pin"])
 def test_cannot_sign_a_different_setup_than_the_displayed_comparison(author, monkeypatch, field):
-    from shuffify.models.db import TrackLock
-    from shuffify.services import agent_playlist_targets
+    from raccoon.models.db import TrackLock
+    from raccoon.services import agent_playlist_targets
 
     browser, workspace, _, api = author
     source = add_source(workspace, "src1")
@@ -238,7 +238,7 @@ def test_signed_in_draft_is_independent_of_a_spotify_connection(db_app):
     from tests.routes.test_agent_connections import sign_in
 
     browser, _, _ = sign_in(db_app, None)
-    with patch("shuffify.routes.require_auth", side_effect=AssertionError("No provider for drafts")):
+    with patch("raccoon.routes.require_auth", side_effect=AssertionError("No provider for drafts")):
         reply = browser.post("/api/routines/draft", json=DIAMOND)
         assert reply.status_code == 200 and reply.json["routine"]["status"] == "draft", reply.json
     assert db_app.test_client().post("/api/routines/draft", json=DIAMOND).status_code == 401

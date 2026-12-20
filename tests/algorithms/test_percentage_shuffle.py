@@ -8,7 +8,7 @@ import random
 
 import pytest
 
-from shuffify.shuffle_algorithms.percentage import PercentageShuffle
+from raccoon.shuffle_algorithms.percentage import PercentageShuffle
 
 
 class TestPercentageShuffleProperties:

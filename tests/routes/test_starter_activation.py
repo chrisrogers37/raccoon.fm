@@ -9,13 +9,13 @@ import pytest
 from sqlalchemy import event
 
 from config import TestConfig
-from shuffify import create_app
-from shuffify.enums import BrokenReason, ConnectionStatus
-from shuffify.models.db import JobExecution, RoutineActivationReceipt, Schedule, db
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.routine_activation_service import RECEIPT_RETENTION
-from shuffify.services.scheduled_admission import admit_scheduled, build_cadence
-from shuffify.services.track_lock_service import TrackLockService
+from raccoon import create_app
+from raccoon.enums import BrokenReason, ConnectionStatus
+from raccoon.models.db import JobExecution, RoutineActivationReceipt, Schedule, db
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.routine_activation_service import RECEIPT_RETENTION
+from raccoon.services.scheduled_admission import admit_scheduled, build_cadence
+from raccoon.services.track_lock_service import TrackLockService
 from tests.paths import api_path
 from tests.playlist_setup_fixtures import SetupSpotify
 from tests.routes.live_review_helpers import reviewed_run, serving
@@ -84,8 +84,8 @@ def test_signed_fold_slot_and_local_receipt_survive_replay_and_deletion(auth_cli
         def now(cls, tz=None):
             return BEFORE_SLOT
 
-    monkeypatch.setattr("shuffify.services.routine_activation_service.datetime", Clock)
-    with patch("shuffify.routes.require_auth", return_value=starter):
+    monkeypatch.setattr("raccoon.services.routine_activation_service.datetime", Clock)
+    with patch("raccoon.routes.require_auth", return_value=starter):
         request = _review(auth_client)
         assert request["intent"]["starter"]["first_due_at"] == FIRST_SLOT.isoformat()
         altered = {**request, "intent": {**request["intent"], "starter": {
@@ -101,11 +101,11 @@ def test_signed_fold_slot_and_local_receipt_survive_replay_and_deletion(auth_cli
         assert row.definition_changed_at == row.created_at == BEFORE_SLOT
 
     with patch.object(Clock, "now", return_value=FIRST_SLOT):
-        with patch("shuffify.routes.require_auth", return_value=starter):
+        with patch("raccoon.routes.require_auth", return_value=starter):
             assert auth_client.post(api_path(f"{BASE}/activate"), json=request).json["replayed"]
     assert Schedule.query.count() == RoutineActivationReceipt.query.count() == 1
 
-    with patch("shuffify.routes.require_auth", side_effect=AssertionError("lookup called Spotify")):
+    with patch("raccoon.routes.require_auth", side_effect=AssertionError("lookup called Spotify")):
         receipt = _lookup(auth_client)
         assert receipt.json == {
             "success": True, "status": "accepted_current",
@@ -127,7 +127,7 @@ def test_locked_activation_at_exact_due_requires_new_review(auth_client, starter
         def now(cls, tz=None):
             return cls.current
 
-    monkeypatch.setattr("shuffify.services.routine_activation_service.datetime", Clock)
+    monkeypatch.setattr("raccoon.services.routine_activation_service.datetime", Clock)
     if expired_key:
         db.session.add(RoutineActivationReceipt(
             workspace_id=workspace_of("user123").id, request_key="starter-one", payload_hash="a" * 64,
@@ -135,7 +135,7 @@ def test_locked_activation_at_exact_due_requires_new_review(auth_client, starter
             schedule_id=15, schedule_created_at=BEFORE_SLOT - RECEIPT_RETENTION,
         ))
         db.session.commit()
-    with patch("shuffify.routes.require_auth", return_value=starter):
+    with patch("raccoon.routes.require_auth", return_value=starter):
         request = _review(auth_client)
         Clock.current = FIRST_SLOT
         refused = auth_client.post(api_path(f"{BASE}/activate"), json=request)
@@ -153,7 +153,7 @@ def test_locked_activation_at_exact_due_requires_new_review(auth_client, starter
 @pytest.mark.parametrize("target,tracks", [("collab", TRACKS), ("target", [TRACKS[0]] * 3)])
 def test_owned_and_viable_playlist_required(auth_client, starter, target, tracks):
     starter.tracks = tracks
-    with patch("shuffify.routes.require_auth", return_value=starter):
+    with patch("raccoon.routes.require_auth", return_value=starter):
         rejected = auth_client.post(api_path(f"/playlist/{target}/routines/review"), json=_draft())
     assert rejected.status_code == 422
     assert rejected.json["field_errors"][0]["path"] == "definition.target_playlist_id"
@@ -162,14 +162,14 @@ def test_owned_and_viable_playlist_required(auth_client, starter, target, tracks
 
 def test_direct_review_respects_scheduler_pause(auth_client, db_app, starter):
     db_app.config["SCHEDULER_ENABLED"] = False
-    with patch("shuffify.routes.require_auth", return_value=starter):
+    with patch("raccoon.routes.require_auth", return_value=starter):
         response = auth_client.post(api_path(f"{BASE}/review"), json=_draft())
     assert (response.status_code, response.json["error_code"]) == (409, "starter_unavailable")
     assert not starter.calls
 
 
 def test_receipt_lookup_refuses_changed_grant(auth_client, starter):
-    with patch("shuffify.routes.require_auth", return_value=starter):
+    with patch("raccoon.routes.require_auth", return_value=starter):
         request = _review(auth_client)
         response = auth_client.post(api_path(f"{BASE}/activate"), json=request)
     assert response.status_code == 200, response.json
@@ -178,15 +178,15 @@ def test_receipt_lookup_refuses_changed_grant(auth_client, starter):
     connection.status = ConnectionStatus.BROKEN
     connection.broken_reason = BrokenReason.APP_REJECTED
     db.session.commit()
-    with patch("shuffify.routes.require_auth", side_effect=AssertionError("lookup called Spotify")):
+    with patch("raccoon.routes.require_auth", side_effect=AssertionError("lookup called Spotify")):
         assert _lookup(auth_client).json["status"] == "accepted_current"
     connection.status = ConnectionStatus.OK
     connection.broken_reason = None
     connection.credential_generation += 1
     db.session.commit()
-    with patch("shuffify.routes.require_auth", side_effect=AssertionError("lookup called Spotify")):
+    with patch("raccoon.routes.require_auth", side_effect=AssertionError("lookup called Spotify")):
         assert _lookup(auth_client).json["status"] == "unresolved"
-    with patch("shuffify.routes.require_auth", return_value=starter):
+    with patch("raccoon.routes.require_auth", return_value=starter):
         replay = auth_client.post(api_path(f"{BASE}/activate"), json=request)
     assert (replay.status_code, replay.json["error_code"]) == (409, "activation_grant_changed")
 
@@ -214,7 +214,7 @@ def test_duplicate_activation_replays_after_due_during_commit(starter_pg_app, mo
         def now(cls, tz=None):
             return cls.current
 
-    monkeypatch.setattr("shuffify.services.routine_activation_service.datetime", Clock)
+    monkeypatch.setattr("raccoon.services.routine_activation_service.datetime", Clock)
     app = starter_pg_app
     inserting, release, retry_arrived = Event(), Event(), Event()
     provider = StarterSpotify()
@@ -228,7 +228,7 @@ def test_duplicate_activation_replays_after_due_during_commit(starter_pg_app, mo
         retry_arrived.set()
         return client.post(api_path(f"{BASE}/activate"), json=body)
 
-    with app.app_context(), patch("shuffify.routes.require_auth", return_value=provider):
+    with app.app_context(), patch("raccoon.routes.require_auth", return_value=provider):
         workspace = saved_workspace()
         first, second = app.test_client(), app.test_client()
         for client in (first, second):
@@ -260,7 +260,7 @@ def test_duplicate_activation_replays_after_due_during_commit(starter_pg_app, mo
 
 
 def test_existing_starter_cannot_leave_local_calendar_with_timing_only_edit(auth_client, starter):
-    with patch("shuffify.routes.require_auth", return_value=starter):
+    with patch("raccoon.routes.require_auth", return_value=starter):
         accepted = auth_client.post(api_path(f"{BASE}/activate"), json=_review(auth_client))
         assert accepted.status_code == 200, accepted.json
         edit = {
@@ -285,7 +285,7 @@ def test_existing_starter_cannot_leave_local_calendar_with_timing_only_edit(auth
 
 def test_activation_rechecks_pins_after_review(auth_client, starter):
     starter.tracks = list(TRACKS[:2])
-    with patch("shuffify.routes.require_auth", return_value=starter):
+    with patch("raccoon.routes.require_auth", return_value=starter):
         request = _review(auth_client)
         TrackLockService.toggle_lock(workspace_of("user123").id, "target", TRACKS[0], 0)
         refused = auth_client.post(api_path(f"{BASE}/activate"), json=request)
@@ -302,9 +302,9 @@ def test_unchanged_save_after_due_keeps_reviewed_occurrence_eligible(auth_client
         def now(cls, tz=None):
             return cls.current
 
-    monkeypatch.setattr("shuffify.services.routine_activation_service.datetime", Clock)
-    monkeypatch.setattr("shuffify.services.schedule_notifications.now_utc", lambda: Clock.current)
-    with patch("shuffify.routes.require_auth", return_value=starter):
+    monkeypatch.setattr("raccoon.services.routine_activation_service.datetime", Clock)
+    monkeypatch.setattr("raccoon.services.schedule_notifications.now_utc", lambda: Clock.current)
+    with patch("raccoon.routes.require_auth", return_value=starter):
         original = auth_client.post(api_path(f"{BASE}/activate"), json=_review(auth_client))
         assert original.status_code == 200, original.json
         Clock.current = FIRST_SLOT
@@ -353,7 +353,7 @@ def test_manual_starter_replay_checks_grant_under_admission_lock(backend, reques
         # Replace the grant before letting the identical retry reach the queue.
         workspace.spotify_connection.credential_generation += 1
         db.session.commit()
-        with patch("shuffify.services.AuthService.get_authenticated_api", autospec=True) as authenticate:
+        with patch("raccoon.services.AuthService.get_authenticated_api", autospec=True) as authenticate:
             refused = client.post(url, headers=key, json=body)
             assert refused.status_code == 409, refused.json
             assert "starter session changed" in refused.json["message"]

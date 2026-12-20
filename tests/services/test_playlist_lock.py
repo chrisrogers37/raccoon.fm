@@ -1,5 +1,5 @@
 """
-Tests for shuffify.services.playlist_lock.
+Tests for raccoon.services.playlist_lock.
 
 The lock module ships behavior on two paths:
 
@@ -21,7 +21,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from sqlalchemy.exc import OperationalError
 
-from shuffify.services.playlist_lock import (
+from raccoon.services.playlist_lock import (
     _PG_LOCK_NOT_AVAILABLE,
     _playlist_lock_key,
     playlist_configuration_lock,
@@ -77,7 +77,7 @@ class TestPlaylistLockSQLite:
         """SQLite path: yield True, no SQL executed."""
         # The conftest fixtures wire up SQLite, so _is_postgres()
         # returns False and we use the process-local mutex.
-        with patch("shuffify.services.playlist_lock.db") as fake_db:
+        with patch("raccoon.services.playlist_lock.db") as fake_db:
             fake_db.engine.dialect.name = "sqlite"
             with playlist_lock("any_playlist") as acquired:
                 assert acquired is True
@@ -92,7 +92,7 @@ class TestPlaylistLockSQLite:
                 entered.set()
                 assert release.wait(2)
 
-        with patch("shuffify.services.playlist_lock._is_postgres", return_value=False):
+        with patch("raccoon.services.playlist_lock._is_postgres", return_value=False):
             with ThreadPoolExecutor(max_workers=1) as pool:
                 future = pool.submit(holder)
                 assert entered.wait(2)
@@ -108,9 +108,9 @@ class TestPlaylistLockSQLite:
                 assert acquired is True
 
     def test_release_after_exception_and_discard_unused_key(self):
-        from shuffify.services.playlist_lock import _local_locks
+        from raccoon.services.playlist_lock import _local_locks
 
-        with patch("shuffify.services.playlist_lock._is_postgres", return_value=False):
+        with patch("raccoon.services.playlist_lock._is_postgres", return_value=False):
             with pytest.raises(RuntimeError):
                 with playlist_lock("exception-target"):
                     raise RuntimeError("failed")
@@ -119,7 +119,7 @@ class TestPlaylistLockSQLite:
                 assert acquired is True
 
     def test_same_context_nested_target_reuses_outer_lock(self):
-        with patch("shuffify.services.playlist_lock._is_postgres", return_value=False):
+        with patch("raccoon.services.playlist_lock._is_postgres", return_value=False):
             with playlist_lock("nested-target") as outer:
                 assert outer is True
                 with playlist_lock("nested-target", timeout_s=0) as inner:
@@ -131,7 +131,7 @@ class TestPlaylistLockSQLite:
                 assert acquired is True
 
     def test_copied_context_does_not_grant_another_thread_ownership(self):
-        with patch("shuffify.services.playlist_lock._is_postgres", return_value=False):
+        with patch("raccoon.services.playlist_lock._is_postgres", return_value=False):
             with playlist_lock("copied-target") as acquired:
                 assert acquired is True
                 context = copy_context()
@@ -140,7 +140,7 @@ class TestPlaylistLockSQLite:
                     assert result.result(timeout=2) is False
 
     def test_execution_and_configuration_namespaces_are_independent(self):
-        with patch("shuffify.services.playlist_lock._is_postgres", return_value=False):
+        with patch("raccoon.services.playlist_lock._is_postgres", return_value=False):
             with playlist_lock("target") as execution:
                 assert execution
                 with ThreadPoolExecutor(max_workers=1) as pool:
@@ -152,7 +152,7 @@ class TestPlaylistLockSQLite:
                     assert not pool.submit(_try_configuration, "target").result(timeout=2)
 
     def test_configuration_lock_reentrant_without_early_release(self):
-        with patch("shuffify.services.playlist_lock._is_postgres", return_value=False):
+        with patch("raccoon.services.playlist_lock._is_postgres", return_value=False):
             with playlist_configuration_lock("target") as outer:
                 assert outer
                 with playlist_configuration_lock("target", timeout_s=0) as inner:
@@ -191,7 +191,7 @@ class TestPlaylistLockPostgres:
         """Happy path: pg_advisory_lock returns → acquired=True →
         unlock is issued on the same connection."""
         fake_db, conn = self._patched_db(lock_outcome=None)
-        with patch("shuffify.services.playlist_lock.db", fake_db):
+        with patch("raccoon.services.playlist_lock.db", fake_db):
             with playlist_lock("pid_1") as acquired:
                 assert acquired is True
 
@@ -212,7 +212,7 @@ class TestPlaylistLockPostgres:
         fake_db, conn = self._patched_db(
             lock_outcome=_operational_error(_PG_LOCK_NOT_AVAILABLE)
         )
-        with patch("shuffify.services.playlist_lock.db", fake_db):
+        with patch("raccoon.services.playlist_lock.db", fake_db):
             with playlist_lock("pid_2", timeout_s=0.01) as acquired:
                 assert acquired is False
 
@@ -230,7 +230,7 @@ class TestPlaylistLockPostgres:
         fake_db, conn = self._patched_db(
             lock_outcome=_operational_error("08006")  # connection failure
         )
-        with patch("shuffify.services.playlist_lock.db", fake_db):
+        with patch("raccoon.services.playlist_lock.db", fake_db):
             with pytest.raises(OperationalError):
                 with playlist_lock("pid_x"):
                     pytest.fail("body must not execute on unexpected error")
@@ -240,7 +240,7 @@ class TestPlaylistLockPostgres:
         """If the wrapped block raises, the lock must still be
         released and the connection closed."""
         fake_db, conn = self._patched_db(lock_outcome=None)
-        with patch("shuffify.services.playlist_lock.db", fake_db):
+        with patch("raccoon.services.playlist_lock.db", fake_db):
             with pytest.raises(RuntimeError, match="boom"):
                 with playlist_lock("pid_3"):
                     raise RuntimeError("boom")
@@ -254,7 +254,7 @@ class TestPlaylistLockPostgres:
 
     def test_nested_target_uses_one_connection_and_one_unlock(self):
         fake_db, conn = self._patched_db()
-        with patch("shuffify.services.playlist_lock.db", fake_db):
+        with patch("raccoon.services.playlist_lock.db", fake_db):
             with playlist_lock("pid_nested") as outer:
                 assert outer is True
                 with playlist_lock("pid_nested", timeout_s=0) as inner:
@@ -270,7 +270,7 @@ class TestPlaylistLockPostgres:
 
     def test_configuration_uses_distinct_advisory_key(self):
         fake_db, conn = self._patched_db()
-        with patch("shuffify.services.playlist_lock.db", fake_db):
+        with patch("raccoon.services.playlist_lock.db", fake_db):
             with playlist_lock("target") as execution:
                 assert execution
             with playlist_configuration_lock("target") as configuration:

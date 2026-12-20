@@ -34,7 +34,7 @@ class LeftThisMachine(RuntimeError):
 def on_this_machine(host) -> bool:
     """Whether a lookup or connection names this machine: what the app
     counts as loopback, or a server binding."""
-    from shuffify.loopback import is_loopback_host
+    from raccoon.loopback import is_loopback_host
 
     return host in _BINDINGS or is_loopback_host(host)
 

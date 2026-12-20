@@ -2,7 +2,7 @@
 
 import pytest
 
-from shuffify.models.db import db
+from raccoon.models.db import db
 
 # The tables whose rows a workspace owns.
 WORKSPACE_TABLES = {

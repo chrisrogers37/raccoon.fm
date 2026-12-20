@@ -8,7 +8,7 @@ import random
 
 import pytest
 
-from shuffify.shuffle_algorithms.stratified import StratifiedShuffle
+from raccoon.shuffle_algorithms.stratified import StratifiedShuffle
 
 
 class TestStratifiedShuffleProperties:
@@ -293,7 +293,7 @@ class TestStratifiedVsBalancedComparison:
 
     def test_stratified_keeps_sections_intact(self):
         """Stratified should keep section tracks together, unlike Balanced."""
-        from shuffify.shuffle_algorithms.balanced import BalancedShuffle
+        from raccoon.shuffle_algorithms.balanced import BalancedShuffle
 
         tracks = [{'uri': f't{i}'} for i in range(8)]
 

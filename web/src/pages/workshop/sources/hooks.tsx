@@ -13,7 +13,7 @@ import type { QueuedAction } from "./types";
 import { OperationRestoration } from "../../../components/results/OperationRestoration";
 import { OperationView } from "../../routines/OperationView";
 import { record } from "../../../api/guards";
-import { playlistId } from "./model";
+import { playlistId, retainedOutcome } from "./model";
 export function SourceActor({
   controller: c,
   children,
@@ -139,9 +139,11 @@ function ReadFeedback({
 export function ActionReceipt({
   controller: c,
   action,
+  outcome = action.phase,
 }: {
   controller: WorkshopController;
   action: QueuedAction;
+  outcome?: QueuedAction["phase"];
 }) {
   const { t } = useSources(c),
     retryWait = useRetry(action.retryUntil),
@@ -150,7 +152,7 @@ export function ActionReceipt({
   return (
     <section className="sh-sources-receipt" aria-label={action.label}>
       <h4>{action.label}</h4>
-      <p>{action.phase.replaceAll("_", " ")}</p>
+      <p>{outcome.replaceAll("_", " ")}</p>
       {action.error && <p className="sh-sources-error">{action.error}</p>}
       {action.phase === "unknown" && (
         <>
@@ -333,7 +335,7 @@ export function Continuations({
             {item.task.source?.id ?? "No linked collection"}
           </p>
           <p>
-            {item.task.selectedCount} selected · {item.phase}
+            {item.task.selectedCount} selected · {retainedOutcome(item)}
           </p>
           <Link to={`/activity#run-${item.targetOperationId}`}>
             Target save #{item.targetOperationId}
@@ -388,7 +390,7 @@ export function Continuations({
           {state.actions
             .filter((x) => x.id === item.task.id)
             .map((action) => (
-              <ActionReceipt key={action.id} controller={c} action={action} />
+              <ActionReceipt key={action.id} controller={c} action={action} outcome={retainedOutcome(item)} />
             ))}
         </article>
       ))}

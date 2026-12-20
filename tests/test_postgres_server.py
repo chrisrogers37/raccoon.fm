@@ -6,7 +6,7 @@ fixture into it. None starts PostgreSQL: the integration tests that use the fixt
 
 import pytest
 
-URL_VARIABLE = "SHUFFIFY_TEST_POSTGRES_URL"
+URL_VARIABLE = "RACCOON_TEST_POSTGRES_URL"
 
 
 @pytest.mark.parametrize("url", [

@@ -7,15 +7,15 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from shuffify.enums import PendingRaidStatus
-from shuffify.models.db import PendingRaidTrack, ScrapedPlaylistCache, UpstreamSource, db
-from shuffify.services.pending_raid_service import PendingRaidSelectionError
+from raccoon.enums import PendingRaidStatus
+from raccoon.models.db import PendingRaidTrack, ScrapedPlaylistCache, UpstreamSource, db
+from raccoon.services.pending_raid_service import PendingRaidSelectionError
 from tests.services.operations.test_crash_recovery import uri
 from tests.workspaces import new_workspace
 
 
 def helpers():
-    return importlib.import_module('shuffify.services.operations.executors.collect_storage')
+    return importlib.import_module('raccoon.services.operations.executors.collect_storage')
 
 
 @pytest.fixture
@@ -121,7 +121,7 @@ def test_local_raid_receipt_keeps_required_staging_when_optional_activity_fails(
     def broken(*args, **kwargs):
         raise ValueError('optional logging unavailable')
 
-    monkeypatch.setattr('shuffify.services.activity_log_service.ActivityLogService.log', broken)
+    monkeypatch.setattr('raccoon.services.activity_log_service.ActivityLogService.log', broken)
     actions = {'pending_stage': {'target_playlist_id': 'target', 'tracks': [{'uri': uri(1)}]},
                'source_tracking': [], 'scraper_cache': [],
                'activities': [{'activity_type': 'raid', 'description': 'Collected', 'metadata': {}}]}
@@ -149,7 +149,7 @@ def test_local_drip_receipt_returns_exact_promoted_ids_and_lock_reconciliation(o
 
 
 def test_optional_receipt_never_swallows_durable_control(owner, monkeypatch):
-    from shuffify.services.operations.repository import LeaseLost
+    from raccoon.services.operations.repository import LeaseLost
 
     store = helpers()
     error = LeaseLost('lease was lost')
@@ -157,7 +157,7 @@ def test_optional_receipt_never_swallows_durable_control(owner, monkeypatch):
     def broken(*args, **kwargs):
         raise error
 
-    monkeypatch.setattr('shuffify.services.activity_log_service.ActivityLogService.log', broken)
+    monkeypatch.setattr('raccoon.services.activity_log_service.ActivityLogService.log', broken)
     actions = {'pending_stage': {'target_playlist_id': 'target', 'tracks': []}, 'source_tracking': [],
                'scraper_cache': [], 'activities': [{'activity_type': 'raid', 'description': 'Collected'}]}
     with Session(db.engine) as storage, pytest.raises(LeaseLost) as caught:

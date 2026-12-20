@@ -9,10 +9,10 @@ import pytest
 from flask import Flask
 from requests import Response
 
-from shuffify.models.db import Schedule, db
-from shuffify.services.operations.repository import BusyOperation, OperationRepository
-from shuffify.spotify.http_client import SpotifyHTTPClient
-from shuffify.worker import OperationWorker
+from raccoon.models.db import Schedule, db
+from raccoon.services.operations.repository import BusyOperation, OperationRepository
+from raccoon.spotify.http_client import SpotifyHTTPClient
+from raccoon.worker import OperationWorker
 from tests.services.operations.test_crash_recovery import Crash, World, expire_lease, uri
 from tests.services.operations.test_queued_direct_services import api_for
 from tests.services.operations.test_repository import postgres_repository as postgres_repository

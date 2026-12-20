@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local end-to-end harness for shuffify.
+# Local end-to-end harness for raccoon.fm.
 #
 # Runs the real app the way production is shaped -- PostgreSQL, Redis, the
 # worker scheduler on, a new database built from the models by `flask create-schema`,
@@ -87,6 +87,7 @@ for _port in "${APP_PORT}" "${API_PORT}" "${FAKE_SPOTIFY_PORT}" "${FAKE_GOOGLE_P
 done
 PG_PORT=54329
 REDIS_PORT=63799
+# Existing local checkouts keep their harness cluster and fixtures. CI passes a fresh database URL.
 DB_NAME=shuffify_harness
 DB_USER=shuffify
 VIOLATIONS="${STATE}/netguard-violations.log"
@@ -244,9 +245,9 @@ harness_cmd() {
     WORKER_CONTROL_PORT="${WORKER_CONTROL_PORT}"
     SENTRY_DSN=
     PYTHONPATH="${REPO_ROOT}/harness/netguard"
-    SHUFFIFY_NETGUARD=1
-    SHUFFIFY_NETGUARD_ALLOW_PORTS="${ALLOW_PORTS}"
-    SHUFFIFY_NETGUARD_LOG="${VIOLATIONS}"
+    RACCOON_NETGUARD=1
+    RACCOON_NETGUARD_ALLOW_PORTS="${ALLOW_PORTS}"
+    RACCOON_NETGUARD_LOG="${VIOLATIONS}"
     "${secrets[@]}"
     "${mail[@]}"
     "${overrides[@]}"
@@ -335,9 +336,18 @@ stop_postgres() {
   fi
 }
 
+owns_redis() {
+  local pid
+  [[ -s "${STATE}/redis/redis.pid" ]] || return 1
+  read -r pid < "${STATE}/redis/redis.pid" || return 1
+  [[ "${pid}" =~ ^[1-9][0-9]*$ ]] || return 1
+  redis-cli -h 127.0.0.1 -p "${REDIS_PORT}" --raw info server | tr -d '\r' | grep -Fx "process_id:${pid}" >/dev/null
+}
+
 start_redis() {
   mkdir -p "${STATE}/redis"
   if redis-cli -h 127.0.0.1 -p "${REDIS_PORT}" ping >/dev/null 2>&1; then
+    owns_redis || die "Redis port ${REDIS_PORT} is in use outside this checkout"
     return
   fi
   command -v redis-server >/dev/null || die "redis-server not found"
@@ -346,16 +356,19 @@ start_redis() {
     --daemonize yes --dir "${STATE}/redis" \
     --pidfile "${STATE}/redis/redis.pid" --logfile "${STATE}/redis/redis.log"
   for _ in $(seq 50); do
-    redis-cli -h 127.0.0.1 -p "${REDIS_PORT}" ping >/dev/null 2>&1 && return
+    owns_redis 2>/dev/null && return
     sleep 0.1
   done
   die "Redis did not start; see ${STATE}/redis/redis.log"
 }
 
 stop_redis() {
-  if redis-cli -h 127.0.0.1 -p "${REDIS_PORT}" ping >/dev/null 2>&1; then
+  if owns_redis 2>/dev/null; then
     log "stopping Redis"
-    redis-cli -h 127.0.0.1 -p "${REDIS_PORT}" shutdown nosave >/dev/null 2>&1 || true
+    if ! redis-cli -h 127.0.0.1 -p "${REDIS_PORT}" shutdown nosave >/dev/null 2>&1 || owns_redis 2>/dev/null; then
+      log "failed to stop harness Redis"
+      return 1
+    fi
   fi
 }
 
@@ -377,10 +390,10 @@ start_services() {
 migrate() {
   local py="$1"
   log "building a new database (flask create-schema), then applying migrations (flask db upgrade)"
-  # SHUFFIFY_MIGRATION_STEP exempts these processes from the schema-at-head
+  # RACCOON_MIGRATION_STEP exempts these processes from the schema-at-head
   # check they exist to satisfy; the scheduler has no business running here.
   # create-schema leaves a database that already has a revision as it is.
-  { harness_cmd "${py}" SHUFFIFY_MIGRATION_STEP=1 SCHEDULER_ENABLED=false -- "${py}" -m flask \
+  { harness_cmd "${py}" RACCOON_MIGRATION_STEP=1 SCHEDULER_ENABLED=false -- "${py}" -m flask \
       && "${HARNESS_CMD[@]}" create-schema && "${HARNESS_CMD[@]}" db upgrade; } \
     >"${STATE}/migrate.log" 2>&1 \
     || { tail -40 "${STATE}/migrate.log" >&2; die "migrations failed; see ${STATE}/migrate.log"; }
@@ -438,7 +451,7 @@ launch_proc() {
 require_netguard() {
   local py="$1"
   run_harness "${py}" -- "${py}" -c \
-    'import socket, sys; sys.exit(0 if getattr(socket, "SHUFFIFY_NETGUARD_ACTIVE", False) else 1)' \
+    'import socket, sys; sys.exit(0 if getattr(socket, "RACCOON_NETGUARD_ACTIVE", False) else 1)' \
     || die "the network guard is not active in harness processes"
 }
 
@@ -452,9 +465,9 @@ start_fake_spotify() {
   clean_env "${py}"
   HARNESS_CMD=("${CLEAN_ENV[@]}"
     PYTHONPATH="${REPO_ROOT}/harness/netguard"
-    SHUFFIFY_NETGUARD=1
-    SHUFFIFY_NETGUARD_ALLOW_PORTS="${FAKE_SPOTIFY_PORT}"
-    SHUFFIFY_NETGUARD_LOG="${VIOLATIONS}"
+    RACCOON_NETGUARD=1
+    RACCOON_NETGUARD_ALLOW_PORTS="${FAKE_SPOTIFY_PORT}"
+    RACCOON_NETGUARD_LOG="${VIOLATIONS}"
     "${py}" -m harness.fake_spotify --port "${FAKE_SPOTIFY_PORT}")
   launch_proc fake-spotify "${FAKE_SPOTIFY_URL}/_fake/health"
 }
@@ -480,9 +493,9 @@ start_fake_google() {
   clean_env "${py}"
   HARNESS_CMD=("${CLEAN_ENV[@]}"
     PYTHONPATH="${REPO_ROOT}/harness/netguard"
-    SHUFFIFY_NETGUARD=1
-    SHUFFIFY_NETGUARD_ALLOW_PORTS="${FAKE_GOOGLE_PORT}"
-    SHUFFIFY_NETGUARD_LOG="${VIOLATIONS}"
+    RACCOON_NETGUARD=1
+    RACCOON_NETGUARD_ALLOW_PORTS="${FAKE_GOOGLE_PORT}"
+    RACCOON_NETGUARD_LOG="${VIOLATIONS}"
     "${py}" -m harness.fake_google --port "${FAKE_GOOGLE_PORT}" --redirect-uri "${GOOGLE_REDIRECT_URI}")
   launch_proc fake-google "${FAKE_GOOGLE_URL}/_fake/health"
 }
@@ -553,7 +566,7 @@ start_worker() {
   local py="$1"
   stop_proc worker
   log "starting the operation worker on ${WORKER_CONTROL_URL}"
-  harness_cmd "${py}" -- "${py}" -m shuffify.worker
+  harness_cmd "${py}" -- "${py}" -m raccoon.worker
   launch_proc worker "${WORKER_CONTROL_URL}/health"
 }
 
@@ -693,15 +706,17 @@ cmd_setup() {
 }
 
 cmd_down() {
+  local status=0
   stop_proc frontend
   stop_proc app
   stop_proc worker
   stop_proc fake-spotify
   stop_proc fake-google
   if [[ "${SERVICES}" == local ]]; then
-    stop_redis
+    stop_redis || status=$?
     stop_postgres
   fi
+  return "${status}"
 }
 
 cmd_status() {
@@ -757,8 +772,8 @@ cmd_e2e() {
   log "behaviour tests against ${APP_URL} and the fakes"
   # The two settings that say where Playwright's browser is, when either is set,
   # and GITHUB_ACTIONS, which the browser launches read (tests/e2e/test_pages.py).
-  harness_cmd "${py}" SHUFFIFY_E2E_APP_URL="${APP_URL}" SHUFFIFY_E2E_FAKE_URL="${FAKE_SPOTIFY_URL}" \
-    SHUFFIFY_E2E_FAKE_GOOGLE_URL="${FAKE_GOOGLE_URL}" \
+  harness_cmd "${py}" RACCOON_E2E_APP_URL="${APP_URL}" RACCOON_E2E_FAKE_URL="${FAKE_SPOTIFY_URL}" \
+    RACCOON_E2E_FAKE_GOOGLE_URL="${FAKE_GOOGLE_URL}" \
     ${PLAYWRIGHT_BROWSERS_PATH:+"PLAYWRIGHT_BROWSERS_PATH=${PLAYWRIGHT_BROWSERS_PATH}"} \
     ${XDG_CACHE_HOME:+"XDG_CACHE_HOME=${XDG_CACHE_HOME}"} \
     ${GITHUB_ACTIONS:+"GITHUB_ACTIONS=${GITHUB_ACTIONS}"} -- \

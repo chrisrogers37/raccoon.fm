@@ -11,7 +11,7 @@ from flask import Flask
 from sqlalchemy import event, text
 from sqlalchemy.exc import IntegrityError
 
-from shuffify.services.scheduler_service import (
+from raccoon.services.scheduler_service import (
     ScheduleError,
     ScheduleNotFoundError,
     SchedulerService,
@@ -22,7 +22,7 @@ from tests.workspaces import new_workspace
 @pytest.fixture
 def workspace(app_context):
     """Create a test user in the database."""
-    from shuffify.models.db import JobExecution, Schedule, SpotifyConnection, User, Workspace, db
+    from raccoon.models.db import JobExecution, Schedule, SpotifyConnection, User, Workspace, db
 
     # Clean up any leftover data from previous tests
     JobExecution.query.delete()
@@ -219,7 +219,7 @@ class TestSchedulerServiceDelete:
 @pytest.fixture
 def foreign_key_database():
     """Use a fresh local database with FK enforcement on every connection."""
-    from shuffify.models.db import db
+    from raccoon.models.db import db
 
     app = Flask("schedule-deletion-integrity")
     app.config.update(
@@ -251,7 +251,7 @@ def foreign_key_database():
 @pytest.fixture
 def schedule_deletion_records(foreign_key_database):
     """Two schedules with multiple executions, linked and manual snapshots."""
-    from shuffify.models.db import (
+    from raccoon.models.db import (
         JobExecution,
         PlaylistSnapshot,
         Schedule,
@@ -315,7 +315,7 @@ class TestSchedulerServiceDeleteIntegrity:
     def test_retains_snapshots_and_removes_job_only_after_commit(
         self, schedule_deletion_records
     ):
-        from shuffify.models.db import JobExecution, PlaylistSnapshot, Schedule, db
+        from raccoon.models.db import JobExecution, PlaylistSnapshot, Schedule, db
 
         records = schedule_deletion_records
         calls = []
@@ -365,7 +365,7 @@ class TestSchedulerServiceDeleteIntegrity:
     def test_database_failure_rolls_back_and_preserves_running_job(
         self, schedule_deletion_records, failing_table, operation
     ):
-        from shuffify.models.db import JobExecution, PlaylistSnapshot, Schedule, db
+        from raccoon.models.db import JobExecution, PlaylistSnapshot, Schedule, db
 
         records = schedule_deletion_records
         # Fail actual SQL, including a late schedule DELETE during commit.
@@ -394,7 +394,7 @@ class TestSchedulerServiceDeleteIntegrity:
     def test_wrong_owner_does_not_mutate_snapshots_or_remove_job(
         self, schedule_deletion_records
     ):
-        from shuffify.models.db import JobExecution, PlaylistSnapshot, Schedule
+        from raccoon.models.db import JobExecution, PlaylistSnapshot, Schedule
 
         records = schedule_deletion_records
         with patch.object(SchedulerService, "_remove_apscheduler_job") as remove_job:
@@ -416,7 +416,7 @@ class TestSchedulerServiceRegistration:
 
     def test_create_registers_job(self, workspace, app_context):
         with patch(
-            "shuffify.scheduler.add_job_for_schedule"
+            "raccoon.scheduler.add_job_for_schedule"
         ) as mock_add:
             schedule = SchedulerService.create_schedule(
                 workspace_id=workspace.id,
@@ -432,11 +432,11 @@ class TestSchedulerServiceRegistration:
     def test_delete_removes_job_after_db_delete(
         self, sample_schedule, app_context
     ):
-        from shuffify.models.db import Schedule
+        from raccoon.models.db import Schedule
 
         sid = sample_schedule.id
         with patch(
-            "shuffify.scheduler.remove_job_for_schedule"
+            "raccoon.scheduler.remove_job_for_schedule"
         ) as mock_remove:
             SchedulerService.delete_schedule(
                 sid, sample_schedule.workspace_id
@@ -448,9 +448,9 @@ class TestSchedulerServiceRegistration:
         self, sample_schedule, app_context
     ):
         with patch(
-            "shuffify.scheduler.remove_job_for_schedule"
+            "raccoon.scheduler.remove_job_for_schedule"
         ) as mock_remove, patch(
-            "shuffify.scheduler.add_job_for_schedule"
+            "raccoon.scheduler.add_job_for_schedule"
         ) as mock_add:
             result = SchedulerService.update_schedule(
                 sample_schedule.id,
@@ -471,9 +471,9 @@ class TestSchedulerServiceRegistration:
             is_enabled=False,
         )
         with patch(
-            "shuffify.scheduler.remove_job_for_schedule"
+            "raccoon.scheduler.remove_job_for_schedule"
         ) as mock_remove, patch(
-            "shuffify.scheduler.add_job_for_schedule"
+            "raccoon.scheduler.add_job_for_schedule"
         ) as mock_add:
             result = SchedulerService.update_schedule(
                 sample_schedule.id,
@@ -490,7 +490,7 @@ class TestSchedulerServiceRegistration:
         """A scheduler-registration failure is swallowed and logged, so the
         create still succeeds -- the DB is the source of truth."""
         with patch(
-            "shuffify.scheduler.add_job_for_schedule",
+            "raccoon.scheduler.add_job_for_schedule",
             side_effect=KeyError("ConflictingId"),
         ):
             schedule = SchedulerService.create_schedule(

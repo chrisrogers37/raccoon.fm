@@ -8,13 +8,13 @@ from unittest.mock import patch as mock_patch
 
 import pytest
 
-from shuffify.enums import ActivityType, JobType
-from shuffify.models.agent_preview import AgentPreview
-from shuffify.models.db import ActivityLog, JobExecution, RoutineActivationReceipt, Schedule, Workspace, db
-from shuffify.services import agent_writes, routine_policy, scheduler_service
-from shuffify.services.agent_read import make_ref
-from shuffify.services.owner import schedules
-from shuffify.services.schedule_utils import schedule_revision
+from raccoon.enums import ActivityType, JobType
+from raccoon.models.agent_preview import AgentPreview
+from raccoon.models.db import ActivityLog, JobExecution, RoutineActivationReceipt, Schedule, Workspace, db
+from raccoon.services import agent_writes, routine_policy, scheduler_service
+from raccoon.services.agent_read import make_ref
+from raccoon.services.owner import schedules
+from raccoon.services.schedule_utils import schedule_revision
 from tests.paths import api_path
 from tests.playlist_setup_fixtures import TARGET, SetupSpotify, add_link, add_pair, add_source
 from tests.routes.live_review_helpers import reviewed_delete
@@ -32,7 +32,7 @@ def test_stale_browser_delete_refused_like_hosted_preview(db_app):
     client, wid, token, grant = connected(db_app)
     set_write(client, grant, True)
     api = SetupSpotify(owner="owner-a")
-    with provider(api), mock_patch("shuffify.routes.require_auth", return_value=api):
+    with provider(api), mock_patch("raccoon.routes.require_auth", return_value=api):
         def send(tool, args):
             return call(db_app, token, tool, args)
 
@@ -400,7 +400,7 @@ def test_simultaneous_browser_deletions_recover_the_same_receipt(postgres_app):
         return acquire(*args, **kwargs)
 
     api = SetupSpotify(owner="owner-a")
-    with mock_patch("shuffify.routes.require_auth", return_value=api):
+    with mock_patch("raccoon.routes.require_auth", return_value=api):
         with mock_patch.object(scheduler_service, "playlist_lock", synchronize), ThreadPoolExecutor(2) as pool:
             pending = [pool.submit(client.delete, path, json=review) for client in (first, second)]
             replies = [result.result(timeout=15) for result in pending]
@@ -468,7 +468,7 @@ def test_starter_review_binds_first_due_and_checks_playlist_again(owner, db_app,
                 def now(cls, tz=None):
                     return after
 
-            monkeypatch.setattr("shuffify.services.routine_activation_service.datetime", Clock)
+            monkeypatch.setattr("raccoon.services.routine_activation_service.datetime", Clock)
             assert _apply(send, preview)["error"]["code"] == "review_expired"
         elif change == "not_viable":
             api.tracks = [api.tracks[0]] * 3

@@ -12,15 +12,15 @@ from unittest.mock import MagicMock, Mock, create_autospec, patch
 import pytest
 from werkzeug.exceptions import ServiceUnavailable
 
-from shuffify.enums import ActivityType
-from shuffify.models.db import ActivityLog, WorkshopSession, db
-from shuffify.models.playlist import Playlist
-from shuffify.services import PlaylistAccessError, workshop_session_service
-from shuffify.services.base import commit_failure
-from shuffify.services.shuffle_service import ShuffleResult
-from shuffify.services.workspace_control import withdraw_workspace
-from shuffify.spotify.api import SpotifyAPI
-from shuffify.spotify.exceptions import SpotifyTokenExpiredError
+from raccoon.enums import ActivityType
+from raccoon.models.db import ActivityLog, WorkshopSession, db
+from raccoon.models.playlist import Playlist
+from raccoon.services import PlaylistAccessError, workshop_session_service
+from raccoon.services.base import commit_failure
+from raccoon.services.shuffle_service import ShuffleResult
+from raccoon.services.workspace_control import withdraw_workspace
+from raccoon.spotify.api import SpotifyAPI
+from raccoon.spotify.exceptions import SpotifyTokenExpiredError
 from tests.mutable_spotify import uri
 from tests.paths import api_path
 from tests.workspaces import connected_workspace_stub, workspace_of
@@ -70,10 +70,10 @@ def _make_mock_playlist():
 class TestWorkshopPreviewShuffle:
     """Tests for POST /workshop/<playlist_id>/preview-shuffle."""
 
-    @patch("shuffify.is_db_available")
-    @patch("shuffify.routes.get_db_workspace")
-    @patch("shuffify.routes.require_auth")
-    @patch("shuffify.routes.workshop.ShuffleService")
+    @patch("raccoon.is_db_available")
+    @patch("raccoon.routes.get_db_workspace")
+    @patch("raccoon.routes.require_auth")
+    @patch("raccoon.routes.workshop.ShuffleService")
     def test_preview_shuffle_returns_shuffled_uris(
         self,
         mock_shuffle_svc,
@@ -126,9 +126,9 @@ class TestWorkshopPreviewShuffle:
         )
         assert response.status_code == 401
 
-    @patch("shuffify.is_db_available")
-    @patch("shuffify.routes.get_db_workspace")
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.is_db_available")
+    @patch("raccoon.routes.get_db_workspace")
+    @patch("raccoon.routes.require_auth")
     def test_preview_shuffle_requires_json_body(
         self,
         mock_auth,
@@ -150,10 +150,10 @@ class TestWorkshopPreviewShuffle:
         )
         assert response.status_code == 400
 
-    @patch("shuffify.is_db_available")
-    @patch("shuffify.routes.get_db_workspace")
-    @patch("shuffify.routes.require_auth")
-    @patch("shuffify.routes.workshop.ShuffleService")
+    @patch("raccoon.is_db_available")
+    @patch("raccoon.routes.get_db_workspace")
+    @patch("raccoon.routes.require_auth")
+    @patch("raccoon.routes.workshop.ShuffleService")
     def test_preview_refuses_a_section_count_outside_the_algorithm_range(
         self,
         mock_shuffle_svc,
@@ -205,13 +205,13 @@ class TestWorkshopCommit:
     @pytest.fixture
     def authorized(self):
         with (
-            patch("shuffify.is_db_available", return_value=True),
+            patch("raccoon.is_db_available", return_value=True),
             patch(
-                "shuffify.routes.get_db_workspace",
+                "raccoon.routes.get_db_workspace",
                 return_value=connected_workspace_stub(id=1, **{"spotify_connection.spotify_id": "user123"}),
             ),
-            patch("shuffify.routes.require_auth", return_value=Mock()) as auth,
-            patch("shuffify.routes.workshop.WorkshopCommitService") as service,
+            patch("raccoon.routes.require_auth", return_value=Mock()) as auth,
+            patch("raccoon.routes.workshop.WorkshopCommitService") as service,
         ):
             yield service, auth
 
@@ -227,11 +227,11 @@ class TestWorkshopCommit:
     ):
         api = create_autospec(SpotifyAPI, instance=True, spec_set=True)
         with (
-            patch("shuffify.routes.require_auth", autospec=True, return_value=api),
-            patch("shuffify.is_db_available", autospec=True, return_value=db_available),
-            patch("shuffify.routes.get_db_workspace", autospec=True, return_value=None),
+            patch("raccoon.routes.require_auth", autospec=True, return_value=api),
+            patch("raccoon.is_db_available", autospec=True, return_value=db_available),
+            patch("raccoon.routes.get_db_workspace", autospec=True, return_value=None),
             patch(
-                "shuffify.routes.workshop.WorkshopCommitService",
+                "raccoon.routes.workshop.WorkshopCommitService",
                 autospec=True,
                 spec_set=True,
             ) as service,
@@ -261,7 +261,7 @@ class TestWorkshopCommit:
         if status == "already_applied":
             provider.playlists["playlist123"] = list(uris)
             baseline = [uri(3)]  # Already-applied takes precedence over stale baseline.
-        with patch("shuffify.routes.require_auth", autospec=True, side_effect=AssertionError("Admission used Spotify")):
+        with patch("raccoon.routes.require_auth", autospec=True, side_effect=AssertionError("Admission used Spotify")):
             response = post_and_run(
                 auth_client, provider, api_path("/workshop/playlist123/commit"),
                 json={"baseline_track_uris": baseline, "track_uris": uris},
@@ -289,7 +289,7 @@ class TestWorkshopCommit:
             "baseline_snapshot_id": "reviewed-revision",
             "reviewed_mode": "replace",
         }
-        with patch("shuffify.routes.workshop.enqueue_command") as enqueue:
+        with patch("raccoon.routes.workshop.enqueue_command") as enqueue:
             enqueue.return_value = {"success": True}, 202
             response = auth_client.post(api_path("/workshop/playlist123/commit"), json=body)
             assert response.status_code == 409
@@ -349,7 +349,7 @@ class TestWorkshopCommit:
     def test_commit_accepts_full_baseline_and_draft(self, auth_client):
         order = [uri(i) for i in range(10_000)]
         payload = {"baseline_track_uris": order, "track_uris": list(reversed(order))}
-        with patch("shuffify.routes.workshop.enqueue_command", autospec=True, return_value=({}, 202)) as enqueue:
+        with patch("raccoon.routes.workshop.enqueue_command", autospec=True, return_value=({}, 202)) as enqueue:
             response = auth_client.post(api_path("/workshop/playlist123/commit"), json=payload)
         assert response.status_code == 202
         assert enqueue.call_args.args[2] == {"playlist_id": "playlist123", **payload}
@@ -402,7 +402,7 @@ class TestWorkshopCommit:
         assert provider.writes == []
 
     def test_partial_target_result_retains_counts_after_worker_rollback(self, auth_client, provider):
-        from shuffify.spotify.exceptions import SpotifyWriteRejectedError
+        from raccoon.spotify.exceptions import SpotifyWriteRejectedError
         from tests.mutable_spotify import uri
         from tests.queued_operations import post_and_run, scoped_history
 
@@ -430,7 +430,7 @@ class TestWorkshopCommit:
         assert scoped_history(auth_client, "playlist123") is None
 
     def test_unknown_target_outcome_requires_review_without_replaying_write(self, auth_client, provider):
-        from shuffify.spotify.exceptions import SpotifyWriteUnverifiedError
+        from raccoon.spotify.exceptions import SpotifyWriteUnverifiedError
         from tests.mutable_spotify import uri
         from tests.queued_operations import post_and_run, scoped_history
 
@@ -506,7 +506,7 @@ class TestWorkshopCommit:
     def test_current_state_serializes_read_only_result(
         self, authenticated_client, authorized
     ):
-        from shuffify.services.workshop_commit_service import WorkshopTargetResult
+        from raccoon.services.workshop_commit_service import WorkshopTargetResult
 
         service, _ = authorized
         service.return_value.read_current.return_value = WorkshopTargetResult(
@@ -532,7 +532,7 @@ class TestWorkshopCommit:
     )
     def test_requires_auth(self, client, method, path):
         with patch(
-            "shuffify.routes.workshop.WorkshopCommitService",
+            "raccoon.routes.workshop.WorkshopCommitService",
             autospec=True,
             spec_set=True,
         ) as service:
@@ -569,8 +569,8 @@ class TestWorkshopPreviewShuffleBounds:
         ({"tracks": []}, "'tracks' array"),
     ])
     def test_invalid_lists_rejected_before_auth_and_shuffle(self, auth_client, payload, message_field):
-        with patch("shuffify.routes.require_auth") as auth, patch(
-            "shuffify.routes.workshop.ShuffleService.execute", autospec=True
+        with patch("raccoon.routes.require_auth") as auth, patch(
+            "raccoon.routes.workshop.ShuffleService.execute", autospec=True
         ) as execute:
             response = self._preview(auth_client, **payload)
 
@@ -591,7 +591,7 @@ class TestWorkshopPreviewShuffleBounds:
         if lock_all:
             payload["locked_positions"] = {str(i): track_uri for i, track_uri in enumerate(track_uris)}
 
-        with patch("shuffify.routes.require_auth", return_value=MagicMock(spec=SpotifyAPI)):
+        with patch("raccoon.routes.require_auth", return_value=MagicMock(spec=SpotifyAPI)):
             response = self._preview(auth_client, **payload)
 
         assert response.status_code == 200
@@ -607,8 +607,8 @@ class TestSavedSessionTrackBounds:
         ("put", "/workshop/sessions/1", "update_session"),
     ])
     def test_oversized_lists_rejected_before_auth_and_persistence(self, auth_client, method, route, service):
-        with patch("shuffify.routes.require_auth") as auth, patch(
-            f"shuffify.routes.workshop.WorkshopSessionService.{service}", autospec=True
+        with patch("raccoon.routes.require_auth") as auth, patch(
+            f"raccoon.routes.workshop.WorkshopSessionService.{service}", autospec=True
         ) as persist:
             response = getattr(auth_client, method)(
                 api_path(route),
@@ -631,7 +631,7 @@ class TestSavedSessionTrackBounds:
         ({}, []),
     ])
     def test_save_persists_the_full_order(self, auth_client, fields, expected):
-        with patch("shuffify.routes.require_auth", return_value=MagicMock(spec=SpotifyAPI)):
+        with patch("raccoon.routes.require_auth", return_value=MagicMock(spec=SpotifyAPI)):
             response = auth_client.post(
                 api_path("/workshop/p1/sessions"), json={"session_name": "Saved", **fields}
             )
@@ -647,7 +647,7 @@ class TestSavedSessionTrackBounds:
         ({}, []),
     ])
     def test_update_replaces_the_full_order(self, auth_client, fields, expected):
-        with patch("shuffify.routes.require_auth", return_value=MagicMock(spec=SpotifyAPI)):
+        with patch("raccoon.routes.require_auth", return_value=MagicMock(spec=SpotifyAPI)):
             saved = auth_client.post(
                 api_path("/workshop/p1/sessions"),
                 json={"session_name": "Original", "track_uris": [uri(1)]},
@@ -685,7 +685,7 @@ class TestDraftOccurrences:
     def test_round_trip_and_legacy_replacement(self, auth_client, count):
         body = self.payload(count)
         create = api_path("/workshop/p1/sessions")
-        with patch("shuffify.routes.require_auth", return_value=MagicMock(spec=SpotifyAPI)):
+        with patch("raccoon.routes.require_auth", return_value=MagicMock(spec=SpotifyAPI)):
             saved = auth_client.post(create, json=body).get_json()["session"]
             item = api_path(f"/workshop/sessions/{saved['id']}")
             assert saved["occurrence_map"] == body["occurrence_map"]
@@ -709,7 +709,7 @@ class TestDraftOccurrences:
             assert auth_client.delete(item, json={"expected_revision": revision}).status_code == 200
 
     def test_write_receipt_outlives_newer_updates_and_deletion(self, auth_client, monkeypatch):
-        monkeypatch.setattr("shuffify.routes.require_auth", lambda: MagicMock(spec=SpotifyAPI))
+        monkeypatch.setattr("raccoon.routes.require_auth", lambda: MagicMock(spec=SpotifyAPI))
         listing = api_path("/workshop/p1/sessions")
         body = self.payload()
         create_id = body["draft_write_id"]
@@ -763,7 +763,7 @@ class TestDraftOccurrences:
             del body["occurrence_map"]["sources"]
         else:
             body["occurrence_map"].update(invalid)
-        with patch("shuffify.routes.require_auth") as auth:
+        with patch("raccoon.routes.require_auth") as auth:
             assert auth_client.post(api_path("/workshop/p1/sessions"), json=body).status_code == 400
             assert auth_client.put(api_path("/workshop/sessions/1"), json=body).status_code == 400
             auth.assert_not_called()
@@ -772,8 +772,8 @@ class TestDraftOccurrences:
 class TestSaveWorkshopSession:
     """POST /workshop/<playlist_id>/sessions"""
 
-    @patch("shuffify.routes.require_auth")
-    def test_save_logs_the_user_by_internal_id(self, mock_auth, auth_client, shuffify_logs):
+    @patch("raccoon.routes.require_auth")
+    def test_save_logs_the_user_by_internal_id(self, mock_auth, auth_client, raccoon_logs):
         mock_auth.return_value = MagicMock()
         resp = auth_client.post(
             api_path("/workshop/p1/sessions"),
@@ -781,14 +781,14 @@ class TestSaveWorkshopSession:
         )
         assert resp.status_code == 200
         workspace_id = workspace_of("user123").id
-        assert f"Workspace {workspace_id} saved workshop session 'Evening' for playlist p1" in shuffify_logs.text
-        assert f"save workshop session 'Evening' for workspace {workspace_id}, playlist p1" in shuffify_logs.text
-        assert "user123" not in shuffify_logs.text
+        assert f"Workspace {workspace_id} saved workshop session 'Evening' for playlist p1" in raccoon_logs.text
+        assert f"save workshop session 'Evening' for workspace {workspace_id}, playlist p1" in raccoon_logs.text
+        assert "user123" not in raccoon_logs.text
 
 
 @pytest.mark.parametrize("method", ["post", "put", "delete"])
 def test_workshop_session_write_is_fenced_when_withdrawal_wins(auth_client, monkeypatch, method):
-    monkeypatch.setattr("shuffify.routes.require_auth", lambda: MagicMock(spec=SpotifyAPI))
+    monkeypatch.setattr("raccoon.routes.require_auth", lambda: MagicMock(spec=SpotifyAPI))
     body = {"session_name": "New", "track_uris": [uri(2)]}
     save_path = api_path("/workshop/p1/sessions")
     if method == "post":
@@ -823,7 +823,7 @@ def test_workshop_session_write_is_fenced_when_withdrawal_wins(auth_client, monk
     ("post", ActivityType.WORKSHOP_SESSION_SAVE), ("delete", ActivityType.WORKSHOP_SESSION_DELETE),
 ])
 def test_workshop_audit_rolls_back_with_the_write(auth_client, monkeypatch, method, activity_type):
-    monkeypatch.setattr("shuffify.routes.require_auth", lambda: MagicMock(spec=SpotifyAPI))
+    monkeypatch.setattr("raccoon.routes.require_auth", lambda: MagicMock(spec=SpotifyAPI))
     path = api_path("/workshop/p1/sessions")
     body = {"session_name": "Saved", "track_uris": [uri(1)]}
     if method == "delete":
@@ -841,7 +841,7 @@ def test_workshop_audit_rolls_back_with_the_write(auth_client, monkeypatch, meth
     def rollback(operation_name, error_type):
         assert ActivityLog.query.filter_by(activity_type=activity_type).count() == 1
         assert WorkshopSession.query.count() == (1 if method == "post" else 0)
-        from shuffify.models.db import WorkshopDraftWrite
+        from raccoon.models.db import WorkshopDraftWrite
         assert WorkshopDraftWrite.query.count() == 1
         db.session.rollback()
         raise commit_failure(error_type, operation_name)
@@ -856,7 +856,7 @@ def test_workshop_audit_rolls_back_with_the_write(auth_client, monkeypatch, meth
 
 
 def test_workshop_save_survives_optional_audit_failure(auth_client, monkeypatch):
-    monkeypatch.setattr("shuffify.routes.require_auth", lambda: MagicMock(spec=SpotifyAPI))
+    monkeypatch.setattr("raccoon.routes.require_auth", lambda: MagicMock(spec=SpotifyAPI))
     log_activity = workshop_session_service.ActivityLogService.log
 
     def fail_after_staging(*args, **kwargs):
@@ -871,11 +871,11 @@ def test_workshop_save_survives_optional_audit_failure(auth_client, monkeypatch)
 
 
 def test_ambiguous_baseline_uses_newly_observed_rows_with_their_version():
-    from shuffify.routes.contexts import _workshop_baseline
+    from raccoon.routes.contexts import _workshop_baseline
 
     cached = [{"uri": uri(1), "added_at": None, "name": "Old"}] * 2
     fresh = [dict(row, name="Fresh") for row in cached]
-    with patch("shuffify.routes.contexts.WorkshopCommitService") as service:
+    with patch("raccoon.routes.contexts.WorkshopCommitService") as service:
         service.return_value.read_complete.return_value = SimpleNamespace(tracks=fresh, snapshot_id="new")
         rows, version = _workshop_baseline(object(), "p1", "user", cached)
         assert version == "new"

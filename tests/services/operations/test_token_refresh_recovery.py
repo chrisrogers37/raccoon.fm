@@ -6,13 +6,13 @@ import pytest
 import requests
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import Workspace
-from shuffify.services.token_service import TokenService
-from shuffify.spotify.api import SpotifyAPI
-from shuffify.spotify.auth import SpotifyAuthManager, TokenInfo
-from shuffify.spotify.credentials import SpotifyCredentials
-from shuffify.spotify.exceptions import SpotifyReadTransientError, SpotifyTokenError
-from shuffify.worker import OperationWorker
+from raccoon.models.db import Workspace
+from raccoon.services.token_service import TokenService
+from raccoon.spotify.api import SpotifyAPI
+from raccoon.spotify.auth import SpotifyAuthManager, TokenInfo
+from raccoon.spotify.credentials import SpotifyCredentials
+from raccoon.spotify.exceptions import SpotifyReadTransientError, SpotifyTokenError
+from raccoon.worker import OperationWorker
 from tests.services.operations.test_worker_finalization import terminal as terminal
 
 
@@ -31,7 +31,7 @@ def test_expired_refresh_network_and_server_failures_are_transient(monkeypatch, 
             raise failure('Private transport detail')
         return response(failure, {'error_description': 'Private server detail'})
 
-    monkeypatch.setattr('shuffify.spotify.auth.requests.post', post)
+    monkeypatch.setattr('raccoon.spotify.auth.requests.post', post)
     monkeypatch.setattr('requests.sessions.Session.request', lambda self, method, url, **kwargs: post(url, **kwargs))
     with pytest.raises(SpotifyReadTransientError) as caught:
         manager.refresh_token(TokenInfo('expired', 'Bearer', 0, refresh_token='fake-refresh'))
@@ -51,7 +51,7 @@ def test_a_real_expired_worker_token_503_defers_then_reuses_the_same_operation(d
         refreshes.append(True)
         return responses.pop(0)
 
-    monkeypatch.setattr('shuffify.spotify.auth.requests.post', post)
+    monkeypatch.setattr('raccoon.spotify.auth.requests.post', post)
     monkeypatch.setattr('requests.sessions.Session.request', lambda self, method, url, **kwargs: post(url, **kwargs))
 
     def handler(runtime):
@@ -80,7 +80,7 @@ def test_a_real_expired_worker_token_503_defers_then_reuses_the_same_operation(d
 def test_invalid_grant_remains_an_auth_failure(monkeypatch):
     manager = SpotifyAuthManager(SpotifyCredentials('fake-id'))
     monkeypatch.setattr(
-        'shuffify.spotify.auth.requests.post', lambda *a, **kw: response(400, {'error': 'invalid_grant'}),
+        'raccoon.spotify.auth.requests.post', lambda *a, **kw: response(400, {'error': 'invalid_grant'}),
     )
     with pytest.raises(SpotifyTokenError):
         manager.refresh_token(TokenInfo('expired', 'Bearer', 0, refresh_token='fake-refresh'))
@@ -95,7 +95,7 @@ def test_401_refresh_503_defers_worker_instead_of_needs_attention(db_app, termin
 
     credentials = SpotifyCredentials('fake-id')
     manager = SpotifyAuthManager(credentials)
-    monkeypatch.setattr('shuffify.spotify.auth.requests.post', lambda *a, **kw: response(503, {
+    monkeypatch.setattr('raccoon.spotify.auth.requests.post', lambda *a, **kw: response(503, {
         'error_description': 'Temporary refresh outage',
     }))
 
@@ -131,7 +131,7 @@ def test_401_refresh_503_defers_worker_instead_of_needs_attention(db_app, termin
 
 
 def test_refresh_503_during_terminal_verification_defers_without_attention_or_replay(db_app, terminal, monkeypatch):
-    from shuffify.services.operations.runtime import OperationRuntime
+    from raccoon.services.operations.runtime import OperationRuntime
     from tests.services.operations.test_read_deferral_budget import make_due
     from tests.services.operations.test_worker_finalization import Handler
 

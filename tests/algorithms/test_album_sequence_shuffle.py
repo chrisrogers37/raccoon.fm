@@ -8,7 +8,7 @@ import random
 
 import pytest
 
-from shuffify.shuffle_algorithms.album_sequence import AlbumSequenceShuffle
+from raccoon.shuffle_algorithms.album_sequence import AlbumSequenceShuffle
 
 
 class TestAlbumSequenceShuffleProperties:

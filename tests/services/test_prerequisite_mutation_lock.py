@@ -5,11 +5,11 @@ from datetime import datetime, timezone
 
 import pytest
 
-from shuffify.models.db import RaidPlaylistLink, UpstreamSource, db
-from shuffify.services.playlist_lock import PlaylistBusyError
-from shuffify.services.playlist_pair_service import PlaylistPairService
-from shuffify.services.raid_link_service import RaidLinkService
-from shuffify.services.upstream_source_service import UpstreamSourceNotFoundError, UpstreamSourceService
+from raccoon.models.db import RaidPlaylistLink, UpstreamSource, db
+from raccoon.services.playlist_lock import PlaylistBusyError
+from raccoon.services.playlist_pair_service import PlaylistPairService
+from raccoon.services.raid_link_service import RaidLinkService
+from raccoon.services.upstream_source_service import UpstreamSourceNotFoundError, UpstreamSourceService
 from tests.workspaces import new_workspace
 
 
@@ -45,7 +45,7 @@ def test_commit_mutators_refuse_busy_target_before_writing(owner, monkeypatch, m
         assert timeout_s > 0
         yield False
 
-    monkeypatch.setattr("shuffify.services.playlist_lock.playlist_configuration_lock", busy)
+    monkeypatch.setattr("raccoon.services.playlist_lock.playlist_configuration_lock", busy)
     actions = {
         "source_add": lambda: UpstreamSourceService.add_source(owner.id, "target", "new"),
         "search_add": lambda: UpstreamSourceService.add_search_source(owner.id, "target", "new query"),
@@ -75,7 +75,7 @@ def test_staged_mutations_do_not_acquire_inner_lock(owner, monkeypatch):
         raise AssertionError("commit=False must remain under its caller's lock")
         yield  # pragma: no cover
 
-    monkeypatch.setattr("shuffify.services.playlist_lock.playlist_configuration_lock", forbidden)
+    monkeypatch.setattr("raccoon.services.playlist_lock.playlist_configuration_lock", forbidden)
     source = UpstreamSourceService.add_source(owner.id, "target", "source", commit=False)
     link = RaidLinkService.create_link(owner.id, "target", "collection", commit=False)
     pair = PlaylistPairService.create_pair(owner.id, "target", "archive", commit=False)
@@ -101,7 +101,7 @@ def test_implicit_target_delete_refuses_reused_id_on_another_target(owner, monke
         ))
         yield True
 
-    monkeypatch.setattr("shuffify.services.playlist_lock.playlist_configuration_lock", replace_while_waiting)
+    monkeypatch.setattr("raccoon.services.playlist_lock.playlist_configuration_lock", replace_while_waiting)
     with pytest.raises(UpstreamSourceNotFoundError):
         UpstreamSourceService.delete_source(source_id, owner.id)
     replacement = db.session.get(UpstreamSource, source_id, populate_existing=True)

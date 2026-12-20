@@ -13,16 +13,16 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from sqlalchemy.exc import OperationalError
 
-from shuffify.spotify.auth import (
+from raccoon.spotify.auth import (
     DEFAULT_SCOPES,
     SpotifyAuthManager,
     TokenInfo,
     code_challenge,
     new_code_verifier,
 )
-from shuffify.spotify.credentials import SpotifyCredentials
-from shuffify.spotify.dispatch_guard import guard_spotify_dispatch, raised_by_dispatch_guard
-from shuffify.spotify.exceptions import (
+from raccoon.spotify.credentials import SpotifyCredentials
+from raccoon.spotify.dispatch_guard import guard_spotify_dispatch, raised_by_dispatch_guard
+from raccoon.spotify.exceptions import (
     SpotifyAuthError,
     SpotifyReadTransientError,
     SpotifyTokenError,
@@ -309,7 +309,7 @@ class TestSpotifyAuthManagerGetAuthUrl:
 class TestSpotifyAuthManagerExchangeCode:
     """Tests for exchange_code method."""
 
-    @patch("shuffify.spotify.auth.requests.post")
+    @patch("raccoon.spotify.auth.requests.post")
     def test_exchange_code_success(
         self,
         mock_post,
@@ -327,7 +327,7 @@ class TestSpotifyAuthManagerExchangeCode:
         assert token.access_token == valid_token_data["access_token"]
         mock_post.assert_called_once()
 
-    @patch("shuffify.spotify.auth.requests.post")
+    @patch("raccoon.spotify.auth.requests.post")
     def test_the_exchange_sends_the_client_id_and_the_verifier_in_the_body_and_nothing_in_a_header(
         self,
         mock_post,
@@ -371,7 +371,7 @@ class TestSpotifyAuthManagerExchangeCode:
             )
 
     @pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
-    @patch("shuffify.spotify.auth.requests.post")
+    @patch("raccoon.spotify.auth.requests.post")
     def test_a_redirect_from_the_token_endpoint_is_a_plain_token_error(
         self, mock_post, auth_manager, status
     ):
@@ -384,7 +384,7 @@ class TestSpotifyAuthManagerExchangeCode:
         assert type(raised.value) is SpotifyTokenError
         mock_post.return_value.json.assert_not_called()
 
-    @patch("shuffify.spotify.auth.requests.post")
+    @patch("raccoon.spotify.auth.requests.post")
     def test_exchange_code_api_returns_error(
         self,
         mock_post,
@@ -401,7 +401,7 @@ class TestSpotifyAuthManagerExchangeCode:
                 "bad_code", code_verifier=RFC_VERIFIER, redirect_uri=REDIRECT
             )
 
-    @patch("shuffify.spotify.auth.requests.post")
+    @patch("raccoon.spotify.auth.requests.post")
     def test_exchange_code_network_failure(
         self,
         mock_post,
@@ -419,7 +419,7 @@ class TestSpotifyAuthManagerExchangeCode:
 class TestSpotifyAuthManagerRefreshToken:
     """Tests for refresh_token method."""
 
-    @patch("shuffify.spotify.auth.requests.post")
+    @patch("raccoon.spotify.auth.requests.post")
     def test_refresh_token_success(
         self,
         mock_post,
@@ -438,7 +438,7 @@ class TestSpotifyAuthManagerRefreshToken:
 
         assert new_token.access_token == "new_access_token"
 
-    @patch("shuffify.spotify.auth.requests.post")
+    @patch("raccoon.spotify.auth.requests.post")
     def test_refresh_preserves_refresh_token_when_absent(
         self,
         mock_post,
@@ -472,7 +472,7 @@ class TestSpotifyAuthManagerRefreshToken:
             auth_manager.refresh_token(token)
         assert "no refresh_token" in str(exc_info.value)
 
-    @patch("shuffify.spotify.auth.requests.post")
+    @patch("raccoon.spotify.auth.requests.post")
     def test_refresh_token_api_failure(
         self,
         mock_post,
@@ -489,7 +489,7 @@ class TestSpotifyAuthManagerRefreshToken:
         with pytest.raises(SpotifyTokenError):
             auth_manager.refresh_token(token)
 
-    @patch("shuffify.spotify.auth.requests.post")
+    @patch("raccoon.spotify.auth.requests.post")
     def test_refresh_token_network_error(
         self,
         mock_post,
@@ -503,7 +503,7 @@ class TestSpotifyAuthManagerRefreshToken:
         with pytest.raises(SpotifyTokenError):
             auth_manager.refresh_token(token)
 
-    @patch("shuffify.spotify.auth.requests.post")
+    @patch("raccoon.spotify.auth.requests.post")
     def test_a_refresh_sends_the_client_id_in_the_body_and_nothing_in_a_header(
         self, mock_post, auth_manager, valid_token_data
     ):
@@ -523,7 +523,7 @@ class TestSpotifyAuthManagerRefreshToken:
         assert kwargs["allow_redirects"] is False
 
     @pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
-    @patch("shuffify.spotify.auth.requests.post")
+    @patch("raccoon.spotify.auth.requests.post")
     def test_a_redirect_from_the_token_endpoint_is_a_plain_token_error_never_a_transient_one(
         self, mock_post, auth_manager, valid_token_data, status
     ):
@@ -549,7 +549,7 @@ class TestSpotifyAuthManagerEnsureValidToken:
 
         assert result.access_token == token.access_token
 
-    @patch("shuffify.spotify.auth.requests.post")
+    @patch("raccoon.spotify.auth.requests.post")
     def test_ensure_valid_token_refreshes_expired_token(
         self,
         mock_post,
@@ -575,7 +575,7 @@ class TestSpotifyAuthManagerEnsureValidToken:
 class TestSpotifyAuthManagerRevokeToken:
     """Tests for revoke_token method (RFC 7009 best-effort)."""
 
-    @patch("shuffify.spotify.auth.requests.post")
+    @patch("raccoon.spotify.auth.requests.post")
     def test_revoke_token_returns_true_on_200(self, mock_post, auth_manager):
         """Provider accepts revocation (HTTP 200)."""
         mock_post.return_value = _mock_response(200)
@@ -593,7 +593,7 @@ class TestSpotifyAuthManagerRevokeToken:
         assert kwargs["timeout"] == 2
         assert kwargs["allow_redirects"] is False
 
-    @patch("shuffify.spotify.auth.requests.post")
+    @patch("raccoon.spotify.auth.requests.post")
     def test_revoke_token_returns_false_on_non_200(
         self,
         mock_post,
@@ -606,7 +606,7 @@ class TestSpotifyAuthManagerRevokeToken:
 
         assert result is False
 
-    @patch("shuffify.spotify.auth.requests.post")
+    @patch("raccoon.spotify.auth.requests.post")
     def test_revoke_token_returns_false_on_network_error(
         self,
         mock_post,
@@ -619,7 +619,7 @@ class TestSpotifyAuthManagerRevokeToken:
 
         assert result is False
 
-    @patch("shuffify.spotify.auth.requests.post")
+    @patch("raccoon.spotify.auth.requests.post")
     def test_revoke_token_returns_false_on_timeout(
         self,
         mock_post,

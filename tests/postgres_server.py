@@ -6,7 +6,7 @@ runs them in its PostgreSQL integration step, where the runner's PostgreSQL bina
 
 The fixture yields the URL of a server on this machine, from one of two places:
 
-* ``SHUFFIFY_TEST_POSTGRES_URL``, an isolated local database that the caller already runs; or
+* ``RACCOON_TEST_POSTGRES_URL``, an isolated local database that the caller already runs; or
 * a throwaway cluster that ``initdb`` and ``pg_ctl`` from PATH start on a free loopback port for
   one test module and stop after it.
 
@@ -30,7 +30,7 @@ LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
 @pytest.fixture(scope="module")
 def postgres_url():
-    supplied = os.environ.get("SHUFFIFY_TEST_POSTGRES_URL")
+    supplied = os.getenv("RACCOON_TEST_POSTGRES_URL") or os.getenv("SHUFFIFY_TEST_POSTGRES_URL")
     if supplied:
         assert sa.make_url(supplied).host in LOCAL_HOSTS, "Use a local PostgreSQL test server."
         yield supplied
@@ -38,8 +38,8 @@ def postgres_url():
     initdb = shutil.which("initdb")
     pg_bin = Path(initdb).parent if initdb else None
     if pg_bin is None or not (pg_bin / "pg_ctl").is_file():
-        pytest.skip("Local PostgreSQL binaries or SHUFFIFY_TEST_POSTGRES_URL are required.")
-    with tempfile.TemporaryDirectory(prefix="shuffify-queue-pg-") as directory:
+        pytest.skip("Local PostgreSQL binaries or RACCOON_TEST_POSTGRES_URL are required.")
+    with tempfile.TemporaryDirectory(prefix="raccoon-queue-pg-") as directory:
         data = Path(directory) / "data"
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))

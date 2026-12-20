@@ -8,11 +8,11 @@ from sqlalchemy import insert, select, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from shuffify.models.agent_grant import AgentCredential, AgentGrant, AgentHistory, AgentWorkspaceAccess
-from shuffify.models.db import db
-from shuffify.routes.agent_auth import agent_grant_required
-from shuffify.services import account_closure, account_maintenance, agent_grants
-from shuffify.services.workspace_control import set_workspace_paused, withdraw_workspace
+from raccoon.models.agent_grant import AgentCredential, AgentGrant, AgentHistory, AgentWorkspaceAccess
+from raccoon.models.db import db
+from raccoon.routes.agent_auth import agent_grant_required
+from raccoon.services import account_closure, account_maintenance, agent_grants
+from raccoon.services.workspace_control import set_workspace_paused, withdraw_workspace
 from tests.routes.test_spotify_app import postgres_app as postgres_app
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
 from tests.workspaces import make_workspace, session_values
@@ -223,7 +223,7 @@ def test_management_needs_a_google_session(agent_app):
 
 def test_joining_the_waitlist_does_not_sign_in_or_grant_mcp_access(agent_app):
     client = agent_app.test_client()
-    with patch("shuffify.routes.waitlist.waitlist_telegram.notify"):
+    with patch("raccoon.routes.waitlist.waitlist_telegram.notify"):
         joined = client.post("/api/waitlist", json={"email": "waiting@example.test"})
     assert joined.status_code == 202 and joined.json["accepted"] is True
 
@@ -279,7 +279,7 @@ def test_a_client_name_or_header_cannot_widen_a_grant(agent_app, owner):
 
 def test_authentication_failure_to_reach_the_database_is_a_retryable_503(agent_app):
     error = OperationalError("select", {}, Exception("secret detail"))
-    with patch("shuffify.routes.agent_auth.agent_grants.authenticate", side_effect=error):
+    with patch("raccoon.routes.agent_auth.agent_grants.authenticate", side_effect=error):
         response = probe(agent_app, "sfa1_" + "A" * 43)
     assert response.status_code == 503 and "secret" not in response.get_data(as_text=True)
 
@@ -315,8 +315,8 @@ def test_an_expired_grant_hides_its_verified_read(agent_app, owner):
 def test_grants_work_without_a_spotify_connection(agent_app):
     client, workspace_id, _ = sign_in(agent_app, spotify_id=None, encrypted_refresh_token=None)
     _, token = create(client)
-    with patch("shuffify.spotify.SpotifyAPI", autospec=True, side_effect=AssertionError("no Spotify")), patch(
-        "shuffify.routes.require_auth", autospec=True, side_effect=AssertionError("no Spotify"),
+    with patch("raccoon.spotify.SpotifyAPI", autospec=True, side_effect=AssertionError("no Spotify")), patch(
+        "raccoon.routes.require_auth", autospec=True, side_effect=AssertionError("no Spotify"),
     ):
         assert probe(agent_app, token).json["workspace_id"] == workspace_id
 
@@ -336,7 +336,7 @@ def test_spotify_withdrawal_and_workspace_pause_do_not_touch_grants(agent_app, o
     # And revoking an agent grant leaves the Spotify grant and workspace controls alone.
     client.post(f"{BASE}/grants/{grant['ref']}/revoke", json={})
     with agent_app.app_context():
-        from shuffify.services.workspace_control import read_control
+        from raccoon.services.workspace_control import read_control
 
         assert read_control(db.session, workspace_id).state == "withdrawn"
 
@@ -345,7 +345,7 @@ def test_revoking_leaves_the_spotify_credential_and_controls_alone(agent_app, ow
     client, workspace_id, _ = owner
     grant, _ = create(client)
     with agent_app.app_context():
-        from shuffify.models.db import Workspace
+        from raccoon.models.db import Workspace
 
         connection = db.session.get(Workspace, workspace_id).spotify_connection
         before = (connection.status, connection.credential_generation, connection.encrypted_refresh_token)
@@ -383,7 +383,7 @@ def test_a_closing_account_with_a_live_grant_refuses_a_racing_create(agent_app, 
     client, workspace_id, user_id = owner
     client.post(f"{BASE}/enable", json={})
     with agent_app.app_context():
-        user = db.session.get(__import__("shuffify.models.db", fromlist=["User"]).User, user_id)
+        user = db.session.get(__import__("raccoon.models.db", fromlist=["User"]).User, user_id)
         user.is_active = False
         db.session.commit()
         with pytest.raises(agent_grants.AgentAccessConflict):
@@ -412,7 +412,7 @@ def test_mutations_need_a_csrf_token_and_a_same_origin_request(agent_app, owner,
 # --- secrets, history and retention ---------------------------------------------------
 
 
-def test_no_secret_reaches_logs_or_storage(agent_app, owner, shuffify_logs):
+def test_no_secret_reaches_logs_or_storage(agent_app, owner, raccoon_logs):
     client, *_ = owner
     grant, token = create(client)
     rotated = client.post(f"{BASE}/grants/{grant['ref']}/rotate", json={}).json["token"]
@@ -421,7 +421,7 @@ def test_no_secret_reaches_logs_or_storage(agent_app, owner, shuffify_logs):
     with agent_app.app_context():
         text_ = stored_text()
         for secret in (token, rotated):
-            assert secret not in text_ and secret not in shuffify_logs.text
+            assert secret not in text_ and secret not in raccoon_logs.text
             assert agent_grants.digest_of(secret) not in client.get(f"{BASE}/history").get_data(as_text=True)
 
 
@@ -528,8 +528,8 @@ def limited_app(limiter_app):
 
 
 def test_requests_are_bounded_per_grant_and_per_workspace(limited_app, monkeypatch):
-    monkeypatch.setattr("shuffify.routes.agent_auth.GRANT_LIMIT", "2/minute")
-    monkeypatch.setattr("shuffify.routes.agent_auth.WORKSPACE_LIMIT", "3/minute")
+    monkeypatch.setattr("raccoon.routes.agent_auth.GRANT_LIMIT", "2/minute")
+    monkeypatch.setattr("raccoon.routes.agent_auth.WORKSPACE_LIMIT", "3/minute")
     client, *_ = sign_in(limited_app, "owner-a")
     other, *_ = sign_in(limited_app, "owner-b")
     _, first = create(client)
@@ -546,7 +546,7 @@ def test_requests_are_bounded_per_grant_and_per_workspace(limited_app, monkeypat
 
 
 def test_invalid_credentials_are_bounded_by_address(limited_app, monkeypatch):
-    monkeypatch.setattr("shuffify.routes.agent_auth.INVALID_LIMIT", "2/minute")
+    monkeypatch.setattr("raccoon.routes.agent_auth.INVALID_LIMIT", "2/minute")
     codes = [probe(limited_app, "sfa1_" + "A" * 43).status_code for _ in range(4)]
     assert codes == [401, 401, 429, 429]
 
@@ -560,7 +560,7 @@ def probe_from(app, address, token="sfa1_" + "A" * 43):
 
 
 def test_invalid_credentials_share_one_bucket_per_public_ipv6_64_and_mapped_ipv4(limited_app, monkeypatch):
-    monkeypatch.setattr("shuffify.routes.agent_auth.INVALID_LIMIT", "2/minute")
+    monkeypatch.setattr("raccoon.routes.agent_auth.INVALID_LIMIT", "2/minute")
     # Three addresses in one /64 spend one bucket; the next /64 and an IPv4 user are untouched.
     same_network = ["2001:db8:1:2::1", "2001:db8:1:2:ffff::9", "2001:db8:1:2:abcd:ef01:2345:6789"]
     assert [probe_from(limited_app, a) for a in same_network] == [401, 401, 429]
@@ -572,14 +572,14 @@ def test_invalid_credentials_share_one_bucket_per_public_ipv6_64_and_mapped_ipv4
 
 
 def test_invalid_credential_bucket_key_is_the_shared_address_key(limited_app):
-    import shuffify
+    import raccoon
 
     with limited_app.test_request_context("/", environ_overrides={"REMOTE_ADDR": "2001:db8:1:2::77"}):
-        assert shuffify._address_key() == "2001:db8:1:2::/64"
+        assert raccoon._address_key() == "2001:db8:1:2::/64"
     with limited_app.test_request_context("/", environ_overrides={"REMOTE_ADDR": "::ffff:203.0.113.7"}):
-        assert shuffify._address_key() == "203.0.113.7"
+        assert raccoon._address_key() == "203.0.113.7"
     with limited_app.test_request_context("/", environ_overrides={"REMOTE_ADDR": "198.51.100.1"}):
-        assert shuffify._address_key() == "198.51.100.1"
+        assert raccoon._address_key() == "198.51.100.1"
 
 
 # --- feature discovery for the owner web app -------------------------------------
@@ -713,7 +713,7 @@ def test_pruning_expired_grants_deletes_their_credentials_even_without_foreign_k
 
 
 def test_account_erasure_deletes_that_accounts_credentials_and_keeps_another_workspace(agent_app):
-    from shuffify.models.db import Workspace
+    from raccoon.models.db import Workspace
 
     a_client, a_workspace, a_user = sign_in(agent_app, "owner-a")
     b_client, b_workspace, _ = sign_in(agent_app, "owner-b")
@@ -728,7 +728,7 @@ def test_account_erasure_deletes_that_accounts_credentials_and_keeps_another_wor
             created_at=grant.created_at, expires_at=grant.expires_at,
         ))
         db.session.commit()
-        user = db.session.get(__import__("shuffify.models.db", fromlist=["User"]).User, a_user)
+        user = db.session.get(__import__("raccoon.models.db", fromlist=["User"]).User, a_user)
         account_closure._erase(db.session, user, account_closure.lifecycle_for(db.session, a_user)
                                or account_closure.AccountClosure(user_id=a_user))
         db.session.commit()

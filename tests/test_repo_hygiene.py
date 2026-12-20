@@ -12,7 +12,7 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 # Directory names that mean "someone's local environment". Checked as whole
-# path segments, so a legitimate file like `shuffify/services/env_service.py`
+# path segments, so a legitimate file like `raccoon/services/env_service.py`
 # does not match.
 ENV_DIR_MARKERS = {
     "site-packages",

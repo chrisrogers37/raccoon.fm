@@ -6,10 +6,10 @@ from unittest.mock import patch
 import jsonschema
 import pytest
 
-from shuffify.models.db import PlaylistPreference, db
-from shuffify.services import agent_read
-from shuffify.services.workspace_control import set_workspace_paused
-from shuffify.spotify.exceptions import SpotifyRateLimitError
+from raccoon.models.db import PlaylistPreference, db
+from raccoon.services import agent_read
+from raccoon.services.workspace_control import set_workspace_paused
+from raccoon.spotify.exceptions import SpotifyRateLimitError
 from tests.playlist_setup_fixtures import add_link, add_routine, add_source
 from tests.routes.live_review_helpers import serving
 from tests.routes.test_agent_connections import BASE, create
@@ -276,13 +276,13 @@ def test_manual_order_preserves_sections_and_refuses_stale_sequence(app, api):
 
 
 def test_web_edits_invalidate_reviews_and_failed_receipts_rollback_preferences(app, api):
-    from shuffify.services.agent_read import ToolError
+    from raccoon.services.agent_read import ToolError
 
     _, wid, token = _writer(app)
     with provider(api):
         args = {**_target(app, token), "hidden": True}
         preview = call(app, token, "preview_library_update", args)["data"]
-        with patch("shuffify.services.agent_writes._finish", side_effect=ToolError("review_changed")):
+        with patch("raccoon.services.agent_writes._finish", side_effect=ToolError("review_changed")):
             assert _apply(app, token, preview)["error"]["code"] == "review_changed"
         with app.app_context():
             assert not PlaylistPreference.query.filter_by(workspace_id=wid).all()

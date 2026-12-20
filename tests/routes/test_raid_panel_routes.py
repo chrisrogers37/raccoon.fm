@@ -20,7 +20,7 @@ from tests.paths import api_path
 class TestRaidAuthRequired:
     """All raid panel endpoints require authentication."""
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_status_unauth(self, mock_auth, db_app):
         mock_auth.return_value = None
         with db_app.test_client() as client:
@@ -29,7 +29,7 @@ class TestRaidAuthRequired:
             )
             assert resp.status_code == 401
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_raid_now_unauth(self, mock_auth, db_app):
         mock_auth.return_value = None
         with db_app.test_client() as client:
@@ -48,7 +48,7 @@ class TestRaidAuthRequired:
 class TestRaidValidation:
     """Request validation tests."""
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_unwatch_missing_source_id(
         self, mock_auth, auth_client
     ):
@@ -59,7 +59,7 @@ class TestRaidValidation:
         )
         assert resp.status_code == 400
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_raid_now_empty_source_list(
         self, mock_auth, auth_client
     ):
@@ -79,8 +79,8 @@ class TestRaidValidation:
 class TestRaidDbUnavailable:
     """DB unavailable returns 503."""
 
-    @patch("shuffify.routes.require_auth")
-    @patch("shuffify.is_db_available")
+    @patch("raccoon.routes.require_auth")
+    @patch("raccoon.is_db_available")
     def test_status_db_unavailable(
         self, mock_db, mock_auth, db_app
     ):
@@ -106,7 +106,7 @@ class TestRaidDbUnavailable:
 class TestRaidSuccessPaths:
     """Basic success path tests."""
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_status_returns_structure(
         self, mock_auth, auth_client
     ):
@@ -133,7 +133,7 @@ class TestRaidSuccessPaths:
 class TestRaidAddUrlAuth:
     """Authentication tests for raid-add-url."""
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_add_url_unauth(self, mock_auth, db_app):
         mock_auth.return_value = None
         with db_app.test_client() as client:
@@ -150,7 +150,7 @@ class TestRaidAddUrlAuth:
 class TestRaidAddUrlValidation:
     """Validation tests for raid-add-url."""
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_missing_url_returns_400(
         self, mock_auth, auth_client
     ):
@@ -161,7 +161,7 @@ class TestRaidAddUrlValidation:
         )
         assert resp.status_code == 400
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_empty_url_returns_400(
         self, mock_auth, auth_client
     ):
@@ -172,9 +172,9 @@ class TestRaidAddUrlValidation:
         )
         assert resp.status_code == 400
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     @patch(
-        "shuffify.routes.raid_panel"
+        "raccoon.routes.raid_panel"
         ".parse_spotify_playlist_url"
     )
     def test_invalid_url_returns_400(
@@ -188,9 +188,9 @@ class TestRaidAddUrlValidation:
         )
         assert resp.status_code == 400
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     @patch(
-        "shuffify.routes.raid_panel"
+        "raccoon.routes.raid_panel"
         ".parse_spotify_playlist_url"
     )
     def test_self_reference_returns_400(
@@ -214,13 +214,13 @@ class TestRaidAddUrlValidation:
         data = resp.get_json()
         assert "same playlist" in data["message"].lower()
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     @patch(
-        "shuffify.routes.raid_panel"
+        "raccoon.routes.raid_panel"
         ".parse_spotify_playlist_url"
     )
     @patch(
-        "shuffify.routes.raid_panel.PlaylistService"
+        "raccoon.routes.raid_panel.PlaylistService"
     )
     def test_own_playlist_returns_400(
         self,
@@ -254,13 +254,13 @@ class TestRaidAddUrlValidation:
         data = resp.get_json()
         assert "own playlist" in data["message"].lower()
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     @patch(
-        "shuffify.routes.raid_panel"
+        "raccoon.routes.raid_panel"
         ".parse_spotify_playlist_url"
     )
     @patch(
-        "shuffify.routes.raid_panel.PlaylistService"
+        "raccoon.routes.raid_panel.PlaylistService"
     )
     def test_playlist_not_found_returns_404(
         self,
@@ -269,7 +269,7 @@ class TestRaidAddUrlValidation:
         mock_auth,
         auth_client,
     ):
-        from shuffify.services.playlist_service import (
+        from raccoon.services.playlist_service import (
             PlaylistNotFoundError,
         )
 
@@ -291,9 +291,9 @@ class TestRaidAddUrlValidation:
         )
         assert resp.status_code == 404
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_malformed_target_owner_returns_provider_error(self, mock_auth, auth_client):
-        from shuffify.models.db import Schedule, UpstreamSource
+        from raccoon.models.db import Schedule, UpstreamSource
 
         mock_auth.return_value.get_playlist_summary.return_value = {
             "id": "p1", "owner": "unavailable", "collaborative": True,
@@ -306,9 +306,9 @@ class TestRaidAddUrlValidation:
         assert UpstreamSource.query.count() == Schedule.query.count() == 0
 
     @pytest.mark.parametrize("items", [{}, {"total": True}, {"total": -1}, None])
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_unconfirmed_items_response_fails_closed(self, mock_auth, auth_client, items):
-        from shuffify.models.db import Schedule, UpstreamSource
+        from raccoon.models.db import Schedule, UpstreamSource
 
         mock_auth.return_value.get_playlist_summary.return_value = {
             "id": "p1", "owner": {"id": "someone_else"}, "collaborative": True,

@@ -9,9 +9,9 @@ from sqlalchemy import create_engine, event, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import PendingRaidTrack, PlaylistPair, RaidPlaylistLink, Workspace, db
-from shuffify.services.auth_service import AuthService
-from shuffify.spotify.api import SpotifyAPI
+from raccoon.models.db import PendingRaidTrack, PlaylistPair, RaidPlaylistLink, Workspace, db
+from raccoon.services.auth_service import AuthService
+from raccoon.spotify.api import SpotifyAPI
 from tests.workspaces import new_workspace
 
 A, B, C = ["spotify:track:" + value * 22 for value in "abc"]
@@ -44,7 +44,7 @@ def saved(tmp_path):
 
 
 def capture(saved, kind="raids", **overrides):
-    from shuffify.services.operations.commands.finalizer_capture import capture_append, capture_raids, capture_restore
+    from raccoon.services.operations.commands.finalizer_capture import capture_append, capture_raids, capture_restore
 
     values = {"source_playlist_id": "collection" if kind == "raids" else "archive", "target_track_uris": [A, B, A]}
     values.update({"track_ids": [32, 31, 31]} if kind == "raids" else {"track_uris": [A, A, C]})
@@ -103,7 +103,7 @@ def test_null_source_without_owned_link_is_valid_db_only_pending_finalize(saved)
 @pytest.mark.parametrize("kind,source", [("raids", None), ("raids", "discovery"), ("append", "collection"),
                                         ("restore", "other")])
 def test_supplied_source_never_grants_write_access_outside_owned_binding(saved, kind, source):
-    from shuffify.services.operations.commands.finalizer_capture import FinalizerCaptureRejected
+    from raccoon.services.operations.commands.finalizer_capture import FinalizerCaptureRejected
 
     with pytest.raises(FinalizerCaptureRejected) as caught:
         capture(saved, kind, source_playlist_id=source)
@@ -112,7 +112,7 @@ def test_supplied_source_never_grants_write_access_outside_owned_binding(saved, 
 
 @pytest.mark.parametrize("kind", ["append", "restore"])
 def test_foreign_archive_association_is_not_a_source_binding(saved, kind):
-    from shuffify.services.operations.commands.finalizer_capture import FinalizerCaptureRejected
+    from raccoon.services.operations.commands.finalizer_capture import FinalizerCaptureRejected
 
     saved.pair.workspace_id = 2
     saved.storage.commit()
@@ -122,7 +122,7 @@ def test_foreign_archive_association_is_not_a_source_binding(saved, kind):
 
 @pytest.mark.parametrize("kind", ["raids", "append", "restore"])
 def test_source_equal_to_target_is_rejected_before_any_worker_reads(saved, kind):
-    from shuffify.services.operations.commands.finalizer_capture import FinalizerCaptureRejected
+    from raccoon.services.operations.commands.finalizer_capture import FinalizerCaptureRejected
 
     if kind == "raids":
         saved.link.raid_playlist_id = "target"
@@ -136,7 +136,7 @@ def test_source_equal_to_target_is_rejected_before_any_worker_reads(saved, kind)
 
 @pytest.mark.parametrize("ids", [[], [999], [31, 999], [33], [34], [35]])
 def test_any_missing_foreign_wrong_target_or_dismissed_selected_row_rejects_entire_selection(saved, ids):
-    from shuffify.services.operations.commands.finalizer_capture import FinalizerCaptureRejected
+    from raccoon.services.operations.commands.finalizer_capture import FinalizerCaptureRejected
 
     with pytest.raises(FinalizerCaptureRejected) as caught:
         capture(saved, track_ids=ids)
@@ -163,7 +163,7 @@ def test_capture_is_select_only_without_spotify_auth_flush_commit_or_identity_ma
 
 
 def test_database_failure_has_authored_error_without_private_sql_or_exception(saved):
-    from shuffify.services.operations.commands.finalizer_capture import FinalizerCaptureRejected
+    from raccoon.services.operations.commands.finalizer_capture import FinalizerCaptureRejected
 
     with patch.object(saved.storage, "execute", side_effect=OperationalError("private SQL", {}, Exception("secret"))):
         with pytest.raises(FinalizerCaptureRejected) as caught:
@@ -175,7 +175,7 @@ def test_database_failure_has_authored_error_without_private_sql_or_exception(sa
 
 @pytest.mark.parametrize("kind", ["raids", "append", "restore"])
 def test_revalidation_rejects_deleted_relinked_or_replaced_association_identity(saved, kind):
-    from shuffify.services.operations.commands.finalizer_capture import FinalizerCaptureRejected, recapture
+    from raccoon.services.operations.commands.finalizer_capture import FinalizerCaptureRejected, recapture
 
     command = capture(saved, kind)
     row = saved.link if kind == "raids" else saved.pair
@@ -193,7 +193,7 @@ def test_revalidation_rejects_deleted_relinked_or_replaced_association_identity(
 
 @pytest.mark.parametrize("change", ["dismissed", "deleted", "owner", "target", "uri"])
 def test_revalidation_refuses_selected_row_drift_without_expanding_selection(saved, change):
-    from shuffify.services.operations.commands.finalizer_capture import FinalizerCaptureRejected, recapture
+    from raccoon.services.operations.commands.finalizer_capture import FinalizerCaptureRejected, recapture
 
     command = capture(saved)
     row = saved.rows[0]
@@ -212,7 +212,7 @@ def test_revalidation_refuses_selected_row_drift_without_expanding_selection(sav
 
 
 def test_pending_to_promoted_is_valid_before_first_prepare_and_does_not_mutate_admission_capture(saved):
-    from shuffify.services.operations.commands.finalizer_capture import recapture
+    from raccoon.services.operations.commands.finalizer_capture import recapture
 
     command = capture(saved)
     saved.rows[0].status = "promoted"
@@ -224,7 +224,7 @@ def test_pending_to_promoted_is_valid_before_first_prepare_and_does_not_mutate_a
 
 
 def test_promoted_to_pending_reverse_transition_is_refused(saved):
-    from shuffify.services.operations.commands.finalizer_capture import FinalizerCaptureRejected, recapture
+    from raccoon.services.operations.commands.finalizer_capture import FinalizerCaptureRejected, recapture
 
     command = capture(saved)
     saved.rows[1].status = "pending"
@@ -235,7 +235,7 @@ def test_promoted_to_pending_reverse_transition_is_refused(saved):
 
 
 def test_new_inbox_rows_do_not_expand_a_captured_finalize_all_selection(saved):
-    from shuffify.services.operations.commands.finalizer_capture import recapture
+    from raccoon.services.operations.commands.finalizer_capture import recapture
 
     command = capture(saved)
     saved.storage.add(PendingRaidTrack(workspace_id=1, target_playlist_id="target",
@@ -247,7 +247,7 @@ def test_new_inbox_rows_do_not_expand_a_captured_finalize_all_selection(saved):
 
 @pytest.mark.parametrize("kind", ["raids", "append", "restore"])
 def test_names_statistics_and_unrelated_rows_are_not_configuration_changes(saved, kind):
-    from shuffify.services.operations.commands.finalizer_capture import recapture
+    from raccoon.services.operations.commands.finalizer_capture import recapture
 
     command = capture(saved, kind)
     saved.link.raid_playlist_name = saved.pair.archive_playlist_name = "Renamed"
@@ -302,7 +302,7 @@ def test_more_than_two_hundred_exact_rows_are_captured_once_without_implicit_oth
 
 @pytest.mark.parametrize("kind", ["raids", "append", "restore"])
 def test_source_playlist_change_or_deletion_is_refused_before_using_replacement(saved, kind):
-    from shuffify.services.operations.commands.finalizer_capture import FinalizerCaptureRejected, recapture
+    from raccoon.services.operations.commands.finalizer_capture import FinalizerCaptureRejected, recapture
 
     command = capture(saved, kind)
     row = saved.link if kind == "raids" else saved.pair
@@ -320,7 +320,7 @@ def test_source_playlist_change_or_deletion_is_refused_before_using_replacement(
 
 @pytest.mark.parametrize("workspace_id", [True, 0, -1, 999])
 def test_unknown_or_invalid_user_has_authored_local_not_found(saved, workspace_id):
-    from shuffify.services.operations.commands.finalizer_capture import FinalizerCaptureNotFound, capture_raids
+    from raccoon.services.operations.commands.finalizer_capture import FinalizerCaptureNotFound, capture_raids
 
     with pytest.raises(FinalizerCaptureNotFound) as caught:
         capture_raids(saved.storage, workspace_id, "target", source_playlist_id="collection",
@@ -352,8 +352,8 @@ def test_command_lists_and_binding_are_detached_from_caller_values(saved, kind):
 
 
 def test_db_read_wrapper_preserves_chained_durable_control_instead_of_authored_fallback(saved):
-    from shuffify.services.operations.commands.finalizer_capture import capture_raids
-    from shuffify.services.operations.repository import LeaseLost
+    from raccoon.services.operations.commands.finalizer_capture import capture_raids
+    from raccoon.services.operations.repository import LeaseLost
 
     failure = OperationalError("SELECT", {}, Exception("driver wrapper"))
     failure.__cause__ = LeaseLost("Lease lost")
@@ -364,7 +364,7 @@ def test_db_read_wrapper_preserves_chained_durable_control_instead_of_authored_f
 
 
 def test_db_only_capture_cannot_follow_a_link_created_after_admission(saved):
-    from shuffify.services.operations.commands.finalizer_capture import FinalizerCaptureRejected, recapture
+    from raccoon.services.operations.commands.finalizer_capture import FinalizerCaptureRejected, recapture
 
     saved.storage.delete(saved.link)
     saved.storage.commit()
@@ -380,7 +380,7 @@ def test_db_only_capture_cannot_follow_a_link_created_after_admission(saved):
 
 @pytest.mark.parametrize("kind", ["raids", "append", "restore"])
 def test_commands_round_trip_through_actual_versioned_envelope_and_exact_lease_validation(saved, kind):
-    from shuffify.services.operations.commands.envelope import validate_command
+    from raccoon.services.operations.commands.envelope import validate_command
 
     command = capture(saved, kind)
     operation = SimpleNamespace(payload={"version": 1, "command": command.model_dump(mode="json")},
@@ -394,7 +394,7 @@ def test_commands_round_trip_through_actual_versioned_envelope_and_exact_lease_v
 
 @pytest.mark.parametrize("version", [True, "1", 2, None])
 def test_envelope_rejects_noncanonical_version_before_any_provider_access(saved, version):
-    from shuffify.services.operations.commands.envelope import validate_command
+    from raccoon.services.operations.commands.envelope import validate_command
 
     command = capture(saved)
     operation = SimpleNamespace(payload={"version": version, "command": command.model_dump(mode="json")})

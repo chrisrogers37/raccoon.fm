@@ -7,9 +7,9 @@ defers it instead, and a run already under way recovers as before.
 import pytest
 from sqlalchemy.exc import OperationalError
 
-from shuffify.enums import ConnectionStatus
-from shuffify.models.db import db
-from shuffify.worker import OperationWorker
+from raccoon.enums import ConnectionStatus
+from raccoon.models.db import db
+from raccoon.worker import OperationWorker
 from tests.services.operations.test_routine_commands import _expire, handlers
 from tests.services.operations.test_routine_commands import routine as routine
 from tests.workspaces import break_connection
@@ -37,7 +37,7 @@ def set_state(routine, state):
 
 
 @pytest.mark.parametrize("state", ["app_rejected", "access_revoked", "user_not_allowed", "unchecked"])
-def test_a_queued_run_fails_with_app_broken_before_its_handler(routine, shuffify_logs, state):
+def test_a_queued_run_fails_with_app_broken_before_its_handler(routine, raccoon_logs, state):
     row, _ = routine.enqueue("shuffle")
     set_state(routine, state)
 
@@ -47,7 +47,7 @@ def test_a_queued_run_fails_with_app_broken_before_its_handler(routine, shuffify
     assert finished.state == "failed"
     assert (finished.journal["result"]["error_code"], finished.journal["result"]["retryable"]) == ("app_broken", False)
     assert routine.world.writes == []
-    assert f"Operation {row.id} for workspace {routine.workspace.id} did not run" in shuffify_logs.text
+    assert f"Operation {row.id} for workspace {routine.workspace.id} did not run" in raccoon_logs.text
 
 
 def test_a_database_error_reading_the_connection_defers_the_run(routine, monkeypatch):

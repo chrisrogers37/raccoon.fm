@@ -111,7 +111,7 @@ export function OwnerReview({ instruction, owner }: { instruction: string; owner
           {review.command === "connection consent"
             ? <p>{actions[review.command]}</p>
             : <h1 className="sh-heading" tabIndex={-1}>{actions[review.command]}</h1>}
-          <p>Requested by {review.source === "cli" ? "Raccoon CLI" : "an agent"} for <strong>{owner.account.workspace}</strong>.
+          <p>Requested by {review.source === "cli" ? "raccoon.fm CLI" : "an agent"} for <strong>{owner.account.workspace}</strong>.
             Opening this page makes no changes.</p>
           {review.options.grant_ref && <p>Selected {review.audience === "cli" ? "CLI session" : "agent connection"} <code>{review.options.grant_ref}</code></p>}
           {review.options.enabled !== undefined && <p>Requested setting <strong>{review.options.enabled ? "On" : "Off"}</strong></p>}

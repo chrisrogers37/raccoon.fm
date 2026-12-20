@@ -6,9 +6,9 @@ from copy import deepcopy
 import pytest
 import requests
 
-from shuffify.models.db import ActivityLog
-from shuffify.services.operations.commands.restore import operation_restore
-from shuffify.worker import OperationWorker
+from raccoon.models.db import ActivityLog
+from raccoon.services.operations.commands.restore import operation_restore
+from raccoon.worker import OperationWorker
 from tests.services.operations.test_crash_recovery import Crash, expire_lease, uri
 from tests.services.operations.test_restore_command import replace_parent
 from tests.services.operations.test_restore_command import restoration as restoration

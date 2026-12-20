@@ -2,8 +2,8 @@
 
 from datetime import timedelta
 
-from shuffify.models.db import JobExecution, db
-from shuffify.services.operations.retention import cleanup_page
+from raccoon.models.db import JobExecution, db
+from raccoon.services.operations.retention import cleanup_page
 from tests.routes.test_agent_routine_run import _dispatch
 from tests.routes.test_mcp_read_tools import call
 from tests.routes.test_mcp_writes import worker as worker
@@ -104,7 +104,7 @@ def test_source_retry_requires_verified_target_never_repeats_target_and_survives
 def test_live_source_alone_does_not_resolve_uncertain_publication():
     from types import SimpleNamespace
 
-    from shuffify.services.owner.cleanup import _status
+    from raccoon.services.owner.cleanup import _status
 
     task = SimpleNamespace(target_track_uris=["kept"], track_uris=["removed"])
     failed = SimpleNamespace(state="needs_attention", journal={"result": {"aggregate_status": "partial"}})
@@ -114,7 +114,7 @@ def test_live_source_alone_does_not_resolve_uncertain_publication():
 
 
 def test_activity_can_continue_a_connector_save_without_any_browser_grant_token(agent, browser, worker, monkeypatch):
-    monkeypatch.setattr("shuffify.routes.require_auth", lambda: agent.queued.api)
+    monkeypatch.setattr("raccoon.routes.require_auth", lambda: agent.queued.api)
     app, token, pending, approval = _source(agent, worker)
     receipt = _data(app, token, "apply_preview", approval)
     operation_id = JobExecution.query.one().id
@@ -139,7 +139,7 @@ def test_activity_can_continue_a_connector_save_without_any_browser_grant_token(
     decision = {"preview_ref": review["preview_ref"], "confirmed": True}
     assert browser.post(root + "/confirm", json={**decision, "confirmed": 1}, headers=headers).status_code == 409
     assert browser.post(root + "/confirm", json=decision).status_code == 409
-    from shuffify.services.workspace_control import set_workspace_paused
+    from raccoon.services.workspace_control import set_workspace_paused
 
     set_workspace_paused(db.session, agent.workspace_id, True)
     set_workspace_paused(db.session, agent.workspace_id, False)
@@ -169,7 +169,7 @@ def test_activity_can_continue_a_connector_save_without_any_browser_grant_token(
 
 
 def test_pause_after_acceptance_leaves_only_unstarted_task_eligible_for_fresh_review(agent, worker):
-    from shuffify.services.workspace_control import set_workspace_paused
+    from raccoon.services.workspace_control import set_workspace_paused
 
     app, token, pending, approval = _source(agent, worker)
     receipt = _data(app, token, "apply_preview", approval)

@@ -21,6 +21,7 @@ import { remap, sameObservedRows } from "./core/occurrences";
 import { OperationRestoration } from "../../components/results/OperationRestoration";
 import { useClock } from "../library/hooks";
 import { PlaylistHold } from "./PlaylistHold";
+import { describePendingDraft } from "./sources/model";
 export function ActorTask({
   actor,
   children,
@@ -556,14 +557,33 @@ export function ReviewPanel({
                           task.kind === "archive_append"
                             ? []
                             : task.body.source_review?.track_uris ?? [];
+                        // A review holds at most one raid promotion stage.
+                        const inbox = task.kind === "raid_promotion"
+                          ? r.staging.find((entry) => entry.kind === "raid_promotion")
+                          : undefined;
                         return (
                           <li key={task.id}>
                             <strong>{task.label}</strong>
-                            <p>
-                              {task.selectedCount} selected{" "}
-                              {task.selectedCount === 1 ? "track" : "tracks"} ·{" "}
-                              {task.source?.name ?? "Pending inbox only"}
-                            </p>
+                            {inbox ? (
+                              <>
+                                <p>{describePendingDraft(inbox.pending_rows, r.desired)}</p>
+                                <p>
+                                  {task.selectedCount === 1
+                                    ? "This find stays"
+                                    : `All ${task.selectedCount} stay`}{" "}
+                                  pending until Workshop {removed.length
+                                    ? "saves the playlist, cleans up the collection and updates the Inbox."
+                                    : "saves the playlist and updates the Inbox."}
+                                  {!task.source && " No linked collection."}
+                                </p>
+                              </>
+                            ) : (
+                              <p>
+                                {task.selectedCount} selected{" "}
+                                {task.selectedCount === 1 ? "track" : "tracks"} ·{" "}
+                                {task.source?.name ?? "Pending inbox only"}
+                              </p>
+                            )}
                             {task.kind !== "archive_append" && task.source && (
                               <p>
                                 {removed.length

@@ -26,10 +26,10 @@ import re
 import pytest
 import requests
 
-from shuffify.services.source_resolver.public_scraper_pathway import (
+from raccoon.services.source_resolver.public_scraper_pathway import (
     DEFAULT_REQUEST_TIMEOUT as REQUEST_TIMEOUT,
 )
-from shuffify.services.source_resolver.public_scraper_pathway import (
+from raccoon.services.source_resolver.public_scraper_pathway import (
     EMBED_URL,
     NEXT_DATA_PATTERN,
     PUBLIC_URL,

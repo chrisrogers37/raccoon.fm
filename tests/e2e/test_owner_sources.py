@@ -46,19 +46,27 @@ def test_inbox(alice, fake, owner, surface, request, record_property):
 
     def run(action, endpoint):
         previous = _executions()
+        start = fake.playlist(TARGET), fake.playlist(collection)
         if web:
-            complete(alice, "/api" + BASE + "/" + endpoint, key=endpoint, json={})
+            kind = {"collect": "raid", "add": "drip", "collect_and_add": "raid_and_drip"}[action]
+            context = alice.ok("post", BASE + "/live-context", json={"kind": kind})["context"]
+            assert context["steps"] == kind.split("_and_")
+            assert _executions() == previous and start == (fake.playlist(TARGET), fake.playlist(collection))
+            complete(alice, "/api" + BASE + "/" + endpoint, key=endpoint,
+                     json={"reviewed_scope": context["review_binding"]["scope"]})
         else:
             view = owner("setup get", playlist_ref=ref)
             preview = owner("collection run", playlist_ref=ref, action=action, expected_revision=view["revision"])
             assert not preview["changes_schedule"]
+            assert _executions() == previous and start == (fake.playlist(TARGET), fake.playlist(collection))
             owner.execute(alice, preview)
         assert len(_executions().keys() - previous.keys()) == 1
         assert not alice.ok("get", "/routines")["routines"]
 
     run("collect", "raid-now")
     collected = fake.uris(collection)
-    assert len(collected) == 5 and fake.uris(TARGET) == before
+    assert len(collected) == len(set(collected)) == 5 and fake.uris(TARGET) == before
+    assert set(collected) <= set(fake.uris(SOURCE)) - set(before)
     pending = BASE + "/pending-raids"
     tracks = alice.ok("get", pending)["tracks"]
     assert sorted(t["track_uri"] for t in tracks) == sorted(collected)
@@ -82,6 +90,7 @@ def test_inbox(alice, fake, owner, surface, request, record_property):
         record_property("owner." + journey, "verified_result")
     if web:
         complete(alice, "/api" + pending + "/dismiss", key="dismiss", json={"track_ids": [tracks[0]["id"]]})
+        assert alice.ok("get", pending)["tracks"] == tracks[1:]
     else:
         chosen = [rows[0]["pending_ref"]]
         review = owner("inbox dismiss", **args, expected_revision=page["revision"], pending_refs=chosen)
@@ -92,11 +101,23 @@ def test_inbox(alice, fake, owner, surface, request, record_property):
     assert len(remaining) == 4 and fake.uris(TARGET) == before
     assert sorted(fake.uris(collection)) == sorted(t["track_uri"] for t in remaining)
     record_property("owner.S19", "verified_effect")
-    run("add", "drip-now")
-    assert len(fake.uris(TARGET)) == len(before) + 3 and len(fake.uris(collection)) == 1
-    run("collect_and_add", "raid-and-drip")
-    assert len(fake.uris(TARGET)) == len(before) + 6
-    assert {t["track_uri"] for t in alice.ok("get", pending)["tracks"]} == set(fake.uris(collection))
+    for action, endpoint in (("add", "drip-now"), ("collect_and_add", "raid-and-drip")):
+        available = fake.uris(collection)
+        original = fake.uris(TARGET)
+        run(action, endpoint)
+        after = fake.uris(TARGET)
+        added = after[:3]
+        assert after[3:] == original and len(set(added)) == 3 and not set(added).intersection(original)
+        left = fake.uris(collection)
+        if action == "add":
+            assert set(added) <= set(available)
+            assert left == [uri for uri in available if uri not in added]
+        else:
+            pool = set(added + left)
+            assert len(pool) == len(added + left) and set(available) <= pool
+            fresh = pool - set(available)
+            assert len(fresh) == 5 and fresh <= set(fake.uris(SOURCE)) - set(original)
+        assert sorted(t["track_uri"] for t in alice.ok("get", pending)["tracks"]) == sorted(left)
     record_property("owner.S16", "verified_effect")
 
 
@@ -186,6 +207,35 @@ def test_cleanup(alice, fake, owner, surface, connection, owner_cli, monkeypatch
     assert view["status"] == "ready" and view["retry_allowed"] and not view["target_write"]
     assert _executions() == old and fake.playlist(ARCHIVE) == archive and fake.playlist(TARGET) == saved
     record_property("owner.S24", "verified_result")
+
+    # A refused child needs a new source review. Never replay the verified target.
+    delete = "DELETE /playlists/{playlist_id}/items"
+    cursor = len(fake.calls())
+
+    def attempts():
+        return [(call["operation"], call["playlist_id"]) for call in fake.calls()[cursor:] if "attempt_id" in call]
+
+    fake.arm(operation=delete, kind="quota", playlist_id=ARCHIVE)
+    if web:
+        failed = alice.queued(path + "/confirm", headers={"Idempotency-Key": view["request_key"]},
+                              json={"preview_ref": view["preview_ref"], "confirmed": True})
+    else:
+        preview = owner("cleanup retry", **lookup, expected_revision=view["revision"])
+        receipt = owner.apply(preview, queued=True)
+        child = alice.ok("get", f"/activity/runs/{receipt['run_ref']}")["operation"]["id"]
+        failed = alice.wait_operation(f"/api/operations/{child}", child)
+    assert failed["state"] == "failed" and failed["result"]["retryable"]
+    assert failed["result"]["error_code"] == "source_write_rejected" and failed["result"]["affected_count"] == 0
+    assert attempts() == [(delete, ARCHIVE)]
+    assert fake.playlist(ARCHIVE) == archive and fake.playlist(TARGET) == saved
+    refused, = _executions().keys() - old.keys()
+    assert refused == failed["id"]
+    first = view
+    view = inspect()
+    assert view["retry_allowed"] and view["revision"] != first["revision"] and view["last_run_ref"]
+    if web:
+        assert view["request_key"] != first["request_key"]
+    old = _executions()
     if web:
         complete(alice, "/api" + path + "/confirm", key=view["request_key"],
                  json={"preview_ref": view["preview_ref"], "confirmed": True})
@@ -197,6 +247,7 @@ def test_cleanup(alice, fake, owner, surface, connection, owner_cli, monkeypatch
     assert final["status"] == "complete" and not final["retry_allowed"]
     assert len(_executions().keys() - old.keys()) == 1
     assert fake.uris(ARCHIVE) == source[1:] and fake.playlist(TARGET) == saved
+    assert attempts() == [(delete, ARCHIVE)] * 2
     record_property("owner.S25", "verified_effect")
 
 

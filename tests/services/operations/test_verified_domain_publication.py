@@ -7,11 +7,11 @@ import pytest
 from sqlalchemy import update
 from sqlalchemy.exc import OperationalError
 
-from shuffify.models.db import ActivityLog, JobExecution, PendingRaidTrack
-from shuffify.services.operations.history import HistoryStore
-from shuffify.services.operations.journal import DurableJournal
-from shuffify.services.operations.runtime import OperationRuntime
-from shuffify.services.state_service import StateService
+from raccoon.models.db import ActivityLog, JobExecution, PendingRaidTrack
+from raccoon.services.operations.history import HistoryStore
+from raccoon.services.operations.journal import DurableJournal
+from raccoon.services.operations.runtime import OperationRuntime
+from raccoon.services.state_service import StateService
 from tests.services.operations.test_crash_recovery import uri
 from tests.services.operations.test_finalizer_commands import cleanup as cleanup  # noqa: F401
 from tests.services.operations.test_routine_commands import routine as routine  # noqa: F401

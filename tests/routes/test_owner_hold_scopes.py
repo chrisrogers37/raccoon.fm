@@ -5,10 +5,10 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from shuffify.models.db import JobExecution, db
-from shuffify.services import agent_grants, agent_playlist_targets, agent_read
-from shuffify.services.owner import library
-from shuffify.spotify.exceptions import SpotifyForbiddenError
+from raccoon.models.db import JobExecution, db
+from raccoon.services import agent_grants, agent_playlist_targets, agent_read
+from raccoon.services.owner import library
+from raccoon.spotify.exceptions import SpotifyForbiddenError
 from tests.routes.test_mcp_playlist_targets import provider
 from tests.routes.test_mcp_read_tools import call
 from tests.routes.test_mcp_writes import worker as worker
@@ -80,7 +80,7 @@ def test_private_text_handoff_is_an_exact_expiring_navigation_only(db_app, worke
         assert browser.post(path, json={"ticket": ticket + "x"}).status_code == 404
         assert db_app.test_client().post(path, json={"ticket": ticket}).status_code in (401, 403)
         with monkeypatch.context() as local:
-            local.setattr("shuffify.services.owner.holds.time", type("Clock", (), {"time": lambda: 10**11}))
+            local.setattr("raccoon.services.owner.holds.time", type("Clock", (), {"time": lambda: 10**11}))
             assert browser.post(path, json={"ticket": ticket}).status_code == 404
         assert call(db_app, token, "get_playlist_hold", args)["data"] == view
         assert JobExecution.query.count() == 1 and not world.writes

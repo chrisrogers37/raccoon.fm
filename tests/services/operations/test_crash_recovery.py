@@ -7,9 +7,9 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import update
 
-from shuffify.models.db import JobExecution
-from shuffify.services.operations.journal import DurableJournal
-from shuffify.spotify.api import SpotifyAPI
+from raccoon.models.db import JobExecution
+from raccoon.services.operations.journal import DurableJournal
+from raccoon.spotify.api import SpotifyAPI
 
 
 class Crash(BaseException):

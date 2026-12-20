@@ -6,8 +6,8 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import JobExecution, SpotifyConnection
-from shuffify.services.operations.repository import RequestKeyConflict
+from raccoon.models.db import JobExecution, SpotifyConnection
+from raccoon.services.operations.repository import RequestKeyConflict
 from tests.services.operations.test_repository import (
     postgres_repository as postgres_repository,
 )
@@ -86,13 +86,13 @@ def test_conflicting_concurrent_intent_never_calls_the_losing_factory(postgres_r
 def test_workshop_status_is_unresolved_until_the_original_admission_commits(postgres_repository):
     from hashlib import sha256
 
-    from shuffify.models.db import Workspace
-    from shuffify.services.workshop_request_status import (
+    from raccoon.models.db import Workspace
+    from raccoon.services.workshop_request_status import (
         REQUEST_PROOF_FIELD,
         build_request_proof,
         lookup_request_status,
     )
-    from shuffify.services.workspace_control import require_current_grant
+    from raccoon.services.workspace_control import require_current_grant
 
     repository = postgres_repository
     workspace_id = seed_workspace(repository)

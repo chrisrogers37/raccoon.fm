@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from shuffify.services import (
+from raccoon.services import (
     InvalidAlgorithmError,
     ShuffleService,
 )

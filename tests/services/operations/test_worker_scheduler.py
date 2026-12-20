@@ -10,14 +10,14 @@ from apscheduler.events import EVENT_JOB_EXECUTED, EVENT_JOB_MISSED
 from apscheduler.schedulers.background import BackgroundScheduler
 from sqlalchemy import event
 
-from shuffify.models.db import JobExecution, db
+from raccoon.models.db import JobExecution, db
 from tests.services.operations.test_scheduled_admission import NOW
 from tests.services.operations.test_scheduled_admission import schedule as schedule
 from tests.services.operations.test_scheduler_recovery import scheduler_clock as scheduler_clock
 
 
 def module():
-    return importlib.import_module("shuffify.services.worker_scheduler")
+    return importlib.import_module("raccoon.services.worker_scheduler")
 
 
 def controller(app, **kwargs):
@@ -55,7 +55,7 @@ def test_memory_scheduler_boot_and_snapshot_are_truthful_without_idle_table_poll
 
 
 def test_refresh_preserves_unchanged_interval_and_tracks_definition_revision(schedule, db_app):
-    from shuffify.services.schedule_utils import schedule_revision
+    from raccoon.services.schedule_utils import schedule_revision
 
     with controller(db_app) as runtime:
         assert runtime.ready.wait(2)
@@ -238,7 +238,7 @@ def test_transient_admission_retries_keep_due_identity_and_stop_at_grace(schedul
 def test_transient_success_keeps_exact_fire_and_wakes_queue_once(schedule, db_app, invalidated_interface):
     from sqlalchemy.exc import InterfaceError, OperationalError
 
-    from shuffify.services.scheduled_admission import AdmissionResult
+    from raccoon.services.scheduled_admission import AdmissionResult
 
     calls, wakes = [], []
 
@@ -267,7 +267,7 @@ def test_transient_success_keeps_exact_fire_and_wakes_queue_once(schedule, db_ap
 
 
 def test_stop_drains_an_inflight_local_admission_without_submitting_more_work(schedule, db_app):
-    from shuffify.services.scheduled_admission import AdmissionResult
+    from raccoon.services.scheduled_admission import AdmissionResult
 
     entered, release, closed = threading.Event(), threading.Event(), threading.Event()
 
@@ -336,7 +336,7 @@ def test_snapshot_never_reports_a_paused_scheduler_or_tampered_trigger_as_regist
 
 
 def test_failed_boot_refresh_retries_without_running_jobs_then_becomes_ready(schedule, db_app, monkeypatch, caplog):
-    from shuffify.services.blocking_incidents import BlockingIncident
+    from raccoon.services.blocking_incidents import BlockingIncident
 
     session = module().Session
     calls, incidents = [], []
@@ -359,7 +359,7 @@ def test_failed_boot_refresh_retries_without_running_jobs_then_becomes_ready(sch
 
 
 def test_one_invalid_timezone_does_not_block_other_enabled_or_disabled_rows(schedule, db_app):
-    from shuffify.models.db import Schedule
+    from raccoon.models.db import Schedule
 
     invalid = Schedule(
         workspace_id=schedule.workspace_id,
@@ -392,7 +392,7 @@ def test_one_invalid_timezone_does_not_block_other_enabled_or_disabled_rows(sche
 
 
 def test_wake_callback_failure_does_not_invalidate_committed_admission(schedule, db_app):
-    from shuffify.services.scheduled_admission import AdmissionResult
+    from raccoon.services.scheduled_admission import AdmissionResult
 
     def unavailable():
         raise RuntimeError("private callback detail")
@@ -417,7 +417,7 @@ def test_wake_callback_failure_does_not_invalidate_committed_admission(schedule,
 
 
 def test_a_fire_refused_for_an_unresolved_needs_attention_run_is_reported_like_a_busy_fire(schedule, db_app):
-    from shuffify.services.scheduled_admission import AdmissionResult
+    from raccoon.services.scheduled_admission import AdmissionResult
 
     events = []
     with controller(
@@ -463,7 +463,7 @@ def test_worker_uses_configured_admission_pool(schedule, db_app, pool_size):
 
 
 def test_admission_failure_event_is_counted_without_logging_private_error(schedule, db_app, caplog, monkeypatch):
-    from shuffify.services.blocking_incidents import BlockingIncident
+    from raccoon.services.blocking_incidents import BlockingIncident
 
     incidents = []
     monkeypatch.setattr(module(), "report_blocking_incident", incidents.append)

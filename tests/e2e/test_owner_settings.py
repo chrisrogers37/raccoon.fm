@@ -4,10 +4,13 @@ import json
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from playwright.sync_api import expect
 
 from tests.e2e.conftest import APP, App
 from tests.e2e.owner_clients import SURFACES, authorize
 from tests.e2e.test_agent_writes import TARGET
+from tests.e2e.test_pages import Visit
+from tests.e2e.test_pages import browser as browser
 from tests.e2e.test_queued_routine_operations import _executions
 from tests.routes.test_agent_oauth import authorize_query
 from tests.routine_flow import create_routine
@@ -146,8 +149,22 @@ def test_pause_retains_schedule(owner, alice, surface, record_property):
     record_property("owner.C13", "verified_result")
 
 
+@pytest.fixture
+def review_page(request, alice, surface):
+    if surface != "web":
+        yield None
+        return
+    visit = Visit(request.getfixturevalue("browser"), "desktop")
+    try:
+        visit.context.add_cookies([{"name": c.name, "value": c.value, "url": APP} for c in alice.http.cookies])
+        yield visit.page
+        assert not visit.problems
+    finally:
+        visit.close()
+
+
 @SURFACES
-def test_private_settings_decisions(owner, alice, fake, connection, surface, record_property):
+def test_private_settings_decisions(owner, alice, fake, connection, surface, record_property, review_page):
     """Only an authenticated owner can open a connection's instructions. Opening must never authorize a change."""
     guest = App("bob", fake.display_name("bob"))
     query = authorize_query(resource=APP + "/mcp")
@@ -190,11 +207,28 @@ def test_private_settings_decisions(owner, alice, fake, connection, surface, rec
         assert handoff["web_url"].startswith(APP + "/settings#owner-review=") and not url.query
         body = {"instruction": url.fragment.removeprefix("owner-review=")}
         assert guest.post(resolve, json=body).status_code == 404
-        review = alice.ok("post", resolve, json=body)["review"]
+        if review_page:
+            with review_page.expect_response(APP + resolve) as resolved:
+                review_page.goto(handoff["web_url"], wait_until="networkidle")
+            review = resolved.value.json()["review"]
+            review_page.get_by_text("Opening this page makes no changes.", exact=False).wait_for()
+            if journey == "C22":
+                permission_url = handoff["web_url"]
+                switch = review_page.get_by_role("switch", name="Allow confirmed changes for Harness", exact=False)
+                expect(switch).to_be_checked()
+            elif journey == "C20":
+                expect(review_page.locator("#agent-label")).to_have_value(options["label"])
+            elif journey == "C23":
+                session = review_page.get_by_role("list", name="Active CLI sessions").get_by_role("listitem")
+                expect(session).to_have_count(1)
+                expect(session).to_contain_text(profile["grant_ref"])
+        else:
+            review = alice.ok("post", resolve, json=body)["review"]
         assert review["command"] == command and review["source"] == source and review["options"] == options
         if "grant_ref" in options:
             assert review["audience"] == ("cli" if journey == "C23" else "mcp")
-        record_property("owner." + journey, "owner_handoff")
+        if journey != "C22":
+            record_property("owner." + journey, "owner_handoff")
 
     restore = (owner.mcp("account change", action="restore") if surface == "web"
                else owner("account change", exit_code=4, action="restore"))
@@ -210,3 +244,13 @@ def test_private_settings_decisions(owner, alice, fake, connection, surface, rec
     assert inventory["grants"][0]["write_enabled"] and owner.run("auth", "status")["write_enabled"]
     assert alice.ok("get", "/activity/email")["recipient"] == address
     assert not _executions()
+
+    if review_page:
+        review_page.goto(permission_url, wait_until="networkidle")
+        expect(switch).to_be_checked()
+        switch.click()
+        review_page.get_by_text("This connection already has the requested permission.").wait_for()
+        changed, = alice.ok("get", "/agent-connections")["grants"]
+        assert changed["ref"] == ref and not changed["write_enabled"]
+        assert owner.run("auth", "status")["write_enabled"] and not _executions()
+    record_property("owner.C22", "owner_handoff")

@@ -7,8 +7,8 @@ import pytest
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import Schedule, db
-from shuffify.services.schedule_utils import DEFINITION_COLUMNS
+from raccoon.models.db import Schedule, db
+from raccoon.services.schedule_utils import DEFINITION_COLUMNS
 from tests.services.operations.test_scheduled_admission import NOW
 from tests.services.operations.test_scheduled_admission import schedule as schedule
 
@@ -27,7 +27,7 @@ def test_each_schedule_column_is_classified_exactly_once():
 
 
 def test_definition_and_recovery_floor_changes_notify_the_worker():
-    module = importlib.import_module("shuffify.services.schedule_notifications")
+    module = importlib.import_module("raccoon.services.schedule_notifications")
     assert module._FIELDS == {
         *DEFINITION_COLUMNS, "workspace_id", "is_enabled", "created_at",
         "starter_policy_version", "starter_first_due_at", "definition_changed_at",
@@ -35,7 +35,7 @@ def test_definition_and_recovery_floor_changes_notify_the_worker():
 
 
 def test_orm_insert_update_delete_pokes_only_after_outer_commit(schedule, db_app, monkeypatch):
-    module = importlib.import_module("shuffify.services.schedule_notifications")
+    module = importlib.import_module("raccoon.services.schedule_notifications")
     sent, poked = [], []
     monkeypatch.setattr(module, "publish", lambda storage: sent.append(storage.in_transaction()))
     monkeypatch.setattr(module, "poke", lambda app: poked.append(True))
@@ -54,7 +54,7 @@ def test_orm_insert_update_delete_pokes_only_after_outer_commit(schedule, db_app
 
 
 def test_bookkeeping_and_savepoint_never_poke_before_commit(schedule, db_app, monkeypatch):
-    module = importlib.import_module("shuffify.services.schedule_notifications")
+    module = importlib.import_module("raccoon.services.schedule_notifications")
     sent, poked = [], []
     monkeypatch.setattr(module, "publish", lambda storage: sent.append(True))
     monkeypatch.setattr(module, "poke", lambda app: poked.append(True))
@@ -70,7 +70,7 @@ def test_bookkeeping_and_savepoint_never_poke_before_commit(schedule, db_app, mo
 
 
 def test_explicit_session_and_bulk_definition_paths_notify(schedule, db_app, monkeypatch):
-    module = importlib.import_module("shuffify.services.schedule_notifications")
+    module = importlib.import_module("raccoon.services.schedule_notifications")
     sent = []
     monkeypatch.setattr(module, "publish", lambda storage: sent.append(True))
     with Session(db.engine) as storage, storage.begin():
@@ -82,7 +82,7 @@ def test_explicit_session_and_bulk_definition_paths_notify(schedule, db_app, mon
 
 
 def test_definition_floor_stamps_every_changed_row_and_ignores_bookkeeping(schedule, db_app, monkeypatch):
-    module = importlib.import_module("shuffify.services.schedule_notifications")
+    module = importlib.import_module("raccoon.services.schedule_notifications")
     assert schedule.definition_changed_at is not None
     monkeypatch.setattr(module, "now_utc", lambda: NOW)
     other = Schedule(
@@ -101,7 +101,7 @@ def test_definition_floor_stamps_every_changed_row_and_ignores_bookkeeping(sched
 
 
 def test_definition_floor_and_notifications_rollback_together(schedule, db_app, monkeypatch):
-    module = importlib.import_module("shuffify.services.schedule_notifications")
+    module = importlib.import_module("raccoon.services.schedule_notifications")
     before = schedule.definition_changed_at
     monkeypatch.setattr(module, "now_utc", lambda: NOW)
     schedule.is_enabled = False
@@ -113,7 +113,7 @@ def test_definition_floor_and_notifications_rollback_together(schedule, db_app, 
 
 
 def test_bulk_definition_floor_is_transactional_and_bookkeeping_leaves_it_unchanged(schedule, db_app, monkeypatch):
-    module = importlib.import_module("shuffify.services.schedule_notifications")
+    module = importlib.import_module("raccoon.services.schedule_notifications")
     monkeypatch.setattr(module, "now_utc", lambda: NOW)
     with Session(db.engine) as storage, storage.begin():
         storage.execute(update(Schedule).where(Schedule.id == schedule.id).values(is_enabled=False))
@@ -133,7 +133,7 @@ def test_bulk_definition_floor_is_transactional_and_bookkeeping_leaves_it_unchan
 def test_parameterized_bulk_definition_floor_does_not_stamp_bookkeeping_rows(
     schedule, db_app, monkeypatch, explicit_bookkeeping
 ):
-    module = importlib.import_module("shuffify.services.schedule_notifications")
+    module = importlib.import_module("raccoon.services.schedule_notifications")
     monkeypatch.setattr(module, "now_utc", lambda: NOW)
     other = Schedule(
         workspace_id=schedule.workspace_id, job_type="shuffle", target_playlist_id="second",
@@ -156,7 +156,7 @@ def test_parameterized_bulk_definition_floor_does_not_stamp_bookkeeping_rows(
 
 
 def test_bulk_bookkeeping_values_do_not_hide_parameterized_definition_changes(schedule, db_app, monkeypatch):
-    module = importlib.import_module("shuffify.services.schedule_notifications")
+    module = importlib.import_module("raccoon.services.schedule_notifications")
     sent = []
     monkeypatch.setattr(module, "publish", lambda storage: sent.append(True))
     monkeypatch.setattr(module, "now_utc", lambda: NOW)
@@ -170,7 +170,7 @@ def test_bulk_bookkeeping_values_do_not_hide_parameterized_definition_changes(sc
 
 @pytest.mark.parametrize("writer", ["orm", "statement", "bulk"])
 def test_starter_change_notifies_and_preserves_authoritative_floor(schedule, monkeypatch, writer):
-    module = importlib.import_module("shuffify.services.schedule_notifications")
+    module = importlib.import_module("raccoon.services.schedule_notifications")
     sent = []
     monkeypatch.setattr(module, "publish", lambda storage: sent.append(True))
     monkeypatch.setattr(module, "now_utc", lambda: NOW + timedelta(seconds=1))

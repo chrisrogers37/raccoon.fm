@@ -5,7 +5,7 @@ Covers all supported URL formats, edge cases, and invalid inputs.
 """
 
 
-from shuffify.spotify.url_parser import parse_spotify_playlist_url
+from raccoon.spotify.url_parser import parse_spotify_playlist_url
 
 
 class TestParseSpotifyPlaylistUrl:
@@ -139,7 +139,7 @@ class TestParseSpotifyPlaylistUrl:
 
 
 def test_playlist_lookup_logs_no_links_or_ids(caplog):
-    caplog.set_level("DEBUG", logger="shuffify.spotify.url_parser")
+    caplog.set_level("DEBUG", logger="raccoon.spotify.url_parser")
     playlist = "z" * 22
     private_link = f"https://open.spotify.com/playlist/{playlist}?si=private-share"
     assert parse_spotify_playlist_url(playlist) == playlist

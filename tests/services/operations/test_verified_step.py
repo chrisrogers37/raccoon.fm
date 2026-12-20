@@ -8,11 +8,11 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy.exc import OperationalError
 
-from shuffify.models.db import ActivityLog
-from shuffify.services.operations.bookkeeping import OperationBookkeeping
-from shuffify.services.operations.journal import OperationAborted, OperationDeferred
-from shuffify.services.operations.repository import LeaseLost
-from shuffify.services.operations.runtime import OperationRuntime
+from raccoon.models.db import ActivityLog
+from raccoon.services.operations.bookkeeping import OperationBookkeeping
+from raccoon.services.operations.journal import OperationAborted, OperationDeferred
+from raccoon.services.operations.repository import LeaseLost
+from raccoon.services.operations.runtime import OperationRuntime
 from tests.services.operations.test_composite_runtime import BEFORE, COLLECTED, PLAYLIST, composite  # noqa: F401
 
 
@@ -185,7 +185,7 @@ def test_postproof_controls_keep_their_direction_without_observer_database_reads
 
 
 def test_secondary_observer_database_failure_cannot_mask_detached_verified_facts(composite, monkeypatch):
-    from shuffify.services.operations.runtime import OperationResult, VerifiedStepError
+    from raccoon.services.operations.runtime import OperationResult, VerifiedStepError
 
     repository, operation_id, world, build, _expire = composite
     captured = []
@@ -277,7 +277,7 @@ def test_lost_ack_requires_both_matching_durable_receipt_and_boundary(composite,
                 document["runtime"]["local_steps"][name] = {"result": "different receipt"}
             from sqlalchemy import update
 
-            from shuffify.models.db import JobExecution
+            from raccoon.models.db import JobExecution
 
             # Core UPDATE deliberately persists even a bool/int-only JSON drift;
             # Python ORM equality considers True and 1 equal.

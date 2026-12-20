@@ -8,7 +8,7 @@ and invalid ID formats.
 import pytest
 from pydantic import ValidationError
 
-from shuffify.schemas.playlist_preference_requests import (
+from raccoon.schemas.playlist_preference_requests import (
     SaveOrderRequest,
 )
 

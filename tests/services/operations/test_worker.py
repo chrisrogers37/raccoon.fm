@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy import update
 from sqlalchemy.exc import OperationalError
 
-from shuffify.models.db import JobExecution, db
+from raccoon.models.db import JobExecution, db
 from tests.workspaces import new_workspace
 
 
@@ -22,7 +22,7 @@ def independent_worker_connections(tmp_path, monkeypatch):
 
 @pytest.fixture
 def queue(db_app):
-    from shuffify.services.operations.repository import OperationRepository
+    from raccoon.services.operations.repository import OperationRepository
 
     workspace = new_workspace(spotify_id="alice", display_name="Alice")
     db.session.add(workspace)
@@ -31,7 +31,7 @@ def queue(db_app):
 
 
 def worker(db_app, repository, handlers, heartbeat_interval=0):
-    from shuffify.worker import OperationWorker
+    from raccoon.worker import OperationWorker
 
     return OperationWorker(db_app, repository=repository, handlers=handlers, heartbeat_interval=heartbeat_interval)
 
@@ -174,7 +174,7 @@ def test_recovered_compensation_never_restarts_the_original_command(db_app, queu
 
 
 def test_unwritten_external_conflict_retains_needs_attention(db_app, queue):
-    from shuffify.services.operations.journal import NeedsAttention
+    from raccoon.services.operations.journal import NeedsAttention
 
     repository, workspace_id = queue
     accepted = repository.enqueue(
@@ -211,7 +211,7 @@ def test_lease_loss_while_reporting_failure_never_completes_the_fenced_row(db_ap
 
 
 def test_idle_worker_claims_queued_work_on_timeout_without_a_notification(db_app, queue):
-    from shuffify.worker import IDLE_POLL_SECONDS
+    from raccoon.worker import IDLE_POLL_SECONDS
 
     repository, workspace_id = queue
     runner = worker(db_app, repository, {"example": lambda runtime: {"success": True, "message": "Done."}})
@@ -235,7 +235,7 @@ def test_idle_worker_claims_queued_work_on_timeout_without_a_notification(db_app
 
 
 def test_queue_failures_shorter_than_the_window_keep_the_retry(db_app, queue, monkeypatch):
-    import shuffify.worker as worker_module
+    import raccoon.worker as worker_module
 
     repository, workspace_id = queue
     window = worker_module.QUEUE_FAILURE_SECONDS
@@ -315,10 +315,10 @@ def test_heartbeat_retries_a_failed_renewal_before_giving_up_the_lease(db_app, q
 def test_queue_failures_past_the_window_end_the_worker_with_a_failure_status(db_app, queue, monkeypatch):
     from contextlib import nullcontext
 
-    import shuffify.worker as worker_module
+    import raccoon.worker as worker_module
 
     # Isolate queue polling from a concurrent transaction on the fixture's one SQLite connection.
-    monkeypatch.setattr("shuffify.services.account_maintenance.account_maintenance", lambda app: nullcontext())
+    monkeypatch.setattr("raccoon.services.account_maintenance.account_maintenance", lambda app: nullcontext())
     repository, _ = queue
     claim, clock, claims = repository.claim, [0.0], []
 
@@ -346,11 +346,11 @@ def test_queue_failures_past_the_window_end_the_worker_with_a_failure_status(db_
 
 
 def test_a_worker_whose_first_claim_query_fails_ends_at_once(db_app, queue, monkeypatch, caplog):
-    from shuffify.services.blocking_incidents import BlockingIncident
+    from raccoon.services.blocking_incidents import BlockingIncident
 
     repository, _ = queue
     claims, incidents = [], []
-    monkeypatch.setattr("shuffify.worker.report_blocking_incident", incidents.append)
+    monkeypatch.setattr("raccoon.worker.report_blocking_incident", incidents.append)
 
     def unavailable(**kwargs):
         claims.append(True)
@@ -374,8 +374,8 @@ def test_a_worker_whose_first_claim_query_fails_ends_at_once(db_app, queue, monk
 def test_health_is_ready_once_the_first_claim_query_returns(monkeypatch):
     import requests
 
-    from shuffify import create_app
-    from shuffify.services.operations.repository import OperationRepository
+    from raccoon import create_app
+    from raccoon.services.operations.repository import OperationRepository
 
     db_app = create_app("testing")
     with db_app.app_context():
@@ -427,8 +427,8 @@ def test_health_is_ready_once_the_first_claim_query_returns(monkeypatch):
 def test_pause_allows_active_worker_to_finish_and_cancels_queued_work(db_app, queue):
     from sqlalchemy.orm import Session
 
-    from shuffify.services.workspace_control import WorkspaceAdmissionBlocked, set_workspace_paused
-    from shuffify.spotify.dispatch_guard import check_spotify_dispatch
+    from raccoon.services.workspace_control import WorkspaceAdmissionBlocked, set_workspace_paused
+    from raccoon.spotify.dispatch_guard import check_spotify_dispatch
 
     repository, workspace_id = queue
 
@@ -461,8 +461,8 @@ def test_pause_allows_active_worker_to_finish_and_cancels_queued_work(db_app, qu
 def test_restart_can_complete_active_operation_while_workspace_is_paused(db_app, queue):
     from sqlalchemy.orm import Session
 
-    from shuffify.services.workspace_control import set_workspace_paused
-    from shuffify.spotify.dispatch_guard import check_spotify_dispatch
+    from raccoon.services.workspace_control import set_workspace_paused
+    from raccoon.spotify.dispatch_guard import check_spotify_dispatch
 
     repository, workspace_id = queue
     active = repository.enqueue(kind="example", workspace_id=workspace_id, targets=["a"], payload={})

@@ -6,14 +6,14 @@ import pytest
 from sqlalchemy import event as sql_event
 from sqlalchemy import select
 
-from shuffify.models.activity_email import ActivityEmailDelivery as Delivery
-from shuffify.models.activity_feed import WorkspaceFeedEvent as Event
-from shuffify.models.activity_feed import project_source
-from shuffify.models.db import ActivityLog, JobExecution, Workspace, db
-from shuffify.services import activity_deliveries as delivery
-from shuffify.services import activity_email as consent
-from shuffify.services.email_delivery import EmailAcceptance, PermanentEmailRefusal, TransientEmailRefusal
-from shuffify.services.workspace_control import withdraw_workspace
+from raccoon.models.activity_email import ActivityEmailDelivery as Delivery
+from raccoon.models.activity_feed import WorkspaceFeedEvent as Event
+from raccoon.models.activity_feed import project_source
+from raccoon.models.db import ActivityLog, JobExecution, Workspace, db
+from raccoon.services import activity_deliveries as delivery
+from raccoon.services import activity_email as consent
+from raccoon.services.email_delivery import EmailAcceptance, PermanentEmailRefusal, TransientEmailRefusal
+from raccoon.services.workspace_control import withdraw_workspace
 from tests.routes.test_spotify_app import postgres_app as postgres_app
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
 from tests.services.test_routine_incidents import MON, accepted, drain, events, finish, make_schedule, skip
@@ -241,7 +241,7 @@ def test_concurrent_postgres_delivery_workers_submit_once(postgres_app, monkeypa
 
 @pytest.mark.parametrize("change", ["opt_out", "replacement", "closure"])
 def test_owner_change_after_reservation_precedes_any_provider_submission(enabled, change):
-    from shuffify.services import account_closure
+    from raccoon.services import account_closure
 
     owner = make_workspace()
     enroll(owner)
@@ -261,8 +261,8 @@ def test_owner_change_after_reservation_precedes_any_provider_submission(enabled
 
 
 def test_grant_scrub_removes_delivery_records_and_account_erasure_preserves_other_owners(enabled):
-    from shuffify.services import account_closure
-    from shuffify.services.workspace_control import read_control
+    from raccoon.services import account_closure
+    from raccoon.services.workspace_control import read_control
 
     owner = make_workspace()
     other = make_workspace("other-scope")
@@ -324,10 +324,10 @@ def test_explicit_revocation_waits_without_blocking_dispatch(app_fixture, change
 
     from sqlalchemy import text
 
-    from shuffify.routes import activity_email as settings_route
-    from shuffify.services import account_closure
-    from shuffify.services.activity_mail_fence import fence_account_mail
-    from shuffify.services.workspace_control import nonblocking_workspace_dispatch, reserve_operation_dispatch
+    from raccoon.routes import activity_email as settings_route
+    from raccoon.services import account_closure
+    from raccoon.services.activity_mail_fence import fence_account_mail
+    from raccoon.services.workspace_control import nonblocking_workspace_dispatch, reserve_operation_dispatch
     from tests.workspaces import session_values
 
     app = request.getfixturevalue(app_fixture)
@@ -457,7 +457,7 @@ def test_late_bridge_serializes_enrollment_and_invalidates_definitive_refusal(po
 
     from sqlalchemy import text
 
-    from shuffify.models.db import Schedule
+    from raccoon.models.db import Schedule
 
     sink = Sink()
     delivery_entered, release_delivery = ThreadEvent(), ThreadEvent()
@@ -546,9 +546,9 @@ def test_definitive_permanent_refusal_stops_after_one_submission(enabled):
 def test_owner_lock_timeout_keeps_unsent_mail_available(postgres_app, monkeypatch, verification):
     from sqlalchemy.orm import Session
 
-    from shuffify.models.activity_email import ActivityEmailRecipient
-    from shuffify.services import credential_refresher
-    from shuffify.services.account_closure import lock_account
+    from raccoon.models.activity_email import ActivityEmailRecipient
+    from raccoon.services import credential_refresher
+    from raccoon.services.account_closure import lock_account
 
     sink = Sink()
     monkeypatch.setitem(postgres_app.config, "EMAIL_TRANSPORT", sink)
@@ -586,7 +586,7 @@ def test_slow_mail_leaves_workspace_available_for_spotify_dispatch(app_fixture, 
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event as ThreadEvent
 
-    from shuffify.services.workspace_control import nonblocking_workspace_dispatch, reserve_operation_dispatch
+    from raccoon.services.workspace_control import nonblocking_workspace_dispatch, reserve_operation_dispatch
 
     app = request.getfixturevalue(app_fixture)
     entered, release = ThreadEvent(), ThreadEvent()
@@ -629,11 +629,11 @@ def test_provider_failure_commits_while_mail_is_in_flight(app_fixture, revoked, 
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event as ThreadEvent
 
-    from shuffify.enums import BrokenReason, ConnectionStatus
-    from shuffify.services.spotify_connection_health import SpotifyConnectionHealth
-    from shuffify.services.workspace_control import nonblocking_workspace_dispatch, read_control, reserve_grant_dispatch
-    from shuffify.spotify.dispatch_guard import SpotifyDispatchBlocked
-    from shuffify.spotify.exceptions import SpotifyAppRejected, SpotifyGrantRevoked
+    from raccoon.enums import BrokenReason, ConnectionStatus
+    from raccoon.services.spotify_connection_health import SpotifyConnectionHealth
+    from raccoon.services.workspace_control import nonblocking_workspace_dispatch, read_control, reserve_grant_dispatch
+    from raccoon.spotify.dispatch_guard import SpotifyDispatchBlocked
+    from raccoon.spotify.exceptions import SpotifyAppRejected, SpotifyGrantRevoked
 
     app = request.getfixturevalue(app_fixture)
     entered, release = ThreadEvent(), ThreadEvent()
@@ -702,7 +702,7 @@ def test_provider_failure_commits_while_mail_is_in_flight(app_fixture, revoked, 
         assert [row.state for row in rows()] == ["canceled", "canceled", "pending"]
         # Changing the displayed repair reason cannot invalidate the one local opening.
         if not revoked:
-            from shuffify.spotify.exceptions import SpotifyUserNotAllowed
+            from raccoon.spotify.exceptions import SpotifyUserNotAllowed
 
             observe(SpotifyUserNotAllowed("not allowed"))
         sink = Sink()

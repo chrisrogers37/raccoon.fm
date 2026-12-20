@@ -8,7 +8,7 @@ creation payload validation.
 import pytest
 from pydantic import ValidationError
 
-from shuffify.schemas.snapshot_requests import (
+from raccoon.schemas.snapshot_requests import (
     ManualSnapshotRequest,
 )
 

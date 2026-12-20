@@ -6,9 +6,9 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy.exc import OperationalError
 
-from shuffify.enums import JOB_STEPS, JobType, LockTier, RotationMode
-from shuffify.models.db import PlaylistPair, RaidPlaylistLink, Schedule, TrackLock, UpstreamSource, db
-from shuffify.services.live_review_scope import (
+from raccoon.enums import JOB_STEPS, JobType, LockTier, RotationMode
+from raccoon.models.db import PlaylistPair, RaidPlaylistLink, Schedule, TrackLock, UpstreamSource, db
+from raccoon.services.live_review_scope import (
     DIRECT_DRIP_PARAMS,
     STEP_ROWS,
     build_part,
@@ -219,14 +219,14 @@ def test_unreadable_rows_fail_closed_never_empty(owner, rows):
         raise OperationalError("SELECT", {}, Exception("unavailable"))
 
     steps = {"locks": ("shuffle",), "locked": ("rotate",), "link": ("drip",), "sources": ("raid",)}[rows]
-    with patch.dict("shuffify.services.live_review_scope._READERS", {rows: unavailable}):
+    with patch.dict("raccoon.services.live_review_scope._READERS", {rows: unavailable}):
         with pytest.raises(OperationalError):
             read_inputs(steps, owner.id, "target")
 
 
 def test_lock_reads_use_the_fail_closed_readers():
-    from shuffify.services import live_review_scope
-    from shuffify.services.track_lock_service import TrackLockService
+    from raccoon.services import live_review_scope
+    from raccoon.services.track_lock_service import TrackLockService
 
     assert live_review_scope._READERS["locks"] is TrackLockService.get_locked_positions
     assert live_review_scope._READERS["locked"] is TrackLockService.get_locked_uris

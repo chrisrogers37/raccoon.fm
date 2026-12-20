@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 import pytest
 from sqlalchemy.exc import IntegrityError
 
-from shuffify.models.db import JobExecution, RoutineActivationReceipt, Schedule, db
+from raccoon.models.db import JobExecution, RoutineActivationReceipt, Schedule, db
 from tests.workspaces import make_workspace, new_workspace
 
 

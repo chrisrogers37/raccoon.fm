@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from shuffify.services.dashboard_service import (
+from raccoon.services.dashboard_service import (
     DashboardError,  # noqa: F401
     DashboardService,
 )
@@ -18,7 +18,7 @@ from tests.workspaces import new_workspace
 @pytest.fixture
 def workspace(app_context):
     """Create a test user in the database."""
-    from shuffify.models.db import (
+    from raccoon.models.db import (
         ActivityLog,
         JobExecution,
         Schedule,
@@ -57,7 +57,7 @@ def workspace(app_context):
 @pytest.fixture
 def sample_schedule(workspace, app_context):
     """Create a sample schedule for the test user."""
-    from shuffify.services.scheduler_service import (
+    from raccoon.services.scheduler_service import (
         SchedulerService,
     )
 
@@ -75,8 +75,8 @@ def sample_schedule(workspace, app_context):
 @pytest.fixture
 def sample_activities(workspace, app_context):
     """Create sample activity log entries."""
-    from shuffify.enums import ActivityType
-    from shuffify.services.activity_log_service import (
+    from raccoon.enums import ActivityType
+    from raccoon.services.activity_log_service import (
         ActivityLogService,
     )
 
@@ -232,7 +232,7 @@ class TestActiveSchedules:
         self, workspace, sample_schedule, app_context
     ):
         """Should not include disabled schedules."""
-        from shuffify.services.scheduler_service import (
+        from raccoon.services.scheduler_service import (
             SchedulerService,
         )
 
@@ -330,8 +330,8 @@ class TestActivitySince:
     ):
         """Logging in and out are recorded as activity, but they are no news
         to the user, so "N things happened since your last visit" skips them."""
-        from shuffify.enums import ActivityType
-        from shuffify.services.activity_log_service import ActivityLogService
+        from raccoon.enums import ActivityType
+        from raccoon.services.activity_log_service import ActivityLogService
 
         for kind in (ActivityType.LOGIN, ActivityType.LOGOUT):
             ActivityLogService.log(workspace_id=workspace.id, activity_type=kind, description=kind)
@@ -376,7 +376,7 @@ class TestRecentExecutions:
         self, workspace, sample_schedule, app_context
     ):
         """Should include schedule_name in execution dicts."""
-        from shuffify.models.db import JobExecution, db
+        from raccoon.models.db import JobExecution, db
 
         execution = JobExecution(
             workspace_id=sample_schedule.workspace_id,
@@ -403,7 +403,7 @@ class TestRecentExecutions:
         self, workspace, sample_schedule, app_context
     ):
         """Should respect the limit parameter."""
-        from shuffify.models.db import JobExecution, db
+        from raccoon.models.db import JobExecution, db
 
         for i in range(5):
             execution = JobExecution(

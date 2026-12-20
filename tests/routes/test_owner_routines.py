@@ -12,10 +12,10 @@ import jsonschema
 import pytest
 from sqlalchemy import select
 
-from shuffify.models.db import JobExecution, db
-from shuffify.services import agent_grants, agent_read, agent_writes
-from shuffify.services.owner.bindings import BINDINGS, manifest
-from shuffify.services.owner.routines import routine_evidence
+from raccoon.models.db import JobExecution, db
+from raccoon.services import agent_grants, agent_read, agent_writes
+from raccoon.services.owner.bindings import BINDINGS, manifest
+from raccoon.services.owner.routines import routine_evidence
 from tests.routes.live_review_helpers import serving
 from tests.routes.test_agent_oauth import ORIGIN
 from tests.routes.test_agent_routine_run import _args, _dispatch, _friday

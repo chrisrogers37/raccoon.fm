@@ -38,7 +38,7 @@ def test_markup_sink_guard_detects_runtime_parser_mutations(mutation):
 
 @pytest.mark.parametrize("name", ['Mix <img src=x onerror=alert(1)> & friends', '\"><script>alert(1)</script>'])
 def test_hostile_profile_names_remain_plain_json_session_data(auth_client, name):
-    from shuffify.models.db import db
+    from raccoon.models.db import db
     from tests.workspaces import workspace_of
 
     workspace_of("user123").user.display_name = name

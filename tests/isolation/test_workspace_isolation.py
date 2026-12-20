@@ -10,19 +10,19 @@ from types import SimpleNamespace
 
 import pytest
 
-from shuffify.enums import PendingRaidStatus
-from shuffify.models.db import JobExecution, PendingRaidTrack, PlaylistSnapshot, Schedule, TrackLock, db
-from shuffify.services.activity_log_service import ActivityLogService
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.pending_raid_service import PendingRaidSelectionError, PendingRaidService
-from shuffify.services.playlist_pair_service import PlaylistPairNotFoundError, PlaylistPairService
-from shuffify.services.playlist_preference_service import PlaylistPreferenceService
-from shuffify.services.playlist_snapshot_service import PlaylistSnapshotNotFoundError, PlaylistSnapshotService
-from shuffify.services.raid_link_service import RaidLinkNotFoundError, RaidLinkService
-from shuffify.services.scheduler_service import ScheduleNotFoundError, SchedulerService
-from shuffify.services.track_lock_service import TrackLockService
-from shuffify.services.upstream_source_service import UpstreamSourceNotFoundError, UpstreamSourceService
-from shuffify.services.workshop_session_service import WorkshopSessionNotFoundError, WorkshopSessionService
+from raccoon.enums import PendingRaidStatus
+from raccoon.models.db import JobExecution, PendingRaidTrack, PlaylistSnapshot, Schedule, TrackLock, db
+from raccoon.services.activity_log_service import ActivityLogService
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.pending_raid_service import PendingRaidSelectionError, PendingRaidService
+from raccoon.services.playlist_pair_service import PlaylistPairNotFoundError, PlaylistPairService
+from raccoon.services.playlist_preference_service import PlaylistPreferenceService
+from raccoon.services.playlist_snapshot_service import PlaylistSnapshotNotFoundError, PlaylistSnapshotService
+from raccoon.services.raid_link_service import RaidLinkNotFoundError, RaidLinkService
+from raccoon.services.scheduler_service import ScheduleNotFoundError, SchedulerService
+from raccoon.services.track_lock_service import TrackLockService
+from raccoon.services.upstream_source_service import UpstreamSourceNotFoundError, UpstreamSourceService
+from raccoon.services.workshop_session_service import WorkshopSessionNotFoundError, WorkshopSessionService
 from tests.workspaces import make_workspace
 
 NOW = datetime(2030, 1, 1, tzinfo=timezone.utc)

@@ -13,16 +13,16 @@ import pathlib
 
 import pytest
 
-from shuffify.routes import require_auth
-from shuffify.spotify.api import SpotifyAPI
+from raccoon.routes import require_auth
+from raccoon.spotify.api import SpotifyAPI
 from tests.paths import api_path
 
 SOURCE_DIRS = [
-    pathlib.Path("shuffify/routes"),
-    pathlib.Path("shuffify/services"),
+    pathlib.Path("raccoon/routes"),
+    pathlib.Path("raccoon/services"),
     # Playlist.from_spotify lives here and calls the injected client, so
     # models/ is scanned along with routes/ and services/.
-    pathlib.Path("shuffify/models"),
+    pathlib.Path("raccoon/models"),
 ]
 
 
@@ -67,7 +67,7 @@ class TestInjectedClient:
     def test_require_auth_returns_a_spotify_api(self, app):
         from flask import session
 
-        from shuffify.models.db import db
+        from raccoon.models.db import db
         from tests.workspaces import make_workspace, session_values
 
         with app.app_context():
@@ -85,7 +85,7 @@ class TestInjectedClient:
         name is invisible until that route is requested.
         """
         stale = []
-        for path in sorted(pathlib.Path("shuffify/routes").glob("*.py")):
+        for path in sorted(pathlib.Path("raccoon/routes").glob("*.py")):
             tree = ast.parse(path.read_text())
             for node in ast.walk(tree):
                 if isinstance(node, ast.FunctionDef):
@@ -97,7 +97,7 @@ class TestInjectedClient:
     def test_routes_do_declare_the_injected_kwarg(self):
         """Counterpart to the check above, so it cannot pass vacuously."""
         declaring = 0
-        for path in sorted(pathlib.Path("shuffify/routes").glob("*.py")):
+        for path in sorted(pathlib.Path("raccoon/routes").glob("*.py")):
             tree = ast.parse(path.read_text())
             for node in ast.walk(tree):
                 if isinstance(node, ast.FunctionDef):
@@ -145,7 +145,7 @@ class TestAuthenticatedRouteDispatch:
         http.put.return_value = {"snapshot_id": "s"}
         http.delete.return_value = None
         monkeypatch.setattr(
-            "shuffify.spotify.api.SpotifyHTTPClient", lambda *a, **kw: http
+            "raccoon.spotify.api.SpotifyHTTPClient", lambda *a, **kw: http
         )
 
         response = auth_client.get(route)
