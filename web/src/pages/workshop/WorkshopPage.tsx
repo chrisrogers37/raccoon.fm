@@ -123,7 +123,10 @@ export function WorkshopPage({
     decision = useDraftDecision(),
     notice = useRef(""),
     events = useRef(0);
-  const [overviewReturn, setOverviewReturn] = useState<OverviewView | null>(null);
+  const [overviewReturn, setOverviewReturn] = useState<{
+    view: OverviewView;
+    rowKey: string | null;
+  } | null>(null);
   const taskId = (id: ToolId | "tools") => `workshop-${c.actor}-${c.playlistId}-${id}`;
   const panelStack = useRef<typeof tasks.stack | null>(tasks.stack);
   useLayoutEffect(() => {
@@ -440,8 +443,8 @@ export function WorkshopPage({
         primary.querySelector<HTMLElement>("#workshop-tracks-heading");
       focus?.focus({ preventScroll: true });
       if (row) row.scrollIntoView({ block: "center", behavior: "instant" });
-      setOverviewReturn(view);
       const actualKey = row ? row.getAttribute("data-occurrence") : null;
+      setOverviewReturn({ view, rowKey: actualKey });
       const actualPosition = c.getSnapshot().working.findIndex((item) => item.key === actualKey) + 1;
       if (actualKey !== key) {
         announce(
@@ -452,6 +455,9 @@ export function WorkshopPage({
         );
       }
     });
+  }
+  function returnToOverview(trigger: HTMLElement) {
+    if (overviewReturn) openTool("overview", trigger, "replace", overviewReturn.view);
   }
   function openTools(trigger: HTMLElement) {
     const group = (ids: ToolId[]) =>
@@ -682,6 +688,18 @@ export function WorkshopPage({
                   )}
                   <TrackList
                     controller={c}
+                    rowReturn={overviewReturn?.rowKey ? {
+                      key: overviewReturn.rowKey,
+                      content: (
+                        <Button
+                          className="sh-overview-row-return"
+                          variant="secondary"
+                          onClick={(event) => returnToOverview(event.currentTarget)}
+                        >
+                          Return to overview
+                        </Button>
+                      ),
+                    } : undefined}
                     renderActions={(row) =>
                       tools.map((tool) =>
                         tool.rowActions ? (
@@ -707,7 +725,7 @@ export function WorkshopPage({
                       {overviewReturn && tools.some((tool) => tool.id === "overview") && (
                         <Button
                           variant="secondary"
-                          onClick={(event) => openTool("overview", event.currentTarget, "replace", overviewReturn)}
+                          onClick={(event) => returnToOverview(event.currentTarget)}
                         >
                           Back to overview
                         </Button>

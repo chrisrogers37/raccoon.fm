@@ -11,6 +11,7 @@ const initialView: OverviewView = {
   section: null,
   group: null,
   cursor: null,
+  runMembers: null,
   groupPage: 0,
   minimumRun: 3,
 };
@@ -95,8 +96,12 @@ export function OverviewTool({ controller, overview }: WorkshopToolContext) {
     : 0;
   // A move can change the run's first row while the inspected track stays in it.
   const openGroup = view.section === "runs" && view.cursor
-    ? groups.runs.find(
-        ({ start, count }) => cursorPosition >= start && cursorPosition < start + count,
+    ? groups.runs.find(({ start, count }) =>
+        cursorPosition >= start && cursorPosition < start + count && (
+          !view.runMembers || working.slice(start - 1, start + count - 1).some(
+            ({ key }) => key !== view.cursor && view.runMembers?.has(key),
+          )
+        ),
       )?.id
     : view.group;
 
@@ -195,7 +200,7 @@ export function OverviewTool({ controller, overview }: WorkshopToolContext) {
                   const { track } = row;
                   const added = expanded ? addedDay(track.added_at) : null;
                   const moveCursor = (index: number) => setView({
-                    ...view, cursor: working[positionAt(index) - 1]!.key,
+                    ...view, cursor: working[positionAt(index) - 1]!.key, runMembers: null,
                   });
                   return (
                     <div className="sh-overview-group" key={group.id}>
@@ -227,7 +232,13 @@ export function OverviewTool({ controller, overview }: WorkshopToolContext) {
                             ref={resumeButton}
                             variant="secondary"
                             onClick={() => void overview?.showOccurrence(row.key, {
-                              ...view, cursor: row.key, groupPage: page,
+                              ...view,
+                              group: group.id,
+                              cursor: row.key,
+                              groupPage: page,
+                              runMembers: "start" in group
+                                ? new Set(working.slice(group.start - 1, group.start + group.count - 1).map(({ key }) => key))
+                                : null,
                             })}
                           >
                             Show track #{position} in draft
