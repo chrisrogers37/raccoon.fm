@@ -63,7 +63,11 @@ def test_saved_friday_run_keeps_registration(alice, fake, owner, surface, record
             row = _execution(operation_id, previous)
             assert (row["kind"], row["schedule_id"], row["triggered_by"]) == ("schedule_run", sid, "manual")
             assert _dated(alice) == expected and fake.uris(DUP) == [uri for uri, _ in expected]
-            assert writes(fake)[len(mutations):] == ["PUT /playlists/{playlist_id}/items"] * preview["move_count"]
+            if method == "no_change":
+                assert preview["move_count"] == 0 and writes(fake) == mutations
+            else:
+                assert preview["move_count"] > 0
+                assert writes(fake)[len(mutations):] == ["PUT /playlists/{playlist_id}/items"] * preview["move_count"]
             assert (before == expected) is (method == "no_change")
             settled_writes = writes(fake)
             receipt = decision()

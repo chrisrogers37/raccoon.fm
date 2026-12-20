@@ -162,7 +162,7 @@ def test_release_review_is_bound_to_all_four_actual_reports(tmp_path):
         check_release_reports(review, reports)
 
 
-@pytest.mark.parametrize("failure", ["post_pytest", "changed_head", None])
+@pytest.mark.parametrize("failure", ["post_pytest", "final_down", "both", "changed_head", None])
 def test_private_harness_receipt_requires_every_wrapper_and_stable_revision(tmp_path, monkeypatch, failure):
     import json
     import subprocess
@@ -183,17 +183,22 @@ def test_private_harness_receipt_requires_every_wrapper_and_stable_revision(tmp_
             return
         assert env["HARNESS_SERVICES"] == "local" and "PYTEST_ADDOPTS" not in env
         calls.append((command[1], env.get("HARNESS_ACTIVITY_MAIL_PORT")))
+        if failure in ("final_down", "both") and calls[-1] == ("down", "8925"):
+            raise subprocess.CalledProcessError(1, command)
         if command[1] == "e2e":
             report, = [Path(arg.split("=", 1)[1]) for arg in command if arg.startswith("--junitxml=")]
             assert "--fail-on-skip" in command and "junit_suite_name=owner-head" in command
             report.write_text(report.name)
-            if failure == "post_pytest" and report.name == "owner-mail.xml":
+            if failure in ("post_pytest", "both") and report.name == "owner-mail.xml":
                 raise subprocess.CalledProcessError(1, command)
 
     monkeypatch.setattr(owner_harness.subprocess, "run", run)
     if failure:
-        with pytest.raises(subprocess.CalledProcessError if failure == "post_pytest" else ValueError):
+        expected = ValueError if failure in ("changed_head", "both") else subprocess.CalledProcessError
+        with pytest.raises(expected) as exc:
             owner_harness.collect(tmp_path)
+        if failure == "both":
+            assert "owner-mail.xml" in str(exc.value) and "teardown also failed" in str(exc.value)
         assert not list(tmp_path.glob("*/harness.json"))
     else:
         folder = owner_harness.collect(tmp_path)

@@ -364,7 +364,10 @@ start_redis() {
 stop_redis() {
   if owns_redis 2>/dev/null; then
     log "stopping Redis"
-    redis-cli -h 127.0.0.1 -p "${REDIS_PORT}" shutdown nosave >/dev/null 2>&1 || true
+    if ! redis-cli -h 127.0.0.1 -p "${REDIS_PORT}" shutdown nosave >/dev/null 2>&1 || owns_redis 2>/dev/null; then
+      log "failed to stop harness Redis"
+      return 1
+    fi
   fi
 }
 
@@ -702,15 +705,17 @@ cmd_setup() {
 }
 
 cmd_down() {
+  local status=0
   stop_proc frontend
   stop_proc app
   stop_proc worker
   stop_proc fake-spotify
   stop_proc fake-google
   if [[ "${SERVICES}" == local ]]; then
-    stop_redis
+    stop_redis || status=$?
     stop_postgres
   fi
+  return "${status}"
 }
 
 cmd_status() {

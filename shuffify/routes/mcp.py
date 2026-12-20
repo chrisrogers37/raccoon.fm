@@ -99,9 +99,15 @@ def _dispatch(message, grant):
         if (params or {}).get("cursor") is not None:
             return _fail(id_, -32602, "Invalid params.")
         # Only the schema catalog is compressible. Keep tool results and credentials out of it.
-        response = _rpc(id_, result={"tools": agent_read.tool_definitions(grant)})
+        accepted = request.accept_encodings
+        encoding = accepted.best_match(["gzip", "identity"])
+        # Identity is allowed by default, unless explicitly excluded or covered by *;q=0.
+        if encoding is None and "identity" in accepted and accepted["identity"] == 0:
+            response = Response(status=406)
+        else:
+            response = _rpc(id_, result={"tools": agent_read.tool_definitions(grant)})
         response.vary.add("Accept-Encoding")
-        if request.accept_encodings.best_match(["gzip", "identity"]) == "gzip":
+        if encoding == "gzip":
             response.set_data(gzip.compress(response.get_data(), compresslevel=4, mtime=0))
             response.headers["Content-Encoding"] = "gzip"
         return response

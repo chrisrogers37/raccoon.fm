@@ -164,10 +164,16 @@ def test_compression_is_negotiated_only_for_tool_catalogs(mcp_app):
     for response in (plain, packed):
         assert {"Authorization", "Origin", "Accept-Encoding"} <= set(response.vary)
         assert response.headers["Cache-Control"] == "private, no-store"
-    for encoding in ("br", "gzip;q=0, *;q=1", "identity, gzip;q=0.2"):
+    for encoding in ("", "br", "gzip;q=0, *;q=1", "identity, gzip;q=0.2", "*;q=0, identity"):
         response = rpc(mcp_app, token, "tools/list", headers={"Accept-Encoding": encoding})
         assert "Content-Encoding" not in response.headers
         assert response.json["result"] == plain.json["result"]
+    for encoding in ("br, gzip;q=0, identity;q=0", "*;q=0", "br, identity;q=0"):
+        response = rpc(mcp_app, token, "tools/list", headers={"Accept-Encoding": encoding})
+        assert response.status_code == 406 and not response.data
+        assert {"Authorization", "Origin", "Accept-Encoding"} <= set(response.vary)
+    response = rpc(mcp_app, token, "tools/list", headers={"Accept-Encoding": "*;q=0, gzip"})
+    assert response.headers["Content-Encoding"] == "gzip"
     for method, params in (("tools/list", {"cursor": "bad"}), ("initialize", {}),
                            ("tools/call", {"name": "get_setup_status"})):
         response = rpc(mcp_app, token, method, params, headers=headers)

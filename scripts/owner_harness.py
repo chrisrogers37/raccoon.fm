@@ -50,7 +50,13 @@ def collect(parent):
                     "-o", "junit_family=xunit1", "-o", f"junit_suite_name=owner-{revision}")
             reports.append(report)
     finally:
-        harness("down")
+        failure = sys.exception()
+        try:
+            harness("down")
+        except (OSError, subprocess.CalledProcessError) as cleanup:
+            if failure is not None:
+                raise ValueError(f"{failure}\nHarness teardown also failed: {cleanup}") from cleanup
+            raise
 
     subprocess.run([sys.executable, "-m", "scripts.check_owner_contract", "--harness-results", *reports],
                    cwd=ROOT, check=True)
