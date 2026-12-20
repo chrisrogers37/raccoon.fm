@@ -1172,6 +1172,25 @@ test("replacement keeps saved settings while staged unlink hides controls and un
   expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
 });
 
+test("latest and history distinguish attention, failure, a recorded rollback and a skipped run", async ({ page }) => {
+  await setup(page);
+  const history = ["needs_attention", "failed", "rolled_back", "skipped"].map((outcome, index) => ({
+    id: 74 - index, status: index === 3 ? "skipped" : "failed", outcome,
+    result_detail: { detail_status: "unavailable", version: null, steps: null },
+  }));
+  await page.route("**/api/schedules/latest-results", (route) =>
+    route.fulfill({ json: { success: true, results: { 1: null, 2: history[0] } } }));
+  await page.route("**/api/schedules/2/history", (route) =>
+    route.fulfill({ json: { success: true, history } }));
+  await page.reload();
+  const routine = card(page, 2);
+  await expect(routine).toContainText("Last run: needs attention");
+  await routine.getByRole("button", { name: "History", exact: true }).click();
+  await expect(routine.locator(".sh-routine-history-row h3")).toHaveText([
+    "Run #74 · needs attention", "Run #73 · failed", "Run #72 · rollback recorded", "Run #71 · skipped",
+  ]);
+});
+
 test("history shows the reason and original time of a skipped fire", async ({ page }) => {
   await setup(page);
   const scheduled = "2026-11-24T13:00:00+00:00";

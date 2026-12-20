@@ -4,7 +4,7 @@ import {
   spotifyResources,
 } from "../../operations/admissions";
 import type { Admission } from "../../operations/admissions";
-import { canOpenOperation } from "../../operations/domain-evidence";
+import { canOpenOperation, executionLabel } from "../../operations/domain-evidence";
 import {
   useCallback,
   useEffect,
@@ -905,9 +905,7 @@ export function RoutinesPage({ authority, owner }: {
                       ) : latestRecord && typeof latestRecord === "object" ? (
                         <p>
                           Last run:{" "}
-                          {"status" in latestRecord
-                            ? String(latestRecord.status)
-                            : "Status unavailable"}
+                          {executionLabel(latestRecord)}
                         </p>
                       ) : (
                         <p>Latest result unavailable.</p>
@@ -1101,7 +1099,7 @@ export function RoutinesPage({ authority, owner }: {
                                 key={run.id}
                               >
                                 <h3>
-                                  Run #{run.id} · {run.status}
+                                  Run #{run.id} · {executionLabel(run)}
                                 </h3>
                                 <p>
                                   {originLabel(

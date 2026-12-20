@@ -270,7 +270,7 @@ class PlaylistService:
             logger.error(f"Failed to get user playlists: {e}", exc_info=True)
             raise PlaylistError("Failed to fetch playlists.") from e
 
-    def get_playlist(self, playlist_id: str, *, include_source_positions: bool = False) -> Playlist:
+    def get_playlist(self, playlist_id: str, *, import_for: Optional[str] = None) -> Playlist:
         """
         Fetch a single playlist with its tracks.
 
@@ -294,7 +294,7 @@ class PlaylistService:
             raise PlaylistNotFoundError("Playlist ID is required")
 
         try:
-            playlist = Playlist.from_spotify(self._api, playlist_id, include_source_positions=include_source_positions)
+            playlist = Playlist.from_spotify(self._api, playlist_id, import_for=import_for)
             logger.debug(
                 f"Retrieved playlist '{playlist.name}' with {len(playlist)} tracks"
             )

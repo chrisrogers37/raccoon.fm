@@ -98,6 +98,7 @@ RunState = Literal["queued", "running", "compensating", "succeeded", "failed", "
 
 
 class HistoryItem(PublicModel):
+    outcome: RunState | None = None
     run_ref: Ref | None
     state: RunState
     accepted_at: str | None

@@ -31,7 +31,7 @@ from raccoon.schemas.owner.routines import (
 )
 from raccoon.services import agent_playlist_targets as targets
 from raccoon.services import agent_read, signed_digest
-from raccoon.services.execution_result_service import operation_available, scheduled_skip
+from raccoon.services.execution_result_service import operation_available, run_outcome, scheduled_skip
 from raccoon.services.live_review_bindings import fingerprint
 from raccoon.services.owner import history_access
 from raccoon.services.routine_activation_service import schedule_payloads
@@ -187,6 +187,7 @@ def _history_item(workspace_id, row, origin, skip_code):
     return HistoryItem(
         scheduled_skip=scheduled_skip(row.status, skip_code, agent_read.utc_text(row.started_at)),
         run_ref=agent_read.make_ref("run", workspace_id, row.id) if operation_available(row) else None,
+        outcome=run_outcome(row.state, row.status),
         state=agent_read.public_run_state(row.state, row.status), trigger=origin or "unknown",
         accepted_at=agent_read.utc_text(row.admitted_at or row.started_at),
         completed_at=agent_read.utc_text(row.completed_at),

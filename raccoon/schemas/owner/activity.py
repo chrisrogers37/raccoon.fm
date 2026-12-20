@@ -42,6 +42,7 @@ class ActivityReview(PublicModel):
 class ActivityEntry(PublicModel):
     rollback_scope: Literal["track_order_only"] | None = None
     run_state: RunState | None = None
+    outcome: RunState | None = None
     scheduled_skip: ScheduledSkip | None = None
     entry_ref: Ref
     type: Kind

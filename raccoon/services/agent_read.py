@@ -36,6 +36,7 @@ from raccoon.services import agent_setup_draft as setup_draft
 from raccoon.services import routine_draft, routine_graph, signed_digest
 from raccoon.services.agent_grants import SCOPE_READ, WRITE_ERRORS
 from raccoon.services.agent_playlist_match import MAX_NAME_LENGTH, MAX_URL_LENGTH
+from raccoon.services.execution_result_service import STATES, public_run_state, run_outcome
 from raccoon.services.owner.bindings import READS
 
 INSTRUCTIONS = "Read-only access to one raccoon.fm workspace, its playlists, saved routines, settings and activity."
@@ -73,9 +74,6 @@ def valid_opaque_ref(ref):
 STEPS = ("app_setup", "connect_spotify", "reconnect_spotify", "withdrawal_cleanup", "paused", "ready")
 ACTIONS = ("reorder", "collect", "add", "restore", "other")
 ORIGINS = ("agent", "routine", "manual", "unknown")
-STATES = (
-    "queued", "running", "compensating", "succeeded", "failed", "rolled_back", "needs_attention", "skipped", "unknown",
-)
 EFFECTS = ("none_verified", "target_verified", "baseline_verified", "partial_known", "unknown")
 RESOLUTIONS = ("open", "accepted_current_order", "restored", "none")
 NEXT_ACTIONS = ("review_activity", "inspect_attention", "review_restore", "none")
@@ -97,8 +95,6 @@ _ACTION_OF = {
     "operation_restore": "restore", "snapshot_restore": "restore", "undo": "restore",
     "workshop_finalize_restore": "restore",
 }
-_STATE_OF_LEGACY = {"running": "running", "queued": "queued", "success": "succeeded", "succeeded": "succeeded",
-                    "failed": "failed", "failed_rolled_back": "rolled_back", "skipped": "skipped"}
 _ORIGIN_OF = {"scheduler": "routine", "manual": "manual", "agent": "agent"}
 
 
@@ -353,17 +349,6 @@ def _open_cursor(text, workspace_id):
         raise ToolError("invalid_cursor") from None
 
 
-def _legacy_state(status):
-    return _STATE_OF_LEGACY.get(status, "unknown")
-
-
-def public_run_state(state, status):
-    """Expose only recognized execution states, including history without a queue row."""
-    if not state:
-        return _legacy_state(status)
-    return state if state in STATES else "unknown"
-
-
 def _reduced_visible():
     """Executions that stay answerable once Spotify history is withdrawn: proven agent receipts and owned attention.
 
@@ -390,7 +375,7 @@ def _item(row):
         "occurred_at": utc_text(row.occurred_at),
         "action": action,
         "origin": _ORIGIN_OF.get(origin, "unknown"),
-        "state": (row.state if row.state in STATES else "unknown") if queued else _legacy_state(row.status),
+        "state": (row.state if row.state in STATES else "unknown") if queued else public_run_state(None, row.status),
         "run_ref": run_ref,
         "web_url": web_url(run_path(run_ref) if run_ref else "/activity"),
     }
@@ -734,7 +719,7 @@ def owned_run_detail(access, run_ref, *, expanded=False):
         raise ToolError("not_found")
     visible = access.history_visible
     query = select(
-        JobExecution.id, JobExecution.workspace_id, JobExecution.kind, JobExecution.state,
+        JobExecution.id, JobExecution.workspace_id, JobExecution.kind, JobExecution.state, JobExecution.status,
         JobExecution.admitted_at, JobExecution.started_at, JobExecution.completed_at, JobExecution.heartbeat_at,
         JobExecution.lease_owner, JobExecution.lease_expires_at, JobExecution.targets, JobExecution.journal,
         JobExecution.schedule_id, JobExecution.scheduled_for, _COMMAND_ORIGIN.label("origin"),
@@ -822,6 +807,7 @@ def owned_run_detail(access, run_ref, *, expanded=False):
         if order_only:
             extra["rollback_scope"] = "track_order_only"
         extra.update({
+            "outcome": run_outcome(state, row.status) if visible else None,
             "changed_positions": positions,
             "routine_detail": detail,
             "trigger": (routine_origin(row, row.origin) or "unknown") if visible else "unknown",

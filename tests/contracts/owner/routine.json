@@ -414,6 +414,27 @@
           ],
           "type": "string"
         },
+        "outcome": {
+          "anyOf": [
+            {
+              "enum": [
+                "queued",
+                "running",
+                "compensating",
+                "succeeded",
+                "failed",
+                "rolled_back",
+                "needs_attention",
+                "skipped",
+                "unknown"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "overdue": {
           "type": "boolean"
         },
@@ -902,6 +923,27 @@
                   }
                 ]
               },
+              "outcome": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "queued",
+                      "running",
+                      "compensating",
+                      "succeeded",
+                      "failed",
+                      "rolled_back",
+                      "needs_attention",
+                      "skipped",
+                      "unknown"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "run_ref": {
                 "anyOf": [
                   {
@@ -1027,6 +1069,27 @@
                       "completed_at": {
                         "anyOf": [
                           {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "outcome": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "queued",
+                              "running",
+                              "compensating",
+                              "succeeded",
+                              "failed",
+                              "rolled_back",
+                              "needs_attention",
+                              "skipped",
+                              "unknown"
+                            ],
                             "type": "string"
                           },
                           {
