@@ -1,0 +1,244 @@
+"""Compare independent, invented release proof with the existing #390 ledger."""
+
+import json
+import subprocess
+import sys
+from copy import deepcopy
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from scripts.release_evidence import evaluate
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = ROOT / "tests" / "fixtures" / "releases"
+PROOF = FIXTURES / "390-evidence.json"
+
+
+@pytest.fixture
+def evidence():
+    return json.loads(PROOF.read_text())
+
+
+@pytest.fixture
+def scenario():
+    return json.loads((FIXTURES / "390.json").read_text())
+
+
+def _ledger(scenario, length=10):
+    return {
+        "schema_version": 1,
+        "target": scenario["target"],
+        "revision": length,
+        "observations": [
+            {"observation": item["observation"], "recorded_at": scenario["now"]}
+            for item in scenario["timeline"][:length]
+        ],
+    }
+
+
+def _check(scenario, evidence, *, length=10, now=None, expected="HELD"):
+    ledger = _ledger(scenario, length)
+    before = deepcopy((ledger, evidence))
+    report = evaluate(ledger, evidence, now or datetime.fromisoformat(scenario["now"]))
+    assert (ledger, evidence) == before
+    assert report["advisory"] is True
+    assert report["effects"] == []
+    assert report["state"] == expected, report
+    if expected == "HELD":
+        assert report["reasons"]
+    return report
+
+
+def _bind_snapshot(scenario, evidence, length):
+    latest = scenario["timeline"][length - 1]["observation"]
+    evidence["observation"] = {key: latest[key] for key in evidence["observation"]}
+
+
+def test_staged_build_matches_without_releasing_the_live_hold(scenario, evidence):
+    target = scenario["target"]
+    assert target["tested_pr_head_sha"] != target["candidate_sha"]
+    report = _check(scenario, evidence, expected="MATCHED")
+    assert report["retained_hold_count"] == 1
+    assert report["ledger_revision"] == 10
+
+
+@pytest.mark.parametrize("length, holds", [(13, 1), (14, 0)])
+def test_live_alias_needs_fresh_candidate_inventory(scenario, evidence, length, holds):
+    _bind_snapshot(scenario, evidence, length)
+    _check(scenario, evidence, length=length)
+    serving = next(row for row in evidence["inventory"]["serving"] if row["role"] == "web")
+    for key in ("deployment_id", "digest", "build_id"):
+        serving[key] = evidence["artifacts"]["web"][key]
+    _check(scenario, evidence, length=length)
+    evidence["web"]["live_deployment_id"] = serving["deployment_id"]
+    report = _check(scenario, evidence, length=length, expected="MATCHED")
+    assert report["retained_hold_count"] == holds
+
+    # A snapshot cannot verify two different live routes at once.
+    scenario["timeline"][length - 1]["observation"]["checks"]["previous_route_verified"] = True
+    _check(scenario, evidence, length=length)
+
+
+def test_matching_artifacts_cannot_override_an_unknown_promotion(scenario, evidence):
+    _bind_snapshot(scenario, evidence, 11)
+    _check(scenario, evidence, length=11)
+
+
+@pytest.mark.parametrize("record, field", [("checks", "tested_sha"), ("target", "tested_merge_sha")])
+def test_a_different_commit_with_the_same_tree_is_not_the_candidate(scenario, evidence, record, field):
+    receipt = evidence["checks"] if record == "checks" else scenario["target"]
+    receipt[field] = scenario["target"]["tested_pr_head_sha"]
+    _check(scenario, evidence)
+
+
+@pytest.mark.parametrize("role", ["api", "worker", "web"])
+@pytest.mark.parametrize("field", ["candidate_sha", "candidate_tree", "deployment_id", "digest", "build_id"])
+def test_each_role_needs_matching_build_provenance(scenario, evidence, role, field):
+    replacements = {
+        "candidate_sha": "a" * 40,
+        "candidate_tree": "b" * 40,
+        "deployment_id": "other-deployment",
+        "digest": "sha256:" + "d" * 64,
+        "build_id": "other-build",
+    }
+    evidence["artifacts"][role][field] = replacements[field]
+    _check(scenario, evidence)
+
+
+@pytest.mark.parametrize("role", ["api", "worker", "web"])
+@pytest.mark.parametrize("change", ["missing", "duplicate", "unexpected_deployment"])
+def test_complete_inventory_excludes_extra_consumers_and_drift(scenario, evidence, role, change):
+    rows = evidence["inventory"]["serving"]
+    row = next(entry for entry in rows if entry["role"] == role)
+    if change == "missing":
+        rows.remove(row)
+    elif change == "duplicate":
+        rows.append(row.copy())
+    else:
+        row["deployment_id"] = "unexpected-deployment"
+    _check(scenario, evidence)
+
+
+@pytest.mark.parametrize("path, wrong", [
+    ("observation.environment", "elsewhere"),
+    ("observation.database_id", "other-db"),
+    ("observation.sequence", 9),
+    ("observation.observed_at", "2026-12-15T14:25:09Z"),
+    ("checks.tested_tree", "b" * 40),
+    ("checks.check_run_ids", ["different-run"]),
+    ("checks.check_run_ids", ["fixture-check-1", "fixture-check-1"]),
+    ("checks.full_suite_passed", False),
+    ("checks.skipped_count", 1),
+    ("checks.skipped_count", False),
+    ("inventory.complete", 1),
+    ("inventory.old_consumers_terminated", False),
+    ("inventory.old_consumers_restart_prevented", False),
+    ("database.committed_revision", "ae35f178db91"),
+    ("database.objects_match", False),
+    ("database.evidence_id", " Unknown "),
+    ("api.boot_id", "old-boot"),
+    ("api.booted", False),
+    ("api.started", False),
+    ("api.route_healthy", False),
+    ("api.schema_revision", "ae35f178db91"),
+    ("worker.boot_id", "old-boot"),
+    ("worker.booted", False),
+    ("worker.commands_compatible", False),
+    ("worker.backlog_compatible", False),
+    ("worker.queue_healthy", False),
+    ("worker.last_queue_success_at", "2026-12-15T14:20:59Z"),
+    ("worker.last_queue_success_at", "2026-12-15T14:25:11Z"),
+    ("worker.scheduler.leader_deployment_id", "old-leader"),
+    ("worker.scheduler.leader_boot_id", "other-boot"),
+    ("worker.scheduler.connected", False),
+    ("worker.scheduler.registered_generation", "stale-generation"),
+    ("worker.scheduler.registration_refreshed", False),
+    ("web.api_origin_id", "other-origin"),
+    ("web.asset_digest", "sha256:" + "e" * 64),
+    ("web.live_deployment_id", "web-candidate"),
+    ("web.route_verified", False),
+])
+def test_missing_or_contradictory_evidence_holds(scenario, evidence, path, wrong):
+    *parents, field = path.split(".")
+    record = evidence
+    for key in parents:
+        record = record[key]
+    record[field] = wrong
+    _check(scenario, evidence)
+    del record[field]
+    _check(scenario, evidence)
+
+
+def test_rebuild_for_different_api_origin_fails_even_when_web_records_agree(scenario, evidence):
+    evidence["web"]["api_origin_id"] = evidence["artifacts"]["web"]["api_origin_id"] = "wrong-origin"
+    _check(scenario, evidence)
+
+
+def test_old_worker_alongside_current_leader_is_still_a_consumer(scenario, evidence):
+    rows = evidence["inventory"]["serving"]
+    current = next(row for row in rows if row["role"] == "worker")
+    rows.append({**current, "deployment_id": "old-worker", "boot_id": "standby"})
+    _check(scenario, evidence)
+
+
+def test_serving_and_build_records_cannot_retarget_the_planned_digest(scenario, evidence):
+    worker = next(row for row in evidence["inventory"]["serving"] if row["role"] == "worker")
+    for record in (worker, evidence["artifacts"]["worker"], evidence["worker"]):
+        record["digest"] = "sha256:" + "f" * 64
+    _check(scenario, evidence)
+
+
+def test_shared_image_still_requires_distinct_role_deployments(scenario, evidence):
+    api = next(row for row in evidence["inventory"]["serving"] if row["role"] == "api")
+    target = scenario["target"]["artifacts"]
+    api_records = (target["api"], evidence["artifacts"]["api"], api, evidence["api"])
+    for record in api_records:
+        record["digest"] = target["worker"]["digest"]
+    _check(scenario, evidence, expected="MATCHED")
+    for record in api_records:
+        record["deployment_id"] = target["worker"]["deployment_id"]
+    scenario["timeline"][9]["observation"]["serving"]["api"] = target["worker"]["deployment_id"]
+    _check(scenario, evidence)
+
+
+@pytest.mark.parametrize("placeholder", ["unknown", "main", "latest"])
+def test_matching_placeholder_build_ids_are_not_provenance(scenario, evidence, placeholder):
+    api = next(row for row in evidence["inventory"]["serving"] if row["role"] == "api")
+    api["build_id"] = evidence["api"]["build_id"] = evidence["artifacts"]["api"]["build_id"] = placeholder
+    _check(scenario, evidence)
+
+
+def test_placeholder_generations_cannot_prove_registration(scenario, evidence):
+    scheduler = evidence["worker"]["scheduler"]
+    scheduler["connected_generation"] = scheduler["registered_generation"] = "unknown"
+    _check(scenario, evidence)
+
+
+def test_stale_or_future_snapshot_holds(scenario, evidence):
+    now = datetime.fromisoformat(scenario["now"])
+    _check(scenario, evidence, now=now + timedelta(minutes=5))
+    _check(scenario, evidence, now=now - timedelta(minutes=1))
+
+
+def test_read_only_command_rejects_duplicate_keys_without_echoing_input(scenario, tmp_path):
+    ledger = tmp_path / "ledger.json"
+    ledger.write_text(json.dumps(_ledger(scenario)))
+    ledger.chmod(0o600)
+    original = ledger.read_bytes()
+    broken = tmp_path / "ambiguous.json"
+    # A last-key-wins reader would accept this apparently successful test run.
+    broken.write_text(PROOF.read_text().replace(
+        '"full_suite_passed": true', '"full_suite_passed": "private-value", "full_suite_passed": true'
+    ))
+    for path, state, code in [(PROOF, "MATCHED", 0), (broken, "HELD", 1)]:
+        result = subprocess.run(
+            [sys.executable, "-m", "scripts.release_evidence", str(ledger), str(path), "--now", scenario["now"]],
+            capture_output=True, text=True, cwd=ROOT, check=False,
+        )
+        assert result.returncode == code, result
+        assert json.loads(result.stdout)["state"] == state
+        assert "private-value" not in result.stdout + result.stderr
+        assert ledger.read_bytes() == original
+    assert set(tmp_path.iterdir()) == {ledger, broken}

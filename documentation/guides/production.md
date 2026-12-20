@@ -371,6 +371,32 @@ python3 scripts/release_status.py resume "$replay_dir/ledger.json" --now 2026-12
 The two reads report the next action as `verify_control` and leave the ledger
 revision unchanged. The fixture exercises the checker with invented evidence.
 
+### Check the candidate against the serving inventory
+
+At promotion review or after verifying live routing, compare the latest ledger
+snapshot with independently collected, redacted evidence from the same instant.
+
+```sh
+python3 -m scripts.release_evidence "$ledger" "$evidence"
+```
+
+[The synthetic evidence file](../../tests/fixtures/releases/390-evidence.json)
+matches a replay through observation 10 with `--now 2026-12-15T14:26:00Z`.
+Use the full suite's actual checkout and run IDs. The tested merge and selected
+candidate must be the same commit, even if another commit has the same tree.
+Trace each role through its build ID, digest and deployment. Include the
+serving API and worker boots, queue and scheduler evidence and live web route.
+Before promotion the previous web deployment still serves traffic.
+Check the staged build separately, including its API origin and asset digest.
+After promotion, collect fresh evidence for the live candidate.
+
+`MATCHED` (exit 0) means the supplied records agree. It leaves every hold and
+manual decision in place. `HELD` (exit 1) means stop and reconcile the evidence.
+If an old service lacks metadata, independently verify its identity, exit and
+inability to restart. Keep the hold if any consumer is unaccounted for.
+This command cannot authenticate a source or confirm inventory completeness.
+It never updates the ledger.
+
 ## Rolling back
 
 ### Code
