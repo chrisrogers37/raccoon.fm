@@ -32,7 +32,7 @@ _REVIEWS = "manual_routine_reviews"
 _MAX_REVIEWS = 20
 
 
-def remember_review(workspace, schedule_id, api, review):
+def remember_review(workspace, schedule_id, api, review, started_at):
     """Return the existing web shape with an opaque reference to the exact server-held decision."""
     from raccoon.routes.owner import BrowserRead
 
@@ -54,7 +54,8 @@ def remember_review(workspace, schedule_id, api, review):
     pending[ref] = {**plan, "login": login, "expires_at": summary["expires_at"]}
     session[_REVIEWS] = dict(list(pending.items())[-_MAX_REVIEWS:])
     review["review_binding"]["scope"] = ref
-    review["run_once"] = summary
+    # Match the browser's request start so planning time isn't counted twice.
+    review["run_once"] = {**summary, "request_started_at": utc_text(started_at)}
     return {"success": True, "context": review}, 200
 
 

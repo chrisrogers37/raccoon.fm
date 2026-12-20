@@ -4,7 +4,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from threading import Barrier
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from sqlalchemy import select
@@ -314,6 +314,21 @@ def _browser(agent):
     with client.session_transaction() as login:
         login.update(session_values(agent.queued.workspace))
     return client
+
+
+def test_browser_review_clock_starts_before_provider_authentication(agent):
+    client, row = _browser(agent), _friday(agent)
+    auth_times = []
+
+    def authenticate():
+        auth_times.append(agent_grants.utcnow())
+        return agent.queued.api
+
+    with serving(agent.queued.api), patch("raccoon.routes.require_auth", side_effect=authenticate):
+        review = client.get(f"/api/schedules/{row.id}/run-context").json["context"]["run_once"]
+    assert datetime.fromisoformat(review["request_started_at"]) <= auth_times[0] < datetime.fromisoformat(
+        review["expires_at"]
+    )
 
 
 def test_browser_review_and_mcp_bind_the_same_manual_order_and_pin(agent):

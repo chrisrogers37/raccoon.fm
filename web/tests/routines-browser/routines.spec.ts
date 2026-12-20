@@ -465,6 +465,33 @@ test("graph timing shows one timer and updates dependent rows when the anchor pa
   await expect(card(page, 2)).toContainText("Waits for Routine #1 and Routine #3 to succeed in the same run.");
 });
 
+for (const delayedTimer of [false, true]) {
+  test(`an expired run review cannot start a request (${delayedTimer ? "delayed timer" : "open panel"})`, async ({ page }) => {
+    const browserNow = Date.now() + (delayedTimer ? -1 : 1) * 900_000;
+    await page.clock.install({ time: new Date(browserNow) });
+    const state = await setup(page);
+    const open = card(page, 1).getByRole("button", { name: "Run now", exact: true });
+    const confirm = page.getByRole("button", { name: "Run reviewed routine" });
+    await open.click();
+    await expect(confirm).toBeEnabled();
+    if (delayedTimer) {
+      // Sleeping tabs can resume before the timeout callback runs.
+      const beforeClick = await page.evaluate(() => Date.now());
+      await page.clock.setSystemTime(new Date(beforeClick + 601_000));
+      await confirm.click();
+    } else {
+      await page.clock.fastForward(601_000);
+    }
+    await expect(page.getByRole("status").filter({ hasText: "This review expired." })).toBeVisible();
+    await expect(confirm).toBeDisabled();
+    expect(state.calls.filter((call) => call.path.endsWith("/run"))).toHaveLength(0);
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await open.click();
+    await expect(confirm).toBeEnabled();
+    expect(state.calls.filter((call) => call.path.endsWith("/run-context"))).toHaveLength(2);
+  });
+}
+
 test("a batch rebuild discloses the date impact before a single reviewed run", async ({ page }) => {
   const state = await setup(page);
   const fixture = createRoutinesFixtures("routines-happy");
@@ -865,49 +892,49 @@ test("Activity History deep link opens the exact routine and preserves observed 
       .every((call) => call.path === "/api/schedules/2/history"),
   ).toBe(true);
 });
-test("unconfirmed run has no automatic POST replay and explicit Check retains key, body and ID", async ({
-  page,
-}) => {
-  const state = await setup(page, "/routines", "routines-happy", true);
-  await card(page, 1)
-    .getByRole("button", { name: "Run now", exact: true })
-    .click();
-  const panel = page.locator(".sh-task-panel:visible");
-  await panel
-    .getByRole("button", { name: "Run reviewed routine", exact: true })
-    .click();
-  await expect(
-    panel.getByRole("button", {
-      name: "Check the same run request",
-      exact: true,
-    }),
-  ).toBeVisible();
-  await page.waitForTimeout(250);
-  expect(
-    state.calls.filter(
+for (const reopen of [false, true]) {
+  test(`unconfirmed run has no automatic replay and Check retains key, body and ID after expiry (${reopen ? "reopen" : "in place"})`, async ({ page }) => {
+    await page.clock.install();
+    const state = await setup(page, "/routines", "routines-happy", true);
+    await card(page, 1)
+      .getByRole("button", { name: "Run now", exact: true })
+      .click();
+    const panel = page.locator(".sh-task-panel:visible");
+    await panel
+      .getByRole("button", { name: "Run reviewed routine", exact: true })
+      .click();
+    await expect(
+      panel.getByRole("button", {
+        name: "Check the same run request",
+        exact: true,
+      }),
+    ).toBeVisible();
+    await page.clock.fastForward(601_000);
+    await expect(panel.getByRole("button", { name: "Check the same run request" })).toBeEnabled();
+    expect(
+      state.calls.filter(
+        (call) => call.method === "POST" && call.path.endsWith("/run"),
+      ),
+    ).toHaveLength(1);
+    if (reopen) {
+      await panel.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(card(page, 1).getByRole("button", { name: "Delete routine", exact: true })).toBeDisabled();
+      await card(page, 1).getByRole("button", { name: "Check run request", exact: true }).click();
+    }
+    await panel
+      .getByRole("button", { name: "Check the same run request", exact: true })
+      .click();
+    await expect(
+      panel.getByRole("heading", { name: /Operation #1001/ }),
+    ).toBeVisible();
+    const posts = state.calls.filter(
       (call) => call.method === "POST" && call.path.endsWith("/run"),
-    ),
-  ).toHaveLength(1);
-  await panel.getByRole("button", { name: "Close", exact: true }).click();
-  await expect(
-    card(page, 1).getByRole("button", { name: "Delete routine", exact: true }),
-  ).toBeDisabled();
-  await card(page, 1)
-    .getByRole("button", { name: "Check run request", exact: true })
-    .click();
-  await panel
-    .getByRole("button", { name: "Check the same run request", exact: true })
-    .click();
-  await expect(
-    panel.getByRole("heading", { name: /Operation #1001/ }),
-  ).toBeVisible();
-  const posts = state.calls.filter(
-    (call) => call.method === "POST" && call.path.endsWith("/run"),
-  );
-  expect(posts).toHaveLength(2);
-  expect(posts[0]?.key).toBe(posts[1]?.key);
-  expect(posts[0]?.body).toEqual(posts[1]?.body);
-});
+    );
+    expect(posts).toHaveLength(2);
+    expect(posts[0]?.key).toBe(posts[1]?.key);
+    expect(posts[0]?.body).toEqual(posts[1]?.body);
+  });
+}
 test("unknown creation retries only its immutable original body and key", async ({
   page,
 }) => {

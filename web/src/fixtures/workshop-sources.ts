@@ -606,6 +606,10 @@ export function createWorkshopSourcesFixtures(scenario: string) {
           kind,
           target: { id: "target", name: "Evening Collection" },
           label: "Reviewed action",
+          ...(kind === "schedule" && { run_once: {
+            request_started_at: new Date().toISOString(), expires_at: new Date(Date.now() + 600_000).toISOString(),
+            enabled: true, timing: { kind: "daily", time: "18:00", timezone: "UTC" },
+          } }),
           resources: [
             {
               resource: "target",

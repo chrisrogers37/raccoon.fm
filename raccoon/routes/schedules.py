@@ -3,6 +3,7 @@ Routine management: exact deletion, execution and history JSON endpoints.
 """
 
 import logging
+from datetime import datetime, timezone
 
 from flask import (
     jsonify,
@@ -161,15 +162,20 @@ def run_schedule_now(schedule_id, api=None, workspace=None):
     "/schedules/<int:schedule_id>/run-context", methods=["GET"]
 )
 @no_store
-@require_auth_and_db(on_preflight_error=context_preflight("schedule"))
-def run_schedule_context(schedule_id, api=None, workspace=None):
+def run_schedule_context(schedule_id):
     """Read-only review of running one owned routine now; changes nothing."""
+    # Authentication may refresh a provider token before the review is built.
+    return _review_schedule(schedule_id, datetime.now(timezone.utc))
+
+
+@require_auth_and_db(on_preflight_error=context_preflight("schedule"))
+def _review_schedule(schedule_id, started_at, api=None, workspace=None):
     if proof_read_scope_changed(workspace):
         return proof_read_scope_error()
     try:
         reply = LiveExecutorContextService(api).schedule(schedule_id, workspace)
         if reply[1] == 200:
-            reply = remember_review(workspace, schedule_id, api, reply[0]["context"])
+            reply = remember_review(workspace, schedule_id, api, reply[0]["context"], started_at)
     except Exception:
         logger.exception("Routine review unavailable for %s", schedule_id)
         reply = context_unavailable("schedule")

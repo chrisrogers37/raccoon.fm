@@ -1,5 +1,4 @@
-import { RunPreview } from "../../routines/RunPreview";
-import { Button } from "../../../components/ui/controls";
+import { RunConfirmation, RunPreview } from "../../routines/RunPreview";
 import type { WorkshopToolContext } from "../workspace";
 import { useTasks } from "../../../components/tasks/TaskPanel";
 import { record } from "../../../api/guards";
@@ -107,14 +106,15 @@ export function RunReview({
               settings.
             </p>
           )}
-          <Button
+          <RunConfirmation
+            review={r.kind === "schedule" ? context : null}
             aria-disabled={stale || !c.permission("pause").allowed}
             onClick={() => {
               void t.runReviewed();
             }}
           >
             Run reviewed action
-          </Button>
+          </RunConfirmation>
         </>
       )}
       {receipt && <ActionReceipt controller={c} action={receipt} />}

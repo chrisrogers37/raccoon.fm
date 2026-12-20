@@ -109,6 +109,7 @@ export function createRoutineClient(api: ApiClient, grant?: string) {
         proofRead(signal),
       ),
     runReview: async (id: number): Promise<RunReview> => {
+      const requestedAt = Date.now();
       const value = await completed<{ success: true; context: RunReview }>(
         `/api/schedules/${id}/run-context`,
         { headers: { ...spotifyGrantHeaders(grant), "X-Run-Review-Version": "2" } },
@@ -125,7 +126,14 @@ export function createRoutineClient(api: ApiClient, grant?: string) {
         !record(plan.timing) || typeof plan.date_warning !== "string" || !plan.date_warning.trim()
         || !Number.isSafeInteger(plan.track_count) || plan.move_count !== null
       )) throw new ProtocolError("Refresh the review to see how Date Added will change.");
-      return value.context;
+      if (!plan) return value.context;
+      // Keep the server timestamp for display. Count transit time against the
+      // window and fall back to the absolute deadline on older deployments.
+      const expires = Date.parse(plan.expires_at);
+      const localDeadline = plan.request_started_at === undefined
+        ? expires : requestedAt + (expires - Date.parse(plan.request_started_at));
+      if (!Number.isFinite(localDeadline)) throw new ProtocolError("This review has no valid expiry. Review it again.");
+      return { ...value.context, localDeadline };
     },
     run: (id: number, scope: string, key: string) =>
       api.request(`/api/schedules/${id}/run`, {

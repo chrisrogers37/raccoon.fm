@@ -163,6 +163,41 @@ def review_page(request, alice, surface):
         visit.close()
 
 
+def _check_review_controls(page, command, options, profile):
+    # A hash-only navigation can inherit networkidle from the previous review.
+    # Wait for this decision's data before navigating away and aborting its reads.
+    page.get_by_text("Opening this page makes no changes.", exact=False).wait_for()
+    if command == "email recipient":
+        page.get_by_label("Alternate email address", exact=True).wait_for()
+    elif command == "account change":
+        page.get_by_role("button", name="Close account", exact=True).wait_for()
+    elif command == "spotify setup":
+        expect(page.get_by_role("link", name="Open Spotify app setup")).to_have_attribute("href", "/setup/3")
+    elif command == "spotify connect":
+        expect(page.get_by_role("link", name="Review Spotify app settings")).to_have_attribute("href", "/setup/problem")
+    elif command == "spotify disconnect":
+        page.get_by_role("button", name="Disconnect Spotify", exact=True).wait_for()
+    elif command == "connection set":
+        page.get_by_role("button", name="Turn off and revoke all", exact=True).wait_for()
+    elif command == "connection create":
+        expect(page.locator("#agent-label")).to_have_value(options["label"])
+    elif command == "connection rotate":
+        page.get_by_role("button", name="Replace token for Harness", exact=True).wait_for()
+    elif command == "connection history":
+        history = page.get_by_role("region", name="History", exact=True)
+        # The overview and the history rows load independently.
+        history.get_by_text("Changes and tool calls, kept", exact=False).wait_for()
+        history.get_by_role("listitem").first.wait_for()
+    elif command == "connection consent":
+        page.get_by_role("button", name="Allow read access", exact=True).wait_for()
+    if command in ("connection list", "connection revoke"):
+        session = page.get_by_role("list", name="Active CLI sessions").get_by_role("listitem")
+        expect(session).to_have_count(1)
+        expect(session).to_contain_text(profile["grant_ref"])
+    if command == "connection list":
+        page.get_by_role("heading", name="Harness", exact=False).wait_for()
+
+
 @SURFACES
 def test_private_settings_decisions(owner, alice, fake, connection, surface, record_property, review_page):
     """Only an authenticated owner can open a connection's instructions. Opening must never authorize a change."""
@@ -209,19 +244,13 @@ def test_private_settings_decisions(owner, alice, fake, connection, surface, rec
         assert guest.post(resolve, json=body).status_code == 404
         if review_page:
             with review_page.expect_response(APP + resolve) as resolved:
-                review_page.goto(handoff["web_url"], wait_until="networkidle")
+                review_page.goto(handoff["web_url"])
             review = resolved.value.json()["review"]
-            review_page.get_by_text("Opening this page makes no changes.", exact=False).wait_for()
+            _check_review_controls(review_page, command, options, profile)
             if journey == "C22":
                 permission_url = handoff["web_url"]
                 switch = review_page.get_by_role("switch", name="Allow confirmed changes for Harness", exact=False)
                 expect(switch).to_be_checked()
-            elif journey == "C20":
-                expect(review_page.locator("#agent-label")).to_have_value(options["label"])
-            elif journey == "C23":
-                session = review_page.get_by_role("list", name="Active CLI sessions").get_by_role("listitem")
-                expect(session).to_have_count(1)
-                expect(session).to_contain_text(profile["grant_ref"])
         else:
             review = alice.ok("post", resolve, json=body)["review"]
         assert review["command"] == command and review["source"] == source and review["options"] == options
@@ -246,9 +275,16 @@ def test_private_settings_decisions(owner, alice, fake, connection, surface, rec
     assert not _executions()
 
     if review_page:
-        review_page.goto(permission_url, wait_until="networkidle")
+        review_page.goto(permission_url)
         expect(switch).to_be_checked()
-        switch.click()
+        # The write response can update the switch before the independent refresh completes.
+        with review_page.expect_response(
+            lambda response: response.request.method == "GET" and response.url == APP + "/api/agent-connections"
+        ) as refresh:
+            switch.click()
+        assert refresh.value.ok
+        refreshed, = refresh.value.json()["grants"]
+        assert refreshed["ref"] == ref and not refreshed["write_enabled"]
         review_page.get_by_text("This connection already has the requested permission.").wait_for()
         changed, = alice.ok("get", "/agent-connections")["grants"]
         assert changed["ref"] == ref and not changed["write_enabled"]

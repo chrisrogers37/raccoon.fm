@@ -211,6 +211,23 @@ test("the routines client prioritizes only a requested exact card and validates 
     ...row, starter_progress: { ...progress, execution_id: null },
   }), { name: "ProtocolError" });
 });
+test("run reviews keep short server windows and accept older response formats", async () => {
+  const context = { review_binding: { scope: "a".repeat(64) }, resources: [] };
+  const client = createRoutineClient(createApiClient({
+    transport: async () => Response.json({ success: true, context }),
+  }));
+  assert.equal((await client.runReview(1)).localDeadline, undefined);
+  context.run_once = { expires_at: "2026-01-01T00:00:07Z" };
+  assert.equal((await client.runReview(1)).localDeadline, Date.parse(context.run_once.expires_at));
+  context.run_once.request_started_at = "2026-01-01T00:00:00Z";
+  const start = Date.now();
+  const review = await client.runReview(1);
+  assert.ok(review.localDeadline >= start + 7000 && review.localDeadline <= Date.now() + 7000);
+  assert.deepEqual(review.run_once, context.run_once);
+  context.run_once.expires_at = "invalid";
+  await assert.rejects(client.runReview(1), { name: "ProtocolError" });
+});
+
 test("the three routine proof readers send a checked grant and omit it for legacy callers", async () => {
   const backend = createRoutinesFixtures("routines-happy");
   for (const grant of [undefined, "b".repeat(64)]) {

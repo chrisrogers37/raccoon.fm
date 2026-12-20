@@ -1,4 +1,4 @@
-import { RunPreview } from "./RunPreview";
+import { RunConfirmation, RunPreview } from "./RunPreview";
 import {
   useEffect,
   useEffectEvent,
@@ -1172,6 +1172,8 @@ function ManualShuffle({
     : undefined;
   const unknown = previous?.status === "unknown";
   const pending = unknown || previous?.status === "submitting";
+  const deadline = review?.localDeadline;
+  const expired = deadline !== undefined && Date.now() >= deadline;
   const resources = unknown
     ? previous.request.resources
     : spotifyResources(accepted.target, review?.resources ?? []);
@@ -1181,7 +1183,7 @@ function ManualShuffle({
   );
 
   useEffect(() => {
-    if (busy || pending || entry) return;
+    if (busy || pending || entry || expired) return;
     let active = true;
     void client.runReview(accepted.id).then(
       (value) => {
@@ -1197,7 +1199,7 @@ function ManualShuffle({
     return () => {
       active = false;
     };
-  }, [accepted.id, accepted.target, busy, client, entry?.id, pending]); // Observation updates do not change the signed review.
+  }, [accepted.id, accepted.target, busy, client, entry?.id, pending, expired]); // Observation updates do not change the signed review.
 
   async function submit() {
     if (lock.current || conflict || (!unknown && (pending || !review))) return;
@@ -1221,6 +1223,9 @@ function ManualShuffle({
         );
         return;
       }
+      // The account check can outlast the review. An existing request can
+      // still be reconciled with its original key after that deadline.
+      if (!unknown && deadline !== undefined && Date.now() >= deadline) return;
       const reply = unknown
         ? await admissions.retry(key, actor, current.scope)
         : await admissions.submit(
@@ -1309,13 +1314,14 @@ function ManualShuffle({
       )}
       {!entry && (review || unknown) && (
         <div className="sh-starter-actions">
-          <Button
+          <RunConfirmation
+            review={pending ? null : review}
             busy={busy || previous?.status === "submitting"}
             disabled={!!conflict}
             onClick={() => void submit()}
           >
             {unknown ? "Check the same run request" : "Run reviewed shuffle"}
-          </Button>
+          </RunConfirmation>
         </div>
       )}
       {entry?.operation && previous && (

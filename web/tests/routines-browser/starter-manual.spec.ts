@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import type { RoutinesContext } from "../../src/api/contracts";
 import { createRoutinesFixtures } from "../../src/fixtures/routines";
+import { deferred } from "../proof-visibility";
 import session from "../../fixtures/valid/session-signed-in.json" with { type: "json" };
 
 const runPath = "/api/schedules/1/run";
@@ -121,6 +122,46 @@ async function activateStarter(
   await expect(shuffle).toBeEnabled();
   return { shuffle, writes, reviews, operations, unexpected, saved, reviewed, authority };
 }
+
+test("an expired starter run review requires a fresh Shuffle now decision", async ({ page }) => {
+  await page.clock.install();
+  const state = await activateStarter(page);
+  await state.shuffle.click();
+  const confirm = page.getByRole("button", { name: "Run reviewed shuffle" });
+  await expect(confirm).toBeEnabled();
+  await page.clock.fastForward(601_000);
+  await expect(confirm).toBeDisabled();
+  await expect(page.getByRole("status").filter({ hasText: "This review expired." })).toBeVisible();
+  await page.getByRole("link", { name: "View exact routine", exact: true }).click();
+  await page.locator("#routine-1").getByRole("button", { name: "Shuffle now", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Run reviewed routine" })).toBeEnabled();
+  expect(state.reviews).toEqual([contextPath, contextPath]);
+  expect(state.writes.filter((write) => write.path === runPath)).toHaveLength(0);
+});
+
+test("an expired starter run review cannot pass a delayed account check", async ({ page }) => {
+  await page.clock.install();
+  const state = await activateStarter(page);
+  await state.shuffle.click();
+  const confirm = page.getByRole("button", { name: "Run reviewed shuffle" });
+  await expect(confirm).toBeEnabled();
+  const checking = deferred(), resume = deferred();
+  await page.route("**/api/routines/starter/session", async (route) => {
+    checking.resolve();
+    await resume.promise;
+    await route.fallback();
+  }, { times: 1 });
+  try {
+    await confirm.click();
+    await checking.promise;
+    await page.clock.fastForward(601_000);
+  } finally {
+    resume.resolve();
+  }
+  await expect(confirm).not.toHaveAttribute("aria-busy", "true");
+  await expect(confirm).toBeDisabled();
+  expect(state.writes.filter((write) => write.path === runPath)).toHaveLength(0);
+});
 
 test("the exact routine checks a lost starter reply using the original admission", async ({ page }) => {
   const state = await activateStarter(page, { loseRun: "reply", sibling: true, timezone: true });

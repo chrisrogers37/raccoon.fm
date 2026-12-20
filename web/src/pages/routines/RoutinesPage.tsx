@@ -1,4 +1,4 @@
-import { RunPreview } from "./RunPreview";
+import { RunConfirmation, RunPreview } from "./RunPreview";
 import {
   getAdmissionRegistry,
   spotifyResources,
@@ -310,7 +310,8 @@ function RunTask({
               Another request is awaiting reconciliation. Open its original review.
             </p>
           )}
-          <Button
+          <RunConfirmation
+            review={pendingRun ? null : review}
             busy={busy || pendingRun?.status === "submitting"}
             disabled={!!claim}
             onClick={() => void submit()}
@@ -318,7 +319,7 @@ function RunTask({
             {unknown || !review
               ? "Check the same run request"
               : review.run_once?.order_method === "replace" ? "Rebuild and reorder" : "Run reviewed routine"}
-          </Button>
+          </RunConfirmation>
         </>
       )}
       {entry?.operation && <OperationView operation={entry.operation} />}
