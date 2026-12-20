@@ -285,7 +285,13 @@ export type ToolId =
   | "sources"
   | "archive"
   | "routines";
+export interface TrackSelection {
+  readonly keys: readonly string[];
+  readonly anchor: string | null;
+  readonly active: string | null;
+}
 export interface WorkshopState {
+  readonly selection: TrackSelection | null;
   readonly orderUndo: { readonly kind: "move" | "shuffle" | "remove" | InboxEdit["kind"] } | null;
   readonly orderRedo: { readonly kind: "move" | "shuffle" | InboxEdit["kind"] } | null;
   readonly phase: "idle" | "loading" | "ready" | "error";

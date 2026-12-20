@@ -43,6 +43,8 @@ export function freeze<T>(value: T): DeepReadonly<T> {
   }
   return value as DeepReadonly<T>;
 }
+export const artistLine = ({ artists }: { readonly artists: readonly (string | null)[] }) =>
+  artists.filter(Boolean).join(", ") || "Artist unavailable";
 export function placeholder(uri: string): WorkshopTrack {
   const id = uri.split(":")[2] ?? "";
   return {
@@ -125,6 +127,66 @@ export function moveOccurrence(
   const [r] = copy.splice(from, 1);
   copy.splice(to, 0, r!);
   return copy;
+}
+export function planMove(
+  rows: readonly Occurrence[],
+  keys: readonly string[],
+  start: number,
+  holds: Readonly<Record<string, boolean>>,
+): { error: string } | {
+  rows: readonly Occurrence[];
+  moved: readonly Occurrence[];
+  start: number;
+  end: number;
+  before: Occurrence | null;
+  after: Occurrence | null;
+  shiftedHolds: number;
+  changed: boolean;
+} {
+  if (!keys.length) return { error: "Select at least one track to move." };
+  const selected = new Set(keys);
+  if (selected.size !== keys.length)
+    return { error: "The selection contains a repeated track copy." };
+  const lastStart = rows.length - selected.size + 1;
+  if (lastStart < 1) return { error: "The selected tracks changed. Check your selection." };
+  if (!Number.isInteger(start) || start < 1 || start > lastStart)
+    return { error: `Enter a whole playlist position from 1 to ${lastStart}.` };
+
+  const originalPositions = new Map<string, number>();
+  const moved: Occurrence[] = [];
+  const remaining: Occurrence[] = [];
+  for (const [index, row] of rows.entries()) {
+    if (typeof row?.key !== "string" || !row.key || originalPositions.has(row.key))
+      return { error: "Track copies could not be identified in this playlist." };
+    originalPositions.set(row.key, index);
+    (selected.has(row.key) ? moved : remaining).push(row);
+  }
+  if (moved.length !== selected.size)
+    return { error: "The selected tracks changed. Check your selection." };
+  if (moved.some((row) => holds[row.key] === true))
+    return { error: "Held tracks cannot be moved directly." };
+
+  // The destination is final, but the held slots are checked in the current order.
+  const end = start + moved.length - 1;
+  const insertion = start - 1;
+  if (rows.slice(insertion, end).some((row) => holds[row.key] === true))
+    return { error: "The destination includes a held track. Choose another position." };
+
+  const next = [...remaining.slice(0, insertion), ...moved, ...remaining.slice(insertion)];
+  const changed = !sameRows(rows, next);
+  const shiftedHolds = next.filter(
+    (row, index) => holds[row.key] === true && originalPositions.get(row.key) !== index,
+  ).length;
+  return {
+    rows: changed ? next : rows,
+    moved,
+    start,
+    end,
+    before: next[insertion - 1] ?? null,
+    after: next[end] ?? null,
+    shiftedHolds,
+    changed,
+  };
 }
 export const removeOccurrence = (rows: readonly Occurrence[], key: string) =>
   rows.filter((r) => r.key !== key);

@@ -9,6 +9,7 @@ export const workshopScenarios = [
   "workshop-hold",
   "workshop-empty",
   "workshop-long",
+  "workshop-section",
   "workshop-overview",
   "workshop-read-error",
   "workshop-not-found",
@@ -25,6 +26,7 @@ export const workshopScenarios = [
   "workshop-auth-loss",
   "workshop-admission-error",
 ] as const;
+const sectionTrackCount = 555;
 export const workshopURI = (n: number) =>
   `spotify:track:${String(n).padStart(22, "0")}`;
 export function workshopTrack(
@@ -109,22 +111,15 @@ export function workshopContext(
   id = "target",
   scenario = "workshop-happy",
 ): WorkshopContext {
-  const overviewTracks =
-    scenario === "workshop-overview" ? workshopOverviewTracks() : null;
-  return {
-    success: true,
-    playlist: {
-      id,
-      name: id === "target" ? "Evening Collection" : "Morning Collection",
-      owner_id: "alice",
-      description: "A place for the next arrangement.",
-      total_tracks:
-        overviewTracks?.length ?? (scenario === "workshop-empty" ? 0 : 3),
-      public: false,
-    },
-    tracks:
-      overviewTracks ??
-      (scenario === "workshop-empty"
+  const section = scenario === "workshop-section";
+  const overview = scenario === "workshop-overview";
+  const tracks = overview
+    ? workshopOverviewTracks()
+    : section
+      ? Array.from({ length: sectionTrackCount }, (_, i) =>
+          workshopTrack(i === 23 ? 5 : i + 1),
+        )
+      : scenario === "workshop-empty"
         ? []
         : scenario === "workshop-long"
           ? Array.from({ length: 60 }, (_, i) => workshopTrack(i + 1))
@@ -132,7 +127,19 @@ export function workshopContext(
               workshopTrack(1),
               workshopTrack(2),
               workshopTrack(1, "2026-02-01T12:00:00Z"),
-            ]),
+            ];
+  return {
+    success: true,
+    ...(section ? { snapshot_id: `fixture-${id}-initial` } : {}),
+    playlist: {
+      id,
+      name: id === "target" ? "Evening Collection" : "Morning Collection",
+      owner_id: "alice",
+      description: "A place for the next arrangement.",
+      total_tracks: section || overview ? tracks.length : scenario === "workshop-empty" ? 0 : 3,
+      public: false,
+    },
+    tracks,
     algorithms: [],
     upstream_sources: {},
     previous:
@@ -164,6 +171,9 @@ export function createWorkshopFixtures(scenario: string) {
       _method: string,
       _init?: RequestInit,
     ): Promise<Response | null> => null;
+  const pickerTrackCount = scenario === "workshop-section"
+    ? sectionTrackCount
+    : scenario === "workshop-overview" ? overviewTrackCount : 3;
   let authLost = false;
   let held = scenario === "workshop-hold";
   let desired: string[] | null = null,
@@ -293,14 +303,14 @@ export function createWorkshopFixtures(scenario: string) {
             id: "target",
             name: "Evening Collection",
             image_url: "https://i.scdn.co/image/target",
-            track_count: scenario === "workshop-overview" ? overviewTrackCount : 3,
+            track_count: pickerTrackCount,
             spotify_url: "https://open.spotify.com/playlist/target",
           },
           {
             id: "morning",
             name: "Morning Collection",
             image_url: "https://i.scdn.co/image/morning",
-            track_count: scenario === "workshop-overview" ? overviewTrackCount : 3,
+            track_count: pickerTrackCount,
             spotify_url: "https://open.spotify.com/playlist/morning",
           },
         ],

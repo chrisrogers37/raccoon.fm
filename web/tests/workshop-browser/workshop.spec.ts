@@ -1596,3 +1596,251 @@ for (const count of [100, 101]) {
     expect(calls.filter((call) => call.path.endsWith("/commit"))).toHaveLength(0);
   });
 }
+
+test("numeric group move previews both neighbors and restores the same twelve copies", async ({ page }) => {
+  const mobile = page.viewportSize()!.width < 600;
+  if (!mobile) await page.setViewportSize({ width: 1320, height: 720 });
+  const calls = await start(page, "workshop-section");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const rows = page.locator("[data-occurrence]");
+  const check = (n: number) => rows.nth(n - 1).getByRole("checkbox");
+  const order = () => rows.evaluateAll((list) => list.map((r) => r.getAttribute("data-occurrence")));
+  const visible = () => rows.evaluateAll((list) => {
+    const top = document.querySelector(".sh-app-nav")!.getBoundingClientRect().bottom;
+    const bottom = document.querySelector(".sh-workshop-draft-footer")!.getBoundingClientRect().top;
+    return list.flatMap((el, i) => {
+      const box = el.getBoundingClientRect();
+      return box.top >= top && box.bottom <= bottom ? [i + 1] : [];
+    });
+  });
+  await expect(rows).toHaveCount(555);
+  const before = await order();
+  await page.evaluate(() => document.fonts.ready);
+  await button("Select tracks").click();
+  await expect(check(1)).toBeFocused();
+  expect((await visible()).length).toBeGreaterThanOrEqual(mobile ? 5 : 8);
+  await expect(check(24)).toHaveAccessibleName(/Example Artist, copy 2 of 2, position 24/);
+  await check(24).click();
+  await check(20).press("Space");
+  await check(30).press("Shift+Space");
+  await check(90).click();
+  await button("Show 12 selected tracks").click();
+  await expect(page.locator(".sh-group-list li")).toHaveCount(12);
+  await expect(page.locator(".sh-group-list")).toContainText(/#24 .*copy 2 of 2/);
+  await button("Back to selection").click();
+  const find = page.getByRole("searchbox", { name: /Find song/ });
+  await find.fill("#5");
+  await find.press("Enter");
+  await expect(check(5)).toBeFocused();
+  await expect(check(5)).not.toBeChecked();
+  await button("Return to matches").click();
+  await find.fill("a song that does not exist");
+  await expect(page.getByText("No matching songs")).toBeVisible();
+  await find.press("Escape");
+  await expect(find).toHaveValue("");
+  await expect(page.locator("[data-marked]")).toHaveCount(12);
+  await button("Move").click();
+  const input = page.getByLabel("First final position");
+  await expect(input).toBeFocused();
+  for (const value of ["0", "545", "3.1"]) {
+    await input.fill(value);
+    await expect(page.locator("#group-preview")).toContainText("1 to 544");
+    await expect(button("Apply move")).toBeDisabled();
+  }
+  await input.fill("251");
+  await expect(page.locator("#group-preview")).toHaveText(
+    "#250 Example Track 262 → #251–262 → #263 Example Track 263",
+  );
+  expect(await order()).toEqual(before);
+  await input.press("Enter");
+  await expect(button("Move")).toBeFocused();
+  await expect(page.getByText("Moved 12 to 251–262 of 555.", { exact: true })).toBeVisible();
+  const expected = before.filter((_, i) => (i < 19 || i >= 30) && i !== 89);
+  expected.splice(250, 0, ...before.slice(19, 30), before[89]!);
+  expect(await order()).toEqual(expected);
+  await expect(check(255)).toBeChecked();
+  await expect(check(5)).not.toBeChecked();
+  await expect.poll(visible).toEqual(expect.arrayContaining([250, 251]));
+  await button("Show end").click();
+  await expect.poll(visible).toEqual(expect.arrayContaining([262, 263]));
+  await button("Review changes").click();
+  await expect(button("Save to Spotify")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(rows.nth(261).locator("[data-row-actions]")).toBeFocused();
+  await button("Clear selection").click();
+  await expect(rows.nth(261).locator("[data-row-actions]")).toBeFocused();
+  await button("Undo move").click();
+  await expect(button("Move")).toBeFocused();
+  expect(await order()).toEqual(before);
+  await expect(page.locator("[data-marked]")).toHaveCount(12);
+  await expect(check(24)).toBeChecked();
+  await expect(check(5)).not.toBeChecked();
+  await button("Redo move").click();
+  expect(await order()).toEqual(expected);
+  await expect(check(255)).toBeChecked();
+  expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
+});
+
+test.describe("numeric group touch controls", () => {
+  test.use({ hasTouch: true });
+  test("Select through requires confirmation and Escape leaves the checks intact before Clear", async ({ page }) => {
+    const calls = await start(page, "workshop-happy", "/workshop/target", 12);
+    const rows = page.locator("[data-occurrence]");
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    const checked = page.locator("[data-marked]");
+    await rows.nth(1).locator("[data-row-actions]").tap();
+    await button("Select more").tap();
+    await expect(checked).toHaveCount(1);
+    await expect(page.locator(".sh-workshop-drag")).toHaveCount(0);
+    await button("Select through").tap();
+    await rows.nth(3).locator("h3").tap();
+    await expect(button("Select 3")).toBeFocused();
+    await expect(checked).toHaveCount(1);
+    await button("Cancel").tap();
+    await expect(checked).toHaveCount(1);
+    await button("Select through").tap();
+    await rows.nth(3).getByRole("checkbox").tap();
+    await button("Select 3").tap();
+    await expect(checked).toHaveCount(3);
+    await rows.nth(3).locator("[data-row-actions]").tap();
+    await expect(button("Show 3 selected tracks")).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(rows.nth(3).getByRole("checkbox")).toBeFocused();
+    await button("Move").tap();
+    await page.getByLabel("First final position").fill("2");
+    await expect(button("Apply move")).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(checked).toHaveCount(3);
+    await expect(rows.nth(3).getByRole("checkbox")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(rows.nth(3).locator("[data-row-actions]")).toBeFocused();
+    await expect(page.locator(".sh-workshop-drag")).toHaveCount(12);
+
+    await button("Select tracks").tap();
+    const anchor = rows.nth(3).getByRole("checkbox");
+    await anchor.tap();
+    await anchor.tap();
+    await expect(checked).toHaveCount(0);
+    await button("Select through").press("Enter");
+    await expect(button("Cancel")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(button("Select through")).toBeFocused();
+    await button("Clear selection").tap();
+    await expect(button("Undo move")).toHaveCount(0);
+    expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
+  });
+});
+
+test("numeric group placement blocks held slots and explains a manual crossing", async ({ page }) => {
+  const calls = await start(page, "workshop-happy", "/workshop/target", 12);
+  const track = workshopTrack(5);
+  await page.route("**/api/workshop/target/locks", (route) =>
+    route.fulfill({ json: {
+      success: true,
+      locks: [{
+        id: 7, spotify_playlist_id: "target", track_uri: track.uri,
+        position: 4, lock_tier: "super", added_at: track.added_at,
+        created_at: "2026-02-01T00:00:00Z", expires_at: null,
+      }],
+    } }),
+  );
+  await page.reload();
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const rows = page.locator("[data-occurrence]");
+  const check = (n: number) => rows.nth(n - 1).getByRole("checkbox");
+  await button("Select tracks").click();
+  await expect(check(5)).toBeDisabled();
+  await expect(check(5)).toHaveAccessibleName(/position 5, held/);
+  await check(1).click();
+  await check(6).click({ modifiers: ["Shift"] });
+  await expect(page.getByText(/Track #5 is held/)).toBeVisible();
+  await expect(page.locator("[data-marked]")).toHaveCount(1);
+  await button("Cancel").click();
+  await check(2).click({ modifiers: ["Shift"] });
+  await button("Move").click();
+  const input = page.getByLabel("First final position");
+  await input.fill("4");
+  await expect(page.locator("#group-preview")).toContainText("destination includes a held track");
+  await expect(button("Apply move")).toBeDisabled();
+  await input.fill("8");
+  await expect(page.locator("#group-preview")).toContainText("1 held song changes position.");
+  await rows.nth(2).locator("[data-row-actions]").click();
+  await expect(page.locator("#group-preview")).toContainText("Enter the position again");
+  await expect(button("Apply move")).toBeDisabled();
+  await input.fill("9");
+  await button("Apply move").click();
+  await expect(check(3)).toHaveAccessibleName(/Example Track 5, .*position 3, held/);
+  await expect(check(3)).toBeDisabled();
+  await button("Undo move").click();
+  await expect(check(5)).toBeDisabled();
+  expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
+});
+
+for (const view of ["range", "selection count"]) {
+  test(`numeric group recovers focus from ${view} after its anchor becomes held`, async ({ page }) => {
+    const calls = await start(page, "workshop-happy", "/workshop/target", 3);
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    const rows = page.locator("[data-occurrence]");
+    const check = (n: number) => rows.nth(n - 1).getByRole("checkbox");
+    const clear = button("Clear selection");
+    async function closeTrackLocks() {
+      await page.keyboard.press("Escape");
+      await expect(button("Track locks")).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(button("Playlist tools")).toBeFocused();
+    }
+    await button("Select tracks").click();
+    await check(2).click();
+    await button("Select through").click();
+    await expect(page.getByText(/From #2/)).toBeVisible();
+    await button("Playlist tools").click();
+    await button("Track locks").click();
+    await expect(page.getByText("No tracks are held.")).toBeVisible();
+    const track = workshopTrack(2);
+    await page.route("**/api/workshop/target/locks", (route) =>
+      route.fulfill({ json: { success: true, locks: [{
+        id: 7, spotify_playlist_id: "target", track_uri: track.uri,
+        position: 1, lock_tier: "super", added_at: track.added_at,
+        created_at: "2026-02-01T00:00:00Z", expires_at: null,
+      }] } }),
+    );
+    await button("Refresh locks").click();
+    await expect(page.getByRole("button", {name: "Unlock", exact: true})).toBeEnabled();
+    await closeTrackLocks();
+    await expect(check(2)).toBeDisabled();
+    await expect(page.getByText(/From #/)).toHaveCount(0);
+    await expect(page.locator("[data-marked]")).toHaveCount(0);
+    await clear.focus();
+    await expect(clear).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(check(1)).toBeFocused();
+
+    // Let the refresh finish after closing the tool and returning to the range.
+    await check(1).click();
+    if (view === "range") await button("Select through").click();
+    let releaseLocks!: () => void;
+    const delayedLocks = new Promise<void>((resolve) => { releaseLocks = resolve; });
+    await page.route("**/api/workshop/target/locks", async (route) => {
+      await delayedLocks;
+      await route.fulfill({ json: { success: true, locks: [1, 2, 3].map((n) => ({
+        id: n, spotify_playlist_id: "target", track_uri: workshopTrack(n).uri,
+        position: n - 1, lock_tier: "super", added_at: workshopTrack(n).added_at,
+        created_at: "2026-02-01T00:00:00Z", expires_at: null,
+      })) } });
+    });
+    await button("Playlist tools").click();
+    await button("Track locks").click();
+    const fresh = page.waitForRequest("**/api/workshop/target/locks");
+    await button("Refresh locks").click();
+    await fresh;
+    await closeTrackLocks();
+    const current = button(view === "range" ? "Cancel" : "Show 1 selected tracks");
+    await current.focus();
+    await expect(current).toBeFocused();
+    releaseLocks();
+    await expect(clear).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(rows.last().locator("[data-row-actions]")).toBeFocused();
+    expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
+  });
+}

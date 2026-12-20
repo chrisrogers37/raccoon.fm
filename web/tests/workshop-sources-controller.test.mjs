@@ -1451,6 +1451,26 @@ test("undo removal restores the exact duplicate and cancels just its auto-archiv
   assert.equal(h.c.hasRetainedWork(), false);
 });
 
+test("Archive removal after a group move undoes only the removal and its staging", async () => {
+  const { c, t, calls } = await harness();
+  await t.initialize();
+  const [first, second, duplicate] = c.getSnapshot().working;
+  assert.equal(c.beginSelection(duplicate.key), true);
+  assert.equal(c.toggleTrack(second.key), true);
+  assert.equal(c.moveSelection(c.previewMove(1)), true);
+  c.clearSelection();
+  const moved = c.getSnapshot().working;
+  assert.deepEqual(moved, [second, duplicate, first]);
+  assert.equal(await c.requestRemoval(duplicate.key, async () => "archive"), true);
+  assert.deepEqual(t.getSnapshot().archiveQueue, [uri(1)]);
+  assert.equal(c.undoOrder(), true);
+  assert.deepEqual(c.getSnapshot().working, moved);
+  assert.deepEqual(t.getSnapshot().archiveQueue, []);
+  assert.equal(c.canUndoOrder(), false);
+  assert.equal(c.canRedoOrder(), false);
+  assert.deepEqual(calls.filter(({ init }) => init.method !== "GET"), []);
+});
+
 test("returning clean reloads the playlist while returning dirty preserves the edits", async () => {
   let next = context();
   const h = await harness((path) => path === "/api/workshop/target" ? json(next) : null);
@@ -1661,6 +1681,41 @@ for (const added of [6, 0]) {
     assert.deepEqual(writes(), []);
   });
 }
+
+test("a group move preserves reviewed Inbox credit through both history steps", async () => {
+  const { c, t, pick, writes } = await selectionHarness();
+  const baseline = c.getSnapshot().working;
+  assert.equal(await t.confirmSelection(pick()), true);
+  const staged = c.getSnapshot();
+  const links = t.getSnapshot().stagedPending;
+  const newCopy = staged.working[baseline.length];
+  const duplicate = baseline[2];
+
+  assert.equal(c.beginSelection(newCopy.key), true);
+  assert.equal(c.toggleTrack(duplicate.key), true);
+  const checks = c.getSnapshot().selection;
+  assert.equal(c.moveSelection(c.previewMove(1)), true);
+  const moved = c.getSnapshot();
+  assert.deepEqual(moved.working.slice(0, 2), [duplicate, newCopy]);
+  assert.equal(moved.staging, staged.staging);
+  assert.equal(moved.sourceRevision, staged.sourceRevision);
+  assert.deepEqual(t.getSnapshot().stagedPending, links);
+
+  c.clearSelection();
+  assert.equal(c.undoOrder(), true);
+  assert.equal(c.getSnapshot().working, staged.working);
+  assert.deepEqual(c.getSnapshot().selection, checks);
+  assert.equal(c.undoOrder(), true);
+  assert.equal(c.getSnapshot().working, baseline);
+  assert.equal(t.visiblePending().length, 50);
+  assert.equal(c.redoOrder(), true);
+  assert.equal(c.redoOrder(), true);
+  assert.equal(c.getSnapshot().working, moved.working);
+  assert.deepEqual(c.getSnapshot().selection, moved.selection);
+  assert.deepEqual(t.getSnapshot().stagedPending, links);
+  assert.deepEqual((await c.prepareReview()).sourceReview.tasks[0].body.track_ids, groupIds);
+  assert.deepEqual(writes(), []);
+});
 
 async function sharedSourceHarness({
   findIsInSource = true, shared = true, limitedPreview = false, sourceRead, inconsistent,

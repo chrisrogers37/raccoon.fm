@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { findKeys } from "./core/find";
-import type { ReactNode, RefObject } from "react";
+import type { KeyboardEvent, ReactNode, RefObject } from "react";
 import { attachTrackDragging } from "./trackDragging";
+import { GroupActions, tabsBackOut, type GroupView } from "./GroupActions";
+import { artistLine } from "./core/occurrences";
 import { duration } from "./tools/model";
 import { Artwork } from "../../components/Artwork";
 import { Button, Input } from "../../components/ui/controls";
@@ -65,12 +67,14 @@ function Finder({
   input,
   go,
   clearJump,
+  select,
 }: {
   rows: readonly Occurrence[];
   list: RefObject<HTMLOListElement | null>;
   input: RefObject<HTMLInputElement | null>;
   go: (key: string) => void;
   clearJump: () => void;
+  select: ReactNode;
 }) {
   const [query, setQuery] = useState(""),
     [selected, setSelected] = useState<string | null>(null);
@@ -117,7 +121,7 @@ function Finder({
         ref={input}
         type="search"
         value={query}
-        placeholder="Find song, artist or # position"
+        placeholder="Find song, artist or #"
         aria-label="Find song, artist or # position"
         onChange={(e) => search(e.currentTarget.value)}
         onKeyDown={(e) => {
@@ -127,6 +131,7 @@ function Finder({
           }
         }}
       />
+      {select}
       <span role="status" className="sh-caption">
         {query.trim() &&
           (key
@@ -146,6 +151,7 @@ function Finder({
           </Button>
           <Button
             variant="secondary"
+            aria-label="Clear search"
             onClick={() => {
               search("");
               input.current?.focus();
@@ -180,6 +186,7 @@ export function TrackList({
     list = useRef<HTMLOListElement>(null),
     heading = useRef<HTMLHeadingElement>(null),
     [active, setActive] = useState<string | null>(null),
+    [view, setView] = useState<GroupView>("choose"),
     [jumped, setJumped] = useState<string | null>(null),
     announce = useAnnouncer(),
     events = useRef(0);
@@ -351,9 +358,76 @@ export function TrackList({
   }
   useEffect(() => {
     const node = list.current;
-    if (!node) return;
+    if (!node || s.selection) return;
     return attachTrackDragging(node, c, move, focusControl);
-  }, [c]);
+  }, [c, !!s.selection]);
+  const group = s.selection;
+  const selectable = c.canSelectTracks();
+  const checked = new Set(group?.keys);
+  const copies = useMemo(() => {
+    const total = new Map<string, number>(), seen = new Map<string, number>();
+    for (const row of s.working) total.set(row.uri, (total.get(row.uri) ?? 0) + 1);
+    return s.working.map(({ uri }) => {
+      const n = (seen.get(uri) ?? 0) + 1;
+      seen.set(uri, n);
+      return total.get(uri)! > 1 ? `copy ${n} of ${total.get(uri)}` : "";
+    });
+  }, [s.working]);
+  function focusBar() {
+    requestAnimationFrame(() => focusControl(
+      dock.current?.querySelector(".sh-group-actions button:enabled, .sh-group-actions input:enabled"),
+    ));
+  }
+  function focusCheck(key: string | null) {
+    requestAnimationFrame(() => {
+      const row = key && rowFor(key);
+      if (!row) return;
+      focusControl(row.querySelector<HTMLElement>("input:enabled, [data-row-actions]"));
+    });
+  }
+  function startGroup(key?: string) {
+    if (!c.beginSelection(key)) return;
+    focusCheck(c.getSnapshot().selection!.active);
+  }
+  function clearGroup() {
+    c.clearSelection();
+    focus(group?.active ?? null);
+  }
+  function check(key: string, extend: boolean) {
+    if (!group) return;
+    const confirm = view === "through" || typeof view === "object";
+    if (!confirm && c.toggleTrack(key, extend)) {
+      setView("choose");
+      focusCheck(key);
+      return;
+    }
+    if (!confirm && !extend) return;
+    c.focusTrack(key);
+    const selection = c.getSnapshot().selection;
+    if (selection) setView({ selection, end: key });
+    focusBar();
+  }
+  function onGroupKeyDown(event: KeyboardEvent) {
+    if (!group || event.key !== "Escape") return;
+    event.preventDefault();
+    if (view === "choose") clearGroup();
+    else {
+      setView("choose");
+      focusCheck(group?.active ?? null);
+    }
+  }
+  useLayoutEffect(() => {
+    setView("choose");
+    if (s.selection) setActive(null);
+  }, [s.revision, !!s.selection]);
+  useLayoutEffect(() => {
+    if (group?.anchor || (view !== "through" && typeof view !== "object")) return;
+    setView("choose");
+    if (dock.current?.contains(document.activeElement)) {
+      if (group?.active) focusCheck(group.active);
+      else focusBar();
+    }
+  }, [group?.anchor, view]);
   const index = active ? s.working.findIndex((row) => row.key === active) : -1;
   const selected = s.working[index];
   const permitted = c.permission("draft").allowed;
@@ -374,8 +448,22 @@ export function TrackList({
           rows={s.working}
           input={input}
           list={list}
-          go={(key) => { setJumped(key); focus(key); }}
+          go={(key) => {
+            setJumped(key);
+            if (group) focusCheck(key);
+            else focus(key);
+          }}
           clearJump={() => setJumped(null)}
+          select={!group && s.working.length > 0 && (
+            <Button
+              className="sh-select-tracks"
+              variant="secondary"
+              disabled={!selectable || s.working.every((row) => s.locks[row.key])}
+              onClick={() => startGroup()}
+            >
+              Select tracks
+            </Button>
+          )}
         />
         <h2
           className="sh-workshop-hidden"
@@ -386,8 +474,9 @@ export function TrackList({
           Tracks
         </h2>
         <p id="workshop-track-help" className="sh-workshop-hidden">
-          Drag a song or choose Actions to move it. You can move each copy
-          separately.
+          {group
+            ? "Check tracks to move them together. Shift selects a range. Held tracks cannot be selected."
+            : "Drag a song or choose Actions to move it. You can move each copy separately."}
         </p>
         {!s.working.length && (
           <p className="sh-empty">
@@ -400,6 +489,7 @@ export function TrackList({
           className="sh-workshop-track-list"
           aria-label="Draft tracks"
           aria-describedby="workshop-track-help"
+          onKeyDown={onGroupKeyDown}
         >
           {s.working.map((row, i) => (
             <TrackRow
@@ -407,9 +497,16 @@ export function TrackList({
               row={row}
               position={i + 1}
               held={s.locks[row.key] === true}
-              active={active === row.key}
-              permitted={permitted}
-              onOpen={() => setActive(active === row.key ? null : row.key)}
+              active={(group ? group.active : active) === row.key}
+              marked={group ? checked.has(row.key) : undefined}
+              copy={copies[i]!}
+              permitted={group ? selectable : permitted}
+              onCheck={(extend) => check(row.key, extend)}
+              onOpen={() => {
+                if (!group) return setActive(active === row.key ? null : row.key);
+                c.focusTrack(row.key);
+                focusBar();
+              }}
               onClose={close}
             />
           ))}
@@ -420,8 +517,22 @@ export function TrackList({
         data-finder-jump={active && jumped === active ? true : undefined}
         className="sh-workshop-draft-footer"
         onFocusCapture={scheduleReveal}
+        onKeyDown={onGroupKeyDown}
       >
-        {selected && (
+        {group ? (
+          <GroupActions
+            controller={c}
+            selection={group}
+            view={view}
+            setView={setView}
+            copies={copies}
+            clear={clearGroup}
+            focusCheck={focusCheck}
+            reveal={(key) => key && rowFor(key)?.scrollIntoView({ block: "center", behavior: "instant" })}
+            returnToFind={jumped ? () => focusControl(input.current) : undefined}
+            focus={focusControl}
+          />
+        ) : selected && (
           <TrackActions
             key={selected.key}
             row={selected}
@@ -437,6 +548,7 @@ export function TrackList({
             }}
             onMove={(n, trigger) => move(selected.key, n, trigger)}
             onRemove={() => remove(selected.key)}
+            onSelect={selectable ? () => startGroup(selected.key) : undefined}
             movement={
               moved?.key === selected.key && moved.revision === s.revision
                 ? moved.text
@@ -521,11 +633,17 @@ function TrackRow({
   position,
   held,
   active,
+  marked,
+  copy,
+  onCheck,
   permitted,
   onOpen,
   onClose,
 }: TrackProps & {
   active: boolean;
+  marked: boolean | undefined;
+  copy: string;
+  onCheck: (extend: boolean) => void;
   onOpen: () => void;
 }) {
   const time =
@@ -543,19 +661,22 @@ function TrackRow({
     <li
       data-occurrence={row.key}
       data-selected={active || undefined}
+      data-marked={marked || undefined}
       className="sh-workshop-track"
       onClick={(event) => {
         if (
           event.target instanceof Element &&
-          !event.target.closest("a,button") &&
-          !window.getSelection()?.toString()
+          !event.target.closest("a,button,input,label") &&
+          ((marked !== undefined && event.shiftKey) || !window.getSelection()?.toString())
         ) {
-          if (active) onClose();
+          if (marked !== undefined) {
+            if (!held && permitted) onCheck(event.shiftKey);
+          } else if (active) onClose();
           else onOpen();
         }
       }}
       onKeyDown={(e) => {
-        if (e.key === "Escape" && active) {
+        if (e.key === "Escape" && active && marked === undefined) {
           e.preventDefault();
           onClose();
         }
@@ -579,8 +700,7 @@ function TrackRow({
             {title} {held && <span className="sh-workshop-held">Held</span>}
           </h3>
           <p>
-            {row.track.artists.filter(Boolean).join(", ") ||
-              "Artist unavailable"}
+            {artistLine(row.track)}
             <span data-duration="inline"> · {time}</span>
           </p>
         </div>
@@ -588,7 +708,23 @@ function TrackRow({
           {row.track.album_name ?? "Album unavailable"}
         </span>
         <span data-duration="column">{time}</span>
-        <Button
+        {marked !== undefined ? (
+          <label className="sh-workshop-check">
+            <input
+              type="checkbox"
+              aria-label={`Select ${title}, ${artistLine(row.track)}, ${copy ? copy + ", " : ""}position ${position}${held ? ", held" : ""}`}
+              disabled={!permitted || held}
+              checked={marked}
+              onChange={(event) => onCheck((event.nativeEvent as MouseEvent).shiftKey)}
+              onKeyDown={(event) => {
+                if (event.shiftKey && event.key === " ") {
+                  event.preventDefault();
+                  if (!event.repeat) onCheck(true);
+                }
+              }}
+            />
+          </label>
+        ) : <Button
           className="sh-workshop-drag"
           variant="secondary"
           aria-label={`Drag ${title} occurrence ${position}`}
@@ -596,7 +732,7 @@ function TrackRow({
           title="Use Actions for keyboard reordering"
         >
           <span aria-hidden="true">⠿</span>
-        </Button>
+        </Button>}
         <Button
           data-row-actions
           variant="secondary"
@@ -623,6 +759,7 @@ function TrackActions({
   onReturn,
   onMove,
   onRemove,
+  onSelect,
   total,
   children,
   movement,
@@ -633,6 +770,7 @@ function TrackActions({
   onReturn: () => void;
   onMove: (n: number, trigger?: HTMLElement | null) => boolean;
   onRemove: () => void;
+  onSelect: (() => void) | undefined;
 }) {
   const [value, setValue] = useState(String(position)),
     [error, setError] = useState(""),
@@ -655,13 +793,8 @@ function TrackActions({
       id="workshop-selection"
       aria-label={`${row.track.name} occurrence ${position} actions`}
       onKeyDown={(e) => {
-        // The shared controls follow the entire list in DOM order. Step back
-        // to the invoking row instead of the final song.
-        const reverseOut =
-          e.key === "Tab" &&
-          e.shiftKey &&
-          e.target === e.currentTarget.querySelector("button:enabled, input:enabled");
-        if (e.key === "Escape" || reverseOut) {
+        // Step back to the invoking row instead of the final song.
+        if (e.key === "Escape" || tabsBackOut(e)) {
           e.preventDefault();
           onClose();
         }
@@ -736,6 +869,21 @@ function TrackActions({
             Move
           </Button>
         </form>
+        <Button
+          variant="secondary"
+          className="sh-workshop-select-more"
+          aria-label="Select more"
+          title="Select more"
+          disabled={disabled || !onSelect}
+          onClick={onSelect}
+        >
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"
+               fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="3" y="3" width="14" height="14" rx="3" />
+            <path d="m6 10 3 3 5-6M8 21h10a3 3 0 0 0 3-3V8" />
+          </svg>
+          <span>Select more</span>
+        </Button>
         <Button
           variant="secondary"
           aria-label="Close actions"

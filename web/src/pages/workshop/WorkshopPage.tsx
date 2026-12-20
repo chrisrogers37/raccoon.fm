@@ -154,7 +154,10 @@ export function WorkshopPage({
   const Layout = accessConfirmed ? Workspace : Fragment;
   useEffect(() => {
     if (c.getSnapshot().phase === "idle") void c.load();
-    return c.clearOrderUndo;
+    return () => {
+      c.clearSelection();
+      c.clearOrderUndo();
+    };
   }, [c]);
   useEffect(() => {
     if (!accessConfirmed) decision.cancel();
@@ -252,7 +255,7 @@ export function WorkshopPage({
         return;
 
       const songControl = footer.querySelector<HTMLElement>(
-        '.sh-workshop-selection button:enabled:not([aria-disabled="true"])',
+        '.sh-workshop-selection [data-group-move]:enabled, .sh-workshop-selection:not(.sh-group-actions) button:enabled:not([aria-disabled="true"])',
       );
       const historyControl =
         direction === "undo"

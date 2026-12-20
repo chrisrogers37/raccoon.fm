@@ -194,6 +194,23 @@
   color: var(--sh-muted);
   touch-action: none;
 }
+.sh-workshop-check {
+  grid-column: 1;
+  display: grid;
+  place-items: center;
+  height: 44px;
+  cursor: pointer;
+}
+.sh-workshop-check input {
+  margin: 0;
+  width: 20px;
+  height: 20px;
+  accent-color: var(--sh-accent);
+}
+.sh-workshop-track[data-marked] {
+  background: var(--sh-surface);
+  box-shadow: inset 3px 0 var(--sh-accent);
+}
 .sh-workshop-track-main [data-row-actions] {
   grid-column: 8;
   color: var(--sh-text);
@@ -379,7 +396,8 @@
     line-height: 1.2;
     grid-column: 3/-1;
   }
-  .sh-workshop-track-main .sh-workshop-drag {
+  .sh-workshop-track-main .sh-workshop-drag,
+  .sh-workshop-check {
     grid-row: 2;
   }
   .sh-workshop-track figcaption {
@@ -583,6 +601,15 @@
   .sh-workshop-find input {
     width: 100%;
   }
+  .sh-workshop-find:has(.sh-select-tracks) input {
+    width: 0;
+    flex: 1 1 55%;
+    min-width: 0;
+  }
+  .sh-workshop-find .sh-select-tracks {
+    font-size: 0.8125rem;
+    padding-inline: 6px;
+  }
   .sh-workshop-draft-footer:not(:has(.sh-workshop-selection)):has(
       button:nth-child(3)
     )
@@ -689,6 +716,14 @@
   line-height: 1;
   padding: 0;
 }
+.sh-workshop-movers > .sh-workshop-select-more {
+  width: auto;
+  padding-inline: 8px;
+  font-size: 0.875rem;
+}
+.sh-workshop-select-more svg {
+  display: none;
+}
 .sh-workshop-move-form label {
   position: relative;
 }
@@ -721,6 +756,40 @@
   margin-left: auto;
   gap: 4px;
 }
+.sh-group-placement,
+.sh-group-placement label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+}
+.sh-group-placement {
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+}
+.sh-group-placement input {
+  width: 5.25rem;
+  padding-inline: 6px;
+  font-variant-numeric: tabular-nums;
+}
+#group-preview {
+  flex: 1 1 22rem;
+  padding-inline: 4px;
+  overflow-wrap: anywhere;
+}
+.sh-group-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+.sh-group-list button {
+  width: 100%;
+  justify-content: start;
+  text-align: left;
+}
 @container (width < 910px) {
   .sh-workshop-selection {
     display: contents;
@@ -734,6 +803,24 @@
   }
 }
 @container (width < 600px) {
+  .sh-workshop-select-more svg {
+    display: block;
+  }
+  .sh-workshop-movers > .sh-workshop-select-more {
+    width: 44px;
+  }
+  .sh-workshop-select-more span {
+    display: none;
+  }
+  .sh-group-placement {
+    font-size: 0.8125rem;
+  }
+  .sh-group-placement input {
+    font-size: 1rem;
+  }
+  .sh-workshop-draft-footer:has(.sh-group-actions) button {
+    padding-inline: 5px;
+  }
   .sh-workshop-selected-title {
     flex-basis: 100%;
     padding: 0;
@@ -748,11 +835,11 @@
     gap: 2px;
   }
   .sh-workshop-move-form {
-    flex: 1 0 5.8rem;
+    flex: 1 0 90px;
     gap: 2px;
   }
   .sh-workshop-move-form label {
-    flex: 1 0 3rem;
+    flex: 1 0 44px;
   }
   .sh-workshop-move-form input {
     width: 100%;
@@ -782,6 +869,20 @@
     .sh-workshop-movers
     > button {
     font-size: 1.125rem;
+  }
+}
+
+@container (width < 365px) {
+  .sh-workshop-move-form label > span {
+    display: none;
+  }
+  .sh-workshop-move-form input {
+    padding-inline: 2px;
+    text-align: center;
+  }
+  .sh-workshop-move-form button {
+    width: 44px;
+    padding-inline: 2px;
   }
 }
 
