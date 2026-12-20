@@ -250,6 +250,16 @@ export async function restoreDraft(
   if (map == null) return legacy(order, baseline);
   if (map.version !== 1)
     throw Error("This saved draft uses an unsupported version.");
+  return restoreMappedDraft(saved.playlist_id, order, map, baseline, snapshot);
+}
+
+export async function restoreMappedDraft(
+  identity: string,
+  order: readonly string[],
+  map: unknown,
+  baseline: Rows,
+  snapshot: string | undefined,
+): Promise<Occurrence[]> {
   if (
     !isDraftMap(map, order.length) ||
     map.baseline_count !== baseline.length ||
@@ -258,7 +268,7 @@ export async function restoreDraft(
       : map.snapshot_id !== null) ||
     map.fingerprint !==
       (await fingerprint(
-        saved.playlist_id,
+        identity,
         baseline,
         order,
         map.sources,
