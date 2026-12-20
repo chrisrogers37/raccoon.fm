@@ -9,12 +9,18 @@ import { AlgorithmTool, QuickShuffle } from "./AlgorithmTool";
 import { LocksTool, LockRowAction } from "./LocksTool";
 import { CatalogTool, ExternalTool } from "./SearchTools";
 import { SnapshotsTool } from "./SnapshotsTool";
+import { OverviewTool } from "./OverviewTool";
 import { DetailsTool } from "./DetailsTool";
 import { getToolsController } from "./controller";
 import { useTools, ToolFeedback } from "./hooks";
 import { Button } from "../../../components/ui/controls";
 import "./tools.css";
 export const workshopTools: readonly WorkshopTool[] = [
+  {
+    id: "overview",
+    title: "Playlist overview",
+    render: (context) => <OverviewTool {...context} />,
+  },
   {
     id: "algorithms",
     title: "Shuffle options",
