@@ -157,6 +157,16 @@ test("the overview trial stays in the fixture harness and returns to its chooser
   await expect(page.locator("[data-occurrence]")).toHaveCount(555);
   await tools.click();
   await expect(overview).toHaveCount(0);
+  await page.getByRole("button", { name: "Compare draft with Spotify" }).click();
+  const comparison = page.getByRole("region", {
+    name: "Compare draft with Spotify",
+  });
+  await expect(comparison).toContainText(
+    "No differences in song order or added dates since this draft started.",
+  );
+  await expect(comparison).not.toContainText(
+    "Spotify cannot distinguish identical copies.",
+  );
 
   await page.goto("/__foundation/workshop-tools/target?scenario=workshop-empty");
   await tools.click();

@@ -47,6 +47,8 @@ export function workshopTrack(
   };
 }
 
+const overviewTrackCount = 555;
+
 function workshopOverviewTracks(): WorkshopTrack[] {
   const artists = [
     "Mara Vale", "Glassline", "Aster Field", "Mica Lane", "Fern Atlas",
@@ -84,7 +86,7 @@ function workshopOverviewTracks(): WorkshopTrack[] {
     510: ["Orchard Glass"],
   };
 
-  return Array.from({ length: 555 }, (_, index) => {
+  return Array.from({ length: overviewTrackCount }, (_, index) => {
     const position = index + 1;
     const track =
       position === 418
@@ -291,14 +293,14 @@ export function createWorkshopFixtures(scenario: string) {
             id: "target",
             name: "Evening Collection",
             image_url: "https://i.scdn.co/image/target",
-            track_count: 3,
+            track_count: scenario === "workshop-overview" ? overviewTrackCount : 3,
             spotify_url: "https://open.spotify.com/playlist/target",
           },
           {
             id: "morning",
             name: "Morning Collection",
             image_url: "https://i.scdn.co/image/morning",
-            track_count: 3,
+            track_count: scenario === "workshop-overview" ? overviewTrackCount : 3,
             spotify_url: "https://open.spotify.com/playlist/morning",
           },
         ],
@@ -331,18 +333,19 @@ export function createWorkshopFixtures(scenario: string) {
           "upstream_unavailable",
           "The current order could not be read.",
         );
-      const order =
-        desired ?? workshopContext("target", scenario).tracks.map((t) => t.uri);
+      const original = desired === null
+        ? workshopContext(url.split("/")[3], scenario).tracks
+        : [];
+      const order = desired ?? original.map((track) => track.uri);
+      const observed =
+        scenario === "workshop-overview" && desired === null
+          ? original
+          : order.map((uri) => workshopTrack(Number(uri.split(":")[2])));
       return json({
         success: true,
         representable: true,
         current_track_uris: order,
-        current_tracks: order.map((uri) => {
-          const { artist_urls: _urls, ...track } = workshopTrack(
-            Number(uri.split(":")[2]),
-          );
-          return track;
-        }),
+        current_tracks: observed.map(({ artist_urls: _urls, ...track }) => track),
         loaded_at: "2026-01-01T12:02:00Z",
       });
     }
