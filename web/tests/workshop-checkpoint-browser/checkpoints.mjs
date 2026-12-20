@@ -61,6 +61,39 @@ async function tab(context, changes = {}, size = 555) {
     window.store = createStore();
     window.read = (id = "fixture-target", snapshot = "fixture-snapshot", adapter = store) =>
       adapter.read(id, baseline, snapshot);
+    window.traceCheckpointRead = async ({ onProof, onCommit, run = () => read() } = {}) => {
+      const transaction = IDBDatabase.prototype.transaction;
+      const digest = crypto.subtle.digest;
+      const events = [];
+      let transactions = 0;
+      IDBDatabase.prototype.transaction = function (...args) {
+        const tx = transaction.apply(this, args);
+        const number = ++transactions;
+        events.push(`transaction ${number} started`);
+        tx.addEventListener("complete", () => {
+          events.push(`transaction ${number} committed`);
+          onCommit?.(number, events);
+        });
+        return tx;
+      };
+      crypto.subtle.digest = async function (algorithm, bytes) {
+        const output = await digest.call(this, algorithm, bytes);
+        const [, , , order, sources] = JSON.parse(new TextDecoder().decode(bytes));
+        if (Array.isArray(order) && Array.isArray(sources)) {
+          events.push("occurrence digest finished");
+          onProof?.(events);
+        }
+        return output;
+      };
+      try {
+        const reply = await run(events);
+        events.push("read returned");
+        return { reply, events };
+      } finally {
+        IDBDatabase.prototype.transaction = transaction;
+        crypto.subtle.digest = digest;
+      }
+    };
     window.write = (version, id = "fixture-target", moves = 14) => {
       let working = baseline;
       for (let i = 1; i < moves; i++) working = moveOccurrence(working, working.at(-1).key, 3);
@@ -342,18 +375,13 @@ test("clock rollback blocks recovery and writes while allowing conditional delet
   const a = await tab(await isolated(t));
   const initial = await optIn(a);
   const saved = await a.evaluate(version => write(version), initial);
-  const reply = await a.evaluate(async () => {
-    const original = crypto.subtle.digest;
-    crypto.subtle.digest = async function (algorithm, bytes) {
-      // Let the index lookups finish before correcting the clock during
-      // occurrence verification, immediately before the final slot check.
-      const output = await original.call(this, algorithm, bytes);
-      if (!new TextDecoder().decode(bytes).includes("workshop-checkpoint-storage")) time -= 1000;
-      return output;
-    };
-    try { return await read(); }
-    finally { crypto.subtle.digest = original; }
-  });
+  const { reply, events } = await a.evaluate(() => traceCheckpointRead({
+    onProof(events) { time -= 1000; events.push("clock changed"); },
+  }));
+  assert.deepEqual(events, [
+    "transaction 1 started", "transaction 1 committed", "occurrence digest finished",
+    "clock changed", "transaction 2 started", "transaction 2 committed", "read returned",
+  ]);
   assert.deepEqual(reply, { kind: "unverified", version: saved.version });
   assert.deepEqual(await a.evaluate(() => read()), reply);
   assert.equal((await a.evaluate(v => store.deleteNow("fixture-target", v), initial)).kind, "conflict");
@@ -371,17 +399,21 @@ test("a clock change at the final transaction prevents disclosure", async t => {
     [-1000, { kind: "unverified", version: saved.version }],
     [week, { kind: "conflict" }],
   ]) {
-    const reply = await a.evaluate(({ offset, start }) => {
+    const { reply, events } = await a.evaluate(({ offset, start }) => {
       time = start;
-      const original = IDBDatabase.prototype.transaction;
-      let transactions = 0;
-      IDBDatabase.prototype.transaction = function (...args) {
-        const tx = original.apply(this, args);
-        if (++transactions === 2) tx.addEventListener("complete", () => { time += offset; });
-        return tx;
-      };
-      return read().finally(() => { IDBDatabase.prototype.transaction = original; });
+      return traceCheckpointRead({
+        onCommit(number, events) {
+          if (number === 2) {
+            time += offset;
+            events.push("clock changed");
+          }
+        },
+      });
     }, { offset, start });
+    assert.deepEqual(events, [
+      "transaction 1 started", "transaction 1 committed", "occurrence digest finished",
+      "transaction 2 started", "transaction 2 committed", "clock changed", "read returned",
+    ]);
     assert.deepEqual(reply, expected);
   }
   assert.equal((await a.evaluate(() => read())).kind, "empty");
@@ -392,29 +424,32 @@ test("sign-out between the final access and read promise continuations hides the
   const initial = await optIn(a);
   assert.equal((await a.evaluate(version => write(version), initial)).kind, "committed");
   const result = await a.evaluate(async () => {
-    let finalCommitted = false, signOutQueued = false, withdrawal;
-    const original = IDBDatabase.prototype.transaction;
-    let transactions = 0;
-    IDBDatabase.prototype.transaction = function (...args) {
-      const tx = original.apply(this, args);
-      if (++transactions === 2) tx.addEventListener("complete", () => { finalCommitted = true; });
-      return tx;
-    };
-    const adapter = createStore(() => {
-      if (finalCommitted && !signOutQueued) {
-        signOutQueued = true;
-        queueMicrotask(() => { withdrawal = store.signOut(); });
-      }
-      return active;
+    let withdrawal, signOutQueued = false;
+    const traced = await traceCheckpointRead({
+      run(events) {
+        const adapter = createStore(() => {
+          if (events.at(-1) === "transaction 2 committed" && !signOutQueued) {
+            signOutQueued = true;
+            events.push("sign-out queued by final access check");
+            queueMicrotask(() => {
+              events.push("sign-out started");
+              withdrawal = store.signOut();
+            });
+          }
+          return active;
+        });
+        return read(undefined, undefined, adapter);
+      },
     });
-    try {
-      const result = await read(undefined, undefined, adapter);
-      return [result, await withdrawal];
-    } finally {
-      IDBDatabase.prototype.transaction = original;
-    }
+    return { ...traced, cleared: await withdrawal };
   });
-  assert.deepEqual(result, [{ kind: "off" }, { kind: "cleared" }]);
+  assert.deepEqual(result.events, [
+    "transaction 1 started", "transaction 1 committed", "occurrence digest finished",
+    "transaction 2 started", "transaction 2 committed",
+    "sign-out queued by final access check", "sign-out started", "read returned",
+  ]);
+  assert.deepEqual(result.reply, { kind: "off" });
+  assert.deepEqual(result.cleared, { kind: "cleared" });
 });
 
 test("aborting checkpoint 14 keeps checkpoint 13, and missing storage or locks never falls back", async t => {

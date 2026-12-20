@@ -107,8 +107,11 @@ test("the record accepts 10,000 rows and empty orders and rejects payloads above
   const overLimit = [...state.baseline, ...occurrences([track(10_001)])];
   assert.equal(await encodeStoredOrder(scope, generation, { ...edit, working: overLimit }), null);
   assert.equal(await encodeStoredOrder(scope, generation, { ...edit, baseline: overLimit }), null);
-  assert.equal(isStoredOrder({ ...value, order: [...value.order, uri(10_001)] }), false);
-  assert.equal(isStoredOrder({ ...value, sources: [...value.sources, null] }), false);
+  assert.equal(isStoredOrder({
+    ...value,
+    order: [...value.order, uri(10_001)],
+    sources: [...value.sources, null],
+  }), false);
   assert.equal(isStoredOrder({ ...value, baselineCount: 10_001 }), false);
 
   const empty = await encodeStoredOrder(scope, generation, { ...edit, working: [] });
@@ -161,6 +164,17 @@ test("structurally valid tampering and stale or retagged scope still fail proof 
     { ...value, generation: generation + 1 },
     { ...state, generation: generation + 1 },
   ), null);
+});
+
+test("distinguishable dated copies encode and restore without a snapshot", async () => {
+  const copies = songs.slice(0, 2);
+  const state = { ...context(copies), snapshot: undefined };
+  const value = await encodeStoredOrder(scope, generation, edited(state));
+  assert.ok(value);
+  assert.equal(value.requiresSnapshot, false);
+  assert.deepEqual(value.sources, [1, 0]);
+  const fresh = { ...context(copies), snapshot: undefined };
+  assert.deepEqual(await restoreStoredOrder(value, fresh), [fresh.baseline[1], fresh.baseline[0]]);
 });
 
 test("ambiguous duplicates restore only with the matching caller snapshot", async () => {
