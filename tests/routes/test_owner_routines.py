@@ -351,7 +351,7 @@ def test_pre_upgrade_history_cursor_finishes_in_original_id_order(agent):
     assert fresh["items"][0]["accepted_at"] == agent_read.utc_text(rows[0].started_at)
 
 
-@pytest.mark.parametrize("skipped,count", [(True, 100), (False, 130)])
+@pytest.mark.parametrize("skipped,count", [(True, 160), (False, 130)])
 def test_latest_retains_original_budget_for_grandfathered_routines(agent, cli, monkeypatch, skipped, count):
     token = _token(agent)
     due = datetime(2026, 1, 2, 23, tzinfo=timezone.utc)
@@ -376,6 +376,9 @@ def test_latest_retains_original_budget_for_grandfathered_routines(agent, cli, m
     # The pre-upgrade projection must still fit its original budget, down to the last byte.
     original = deepcopy(listing)
     for row in original["items"]:
+        if skipped:
+            assert row["latest"]["trigger"] == "scheduler"
+            row["latest"]["trigger"] = "unknown"  # History-only skips originally had no recognized origin.
         del row["latest"]["scheduled_skip"]
         del row["latest"]["outcome"]
     encoded = json.dumps({"ok": True, "data": original}, separators=(",", ":"))

@@ -28,7 +28,9 @@ def _response_limit(name, envelope):
         # Workspaces predating the routine cap may have many retained results.
         # Preserve the original limit. Credit only the encoded additions,
         # bounded individually and together, including explicit nulls.
-        extra = 0
+        from raccoon.services.owner.routines import LatestPage
+
+        extra = review.trigger_growth if isinstance(review, LatestPage) else 0
         for row in review["items"]:
             latest = row["latest"]
             for key, cap in (("scheduled_skip", 192), ("outcome", 32)):

@@ -22,6 +22,8 @@ export type DeepReadonly<T> = T extends readonly (infer E)[]
     ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
     : T;
 export interface Occurrence {
+  /** Order-only storage cannot prove the original added date, album or full artist list. */
+  readonly restoredAddition?: true;
   readonly key: string;
   readonly uri: string;
   readonly track: DeepReadonly<WorkshopTrack>;

@@ -273,9 +273,11 @@ def test_external_restricted_incomplete_changed_and_unsupported_inputs_never_pro
     assert [row["position"] for row in available["tracks"]["items"]] == [1, 3]
 
 
-def _load_external(choices, valid_token_info, fault=None):
+def _load_external(choices, valid_token_info, fault=None, *, selection=None, pages=None):
     def get(path, *, params=None):
         if path.endswith("/items"):
+            if pages is not None:
+                pages.append((params["offset"], params["limit"]))
             page = choices.api.get_playlist_items_raw(EXTERNAL, **params)
             if not params["offset"]:
                 if fault == "short":
@@ -294,7 +296,26 @@ def _load_external(choices, valid_token_info, fault=None):
         http.return_value.get.side_effect = get
         http.return_value.get_all_pages.side_effect = AssertionError("Import must validate each page")
         with serving(SpotifyAPI(valid_token_info)):
-            return choices.owner.post("/api/workshop/load-external-playlist", json={"url": EXTERNAL})
+            return choices.owner.post(
+                "/api/workshop/load-external-playlist", json={"url": EXTERNAL, **(selection or {})},
+            )
+
+
+def test_browser_single_import_rechecks_just_its_own_slot_and_source_revision(choices, valid_token_info):
+    rows = [_entry(i) for i in range(1, 54)]
+    choices.api.rows[EXTERNAL] = rows
+    first = _load_external(choices, valid_token_info).json
+    selected = {"source_position": 52, "source_revision": first["source_revision"]}
+    rows[1] = {"item": None}
+    pages = []
+    current = _load_external(choices, valid_token_info, selection=selected, pages=pages)
+    assert current.json["tracks"] == [first["tracks"][51]]
+    assert pages == [(51, 1)]
+    rows[51] = {"item": None}
+    assert not _load_external(choices, valid_token_info, selection=selected).json["tracks"]
+    rows[51] = _entry(52)
+    choices.api.snap += "-changed"
+    assert _load_external(choices, valid_token_info, selection=selected).status_code == 409
 
 
 @pytest.mark.parametrize("fault", ["short", "edit", "offset", "total"])
