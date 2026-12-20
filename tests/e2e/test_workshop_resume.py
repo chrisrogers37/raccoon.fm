@@ -333,3 +333,38 @@ def test_workshop_terminal_no_write_keeps_browser_draft(alice, fake, recovery_br
         _review(page)
     finally:
         visit.close()
+
+
+def test_workshop_delays_edits_until_recovery_authority_is_verified(fake, recovery_browser):
+    visit = Visit(recovery_browser, "desktop")
+    try:
+        visit.log_in()
+        page = visit.page
+        page.goto(WORKSHOP)
+        _enable_recovery(page)
+        page.close()
+        page = visit.context.new_page()
+        reads, held = [], []
+
+        def delay_recovery_session(route):
+            reads.append(route)
+            if len(reads) == 2:
+                held.append(route)
+            else:
+                route.continue_()
+
+        page.route("**/api/session", delay_recovery_session)
+        page.goto(WORKSHOP)
+        select = page.get_by_role("button", name="Select tracks", exact=True)
+        expect(select).to_be_disabled()
+        assert len(held) == 1
+        baseline, cursor = fake.uris(TARGET), len(fake.calls())
+        assert _uris(page) == baseline
+        held.pop().continue_()
+        expect(select).to_be_enabled()
+        _move_last_to_front(page)
+        expect(page.get_by_text("Draft kept on this browser for 7 days.", exact=True)).to_be_visible()
+        assert _uris(page) == baseline[-1:] + baseline[:-1]
+        assert not _writes(fake, cursor)
+    finally:
+        visit.close()

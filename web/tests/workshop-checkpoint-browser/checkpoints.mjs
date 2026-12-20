@@ -642,9 +642,11 @@ test("an editor waits for initial recovery authority and saves normally after ve
   const page = await tab(context, {}, 3);
   const empty = await optIn(page);
   await page.evaluate(() => connectEditor(false));
+  assert.equal(await page.evaluate(() => editor.awaitingAuthority()), true);
   assert.equal(await page.evaluate(() => fenceEditor("pending-authority")), false);
   await page.evaluate(() => openEditor());
   await page.waitForFunction(() => editor.getSnapshot().mode === "ready");
+  assert.equal(await page.evaluate(() => editor.awaitingAuthority()), false);
   assert.equal(await page.evaluate(() => fenceEditor("empty-slot")), true);
   await page.evaluate(() => new Promise((resolve, reject) => {
     const request = indexedDB.deleteDatabase("raccoon.fm.workshop.checkpoints");
@@ -680,26 +682,7 @@ test("a tab with cached consent off checks another tab's fence before a save", a
   assert.equal((await b.evaluate(() => read())).submission.key, "original-in-other-tab");
 });
 
-test("an early edit enters a previously opted-in empty slot only", async t => {
-  for (const optedIn of [true, false]) {
-    const context = await isolated(t);
-    const page = await tab(context, {}, 3);
-    if (optedIn) await optIn(page);
-    await page.evaluate(async () => {
-      await connectEditor(false);
-      time++;
-      edit();
-      openEditor();
-    });
-    await page.waitForFunction(mode => editor.getSnapshot().mode === mode, optedIn ? "kept" : "off");
-    if (optedIn) {
-      assert.deepEqual((await page.evaluate(() => inspect())).sources, [2, 0, 1]);
-    } else {
-      await page.evaluate(() => editor.enable());
-      assert.equal((await page.evaluate(() => inspect())).kind, "empty");
-    }
-  }
-});
+
 
 test("a conclusive refusal while recovery is suspended settles after authority returns", async t => {
   const context = await isolated(t);
@@ -723,38 +706,19 @@ test("a conclusive refusal while recovery is suspended settles after authority r
   assert.equal((await page.evaluate(() => read())).submission.key, "fresh-review");
 });
 
-test("discarding an early edit removes the buffer before recovery authority returns", async t => {
+test("a stalled recovery check releases editing without permitting an unchecked save", async t => {
   const context = await isolated(t);
   const page = await tab(context, {}, 3);
   await optIn(page);
   await page.evaluate(async () => {
     await connectEditor(false);
-    edit();
-    cleanEditor();
-    editor.retire();
-    openEditor();
+    editor.suspendAuthority();
   });
+  assert.equal(await page.evaluate(() => editor.awaitingAuthority()), true);
+  await page.waitForFunction(() => !editor.awaitingAuthority());
+  await page.evaluate(() => edit());
+  assert.equal(await page.evaluate(() => fenceEditor("still-unchecked")), false);
+  await page.evaluate(() => openEditor());
   await page.waitForFunction(() => editor.getSnapshot().mode === "ready");
   assert.equal((await page.evaluate(() => inspect())).kind, "empty");
-});
-
-test("an opt-in in another tab never records an earlier buffered edit", async t => {
-  const context = await isolated(t);
-  const a = await tab(context, {}, 3);
-  await a.evaluate(async () => {
-    await connectEditor(false);
-    time++;
-    edit();
-  });
-  const b = await tab(context, {}, 3);
-  await b.evaluate(() => { time += 2; });
-  await optIn(b);
-  await a.evaluate(() => {
-    time += 2;
-    openEditor();
-  });
-  await a.waitForFunction(() => editor.getSnapshot().mode === "ready");
-  assert.equal((await a.evaluate(() => inspect())).kind, "empty");
-  await a.evaluate(() => edit());
-  await a.waitForFunction(() => editor.getSnapshot().mode === "kept");
 });

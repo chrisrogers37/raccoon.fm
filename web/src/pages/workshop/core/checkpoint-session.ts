@@ -18,7 +18,6 @@ type CompletedEdit = Pick<WorkshopState, "baseline" | "working" | "baselineSnaps
   clean: boolean;
   mixed: boolean;
   focusSlot: number;
-  capturedAt: number;
 };
 const checking: View = { mode: "checking" };
 
@@ -30,7 +29,10 @@ async function digest(value: unknown) {
 export const sameCheckpoint = (a: CheckpointVersion, b: CheckpointVersion) =>
   a.activation === b.activation && a.playlist === b.playlist && a.revision === b.revision;
 
-export function createCheckpointSession(playlist: string, state: () => WorkshopState, dirty: () => boolean) {
+export function createCheckpointSession(
+  playlist: string, state: () => WorkshopState, dirty: () => boolean,
+  authorityChanged: (editingVolatile?: boolean) => void = () => {},
+) {
   const listeners = new Set<() => void>();
   let view = checking;
   let store: Store | null = null;
@@ -40,13 +42,14 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
   let ownsVersion = false;
   let enabled = false;
   let authorityPending = true;
+  let editsPaused = true;
+  let editWait: ReturnType<typeof setTimeout> | undefined;
   let authorityTicket = 0;
   let retained = false;
   let incomplete = false;
   let replaceEarlier = false;
   let queue = Promise.resolve();
   let editTicket = 0;
-  let pendingEdits: CompletedEdit[] = [];
   let submission: LocalSubmission | null = null;
   let settlement: { key: string; saved: boolean } | null = null;
   const holdsDraft = () => retained || submission?.live === true;
@@ -55,6 +58,27 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
     view = next;
     listeners.forEach(fn => fn());
   };
+  function setAuthorityPending(pending: boolean) {
+    const changed = authorityPending !== pending;
+    authorityPending = pending;
+    if (!pending) {
+      clearTimeout(editWait);
+      editWait = undefined;
+      editsPaused = false;
+    } else {
+      if (changed) editsPaused = true;
+      if (editsPaused && editWait === undefined) {
+        // Let people continue in memory if a proof or browser lock stalls.
+        // Save still waits for the durable decision so a lost reply cannot be bypassed.
+        editWait = setTimeout(() => {
+          editWait = undefined;
+          editsPaused = false;
+          authorityChanged(true);
+        }, 3500);
+      }
+    }
+    if (changed) authorityChanged();
+  }
   function warn(message: string, preferenceOnly = false) {
     set({ mode: "warning", message, preferenceOnly, ...(view.entry && { entry: view.entry }) });
   }
@@ -107,9 +131,8 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
       if (store !== active) return;
       const consent = await (enable ? active.optIn() : active.visit());
       if (store !== active || !current()) return;
-      authorityPending = false;
       if (consent.kind === "off") {
-        pendingEdits = [];
+        setAuthorityPending(false);
         enabled = holdsDraft();
         if (enabled) {
           warn("Browser recovery could not verify the previously kept draft.");
@@ -121,28 +144,19 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
         return;
       }
       if (consent.kind !== "enabled") {
-        pendingEdits = [];
+        setAuthorityPending(false);
         warn("Browser storage is unavailable. Keep this tab open to retain your edits.", !holdsDraft());
         return;
       }
       enabled = true;
       const entry = await read(active);
-      if (store !== active) return;
+      if (store !== active || !current()) return;
+      setAuthorityPending(false);
       if (!("version" in entry)) {
         warn("The saved browser order could not be checked. Check it again before saving.");
         return;
       }
       observe(entry);
-      const waiting = pendingEdits;
-      pendingEdits = [];
-      if (!enable && entry.kind === "empty" && ownsVersion && entry.enabledAt !== undefined) {
-        const current = state();
-        for (const edit of waiting) {
-          if (entry.enabledAt < edit.capturedAt && edit.baseline === current.baseline &&
-              edit.baselineSnapshotId === current.baselineSnapshotId)
-            recordEdit(active, edit);
-        }
-      }
       settleWhenConnected();
     });
   }
@@ -163,7 +177,7 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
   }
   function suspendAuthority() {
     authorityTicket++;
-    authorityPending = true;
+    setAuthorityPending(true);
     consentProbe = null;
   }
   async function inspectUnverifiedAuthority(proof: BrowserProof, current: () => BrowserProof | null) {
@@ -173,9 +187,8 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
     const consent = await active.visit();
     if (ticket !== authorityTicket || !current()) return;
     consentProbe = active;
-    pendingEdits = [];
     enabled = consent.kind === "enabled" || holdsDraft();
-    authorityPending = false;
+    setAuthorityPending(false);
     warn("Browser recovery could not confirm your access. Reopen Workshop to try again.", true);
   }
   function enable() {
@@ -188,24 +201,8 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
     const { baseline, working, baselineSnapshotId, staging, revision, sourceError } = state();
     const mixed = unsupported || !!sourceError || staging.length > 0;
     const focusSlot = key === undefined ? -1 : working.findIndex(row => row.key === key);
-    const edit = {
-      baseline, working, baselineSnapshotId, staging, revision, clean, mixed, focusSlot, capturedAt: Date.now(),
-    };
-    if (authorityPending || (store && enabled && !version)) {
-      // Keep at most the latest safe edit and the first unsupported successor.
-      // They may only enter an empty slot belonging to previously opted-in storage.
-      if (clean && !mixed) {
-        pendingEdits = [];
-        return;
-      }
-      if (pendingEdits.at(-1)?.mixed) return;
-      if (mixed) {
-        pendingEdits.push(edit);
-        warn("Inbox and Archive changes stay in this tab.");
-      } else pendingEdits = [edit];
-      return;
-    }
-    if (store && version && ownsVersion && view.mode !== "review") recordEdit(store, edit);
+    if (store && version && ownsVersion && view.mode !== "review" && !authorityPending)
+      recordEdit(store, { baseline, working, baselineSnapshotId, staging, revision, clean, mixed, focusSlot });
   }
   function recordEdit(active: Store, edit: CompletedEdit) {
     const { baseline, working, baselineSnapshotId, staging, revision, clean, mixed, focusSlot } = edit;
@@ -272,7 +269,6 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
     });
   }
   function retire() {
-    pendingEdits = [];
     const active = store;
     void afterWrites(async () => {
       if (!active || store !== active || !ownsVersion || !version || !retained || submission?.live) return;
@@ -404,6 +400,7 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
   }
   return {
     connect, suspendAuthority, inspectUnverifiedAuthority, enable, recheck, capture, remove, retire, adopt, verify, fence, resolve,
+    awaitingAuthority: () => editsPaused,
     deleteVersion: () => retained && view.entry?.kind !== "submission" &&
       (ownsVersion || view.mode === "offer") ? version : null,
     canLeave: async (revision: number) => {

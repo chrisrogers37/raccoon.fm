@@ -171,7 +171,11 @@ export function createWorkshopController(
     draftsUnknown: pendingDraft !== null,
     draftsError: "",
   };
-  const checkpoints = createCheckpointSession(playlistId, () => state, () => hasDraft());
+  const checkpoints = createCheckpointSession(playlistId, () => state, () => hasDraft(), (editingVolatile) => {
+    update(editingVolatile
+      ? { notice: "Browser recovery is still checking. Edits stay in this tab until it’s ready." }
+      : {});
+  });
   let checkpointDispatch = false;
   const captureOrder = (key?: string, unsupported = false) =>
     checkpoints.capture(!hasDraft(), key, unsupported);
@@ -286,6 +290,8 @@ export function createWorkshopController(
   }
   const hasRetainedSourceWork = () => hasSourceWork(state);
   const permission = (group: PermissionGroup, subject?: string) => {
+    if (grant && (group === "draft" || group === "preview") && checkpoints.awaitingAuthority())
+      return { allowed: false, reason: "Checking browser recovery. Edit the draft once it’s ready." };
     if (
       ["save", "review", "snapshot", "metadata"].includes(group) &&
       hasRetainedSourceWork()
