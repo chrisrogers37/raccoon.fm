@@ -427,7 +427,7 @@ export function createToolsController(
       revision = algorithmRevision;
     const body = {
       algorithm: a.class_name,
-      tracks: core.getSnapshot().working.map((o) => o.track),
+      tracks: core.getSnapshot().working.map(({ track: { ambiguousPrimary: _local, ...track } }) => track),
       ...state.algorithm.values,
       ...(Object.keys(input.locked_positions).length
         ? { locked_positions: input.locked_positions }

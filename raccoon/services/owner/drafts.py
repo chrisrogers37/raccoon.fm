@@ -367,14 +367,18 @@ def _check_joint_sources(context, body, owner, binding, api):
     staged = staged_sources(body)
     pending = [r["uri"] for r in staged if r["source"] == "inbox"]
     returning = [r["uri"] for r in staged if r["source"] == "archive"]
-    if not pending or not returning:
+    if not returning:
         return
+    # Use the link captured at selection time. A relink must not make
+    # a previously shared source look independent and bypass review.
+    pair = selections._archive(context.workspace_id, body["playlist"])
+    if body.get("archive_pair") != pair:
+        raise ToolError("review_changed")
     collection = body.get("pending_collection")
     source = collection["playlist_id"] if collection else None
-    pair = selections._archive(context.workspace_id, body["playlist"])
     archive = pair["archive_playlist_id"]
-    if source != archive and set(pending).isdisjoint(returning):
-        return
+    if not pending or (source != archive and set(pending).isdisjoint(returning)):
+        return pair
     observed = selections.workshop_baseline(api, archive, owner, True)
     meta = (owner, observed.snapshot_id, len(observed.track_uris))
     revision = selections._archive_revision(context, binding, pair, meta, observed.track_uris, observed.track_added_at)
@@ -458,6 +462,7 @@ def _add_pending(context, request, body, selection):
 
 
 def _add_archived(context, request, body, api):
+    pair = selections._archive(context.workspace_id, body["playlist"])
     positions = {}
     page = selections.list_archived_tracks(
         context, {"playlist_ref": body["playlist_ref"]}, selected=positions, guarded_api=api,
@@ -479,4 +484,5 @@ def _add_archived(context, request, body, api):
         raise ToolError("unsupported_change")
     if not request.all and len(chosen) == 1 and any(r["uri"] == chosen[0]["uri"] for r in body["rows"]):
         raise ToolError("unsupported_change")
+    body["archive_pair"] = pair
     _stage_missing(body, ({**r, "archive_revision": request.archive_revision} for r in chosen))

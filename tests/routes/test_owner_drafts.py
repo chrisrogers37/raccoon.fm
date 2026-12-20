@@ -217,9 +217,9 @@ def test_distinct_inbox_overlap_checks_the_entire_archive_before_staging(choices
     assert list(pages()) == before
 
 
-@pytest.mark.parametrize("change", ["pair", "revision", "during_read"])
+@pytest.mark.parametrize("change", ["pair", "revision", "during_read", "split_shared_source"])
 def test_inbox_overlap_cannot_rebind_an_earlier_archive_pick(choices, monkeypatch, change):
-    from raccoon.models.db import PlaylistPair, db
+    from raccoon.models.db import PlaylistPair, RaidPlaylistLink, db
     from tests.routes.test_owner_inbox import _pending
     from tests.routes.test_owner_selections import OTHER, _entry
 
@@ -228,7 +228,12 @@ def test_inbox_overlap_cannot_rebind_an_earlier_archive_pick(choices, monkeypatc
     for playlist in (ARCHIVE, OTHER):
         choices.api.rows[playlist] = [_entry(6)]
     with choices.app.app_context():
-        db.session.add(_pending(choices.workspace, 6))
+        if change == "split_shared_source":
+            db.session.add(RaidPlaylistLink(workspace_id=choices.workspace, target_playlist_id="target",
+                                            raid_playlist_id=ARCHIVE))
+            db.session.add(_pending(choices.workspace, 7))
+        else:
+            db.session.add(_pending(choices.workspace, 6))
         db.session.commit()
     inbox = _read(choices, "get_inbox", playlist_ref=choices.target)
     archive = _read(choices, "list_archived_tracks", playlist_ref=choices.target)
@@ -239,7 +244,7 @@ def test_inbox_overlap_cannot_rebind_an_earlier_archive_pick(choices, monkeypatc
             PlaylistPair.query.one().archive_playlist_id = OTHER
             db.session.commit()
 
-    if change == "pair":
+    if change in ("pair", "split_shared_source"):
         relink()
     elif change == "revision":
         choices.api.rows[ARCHIVE] = [_entry(6), _entry(7)]

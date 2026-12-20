@@ -1401,13 +1401,17 @@ test("Inbox primary artist boundaries survive staging and only proven names can 
     }, {
       preview: async body => {
         calls++;
-        assert.deepEqual(body.tracks.at(-1).artists, names);
+        if (current) assert.deepEqual(body.tracks.at(-1).artists, names);
+        assert.ok(!("ambiguousPrimary" in body.tracks.at(-1)));
         return { uris: rows.map(r => r.uri), sources: rows.map((_, i) => i) };
       },
     });
     tools.selectAlgorithm("ArtistSpacingShuffle");
     assert.equal(await tools.preview(), current);
     assert.equal(calls, Number(current));
+    tools.selectAlgorithm("BasicShuffle");
+    assert.equal(await tools.preview(), true);
+    assert.equal(calls, Number(current) + 1);
   }
 });
 test("Artist Spacing can use a named draft addition with a primary artist", async () => {
