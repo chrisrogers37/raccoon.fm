@@ -1657,6 +1657,41 @@ for (const added of [6, 0]) {
   });
 }
 
+test("a group move preserves reviewed Inbox credit through both history steps", async () => {
+  const { c, t, pick, writes } = await selectionHarness();
+  const baseline = c.getSnapshot().working;
+  assert.equal(await t.confirmSelection(pick()), true);
+  const staged = c.getSnapshot();
+  const links = t.getSnapshot().stagedPending;
+  const newCopy = staged.working[baseline.length];
+  const duplicate = baseline[2];
+
+  assert.equal(c.beginSelection(newCopy.key), true);
+  assert.equal(c.toggleTrack(duplicate.key), true);
+  const checks = c.getSnapshot().selection;
+  assert.equal(c.moveSelection(c.previewMove(1)), true);
+  const moved = c.getSnapshot();
+  assert.deepEqual(moved.working.slice(0, 2), [duplicate, newCopy]);
+  assert.equal(moved.staging, staged.staging);
+  assert.equal(moved.sourceRevision, staged.sourceRevision);
+  assert.deepEqual(t.getSnapshot().stagedPending, links);
+
+  c.clearSelection();
+  assert.equal(c.undoOrder(), true);
+  assert.equal(c.getSnapshot().working, staged.working);
+  assert.deepEqual(c.getSnapshot().selection, checks);
+  assert.equal(c.undoOrder(), true);
+  assert.equal(c.getSnapshot().working, baseline);
+  assert.equal(t.visiblePending().length, 50);
+  assert.equal(c.redoOrder(), true);
+  assert.equal(c.redoOrder(), true);
+  assert.equal(c.getSnapshot().working, moved.working);
+  assert.deepEqual(c.getSnapshot().selection, moved.selection);
+  assert.deepEqual(t.getSnapshot().stagedPending, links);
+  assert.deepEqual((await c.prepareReview()).sourceReview.tasks[0].body.track_ids, groupIds);
+  assert.deepEqual(writes(), []);
+});
+
 test("a vanished find and a changed URI preserve five checks and unrelated draft work", async () => {
   const { c, t, live, pick, writes } = await selectionHarness();
   assert.equal(t.stagePending([21]), true);
