@@ -15,7 +15,7 @@ is gone.
 | API | Railway project `raccoon.fm`, environment `production`, service `api` | Public at the service's Railway domain. Each deployment runs `scripts/pre-deploy.sh` (Alembic upgrade) first; a failure blocks it. |
 | Worker | Same environment, service `worker` | Private. One replica owns queued Spotify writes and the scheduler. |
 | Redis | Same environment, service `redis` | Sessions, short-lived Spotify authorization state, rate-limit counters and Spotify caching. |
-| Database | Neon project `raccoon.fm-db`, branch `production`, database `neondb` | The API, its pre-deploy migration and the worker use the branch's pooled endpoint; the worker's `LISTEN` connection, scheduler lock and operation target locks use its direct host, without `-pooler`. Schema head `e1f2a3b4c5d6`. |
+| Database | Neon project `raccoon.fm-db`, branch `production`, database `neondb` | The API, its pre-deploy migration and the worker use the branch's pooled endpoint; the worker's `LISTEN` connection, scheduler lock and operation target locks use its direct host, without `-pooler`. The [pre-deploy upgrade](../../scripts/pre-deploy.sh) applies migrations and startup checks the deployed code's Alembic head. |
 
 Railway builds the API and worker from `main` of `chrisrogers37/raccoon.fm`. Both services receive `REDIS_URL` from the Redis service. The API, its pre-deploy migration and the worker each verify that Redis answers a ping and accepts a rate-limit counter write at startup. Failure blocks startup until writable Redis is available.
 
@@ -379,9 +379,9 @@ revision unchanged. The fixture exercises the checker with invented evidence.
 - **API and worker:** in Railway, redeploy each service's previous successful deployment, or revert the change on `main`.
   - The API refuses to start unless the schema is exactly at its own Alembic head.
   - A rollback across a migration therefore also needs the matching schema change.
-  - Releases before #62 use head `c9d0e1f2a3b4`. From #62 they use `d0e1f2a3b4c5`, which drops v1's
-    `apscheduler_jobs` table. From #143 on they use `e1f2a3b4c5d6`, which clears the session ids stored in login
-    history.
+  - Releases before #62 use head `c9d0e1f2a3b4`. Release #62 introduced `d0e1f2a3b4c5`, which drops v1's
+    `apscheduler_jobs` table. Release #143 introduced `e1f2a3b4c5d6`, which clears the session ids stored in login
+    history. Use the target release's migration chain to determine its head.
   - To roll back to a release before #143, first step the schema back. From a checkout of a later release, with the
     repository's virtualenv active, run it with the API's variables:
     `railway run --service api --environment production -- env FLASK_APP=run.py SCHEDULER_ENABLED=false RACCOON_MIGRATION_STEP=1 flask db downgrade d0e1f2a3b4c5`.
