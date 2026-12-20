@@ -6,10 +6,10 @@ from types import SimpleNamespace
 import jsonschema
 import pytest
 
-from shuffify.models.db import JobExecution, PlaylistPair, PlaylistSnapshot, Workspace, db
-from shuffify.services import agent_read
-from shuffify.services.track_lock_service import TrackLockService
-from shuffify.spotify.exceptions import SpotifyForbiddenError, SpotifyRateLimitError, SpotifyUserNotAllowed
+from raccoon.models.db import JobExecution, PlaylistPair, PlaylistSnapshot, Workspace, db
+from raccoon.services import agent_read
+from raccoon.services.track_lock_service import TrackLockService
+from raccoon.spotify.exceptions import SpotifyForbiddenError, SpotifyRateLimitError, SpotifyUserNotAllowed
 from tests.playlist_setup_fixtures import add_pair
 from tests.routes.test_agent_connections import create, stored_text
 from tests.routes.test_agent_oauth import ORIGIN

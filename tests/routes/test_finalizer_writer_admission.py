@@ -2,8 +2,8 @@
 
 import pytest
 
-from shuffify.models.db import ActivityLog, JobExecution, PendingRaidTrack, PlaylistPair, RaidPlaylistLink, db
-from shuffify.services.operations.repository import OperationRepository
+from raccoon.models.db import ActivityLog, JobExecution, PendingRaidTrack, PlaylistPair, RaidPlaylistLink, db
+from raccoon.services.operations.repository import OperationRepository
 from tests.workspaces import workspace_of
 
 A = "spotify:track:" + "a" * 22
@@ -33,9 +33,9 @@ def forbid_spotify(monkeypatch):
         pytest.fail("A source writer admission must not authenticate or contact Spotify")
 
     for name in (
-        "shuffify.routes.require_auth",
-        "shuffify.services.AuthService.get_authenticated_api",
-        "shuffify.spotify.api.SpotifyAPI.__init__",
+        "raccoon.routes.require_auth",
+        "raccoon.services.AuthService.get_authenticated_api",
+        "raccoon.spotify.api.SpotifyAPI.__init__",
         "requests.sessions.Session.request",
     ):
         monkeypatch.setattr(name, forbidden)

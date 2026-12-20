@@ -3,7 +3,7 @@ from unittest.mock import Mock
 import pytest
 import requests
 
-from shuffify.services import waitlist_telegram
+from raccoon.services import waitlist_telegram
 
 
 def test_notification_retries_an_explicit_temporary_rate_limit(monkeypatch):

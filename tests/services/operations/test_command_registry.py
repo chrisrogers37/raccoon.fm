@@ -3,12 +3,12 @@
 import ast
 import pathlib
 
-from shuffify.services.live_review_scope import DIRECT_STEPS
-from shuffify.services.operations.commands.finalizers import HANDLERS as FINALIZERS
-from shuffify.services.operations.commands.registry import COMMAND_HANDLERS
-from shuffify.services.operations.commands.routine_capture import DIRECT_MODELS
+from raccoon.services.live_review_scope import DIRECT_STEPS
+from raccoon.services.operations.commands.finalizers import HANDLERS as FINALIZERS
+from raccoon.services.operations.commands.registry import COMMAND_HANDLERS
+from raccoon.services.operations.commands.routine_capture import DIRECT_MODELS
 
-PACKAGE = pathlib.Path(__file__).resolve().parents[3] / "shuffify"
+PACKAGE = pathlib.Path(__file__).resolve().parents[3] / "raccoon"
 # The calls that admit a kind, and the position of their kind argument (None:
 # by keyword only). admit_direct takes a direct routine kind, and admits the
 # kind of its DIRECT_MODELS command.

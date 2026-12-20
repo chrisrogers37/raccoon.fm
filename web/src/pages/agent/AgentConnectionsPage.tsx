@@ -238,7 +238,7 @@ export function AgentConnectionsPage({ mcpUrl, account, review }: {
     const enabled = !grant.write_enabled;
     if (enabled && (stale.current || !await confirm({
       title: `Allow confirmed changes for “${grant.label}”?`,
-      message: `Connection ref ${refPrefix(grant)}. Review a Raccoon preview and say yes in your agent conversation before each change. Only allow an agent you trust. Raccoon relies on it to wait for your approval.`,
+      message: `Connection ref ${refPrefix(grant)}. Review a raccoon.fm preview and say yes in your agent conversation before each change. Only allow an agent you trust. raccoon.fm relies on it to wait for your approval.`,
       confirmLabel: "Allow confirmed changes",
     }))) return;
     await change(async () => {

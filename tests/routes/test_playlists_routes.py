@@ -17,16 +17,16 @@ from tests.services.test_live_metadata_service import MetadataSpotify
 class TestLibraryRefresh:
     """GET /api/library?refresh=1 refreshes the Library's ordered sections."""
 
-    @patch("shuffify.routes.require_auth", return_value=None)
+    @patch("raccoon.routes.require_auth", return_value=None)
     def test_unauth_returns_401(self, mock_auth, db_app):
         with db_app.test_client() as client:
             response = client.get(api_path("/library?refresh=1"))
         assert response.status_code == 401
 
-    @patch("shuffify.services.PlaylistService.get_user_playlists", autospec=True)
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.services.PlaylistService.get_user_playlists", autospec=True)
+    @patch("raccoon.routes.require_auth")
     def test_success_returns_playlist_sections(self, mock_auth, read_playlists, auth_client):
-        from shuffify.spotify.api import SpotifyAPI
+        from raccoon.spotify.api import SpotifyAPI
 
         mock_auth.return_value = MagicMock(spec=SpotifyAPI)
         read_playlists.return_value = [{"id": "p1", "name": "Playlist 1", "images": [], "public": True}]
@@ -39,11 +39,11 @@ class TestLibraryRefresh:
         assert [row["id"] for row in data["sections"]["playlists"]] == ["p1"]
         assert read_playlists.call_args.kwargs == {"skip_cache": True}
 
-    @patch("shuffify.services.PlaylistService.get_user_playlists", autospec=True)
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.services.PlaylistService.get_user_playlists", autospec=True)
+    @patch("raccoon.routes.require_auth")
     def test_playlist_error_returns_500(self, mock_auth, read_playlists, auth_client):
-        from shuffify.services import PlaylistError
-        from shuffify.spotify.api import SpotifyAPI
+        from raccoon.services import PlaylistError
+        from raccoon.spotify.api import SpotifyAPI
 
         mock_auth.return_value = MagicMock(spec=SpotifyAPI)
         read_playlists.side_effect = PlaylistError("API unavailable")
@@ -57,15 +57,15 @@ class TestLibraryRefresh:
 class TestApiUserPlaylists:
     """Tests for GET /api/user-playlists."""
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_unauth_returns_401(self, mock_auth, db_app):
         mock_auth.return_value = None
         with db_app.test_client() as client:
             resp = client.get(api_path("/api/user-playlists"))
             assert resp.status_code == 401
 
-    @patch("shuffify.routes.playlists.PlaylistService")
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.playlists.PlaylistService")
+    @patch("raccoon.routes.require_auth")
     def test_returns_formatted_playlists(
         self, mock_auth, mock_ps_class, auth_client
     ):
@@ -93,8 +93,8 @@ class TestApiUserPlaylists:
             data["playlists"][0]["image_url"] is not None
         )
 
-    @patch("shuffify.routes.playlists.PlaylistService")
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.playlists.PlaylistService")
+    @patch("raccoon.routes.require_auth")
     def test_track_count_in_spotifys_current_shape(
         self, mock_auth, mock_ps_class, auth_client
     ):
@@ -109,8 +109,8 @@ class TestApiUserPlaylists:
         resp = auth_client.get(api_path("/api/user-playlists"))
         assert resp.get_json()["playlists"][0]["track_count"] == 10
 
-    @patch("shuffify.routes.playlists.PlaylistService")
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.playlists.PlaylistService")
+    @patch("raccoon.routes.require_auth")
     def test_playlist_without_images(
         self, mock_auth, mock_ps_class, auth_client
     ):
@@ -129,12 +129,12 @@ class TestApiUserPlaylists:
         data = resp.get_json()
         assert data["playlists"][0]["image_url"] is None
 
-    @patch("shuffify.routes.playlists.PlaylistService")
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.playlists.PlaylistService")
+    @patch("raccoon.routes.require_auth")
     def test_playlist_error_returns_500(
         self, mock_auth, mock_ps_class, auth_client
     ):
-        from shuffify.services import PlaylistError
+        from raccoon.services import PlaylistError
 
         mock_auth.return_value = MagicMock()
         mock_ps = MagicMock()
@@ -153,8 +153,8 @@ class TestApiUserPlaylists:
         ("?refresh=true", False),
         ("?refresh=", False),
     ])
-    @patch("shuffify.routes.playlists.PlaylistService")
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.playlists.PlaylistService")
+    @patch("raccoon.routes.require_auth")
     def test_only_refresh_1_bypasses_the_cache(
         self, mock_auth, mock_ps_class, auth_client, query, skip_cache
     ):
@@ -179,7 +179,7 @@ class TestVisibilityOutcomes:
         history = {"p1": {"states": [["spotify:track:kept"]], "current_index": 0}}
         with auth_client.session_transaction() as sess:
             sess["playlist_states"] = history
-        with patch("shuffify.routes.require_auth", return_value=api):
+        with patch("raccoon.routes.require_auth", return_value=api):
             resp = post_and_run(auth_client, api, api_path("/playlist/p1/toggle-visibility"), json={"public": public})
         data = resp.get_json()
         assert resp.status_code == 200
@@ -197,7 +197,7 @@ class TestVisibilityOutcomes:
     )
     def test_strict_validation_precedes_any_spotify_call(self, auth_client, body):
         api = MetadataSpotify()
-        with patch("shuffify.routes.require_auth", return_value=api):
+        with patch("raccoon.routes.require_auth", return_value=api):
             resp = post_and_run(auth_client, api, api_path("/playlist/p1/toggle-visibility"), json=body)
         data = resp.get_json()
         assert resp.status_code == 400
@@ -207,7 +207,7 @@ class TestVisibilityOutcomes:
 
     def test_noop_retains_success_with_zero_writes(self, auth_client):
         api = MetadataSpotify(True)
-        with patch("shuffify.routes.require_auth", return_value=api):
+        with patch("raccoon.routes.require_auth", return_value=api):
             resp = post_and_run(auth_client, api, api_path("/playlist/p1/toggle-visibility"), json={"public": True})
         data = resp.get_json()
         assert resp.status_code == 200
@@ -218,7 +218,7 @@ class TestVisibilityOutcomes:
     def test_permission_denial_has_direct_dto(self, auth_client):
         api = MetadataSpotify()
         api.owner = "not-the-user"
-        with patch("shuffify.routes.require_auth", return_value=api):
+        with patch("raccoon.routes.require_auth", return_value=api):
             resp = post_and_run(auth_client, api, api_path("/playlist/p1/toggle-visibility"), json={"public": True})
         data = resp.get_json()
         assert resp.status_code == 200
@@ -235,7 +235,7 @@ class TestVisibilityOutcomes:
             raise RuntimeError("private Spotify detail")
 
         api.after_write = lose_reply
-        with patch("shuffify.routes.require_auth", return_value=api):
+        with patch("raccoon.routes.require_auth", return_value=api):
             resp = post_and_run(auth_client, api, api_path("/playlist/p1/toggle-visibility"), json={"public": True})
         data = resp.get_json()
         assert resp.status_code == 200
@@ -257,7 +257,7 @@ class TestVisibilityOutcomes:
     def test_readback_mismatch_never_returns_requested_boolean(self, auth_client):
         api = MetadataSpotify()
         api.after_write = lambda fake: setattr(fake, "public", False)
-        with patch("shuffify.routes.require_auth", return_value=api):
+        with patch("raccoon.routes.require_auth", return_value=api):
             resp = post_and_run(auth_client, api, api_path("/playlist/p1/toggle-visibility"), json={"public": True})
         data = resp.get_json()
         assert resp.status_code == 200
@@ -279,10 +279,10 @@ class TestVisibilityOutcomes:
     def test_preflight_error_omits_execution_identity(self, auth_client, status, missing_user):
         api = MetadataSpotify()
         with patch(
-            "shuffify.routes.require_auth", return_value=None if status == 401 and not missing_user else api
-        ), patch("shuffify.is_db_available", return_value=status != 503), patch(
-            "shuffify.routes.get_db_workspace", return_value=None
-        ), patch("shuffify.routes.playlists.LiveMetadataService") as service:
+            "raccoon.routes.require_auth", return_value=None if status == 401 and not missing_user else api
+        ), patch("raccoon.is_db_available", return_value=status != 503), patch(
+            "raccoon.routes.get_db_workspace", return_value=None
+        ), patch("raccoon.routes.playlists.LiveMetadataService") as service:
             resp = post_and_run(auth_client, api, api_path("/playlist/p1/toggle-visibility"), json={"public": True})
         service.assert_not_called()
         data = resp.get_json()

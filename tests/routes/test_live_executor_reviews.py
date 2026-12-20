@@ -13,8 +13,8 @@ import pytest
 from sqlalchemy import update
 from sqlalchemy.exc import OperationalError
 
-from shuffify.enums import ConnectionStatus, JobType, SnapshotType
-from shuffify.models.db import (
+from raccoon.enums import ConnectionStatus, JobType, SnapshotType
+from raccoon.models.db import (
     ActivityLog,
     JobExecution,
     PendingRaidTrack,
@@ -26,19 +26,19 @@ from shuffify.models.db import (
     UpstreamSource,
     db,
 )
-from shuffify.services.operations.commands.registry import COMMAND_HANDLERS
-from shuffify.services.operations.commands.routine_facts import BINDING_KEY, input_key, plan_key
-from shuffify.services.operations.journal import DurableJournal
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.operations.runtime import OperationRuntime
-from shuffify.services.playlist_snapshot_service import PlaylistSnapshotService
-from shuffify.services.scheduled_admission import admit_scheduled, build_cadence
-from shuffify.services.source_resolver import SourceResolver
-from shuffify.services.source_resolver.direct_api_pathway import DirectAPIPathway
-from shuffify.services.upstream_source_service import UpstreamSourceService
-from shuffify.shuffle_algorithms.registry import ShuffleRegistry
-from shuffify.spotify.exceptions import SpotifyAPIError, SpotifyNotFoundError, SpotifyRateLimitError
-from shuffify.worker import OperationWorker
+from raccoon.services.operations.commands.registry import COMMAND_HANDLERS
+from raccoon.services.operations.commands.routine_facts import BINDING_KEY, input_key, plan_key
+from raccoon.services.operations.journal import DurableJournal
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.operations.runtime import OperationRuntime
+from raccoon.services.playlist_snapshot_service import PlaylistSnapshotService
+from raccoon.services.scheduled_admission import admit_scheduled, build_cadence
+from raccoon.services.source_resolver import SourceResolver
+from raccoon.services.source_resolver.direct_api_pathway import DirectAPIPathway
+from raccoon.services.upstream_source_service import UpstreamSourceService
+from raccoon.shuffle_algorithms.registry import ShuffleRegistry
+from raccoon.spotify.exceptions import SpotifyAPIError, SpotifyNotFoundError, SpotifyRateLimitError
+from raccoon.worker import OperationWorker
 from tests.paths import api_path
 from tests.queued_operations import post_and_run, run_operation, scoped_history, worker_api
 from tests.routes.live_review_helpers import binding_bundle, history, post_context, seed_history, serving
@@ -109,7 +109,7 @@ def workshop(raid_target):
     db.session.add(pair)
     db.session.commit()
     api = Spotify()
-    with serving(api), patch("shuffify.scheduler.add_job_for_schedule") as register:
+    with serving(api), patch("raccoon.scheduler.add_job_for_schedule") as register:
         yield SimpleNamespace(
             client=raid_target.client, api=api, workspace=workspace, link=raid_target.link, pair=pair,
             source=raid_target.source, register=register,
@@ -457,7 +457,7 @@ def test_unreadable_settings_are_retryable_never_absent(workshop, kind):
     def unavailable(*args):
         raise OperationalError("SELECT", {}, Exception("private database detail"))
 
-    with patch.dict("shuffify.services.live_review_scope._READERS", {"link": unavailable}):
+    with patch.dict("raccoon.services.live_review_scope._READERS", {"link": unavailable}):
         response = routine_review(workshop.client, row.id) if kind == "schedule" else post_context(
             workshop.client, "target", {"kind": kind}
         )
@@ -499,7 +499,7 @@ def test_routine_review_owned_lookup_matches_its_run(workshop):
         assert response.status_code == 404
         assert response.get_json()["operation"]["error_code"] == "schedule_not_found"
     with patch(
-        "shuffify.services.live_executor_context_service.SchedulerService.get_schedule",
+        "raccoon.services.live_executor_context_service.SchedulerService.get_schedule",
         side_effect=OperationalError("SELECT", {}, Exception("private")),
     ):
         response = routine_review(workshop.client, foreign.id)
@@ -522,7 +522,7 @@ def test_snapshot_review_owned_lookup_matches_its_restore(workshop):
         response = workshop.client.get(api_path(f"/snapshots/{snapshot_id}/restore-context"))
         assert (response.status_code, response.get_json()["operation"]["error_code"]) == (status, code)
     with patch(
-        "shuffify.services.live_action_context_service.PlaylistSnapshotService.get_snapshot",
+        "raccoon.services.live_action_context_service.PlaylistSnapshotService.get_snapshot",
         side_effect=OperationalError("SELECT", {}, Exception("private")),
     ):
         response = workshop.client.get(api_path(f"/snapshots/{foreign.id}/restore-context"))
@@ -539,8 +539,8 @@ def test_snapshot_review_owned_lookup_matches_its_restore(workshop):
 @pytest.mark.parametrize("status", [401, 503])
 def test_review_preflight_matches_the_mutation_and_is_never_cached(auth_client, path, kind, status):
     with (
-        patch("shuffify.routes.require_auth", return_value=None if status == 401 else Spotify()),
-        patch("shuffify.is_db_available", return_value=status != 503),
+        patch("raccoon.routes.require_auth", return_value=None if status == 401 else Spotify()),
+        patch("raccoon.is_db_available", return_value=status != 503),
     ):
         response = auth_client.get(path)
     assert response.status_code == status
@@ -556,7 +556,7 @@ def test_review_preflight_matches_the_mutation_and_is_never_cached(auth_client, 
 def test_root_handlers_classify_review_failures_as_no_mutation(db_app, path, kind):
     from werkzeug.exceptions import RequestEntityTooLarge
 
-    from shuffify.error_handlers import handle_request_too_large
+    from raccoon.error_handlers import handle_request_too_large
 
     with db_app.test_request_context(path):
         response, status = handle_request_too_large(RequestEntityTooLarge())
@@ -611,7 +611,7 @@ def test_executor_binding_shapes_are_refused_before_any_read(workshop, kind, sen
     {"data": {"reviewed_scope": DIGEST, "reviewed_before_order": DIGEST}},
 ])
 def test_snapshot_binding_shapes_are_refused_before_any_read(workshop, send):
-    with patch("shuffify.routes.snapshots.PlaylistSnapshotService.get_snapshot") as lookup:
+    with patch("raccoon.routes.snapshots.PlaylistSnapshotService.get_snapshot") as lookup:
         response = workshop.client.post(api_path("/snapshots/1/restore"), **send)
     assert response.status_code == 400
     body = response.get_json()
@@ -699,7 +699,7 @@ def test_reviewed_routine_runs_once_and_stays_paused(workshop, job_type, params)
 
 @pytest.mark.parametrize("second_slot", [False, True], ids=["one-lock", "two-unique-slots"])
 def test_legacy_only_shuffle_review_keeps_its_metadata_only_contract(workshop, monkeypatch, second_slot):
-    from shuffify.shuffle_algorithms.basic import BasicShuffle
+    from raccoon.shuffle_algorithms.basic import BasicShuffle
 
     monkeypatch.setattr(BasicShuffle, "shuffle", lambda self, tracks, **kw: [t["uri"] for t in reversed(tracks)])
     workshop.api.playlists["target"] = [uri(1), uri(2), uri(1), uri(3)]
@@ -746,7 +746,7 @@ def shared_legacy_slot(workshop, request):
 def test_reviewed_shuffle_holds_the_exact_row_when_legacy_locks_share_a_slot(
     workshop, shared_legacy_slot, monkeypatch, slot_zero,
 ):
-    from shuffify.shuffle_algorithms.basic import BasicShuffle
+    from raccoon.shuffle_algorithms.basic import BasicShuffle
 
     monkeypatch.setattr(BasicShuffle, "shuffle", lambda self, tracks, **kw: [t["uri"] for t in reversed(tracks)])
     matching = uri(slot_zero)
@@ -807,10 +807,10 @@ def test_reviewed_shuffle_refuses_relocation_with_legacy_locks_sharing_a_slot(
 def test_restarted_legacy_collision_shuffle_checks_only_undispatched_target_intent(
     workshop, monkeypatch, job_type, cut, mapping, review_matches, outcome,
 ):
-    from shuffify.services import live_executor_context_service
-    from shuffify.services.operations.commands import routine_capture, routines
-    from shuffify.services.operations.executors import shuffle
-    from shuffify.shuffle_algorithms.basic import BasicShuffle
+    from raccoon.services import live_executor_context_service
+    from raccoon.services.operations.commands import routine_capture, routines
+    from raccoon.services.operations.executors import shuffle
+    from raccoon.shuffle_algorithms.basic import BasicShuffle
 
     baseline = [uri(1), uri(2), uri(3)]
     workshop.api.playlists.update(target=baseline.copy(), persisted=[uri(8)])
@@ -961,7 +961,7 @@ def moved_pin(workshop):
 
 
 def test_fresh_review_runs_a_uniquely_dated_pin_at_its_moved_slot(workshop, moved_pin, monkeypatch):
-    from shuffify.shuffle_algorithms.basic import BasicShuffle
+    from raccoon.shuffle_algorithms.basic import BasicShuffle
 
     monkeypatch.setattr(BasicShuffle, "shuffle", lambda self, tracks, **kw: [t["uri"] for t in reversed(tracks)])
     row = routine(workshop.workspace, JobType.SHUFFLE)
@@ -979,7 +979,7 @@ def test_fresh_review_runs_a_uniquely_dated_pin_at_its_moved_slot(workshop, move
 
 @pytest.mark.parametrize("restart", [None, "collect", "old_shuffle_inputs"])
 def test_fresh_review_and_run_resolve_relocated_legacy_and_dated_copies(workshop, monkeypatch, restart):
-    from shuffify.shuffle_algorithms.basic import BasicShuffle
+    from raccoon.shuffle_algorithms.basic import BasicShuffle
 
     monkeypatch.setattr(BasicShuffle, "shuffle", lambda self, tracks, **kw: [t["uri"] for t in reversed(tracks)])
     january, february = "2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z"
@@ -1106,7 +1106,7 @@ def test_move_between_binding_and_collect_observation_prevents_collection_add(wo
 def test_replay_sends_only_a_collect_frozen_against_the_reviewed_revision(
     workshop, moved_pin, monkeypatch, legacy_mismatch,
 ):
-    from shuffify.services.operations.commands import routines
+    from raccoon.services.operations.commands import routines
 
     workshop.api.playlists["persisted"] = [uri(8)]
     row = routine(workshop.workspace, JobType.RAID_AND_SHUFFLE)
@@ -1343,7 +1343,7 @@ def test_changed_routine_inputs_record_and_dispatch_nothing(workshop, job_type, 
 @contextmanager
 def before_step(step, change):
     """Change DB configuration just before this child's fresh owned capture."""
-    from shuffify.services.operations.commands import routines
+    from raccoon.services.operations.commands import routines
 
     real = routines._step_inputs
 
@@ -1425,7 +1425,7 @@ def test_a_routine_deleted_during_the_lock_wait_is_a_changed_review(workshop):
     reviewed = scope(routine_review(workshop.client, row.id))
 
     def delete():
-        from shuffify.services.scheduler_service import SchedulerService
+        from raccoon.services.scheduler_service import SchedulerService
 
         SchedulerService.delete_schedule(row.id, workshop.workspace.id)
 
@@ -1445,7 +1445,7 @@ def test_an_unreadable_lock_comparison_is_retryable_and_runs_nothing(workshop):
     def unavailable(*args):
         raise OperationalError("SELECT", {}, Exception("private database detail"))
 
-    with patch("shuffify.services.operations.commands.routines.recapture", side_effect=unavailable):
+    with patch("raccoon.services.operations.commands.routines.recapture", side_effect=unavailable):
         response = post_and_run(
             workshop.client, workshop.api,
             api_path(f"/schedules/{row.id}/run"), json={"reviewed_scope": reviewed},
@@ -1676,7 +1676,7 @@ def test_a_closed_drip_gate_after_a_collect_reports_the_target_as_not_started(wo
 def test_a_skipped_raid_and_drip_child_reports_the_target_as_not_started(workshop, monkeypatch):
     # Sources resolve through the Spotify fake only, never a public page.
     monkeypatch.setattr(
-        "shuffify.services.operations.executors.raid._resolver",
+        "raccoon.services.operations.executors.raid._resolver",
         lambda *_args: (SourceResolver(pathways=[DirectAPIPathway()]), SimpleNamespace(updates=[])),
     )
     real_read = workshop.api.get_playlist_tracks
@@ -1716,7 +1716,7 @@ def test_a_busy_reserved_target_defers_both_children_then_runs_the_same_operatio
 
     from sqlalchemy.orm import Session
 
-    from shuffify.services.operations.repository import OperationRepository
+    from raccoon.services.operations.repository import OperationRepository
 
     repository = OperationRepository()
     ready, release = Event(), Event()
@@ -1901,7 +1901,7 @@ def test_a_programming_error_in_a_comparison_is_never_a_changed_review(workshop,
     row = routine(workshop.workspace, JobType.SHUFFLE)
     reviewed = scope(routine_review(workshop.client, row.id))
     target = "_initial_binding" if point == "bind" else "_step_inputs"
-    broken = patch(f"shuffify.services.operations.commands.routines.{target}", side_effect=ValueError("bug"))
+    broken = patch(f"raccoon.services.operations.commands.routines.{target}", side_effect=ValueError("bug"))
     with broken:
         response = post_and_run(
             workshop.client, workshop.api,

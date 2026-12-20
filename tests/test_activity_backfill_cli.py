@@ -4,8 +4,8 @@ import json
 
 from sqlalchemy import delete, select
 
-from shuffify.models.activity_feed import WorkspaceFeedEvent
-from shuffify.models.db import ActivityLog, db
+from raccoon.models.activity_feed import WorkspaceFeedEvent
+from raccoon.models.db import ActivityLog, db
 from tests.workspaces import make_workspace
 
 

@@ -7,8 +7,8 @@ from unittest.mock import patch
 import pytest
 from itsdangerous import URLSafeTimedSerializer
 
-from shuffify.models.db import RaidPlaylistLink, db
-from shuffify.services.upstream_source_service import UpstreamSourceService
+from raccoon.models.db import RaidPlaylistLink, db
+from raccoon.services.upstream_source_service import UpstreamSourceService
 from tests.workspaces import workspace_of
 
 CSRF_SESSION_TOKEN = "test-session-csrf"
@@ -18,7 +18,7 @@ CSRF_SESSION_TOKEN = "test-session-csrf"
 def limiter_app(monkeypatch, tmp_path):
     """Real route limits with private in-memory counters, SQLite and session files."""
     from config import TestConfig
-    from shuffify import create_app
+    from raccoon import create_app
 
     monkeypatch.setattr(TestConfig, "REDIS_URL", None)
     monkeypatch.chdir(tmp_path)

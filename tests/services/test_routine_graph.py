@@ -6,8 +6,8 @@ import json
 import jsonschema
 import pytest
 
-from shuffify.services.routine_draft import EFFECTS, InvalidRoutineDraft, draft_routine
-from shuffify.services.routine_graph import (
+from raccoon.services.routine_draft import EFFECTS, InvalidRoutineDraft, draft_routine
+from raccoon.services.routine_graph import (
     INPUT_SCHEMA,
     OUTPUT_SCHEMA,
     draft_routine_graph,

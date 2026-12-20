@@ -2,10 +2,10 @@
 
 from datetime import datetime, timedelta, timezone
 
-from shuffify.models.db import DeferredScheduleFire, JobExecution, Schedule, db
-from shuffify.services.routine_starter_eligibility import starter_grant
-from shuffify.services.routine_starter_progress import starter_card_progress
-from shuffify.services.starter_provenance import starter_incarnation
+from raccoon.models.db import DeferredScheduleFire, JobExecution, Schedule, db
+from raccoon.services.routine_starter_eligibility import starter_grant
+from raccoon.services.routine_starter_progress import starter_card_progress
+from raccoon.services.starter_provenance import starter_incarnation
 from tests.workspaces import saved_workspace
 
 NOW = datetime(2026, 10, 16, 11, tzinfo=timezone.utc)

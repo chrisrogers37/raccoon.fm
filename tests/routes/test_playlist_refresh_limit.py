@@ -5,9 +5,9 @@ from unittest.mock import call, create_autospec, patch
 
 import pytest
 
-from shuffify.models.db import db
-from shuffify.services import AuthService
-from shuffify.spotify.api import SpotifyAPI
+from raccoon.models.db import db
+from raccoon.services import AuthService
+from raccoon.spotify.api import SpotifyAPI
 from tests.workspaces import make_workspace, session_values
 
 PATHS = ("/api/library", "/api/user-playlists")

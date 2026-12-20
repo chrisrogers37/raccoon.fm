@@ -6,10 +6,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from shuffify.services.executors.base_executor import JobExecutionError
-from shuffify.services.operations.journal import NeedsAttention
-from shuffify.services.operations.runtime import OperationRuntime
-from shuffify.spotify.api import SpotifyAPI
+from raccoon.services.executors.base_executor import JobExecutionError
+from raccoon.services.operations.journal import NeedsAttention
+from raccoon.services.operations.runtime import OperationRuntime
+from raccoon.spotify.api import SpotifyAPI
 from tests.services.operations.test_crash_recovery import Crash, World, uri
 
 
@@ -53,13 +53,13 @@ def world_with(target=(), archive=()):
 
 
 def config(**changes):
-    from shuffify.services.operations.executors.rotate import RotateConfig
+    from raccoon.services.operations.executors.rotate import RotateConfig
 
     return replace(RotateConfig(7, "target", "archive", target_size=10), **changes)
 
 
 def run(world, command=None, *, runtime=None, prepare_key="schedule.step.0.rotate.v1"):
-    from shuffify.services.operations.executors.rotate import execute_rotate
+    from raccoon.services.operations.executors.rotate import execute_rotate
 
     runtime = runtime or RotateRuntime(world)
     with runtime.journal.observe():
@@ -209,7 +209,7 @@ def test_empty_archive_returns_both_authorized_noop_resources_without_writes():
 
 
 def test_preparation_freezes_random_once_before_any_plan_or_write(monkeypatch):
-    from shuffify.services.operations.executors.rotate import prepare_rotate
+    from raccoon.services.operations.executors.rotate import prepare_rotate
 
     world = world_with([uri(1), uri(2), uri(3)], [uri(4)])
     calls = []
@@ -242,7 +242,7 @@ def test_invalid_identity_or_configuration_fails_before_any_provider_read(change
 
 
 def test_reusing_prepare_key_with_another_captured_configuration_cannot_change_choices():
-    from shuffify.services.operations.executors.rotate import prepare_rotate
+    from raccoon.services.operations.executors.rotate import prepare_rotate
 
     world = world_with([uri(1)], [uri(2)])
     prepare_rotate(RotateRuntime(world), config(), prepare_key="rotate")
@@ -252,7 +252,7 @@ def test_reusing_prepare_key_with_another_captured_configuration_cannot_change_c
 
 
 def test_provider_authorization_error_propagates_without_frozen_plan_or_write():
-    from shuffify.spotify.exceptions import SpotifyForbiddenError
+    from raccoon.spotify.exceptions import SpotifyForbiddenError
 
     world = world_with([uri(1)], [uri(2)])
 
@@ -267,7 +267,7 @@ def test_provider_authorization_error_propagates_without_frozen_plan_or_write():
 
 
 def test_prepared_snapshot_only_external_edit_is_rejected_before_first_write():
-    from shuffify.services.operations.executors.rotate import prepare_rotate
+    from raccoon.services.operations.executors.rotate import prepare_rotate
 
     world = world_with([uri(1)], [uri(2)])
     command = config(rotation_count=1)
@@ -281,7 +281,7 @@ def test_prepared_snapshot_only_external_edit_is_rejected_before_first_write():
 @pytest.mark.parametrize("change", [{"snapshot_id": "external-restored"},
                                    {"track_uris": [uri(99)], "snapshot_id": "external-order"}])
 def test_target_edit_is_checked_before_archive_overlap_purge(change):
-    from shuffify.services.operations.executors.rotate import prepare_rotate
+    from raccoon.services.operations.executors.rotate import prepare_rotate
 
     world = world_with([uri(1), uri(2)], [uri(1), uri(3)])
     command = config(rotation_count=1)
@@ -344,7 +344,7 @@ def test_intermediate_snapshot_only_external_edit_is_not_adopted_as_our_baseline
 
 
 def test_without_outer_journal_observer_no_write_can_bypass_the_durable_transport():
-    from shuffify.services.operations.executors.rotate import execute_rotate
+    from raccoon.services.operations.executors.rotate import execute_rotate
 
     world = world_with([uri(1)], [uri(2)])
     with pytest.raises(JobExecutionError, match="observer"):
@@ -542,7 +542,7 @@ def _old_order_actions(prepared):
     ([uri(1), uri(2), uri(3), uri(4)], [uri(9)], {"target_size": 2}),
 ])
 def test_new_order_reaches_the_same_final_states_as_the_old_order(monkeypatch, target, archive, change):
-    from shuffify.services.operations.executors.rotate import prepare_rotate
+    from raccoon.services.operations.executors.rotate import prepare_rotate
 
     monkeypatch.setattr("random.sample", lambda values, count: values[-count:])
     world = world_with(target, archive)
@@ -560,7 +560,7 @@ def test_new_order_reaches_the_same_final_states_as_the_old_order(monkeypatch, t
 ])
 def test_journal_frozen_before_the_reorder_still_replays_to_the_same_final_state(
         monkeypatch, target, archive, change):
-    from shuffify.services.operations.executors.rotate import prepare_rotate
+    from raccoon.services.operations.executors.rotate import prepare_rotate
 
     monkeypatch.setattr("random.sample", lambda values, count: values[-count:])
     world = world_with(target, archive)

@@ -6,16 +6,16 @@ from unittest.mock import patch
 
 import pytest
 
-from shuffify.models.db import Schedule, db
-from shuffify.services.playlist_lock import playlist_lock
-from shuffify.services.scheduler_service import ScheduleBusyError, ScheduleError, SchedulerService
+from raccoon.models.db import Schedule, db
+from raccoon.services.playlist_lock import playlist_lock
+from raccoon.services.scheduler_service import ScheduleBusyError, ScheduleError, SchedulerService
 from tests.workspaces import new_workspace
 
 
 @pytest.fixture
 def threaded_app(tmp_path, monkeypatch):
     from config import TestConfig
-    from shuffify import create_app
+    from raccoon import create_app
 
     monkeypatch.setattr(TestConfig, "SQLALCHEMY_DATABASE_URI", f"sqlite:///{tmp_path / 'state-lock.db'}")
     app = create_app("testing")
@@ -45,7 +45,7 @@ def test_state_only_update_proceeds_during_execution_but_definition_edit_waits(t
 
     with (
         patch.object(SchedulerService, "_sync_apscheduler_job"),
-        patch("shuffify.services.scheduler_service.LOCK_WAIT_S", 0.01),
+        patch("raccoon.services.scheduler_service.LOCK_WAIT_S", 0.01),
         playlist_lock("target") as acquired,
         ThreadPoolExecutor(max_workers=1) as pool,
     ):

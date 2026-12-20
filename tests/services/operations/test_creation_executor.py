@@ -8,16 +8,16 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from shuffify.services.executors.base_executor import JobExecutionError
-from shuffify.services.operations.journal import NeedsAttention, OperationDeferred
-from shuffify.services.operations.repository import LeaseLost
-from shuffify.spotify.exceptions import SpotifyForbiddenError, SpotifyWriteUnverifiedError
+from raccoon.services.executors.base_executor import JobExecutionError
+from raccoon.services.operations.journal import NeedsAttention, OperationDeferred
+from raccoon.services.operations.repository import LeaseLost
+from raccoon.spotify.exceptions import SpotifyForbiddenError, SpotifyWriteUnverifiedError
 from tests.services.operations.test_collect_drip_executors import Runtime as BaseRuntime
 from tests.services.operations.test_crash_recovery import Crash, World, uri
 
 
 def module():
-    return importlib.import_module("shuffify.services.operations.executors.creation")
+    return importlib.import_module("raccoon.services.operations.executors.creation")
 
 
 class Runtime(BaseRuntime):
@@ -457,7 +457,7 @@ def test_ordinary_provider_read_error_propagates_with_known_identity(world):
 
 
 def test_existing_abort_reason_and_authored_result_survive_known_identity_enrichment(world):
-    from shuffify.services.operations.journal import OperationAborted
+    from raccoon.services.operations.journal import OperationAborted
 
     runtime = Runtime(world)
     read = runtime.read_metadata_resource

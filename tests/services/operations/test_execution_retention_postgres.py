@@ -8,9 +8,9 @@ import pytest
 from sqlalchemy import String, cast, event, func, select
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import JobExecution, PlaylistSnapshot
-from shuffify.services.operations.history import HistoryStore
-from shuffify.services.operations.retention import cleanup_page, report_page
+from raccoon.models.db import JobExecution, PlaylistSnapshot
+from raccoon.services.operations.history import HistoryStore
+from raccoon.services.operations.retention import cleanup_page, report_page
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
 from tests.workspaces import add_owners
 

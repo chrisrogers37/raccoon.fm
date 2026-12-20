@@ -9,23 +9,23 @@ from types import SimpleNamespace
 import pytest
 from requests import Response
 
-from shuffify.models.db import TrackLock, WorkspaceSettings, db
-from shuffify.services.operations.commands.registry import COMMAND_HANDLERS
-from shuffify.services.operations.history import HistoryStore, get_history_scope
-from shuffify.services.operations.journal import (
+from raccoon.models.db import TrackLock, WorkspaceSettings, db
+from raccoon.services.operations.commands.registry import COMMAND_HANDLERS
+from raccoon.services.operations.history import HistoryStore, get_history_scope
+from raccoon.services.operations.journal import (
     READ_DEFERRAL_LIMIT,
     DurableJournal,
     OperationAborted,
     OperationDeferred,
 )
-from shuffify.services.operations.planner import advance, plan
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.operations.runtime import OperationRuntime
-from shuffify.services.workshop_commit_service import WorkshopCommitService
-from shuffify.spotify.api import SpotifyAPI
-from shuffify.spotify.exceptions import SpotifyReadTransientError
-from shuffify.spotify.http_client import SpotifyHTTPClient
-from shuffify.worker import OperationWorker
+from raccoon.services.operations.planner import advance, plan
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.operations.runtime import OperationRuntime
+from raccoon.services.workshop_commit_service import WorkshopCommitService
+from raccoon.spotify.api import SpotifyAPI
+from raccoon.spotify.exceptions import SpotifyReadTransientError
+from raccoon.spotify.http_client import SpotifyHTTPClient
+from raccoon.worker import OperationWorker
 from tests.services.test_workshop_commit_service import PlaylistAPI
 from tests.workspaces import new_workspace
 
@@ -136,7 +136,7 @@ def queued(db_app):
 
 
 def run(runtime):
-    from shuffify.services.operations.commands.workshop import workshop_commit
+    from raccoon.services.operations.commands.workshop import workshop_commit
 
     with runtime.journal.observe():
         return workshop_commit(runtime)
@@ -354,8 +354,8 @@ def test_worker_waits_for_final_revision_without_resending_either_move(queued, m
         def now(cls, tz):
             return cls.instant
 
-    monkeypatch.setattr("shuffify.worker.datetime", Clock)
-    monkeypatch.setattr("shuffify.services.operations.journal.datetime", Clock)
+    monkeypatch.setattr("raccoon.worker.datetime", Clock)
+    monkeypatch.setattr("raccoon.services.operations.journal.datetime", Clock)
     monkeypatch.setattr(queued.repository, "_now", lambda session: Clock.instant)
     visible_at = Clock.instant + timedelta(seconds=130)
     read_resource = OperationRuntime.read_resource
@@ -620,7 +620,7 @@ def test_failure_after_one_move_reports_partial_and_compensation_never_replaces(
 
 
 def test_worker_preserves_dates_for_reviewed_reorders_even_with_unique_uris(queued):
-    from shuffify.services.live_review_bindings import fingerprint
+    from raccoon.services.live_review_bindings import fingerprint
 
     queued.world.uris[:] = [K, H, FOURTH]
     queued.world.stamps[:] = [STAMPS["K"], STAMPS["H"], STAMPS["I"]]
@@ -796,14 +796,14 @@ def test_legacy_commands_without_baseline_added_at_keep_working(queued):
 
 
 def test_baseline_added_at_must_match_the_baseline_length():
-    from shuffify.schemas.requests import WorkshopCommitRequest
+    from raccoon.schemas.requests import WorkshopCommitRequest
 
     with pytest.raises(ValueError):
         WorkshopCommitRequest(baseline_track_uris=[X, X], track_uris=[X, X], baseline_added_at=["a"])
 
 
 def test_a_positional_save_does_not_advertise_restore(queued):
-    from shuffify.services.operations.restoration import RestoreUnavailable, capture_restore
+    from raccoon.services.operations.restoration import RestoreUnavailable, capture_restore
 
     queued.world.fail_after = 1
     operation, lease = queued.accept([X, X, K, H, FOURTH], [4, 1, 0, 2, 3])

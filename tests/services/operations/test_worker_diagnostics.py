@@ -6,19 +6,19 @@ from datetime import datetime, timezone
 import pytest
 from sqlalchemy.exc import OperationalError
 
-from shuffify.services.operations import diagnostics as worker_diagnostics
-from shuffify.services.operations.commands import routines
-from shuffify.services.operations.executors import rotate
-from shuffify.services.operations.journal import (
+from raccoon.services.operations import diagnostics as worker_diagnostics
+from raccoon.services.operations.commands import routines
+from raccoon.services.operations.executors import rotate
+from raccoon.services.operations.journal import (
     READ_DEADLINE_LIMIT,
     NeedsAttention,
     OperationAborted,
     OperationDeferred,
 )
-from shuffify.services.operations.repository import Lease, LeaseLost
-from shuffify.spotify.deadline import SpotifyDeadlineError
-from shuffify.spotify.dispatch_guard import SpotifyDispatchBlocked, SpotifyDispatchBusy
-from shuffify.spotify.exceptions import SpotifyQuotaExceededError, SpotifyRateLimitError, SpotifyReadTransientError
+from raccoon.services.operations.repository import Lease, LeaseLost
+from raccoon.spotify.deadline import SpotifyDeadlineError
+from raccoon.spotify.dispatch_guard import SpotifyDispatchBlocked, SpotifyDispatchBusy
+from raccoon.spotify.exceptions import SpotifyQuotaExceededError, SpotifyRateLimitError, SpotifyReadTransientError
 from tests.services.operations.recovery_faults import after_batches, crash_after_checkpoint, fail_journal_read
 from tests.services.operations.test_read_deferral_budget import make_due
 from tests.services.operations.test_routine_commands import (
@@ -29,7 +29,7 @@ from tests.services.operations.test_routine_commands import (
     routine as rotation,  # noqa: F401
 )
 
-LOGGER = "shuffify.services.operations.diagnostics"
+LOGGER = "raccoon.services.operations.diagnostics"
 
 
 @pytest.fixture

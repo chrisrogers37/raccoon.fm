@@ -11,10 +11,10 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import update
 
-from shuffify.models.db import JobExecution, Schedule, Workspace, db
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.scheduled_admission import GRACE_SECONDS, admit_scheduled, build_cadence, recoverable_fire
-from shuffify.services.user_service import UserService
+from raccoon.models.db import JobExecution, Schedule, Workspace, db
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.scheduled_admission import GRACE_SECONDS, admit_scheduled, build_cadence, recoverable_fire
+from raccoon.services.user_service import UserService
 from tests.workspaces import break_connection, make_workspace
 
 REASONS = ["app_rejected", "access_revoked", "user_not_allowed"]

@@ -4,9 +4,9 @@ import json
 from copy import deepcopy
 from unittest.mock import MagicMock
 
-from shuffify.models.db import JobExecution, db
-from shuffify.models.journal_storage import ARRAY_REF, ARRAY_TABLE
-from shuffify.services.agent_read import make_ref
+from raccoon.models.db import JobExecution, db
+from raccoon.models.journal_storage import ARRAY_REF, ARRAY_TABLE
+from raccoon.services.agent_read import make_ref
 from tests.routes.test_agent_routine_run import _admit, _args, _dispatch, _friday
 from tests.routes.test_agent_routine_run import worker as worker
 from tests.routes.test_mcp_read_tools import call

@@ -7,11 +7,11 @@ from unittest.mock import Mock, call
 
 import pytest
 
-from shuffify.services.operations.journal import JournalError, NeedsAttention
-from shuffify.spotify.api import SpotifyAPI
-from shuffify.spotify.exceptions import SpotifyWriteRejectedError
-from shuffify.spotify.http_client import SpotifyHTTPClient
-from shuffify.spotify.observation import observe_mutations
+from raccoon.services.operations.journal import JournalError, NeedsAttention
+from raccoon.spotify.api import SpotifyAPI
+from raccoon.spotify.exceptions import SpotifyWriteRejectedError
+from raccoon.spotify.http_client import SpotifyHTTPClient
+from raccoon.spotify.observation import observe_mutations
 from tests.services.operations.test_crash_recovery import Crash, World, uri
 
 
@@ -189,7 +189,7 @@ def test_legacy_restore_cannot_resume_a_failed_forward_plan_before_restoring():
 
 
 def test_saved_rate_limit_deadline_survives_a_crash_and_blocks_all_spotify_io():
-    from shuffify.services.operations.journal import OperationDeferred
+    from raccoon.services.operations.journal import OperationDeferred
     from tests.services.operations.test_crash_recovery import Crash
 
     world = World([uri(1)])
@@ -222,7 +222,7 @@ def test_saved_rate_limit_deadline_survives_a_crash_and_blocks_all_spotify_io():
 def test_rate_limit_defers_the_http_loop_immediately_and_can_resume_when_due():
     from datetime import datetime, timedelta, timezone
 
-    from shuffify.services.operations.journal import OperationDeferred
+    from raccoon.services.operations.journal import OperationDeferred
 
     world = World([uri(1)])
     journal = world.journal()
@@ -247,7 +247,7 @@ def test_rate_limit_defers_the_http_loop_immediately_and_can_resume_when_due():
 def test_compensation_waits_for_a_rejected_forward_batch_retry_hint():
     from datetime import datetime, timedelta, timezone
 
-    from shuffify.services.operations.journal import OperationDeferred
+    from raccoon.services.operations.journal import OperationDeferred
 
     world = World([uri(1)])
     journal = world.journal()
@@ -335,7 +335,7 @@ def test_a_new_create_cannot_be_frozen_while_an_earlier_dispatch_is_unresolved()
 
 
 def test_a_plan_beyond_a_full_playlist_is_refused_before_it_is_frozen():
-    from shuffify.services.operations.planner import PlanTooLarge
+    from raccoon.services.operations.planner import PlanTooLarge
 
     world = World([uri(1)])
     with pytest.raises(PlanTooLarge):

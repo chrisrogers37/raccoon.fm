@@ -5,11 +5,11 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from shuffify.models.db import JobExecution, Schedule, db
-from shuffify.services.operations.commands.registry import COMMAND_HANDLERS
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.scheduled_admission import admit_scheduled, build_cadence
-from shuffify.worker import OperationWorker
+from raccoon.models.db import JobExecution, Schedule, db
+from raccoon.services.operations.commands.registry import COMMAND_HANDLERS
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.scheduled_admission import admit_scheduled, build_cadence
+from raccoon.worker import OperationWorker
 from tests.queued_operations import worker_api
 from tests.services.test_live_metadata_service import MetadataSpotify
 from tests.services.test_workshop_commit_service import PlaylistAPI

@@ -10,10 +10,10 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import event
 
-from shuffify.enums import PendingRaidStatus
-from shuffify.models.db import PendingRaidTrack, RaidPlaylistLink, Schedule, UpstreamSource, db
-from shuffify.services.operations.executors.collect_storage import stage_pending
-from shuffify.services.pending_raid_service import (
+from raccoon.enums import PendingRaidStatus
+from raccoon.models.db import PendingRaidTrack, RaidPlaylistLink, Schedule, UpstreamSource, db
+from raccoon.services.operations.executors.collect_storage import stage_pending
+from raccoon.services.pending_raid_service import (
     PendingRaidService,
 )
 from tests.workspaces import saved_workspace

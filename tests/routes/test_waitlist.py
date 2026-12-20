@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import limits.storage.memory as limit_memory
 
-from shuffify.models.db import WaitlistEntry, WaitlistOperatorEmailOutbox, db
+from raccoon.models.db import WaitlistEntry, WaitlistOperatorEmailOutbox, db
 
 
 def test_public_waitlist_duplicate_acknowledgement(app, client):

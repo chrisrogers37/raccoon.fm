@@ -147,7 +147,7 @@ export async function readCliSessions(api: ApiClient, signal: AbortSignal): Prom
   const sessions = data.grants.map(parseGrant);
   if (sessions.some(item => item.state !== "active" || item.token_class !== "oauth" || item.ended_at !== null) ||
       new Set(sessions.map(item => item.ref)).size !== sessions.length) throw bad("CLI sessions");
-  return sessions;
+  return sessions.map(session => session.label === legacyCliName ? { ...session, label: cliDisplayName } : session);
 }
 
 export async function setAccess(api: ApiClient, enabled: boolean): Promise<boolean> {
@@ -207,7 +207,7 @@ export function grantStatus(grant: Grant, oauthEnabled = true): string {
 const publicMcpEndpoint = "https://raccoon.fm/mcp";
 export function claudeConnectorSetup(endpoint: string) {
   if (endpoint !== publicMcpEndpoint) return null;
-  const href = "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Raccoon" +
+  const href = "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=raccoon.fm" +
     `&connectorUrl=${encodeURIComponent(publicMcpEndpoint)}`;
   return { href, endpoint: publicMcpEndpoint };
 }
@@ -233,6 +233,8 @@ export const oauthClients = {
 export const refPrefix = (grant: Pick<Grant, "ref">) => grant.ref.slice(0, 6);
 export type OauthClient = keyof typeof oauthClients;
 
+export const cliDisplayName = "raccoon.fm CLI";
+const legacyCliName = "Raccoon CLI";
 export type Consent = { client_name: string; expires_at: string; replaceable: { ref: string; label: string }[] };
 export function parseConsent(value: unknown): Consent {
   if (!record(value) || !text(value.client_name) || value.scope !== "workspace:read" || !instant(value.expires_at) ||
@@ -241,8 +243,9 @@ export function parseConsent(value: unknown): Consent {
     if (!record(row) || !text(row.ref) || !grantRef.test(row.ref) || !text(row.label)) throw bad("consent");
     return { ref: row.ref, label: row.label };
   });
-  if (value.client_name === "Raccoon CLI" && replaceable.length) throw bad("CLI consent");
-  return { client_name: value.client_name, expires_at: value.expires_at, replaceable };
+  const client_name = value.client_name === legacyCliName ? cliDisplayName : value.client_name;
+  if (client_name === cliDisplayName && replaceable.length) throw bad("CLI consent");
+  return { client_name, expires_at: value.expires_at, replaceable };
 }
 export async function readConsent(api: ApiClient, request: string, signal?: AbortSignal) {
   if (!grantRef.test(request)) throw new TypeError("Invalid request reference.");
@@ -281,7 +284,7 @@ export const codexCommand = (url: string) =>
 /** What every authorized connection can do, shown before access is granted. Both sign-in and manual tokens get all of it. */
 export const agentAccess = {
   reads: "Your agent can check setup progress, recent activity and run status. It can also read Library preferences, workspace status, email preferences, saved snapshot details and its own playlist history. It can draft routines with dependencies and look up a Spotify playlist you own by name or link. It can inspect pending collections, holds, archives, pins, sources and schedules, and preview changes to sources, collections, pins and automatic additions.",
-  privacy: "Raccoon won’t send playlist titles or track lists.",
+  privacy: "raccoon.fm won’t send playlist titles or track lists.",
   limits: "Your agent can’t activate routines or change playlists or settings.",
 } as const;
 
@@ -477,7 +480,7 @@ export function describeRun(
     return { title: "Current order accepted", uncertain: false, notes: ["You chose to keep the order in Spotify."] };
   const settled = operation.state === "succeeded" || operation.state === "rolled_back" || operation.state === "failed";
   const inProgress = operation.state === "queued" || operation.state === "running";
-  // Order verified but Raccoon's own history confirmation failed: the playlist is known, only the record is not.
+  // Order verified but raccoon.fm's own history confirmation failed: the playlist is known, only the record is not.
   const historyOnly = operation.state === "needs_attention" && effect === "target_verified";
   // Rolled back and verified at the original order, but the history confirmation failed afterwards.
   const baselineHistory = operation.state === "needs_attention" && effect === "baseline_verified";
@@ -487,9 +490,9 @@ export function describeRun(
   const notes: string[] = [];
   if (inProgress && effect === "unknown") notes.push("This change is still in progress. Check back for the result.");
   else if (historyOnly)
-    notes.push("Raccoon verified the playlist change but couldn't confirm its saved history.");
+    notes.push("raccoon.fm verified the playlist change but couldn't confirm its saved history.");
   else if (baselineHistory)
-    notes.push("The playlist was verified to be back at its original order, but Raccoon couldn't confirm its saved history.");
+    notes.push("The playlist was verified to be back at its original order, but raccoon.fm couldn't confirm its saved history.");
   else if (operation.state === "compensating") notes.push("A partial change is being undone. Check back for the final result.");
   else if (effect === "partial_known")
     notes.push(operation.state === "rolled_back"

@@ -17,9 +17,9 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SENTINELS = {
-    "SHUFFIFY_DOTENV_SENTINEL": "from-env",
-    "SHUFFIFY_FLASKENV_SENTINEL": "from-flaskenv",
-    "SHUFFIFY_SHELL_SENTINEL": None,
+    "RACCOON_DOTENV_SENTINEL": "from-env",
+    "RACCOON_FLASKENV_SENTINEL": "from-flaskenv",
+    "RACCOON_SHELL_SENTINEL": None,
 }
 PROBE = """
 import json
@@ -126,7 +126,7 @@ def harness_environment(tmp_path, bash, launcher):
             "PATH": os.defpath,
             "HOME": str(tmp_path),
             "HARNESS_TEST_PYTHON": sys.executable,
-            "SHUFFIFY_SHELL_SENTINEL": "from-shell",
+            "RACCOON_SHELL_SENTINEL": "from-shell",
             "FLASK_SKIP_DOTENV": "0",
         },
         capture_output=True,
@@ -144,7 +144,7 @@ def run_probe(checkout, environment, entrypoint):
     result = subprocess.run(
         [*environment, sys.executable, *args],
         cwd=checkout,
-        env={**os.environ, "SHUFFIFY_SHELL_SENTINEL": "from-shell"},
+        env={**os.environ, "RACCOON_SHELL_SENTINEL": "from-shell"},
         capture_output=True,
         text=True,
         timeout=30,
@@ -163,8 +163,8 @@ def run_probe(checkout, environment, entrypoint):
 def test_harness_excludes_dotenv_and_shell_variables(tmp_path, bash, launcher, location, entrypoint):
     checkout, environment = harness_environment(tmp_path, bash, launcher)
     dotenv_dir = checkout if location == "checkout" else tmp_path
-    (dotenv_dir / ".env").write_text("SHUFFIFY_DOTENV_SENTINEL=from-env\n")
-    (dotenv_dir / ".flaskenv").write_text("SHUFFIFY_FLASKENV_SENTINEL=from-flaskenv\n")
+    (dotenv_dir / ".env").write_text("RACCOON_DOTENV_SENTINEL=from-env\n")
+    (dotenv_dir / ".flaskenv").write_text("RACCOON_FLASKENV_SENTINEL=from-flaskenv\n")
     (checkout / "probe.py").write_text(PROBE)
 
     # Positive control proves both files are discoverable by the installed
@@ -188,7 +188,42 @@ def test_harness_api_and_worker_share_local_private_control(tmp_path, bash):
     assert environment["WORKER_CONTROL_TOKEN"] == "harmless-control-token"
     assert environment["SCHEDULER_ENABLED"] == "true"
     assert environment["SCHEDULER_TIMEZONE"] == "UTC"
-    assert "8001" in environment["SHUFFIFY_NETGUARD_ALLOW_PORTS"].split(",")
+    assert "8001" in environment["RACCOON_NETGUARD_ALLOW_PORTS"].split(",")
+
+
+@pytest.mark.parametrize("mode", ["stopped", "failure", "still_owned", "unrelated"])
+def test_harness_down_checks_owned_redis_and_still_stops_postgres(tmp_path, bash, mode):
+    source = (REPO_ROOT / "scripts/harness.sh").read_text()
+    definitions, separator, _ = source.partition('\ncase "${1:-}" in\n')
+    assert separator
+    script = tmp_path / "scripts" / "harness.sh"
+    script.parent.mkdir()
+    script.write_text(definitions)
+    result = subprocess.run(
+        [bash, "-c", textwrap.dedent("""
+            source "$1"
+            SERVICES=local
+            mkdir -p "$STATE/redis"
+            echo 123 > "$STATE/redis/redis.pid"
+            stop_proc() { :; }
+            stop_postgres() { echo postgres; }
+            redis-cli() {
+                case "$*" in
+                    *"info server")
+                        if [[ "$MODE" == unrelated ]]; then echo process_id:456; else echo process_id:123; fi ;;
+                    *"shutdown nosave")
+                        touch "$STATE/requested"
+                        if [[ "$MODE" == failure ]]; then return 1; fi
+                        if [[ "$MODE" == stopped ]]; then rm "$STATE/redis/redis.pid"; fi ;;
+                esac
+            }
+            cmd_down
+        """), "harness-redis-test", str(script)],
+        env={**os.environ, "MODE": mode}, capture_output=True, text=True, timeout=10,
+    )
+    assert (tmp_path / ".harness/requested").exists() == (mode != "unrelated")
+    assert "postgres" in result.stdout
+    assert (result.returncode == 0) == (mode in {"stopped", "unrelated"})
 
 
 def test_harness_worker_shutdown_allows_a_slow_drain_without_forcing_kill(tmp_path, bash):

@@ -5,9 +5,9 @@ from copy import deepcopy
 
 import pytest
 
-from shuffify.services.operations.journal import DurableJournal, NeedsAttention, OperationDeferred
-from shuffify.services.operations.planner import advance, plan
-from shuffify.spotify.exceptions import SpotifyWriteUnverifiedError
+from raccoon.services.operations.journal import DurableJournal, NeedsAttention, OperationDeferred
+from raccoon.services.operations.planner import advance, plan
+from raccoon.spotify.exceptions import SpotifyWriteUnverifiedError
 
 
 class Crash(BaseException):

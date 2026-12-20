@@ -7,9 +7,9 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from shuffify.models.agent_grant import AgentGrant
-from shuffify.models.db import db
-from shuffify.services import agent_grants
+from raccoon.models.agent_grant import AgentGrant
+from raccoon.models.db import db
+from raccoon.services import agent_grants
 from tests.routes.test_agent_connections import BASE, create, sign_in
 from tests.routes.test_agent_oauth import ORIGIN, connect, refresh
 from tests.routes.test_spotify_app import postgres_app as postgres_app

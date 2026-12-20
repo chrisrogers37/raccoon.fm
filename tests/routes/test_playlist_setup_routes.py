@@ -4,8 +4,8 @@ from unittest.mock import patch
 
 import pytest
 
-from shuffify.enums import ActivityType
-from shuffify.models.db import (
+from raccoon.enums import ActivityType
+from raccoon.models.db import (
     ActivityLog,
     BlockingIncidentAlert,
     PlaylistPair,
@@ -14,11 +14,11 @@ from shuffify.models.db import (
     UpstreamSource,
     db,
 )
-from shuffify.routes import json_reply
-from shuffify.services import playlist_setup_service as setup
-from shuffify.services.playlist_lock import playlist_lock
-from shuffify.services.routine_graph_activation import validate_members
-from shuffify.spotify.exceptions import (
+from raccoon.routes import json_reply
+from raccoon.services import playlist_setup_service as setup
+from raccoon.services.playlist_lock import playlist_lock
+from raccoon.services.routine_graph_activation import validate_members
+from raccoon.spotify.exceptions import (
     SpotifyAPIError,
     SpotifyAppRejected,
     SpotifyForbiddenError,
@@ -64,7 +64,7 @@ def workspace(auth_client):
 
 
 def as_user(api):
-    return patch("shuffify.routes.require_auth", return_value=api)
+    return patch("raccoon.routes.require_auth", return_value=api)
 
 
 def get_context(client, api):
@@ -114,7 +114,7 @@ def test_every_endpoint_refuses_a_signed_out_request_with_an_error_code(db_app, 
 def test_reads_are_never_cached_even_when_refused(auth_client, api, path):
     with as_user(api):
         assert auth_client.get(path).headers["Cache-Control"] == "no-store"
-    with patch("shuffify.routes.require_auth", return_value=None):
+    with patch("raccoon.routes.require_auth", return_value=None):
         assert auth_client.get(path).headers["Cache-Control"] == "no-store"
 
 
@@ -423,7 +423,7 @@ def test_a_tampered_or_mismatched_acknowledgment_is_refused(auth_client, api, ta
 def test_an_expired_acknowledgment_is_refused(auth_client, api):
     _, body = reviewed_body(auth_client, api, [{"op": "add_search_source", "search_query": "lofi"}])
     later = body["acknowledgment"]["issued_at"] + setup.ACK_MAX_AGE_S + 1
-    with patch("shuffify.services.signed_digest.time.time", return_value=later):
+    with patch("raccoon.services.signed_digest.time.time", return_value=later):
         response = put_settings(auth_client, api, body)
     reply = response.get_json()
     assert (response.status_code, reply["reason"]) == (409, "expired")
@@ -479,7 +479,7 @@ def test_a_failed_save_answers_save_failed(auth_client, api):
 def test_csrf_refuses_writes_and_reviews_before_anything_runs(
     csrf_client, csrf_headers, path, method, body, token_state
 ):
-    with patch("shuffify.routes.require_auth") as auth, \
+    with patch("raccoon.routes.require_auth") as auth, \
             patch.object(setup.PlaylistSetupService, "impact") as impact, \
             patch.object(setup.PlaylistSetupService, "save") as save, \
             patch.object(setup.PlaylistSetupService, "create_playlist") as create:
@@ -495,7 +495,7 @@ def test_a_valid_csrf_token_reaches_the_view(csrf_client, csrf_headers, db_app, 
     workspace = saved_workspace("user123", "Test User")
     with csrf_client.session_transaction() as session:
         session.update(session_values(workspace))
-    with as_user(api), patch("shuffify.routes.get_db_workspace", return_value=workspace):
+    with as_user(api), patch("raccoon.routes.get_db_workspace", return_value=workspace):
         response = post_and_run(csrf_client, api,
             CREATE, json={"purpose": "archive", "name": "Old Mix"}, headers=csrf_headers("valid")
         )
@@ -538,7 +538,7 @@ def test_creation_makes_one_private_playlist_with_the_exact_name_and_never_links
 
 
 def test_an_optional_activity_failure_retains_verified_creation(auth_client, api):
-    with patch("shuffify.services.activity_log_service.ActivityLog", side_effect=RuntimeError("log down")):
+    with patch("raccoon.services.activity_log_service.ActivityLog", side_effect=RuntimeError("log down")):
         response = create(auth_client, api)
     assert response.status_code == 200 and response.accepted.status_code == 202
     assert response.operation["state"] == "succeeded"
@@ -621,7 +621,7 @@ def test_each_creation_failure_maps_to_its_outcome_and_is_never_retried(
 def test_creation_defers_the_original_operation_until_the_retry_deadline(auth_client, api, failure):
     from datetime import datetime, timezone
 
-    from shuffify.services.operations.repository import OperationRepository
+    from raccoon.services.operations.repository import OperationRepository
 
     api.create_failure = failure
     before = datetime.now(timezone.utc)
@@ -663,7 +663,7 @@ def test_creation_is_limited_to_ten_a_minute(auth_client, api):
 
 
 def test_owned_playlists_include_hidden_ones_and_refresh_skips_the_cache(auth_client, api, workspace):
-    from shuffify.models.db import PlaylistPreference
+    from raccoon.models.db import PlaylistPreference
 
     with as_user(api):
         response = auth_client.get(PLAYLISTS)
@@ -694,7 +694,7 @@ def test_an_acknowledgment_over_16384_bytes_is_a_validation_error(auth_client, a
     # Bound: 16,384 bytes of compact JSON; this acknowledgment is 16,385.
     _, body = reviewed_body(auth_client, api, [{"op": "add_search_source", "search_query": "lofi"}])
     with (
-        patch("shuffify.routes.require_auth", autospec=True) as spotify,
+        patch("raccoon.routes.require_auth", autospec=True) as spotify,
         patch.object(setup.PlaylistSetupService, "save", autospec=True) as save,
     ):
         response = auth_client.put(SETTINGS, json={**body, "acknowledgment": {"k": "x" * (16_385 - 8)}})

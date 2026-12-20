@@ -6,17 +6,17 @@ from unittest.mock import patch
 
 import pytest
 
-from shuffify.enums import PendingRaidStatus
-from shuffify.models.db import ActivityLog, db
-from shuffify.services.operations.executors.collect_storage import stage_pending
-from shuffify.services.pending_raid_service import PendingRaidService
-from shuffify.services.playlist_pair_service import PlaylistPairService
-from shuffify.services.raid_link_service import RaidLinkService
-from shuffify.services.workshop_finalize_service import (
+from raccoon.enums import PendingRaidStatus
+from raccoon.models.db import ActivityLog, db
+from raccoon.services.operations.executors.collect_storage import stage_pending
+from raccoon.services.pending_raid_service import PendingRaidService
+from raccoon.services.playlist_pair_service import PlaylistPairService
+from raccoon.services.raid_link_service import RaidLinkService
+from raccoon.services.workshop_finalize_service import (
     WorkshopFinalizeResult,
     WorkshopFinalizeService,
 )
-from shuffify.spotify.exceptions import (
+from raccoon.spotify.exceptions import (
     SpotifyAPIError,
     SpotifyAuthError,
     SpotifyPartialBatchError,
@@ -28,7 +28,7 @@ from tests.queued_operations import post_and_run
 from tests.workspaces import saved_workspace, session_values
 
 A, B, C = ["spotify:track:" + char * 22 for char in "abc"]
-MODULE = "shuffify.services.workshop_finalize_service"
+MODULE = "raccoon.services.workshop_finalize_service"
 
 
 class SourceAPI:
@@ -156,7 +156,7 @@ def test_context_reads_requested_resources_with_authorized_server_names(ctx):
 
 
 def test_context_captures_duplicate_archive_baseline_without_locks(ctx):
-    with patch("shuffify.services.workshop_commit_service.playlist_lock") as lock:
+    with patch("raccoon.services.workshop_commit_service.playlist_lock") as lock:
         body, code = ctx.service.source_context("target", ctx.workspace)
     assert code == 200
     assert body["archive"]["baseline_track_uris"] == [C, C]
@@ -307,7 +307,7 @@ def test_source_verification_failure_never_promotes(ctx):
 
 
 def test_db_failure_after_removal_has_safe_db_only_recovery(ctx):
-    with patch("shuffify.services.pending_raid_service.safe_commit") as commit:
+    with patch("raccoon.services.pending_raid_service.safe_commit") as commit:
 
         def fail(_):
             db.session.rollback()
@@ -481,7 +481,7 @@ def test_real_finalizer_route_handles_201_captured_records_without_target_rewrit
     ctx.api.playlists["target"] = list(uris)
     ctx.api.playlists["raid"] = list(uris)
     with (
-        patch("shuffify.routes.require_auth", return_value=ctx.api),
+        patch("raccoon.routes.require_auth", return_value=ctx.api),
         db_app.test_client() as client,
     ):
         with client.session_transaction() as session:
@@ -586,9 +586,9 @@ def test_real_route_rejection_respects_inspection_and_immutable_payload(
     inspect_only,
 ):
     with (
-        patch("shuffify.is_db_available", return_value=gate != "database"),
+        patch("raccoon.is_db_available", return_value=gate != "database"),
         patch(
-            "shuffify.routes.get_db_workspace",
+            "raccoon.routes.get_db_workspace",
             return_value=None if gate == "auth" else ctx.workspace,
         ),
         db_app.test_client() as client,
@@ -641,7 +641,7 @@ def test_verified_noop_retry_does_not_duplicate_actual_activity(
     activities = ActivityLog.query.filter_by(workspace_id=ctx.workspace.id, playlist_id="target")
     before = activities.count()
     with (
-        patch("shuffify.routes.require_auth", return_value=ctx.api),
+        patch("raccoon.routes.require_auth", return_value=ctx.api),
         db_app.test_client() as client,
     ):
         with client.session_transaction() as session:
@@ -677,7 +677,7 @@ def test_already_absent_raid_source_db_completion_still_logs_once(ctx, db_app):
     activities = ActivityLog.query.filter_by(workspace_id=ctx.workspace.id, playlist_id="target")
     before = activities.count()
     with (
-        patch("shuffify.routes.require_auth", return_value=ctx.api),
+        patch("raccoon.routes.require_auth", return_value=ctx.api),
         db_app.test_client() as client,
     ):
         with client.session_transaction() as session:

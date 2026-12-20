@@ -6,15 +6,15 @@ from dataclasses import replace
 
 import pytest
 
-from shuffify.services.executors.base_executor import JobExecutionError
-from shuffify.services.operations.journal import NeedsAttention
+from raccoon.services.executors.base_executor import JobExecutionError
+from raccoon.services.operations.journal import NeedsAttention
 from tests.services.operations.test_collect_drip_executors import Runtime
 from tests.services.operations.test_crash_recovery import Crash, World, uri
 from tests.services.operations.test_routine_commands import routine as routine
 
 
 def module():
-    return importlib.import_module("shuffify.services.operations.executors.finalizers")
+    return importlib.import_module("raccoon.services.operations.executors.finalizers")
 
 
 @pytest.fixture
@@ -131,7 +131,7 @@ def test_source_removal_refuses_duplicate_or_unreviewed_scope(world, kind, chang
 def test_removal_dispatch_uses_last_verified_snapshot_even_if_spotify_changes_at_send(world):
     import requests
 
-    from shuffify.spotify.exceptions import SpotifyWriteRejectedError
+    from raccoon.spotify.exceptions import SpotifyWriteRejectedError
 
     source = world.playlists["archive"]
     source["track_uris"] = [uri(1), uri(3)]
@@ -389,8 +389,8 @@ def test_unreserved_source_cannot_become_a_write_destination(world):
 
 @pytest.mark.parametrize("denied", ["target", "collection"])
 def test_real_runtime_authorizes_each_complete_resource_before_cleanup(routine, denied):
-    from shuffify.services.operations.runtime import OperationRuntime
-    from shuffify.services.playlist_service import PlaylistAccessError
+    from raccoon.services.operations.runtime import OperationRuntime
+    from raccoon.services.playlist_service import PlaylistAccessError
 
     factory = routine.factory
 
@@ -426,8 +426,8 @@ def test_real_runtime_authorizes_each_complete_resource_before_cleanup(routine, 
 
 
 def test_real_runtime_reads_every_page_of_201_selected_rows_and_leaves_domain_database_unchanged(routine):
-    from shuffify.models.db import ActivityLog, PendingRaidTrack
-    from shuffify.services.operations.runtime import OperationRuntime
+    from raccoon.models.db import ActivityLog, PendingRaidTrack
+    from raccoon.services.operations.runtime import OperationRuntime
 
     values = [uri(index + 10) for index in range(201)]
     routine.world.playlists["target"]["track_uris"] = values + [values[0]]
@@ -531,7 +531,7 @@ def test_finalizer_rejects_missing_outer_observer_without_source_dispatch(world)
 def test_rate_limit_control_is_not_converted_to_a_success_result_or_retry_before_due(world):
     from types import SimpleNamespace
 
-    from shuffify.services.operations.journal import OperationDeferred
+    from raccoon.services.operations.journal import OperationDeferred
 
     runtime, captured = Runtime(world), config(world, "append")
     runtime.http._session.request = lambda *args, **kwargs: SimpleNamespace(

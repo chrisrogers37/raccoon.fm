@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import (
+from raccoon.models.db import (
     AccountClosure,
     InvitationEmailOutbox,
     LoginHistory,
@@ -27,8 +27,8 @@ from shuffify.models.db import (
     WorkspaceSettings,
     db,
 )
-from shuffify.services import account_closure as closure
-from shuffify.spotify.cache import SpotifyCache
+from raccoon.services import account_closure as closure
+from raccoon.spotify.cache import SpotifyCache
 from tests.google_sign_in import unsigned_id_token
 from tests.routes.test_core_routes import GOOGLE_CALLBACK, google_callback, session_of
 from tests.routes.test_spotify_app import postgres_app as postgres_app
@@ -46,7 +46,7 @@ def _google_account(storage, subject="closed-google"):
 @pytest.fixture
 def controls(monkeypatch):
     """Drive lifecycle boundary tests through a controllable workspace fence."""
-    from shuffify.services import workspace_control
+    from raccoon.services import workspace_control
 
     states = {}
     controls = Mock(spec=workspace_control)
@@ -195,9 +195,9 @@ def test_purge_boundary_and_no_stale_google_fallthrough(app, postgres_repository
 def test_google_returns_during_and_after_an_unrelated_account_purge(postgres_app, monkeypatch):
     now = datetime(2026, 1, 1, tzinfo=timezone.utc)
     monkeypatch.setattr(closure, "utcnow", lambda: now)
-    monkeypatch.setattr("shuffify.get_spotify_cache", lambda: None)
+    monkeypatch.setattr("raccoon.get_spotify_cache", lambda: None)
     tokens = {}
-    monkeypatch.setattr("shuffify.services.google_oidc.exchange_code", lambda *, code, **kwargs: tokens[code])
+    monkeypatch.setattr("raccoon.services.google_oidc.exchange_code", lambda *, code, **kwargs: tokens[code])
 
     def start_return(subject):
         browser = postgres_app.test_client()
@@ -274,7 +274,7 @@ def test_grant_purge_waits_for_withdrawal_and_cache_pages(app, monkeypatch, cont
     controls.withdrawal_is_settled.return_value = False
     cache = Mock()
     cache.purge_account_page.side_effect = [(315, False), (0, True)]
-    monkeypatch.setattr("shuffify.get_spotify_cache", lambda: cache)
+    monkeypatch.setattr("raccoon.get_spotify_cache", lambda: cache)
     with app.app_context():
         workspace = _google_account(db.session)
         workspace.spotify_connection = SpotifyConnection(spotify_id="synthetic-spotify")
@@ -400,7 +400,7 @@ def test_restore_wins_before_deadline_while_purge_waits_on_postgres(
 
 
 def test_legacy_disconnected_grant_scrubs_identifiers_before_reopen(app, controls):
-    from shuffify.services.scheduler_service import ScheduleError, SchedulerService
+    from raccoon.services.scheduler_service import ScheduleError, SchedulerService
 
     with app.app_context():
         workspace = _google_account(db.session)
@@ -459,7 +459,7 @@ def test_overdue_erasure_uses_original_withdrawal_and_reports_retained_field_nam
     monkeypatch.setattr(closure, "_report_overdue_grants", report)
     cache = Mock()
     cache.purge_account_page.side_effect = ConnectionError("synthetic Redis outage")
-    monkeypatch.setattr("shuffify.get_spotify_cache", lambda: cache)
+    monkeypatch.setattr("raccoon.get_spotify_cache", lambda: cache)
     with app.app_context():
         workspace = _google_account(db.session)
         workspace.spotify_connection = SpotifyConnection(spotify_id="private-spotify-id")
@@ -480,7 +480,7 @@ def test_overdue_erasure_uses_original_withdrawal_and_reports_retained_field_nam
 def test_close_preserves_legacy_disconnect_deadline(db_app, monkeypatch):
     from redis.exceptions import ConnectionError
 
-    from shuffify.models.workspace_control import WorkspaceControl
+    from raccoon.models.workspace_control import WorkspaceControl
 
     now = datetime.now(timezone.utc)
     withdrew = now - timedelta(days=5)
@@ -489,7 +489,7 @@ def test_close_preserves_legacy_disconnect_deadline(db_app, monkeypatch):
     monkeypatch.setattr(closure, "_report_overdue_grants", report)
     cache = Mock()
     cache.purge_account_page.side_effect = ConnectionError("synthetic outage")
-    monkeypatch.setattr("shuffify.get_spotify_cache", lambda: cache)
+    monkeypatch.setattr("raccoon.get_spotify_cache", lambda: cache)
     workspace = _google_account(db.session)
     workspace.spotify_connection = SpotifyConnection(spotify_id="synthetic-spotify")
     workspace_id = workspace.id
@@ -513,7 +513,7 @@ def test_identity_deadline_purges_sql_without_cache_receipt(db_app, monkeypatch)
     monkeypatch.setattr(closure, "_report_overdue_grants", report)
     cache = Mock()
     cache.purge_account_page.side_effect = ConnectionError("synthetic outage")
-    monkeypatch.setattr("shuffify.get_spotify_cache", lambda: cache)
+    monkeypatch.setattr("raccoon.get_spotify_cache", lambda: cache)
     workspace = _google_account(db.session)
     workspace_id, user_id = workspace.id, workspace.user_id
     workspace.spotify_connection = SpotifyConnection(spotify_id="synthetic-spotify")
@@ -611,7 +611,7 @@ def test_independent_maintenance_commits_identity_and_admission_erasure_together
 
 @pytest.mark.integration
 def test_busy_grant_does_not_hold_up_following_erasures(postgres_repository, monkeypatch):
-    from shuffify.services.workspace_control import withdraw_workspace
+    from raccoon.services.workspace_control import withdraw_workspace
 
     engine = postgres_repository.engine
     with Session(engine) as storage:
@@ -637,7 +637,7 @@ def test_busy_grant_does_not_hold_up_following_erasures(postgres_repository, mon
         assert closure.maintain_page(maintenance)["grants_erased"] == 1
 
 
-def test_a_failing_account_does_not_delay_the_closures_after_it(app, monkeypatch, controls, shuffify_logs):
+def test_a_failing_account_does_not_delay_the_closures_after_it(app, monkeypatch, controls, raccoon_logs):
     with app.app_context():
         failing, following = [_google_account(db.session, subject).user_id for subject in ("failing", "following")]
         for user_id in (failing, following):
@@ -656,12 +656,12 @@ def test_a_failing_account_does_not_delay_the_closures_after_it(app, monkeypatch
         assert closure.maintain_page(db.session, after_id=failing, limit=1)["settled"] == 1
         assert db.session.get(AccountClosure, following).settled_at is not None
         assert db.session.get(AccountClosure, failing).settled_at is None
-    assert f"failed for account {failing} (RuntimeError)" in shuffify_logs.text
-    assert '"incident_code": "server_failure"' in shuffify_logs.text
-    assert "person@example.test" not in shuffify_logs.text
+    assert f"failed for account {failing} (RuntimeError)" in raccoon_logs.text
+    assert '"incident_code": "server_failure"' in raccoon_logs.text
+    assert "person@example.test" not in raccoon_logs.text
 
 
-def test_a_failing_grant_erasure_does_not_delay_the_workspaces_after_it(app, monkeypatch, controls, shuffify_logs):
+def test_a_failing_grant_erasure_does_not_delay_the_workspaces_after_it(app, monkeypatch, controls, raccoon_logs):
     with app.app_context():
         failing, following = [_google_account(db.session, subject).id for subject in ("failing", "following")]
         db.session.commit()
@@ -680,13 +680,13 @@ def test_a_failing_grant_erasure_does_not_delay_the_workspaces_after_it(app, mon
         assert closure.maintain_page(db.session, grant_after_id=failing, limit=1)["grants_erased"] == 1
         assert closure.grant_erasure_complete(db.session, following, 1)
         assert not closure.grant_erasure_complete(db.session, failing, 1)
-    assert f"failed for workspace {failing} (RuntimeError)" in shuffify_logs.text
-    assert "person@example.test" not in shuffify_logs.text
+    assert f"failed for workspace {failing} (RuntimeError)" in raccoon_logs.text
+    assert "person@example.test" not in raccoon_logs.text
 
 
 def test_overtaken_settings_request_cannot_write_after_withdrawal(db_app, monkeypatch):
-    from shuffify.services.user_settings_service import UserSettingsService
-    from shuffify.services.workspace_control import withdraw_workspace
+    from raccoon.services.user_settings_service import UserSettingsService
+    from raccoon.services.workspace_control import withdraw_workspace
     from tests.workspaces import new_workspace
 
     workspace = new_workspace("synthetic-account")
@@ -696,7 +696,7 @@ def test_overtaken_settings_request_cannot_write_after_withdrawal(db_app, monkey
     browser = db_app.test_client()
     with browser.session_transaction() as sess:
         sess.update(session_values(workspace))
-    monkeypatch.setattr("shuffify.routes.require_auth", lambda: Mock())
+    monkeypatch.setattr("raccoon.routes.require_auth", lambda: Mock())
     update_settings = UserSettingsService.update
 
     def update_after_withdrawal(workspace_id, **kwargs):
@@ -711,9 +711,9 @@ def test_overtaken_settings_request_cannot_write_after_withdrawal(db_app, monkey
 
 
 def test_overtaken_routine_pause_cannot_add_history_after_withdrawal(db_app, monkeypatch):
-    from shuffify.models.db import ActivityLog
-    from shuffify.services import routine_activation_service as routines
-    from shuffify.services.workspace_control import withdraw_workspace
+    from raccoon.models.db import ActivityLog
+    from raccoon.services import routine_activation_service as routines
+    from raccoon.services.workspace_control import withdraw_workspace
     from tests.workspaces import new_workspace
 
     workspace = new_workspace("synthetic-account")

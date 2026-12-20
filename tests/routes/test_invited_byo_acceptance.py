@@ -3,8 +3,8 @@
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
-from shuffify.models.db import ActivityLog, SpotifyConnection, User, WaitlistEntry, WaitlistInvitation, Workspace
-from shuffify.spotify.auth import code_challenge
+from raccoon.models.db import ActivityLog, SpotifyConnection, User, WaitlistEntry, WaitlistInvitation, Workspace
+from raccoon.spotify.auth import code_challenge
 from tests.google_sign_in import unsigned_id_token
 from tests.paths import api_path
 from tests.routes.test_core_routes import (
@@ -25,7 +25,7 @@ def sign_in(client, subject, **claims):
     state = parse_qs(urlsplit(login.location).query)["state"][0]
     identity = {"sub": subject, "email": f"{subject}@example.com", **claims}
     token = unsigned_id_token(state, **identity)
-    with patch("shuffify.services.google_oidc.exchange_code", return_value=token):
+    with patch("raccoon.services.google_oidc.exchange_code", return_value=token):
         response = client.get(GOOGLE_CALLBACK, query_string={"code": "google-code", "state": state})
     assert response.status_code == 302
     session = client.get(api_path("/session"))

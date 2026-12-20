@@ -5,8 +5,8 @@ from datetime import timedelta
 
 import pytest
 
-import shuffify.scheduler as scheduler_module
-from shuffify.services.schedule_utils import schedule_revision, serialize_timing
+import raccoon.scheduler as scheduler_module
+from raccoon.services.schedule_utils import schedule_revision, serialize_timing
 from tests.services.operations.test_scheduled_admission import NOW
 from tests.services.operations.test_scheduled_admission import schedule as schedule
 
@@ -69,7 +69,7 @@ def test_paused_and_unavailable_do_not_fabricate_registered(schedule, monkeypatc
 
 
 def test_payload_list_reads_worker_once_and_passes_effective_timezone(schedule, monkeypatch):
-    from shuffify.services.routine_activation_service import schedule_payloads
+    from raccoon.services.routine_activation_service import schedule_payloads
 
     schedule.timezone = None
     value = snapshot(schedule)

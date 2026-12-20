@@ -13,7 +13,7 @@ const config = JSON.parse(
   ),
 );
 const source =
-  process.env.SHUFFIFY_SOURCE_ROOT || config.sourceRoot || resolve(root, "..");
+  process.env.RACCOON_SOURCE_ROOT || config.sourceRoot || resolve(root, "..");
 const pages = [
   ["/", "raccoon.fm: Evolve your collection.", "Evolve your"],
   ["/signin", "Sign in - raccoon.fm", "Sign in to raccoon.fm"],

@@ -2,13 +2,14 @@
 
 harness/netguard/sitecustomize.py makes sure a test run never reaches real
 Spotify. Each test starts a fresh interpreter the
-way scripts/harness.sh does -- guard directory on PYTHONPATH, SHUFFIFY_NETGUARD=1
+way scripts/harness.sh does -- guard directory on PYTHONPATH, RACCOON_NETGUARD=1
 -- because a sitecustomize only takes effect at interpreter start, and
 installing it into the pytest process would leave sockets patched for every
 test after it.
 """
 
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -38,9 +39,9 @@ def run_guarded(code, tmp_path, allow_ports=(), extra_env=None, guard="1"):
         # As harness processes run: config.py skips load_dotenv() for it.
         "APP_CONFIG": "harness",
         "PYTHONPATH": str(GUARD_DIR),
-        "SHUFFIFY_NETGUARD": guard,
-        "SHUFFIFY_NETGUARD_ALLOW_PORTS": ",".join(str(p) for p in allow_ports),
-        "SHUFFIFY_NETGUARD_LOG": str(tmp_path / "violations.log"),
+        "RACCOON_NETGUARD": guard,
+        "RACCOON_NETGUARD_ALLOW_PORTS": ",".join(str(p) for p in allow_ports),
+        "RACCOON_NETGUARD_LOG": str(tmp_path / "violations.log"),
     }
     env.update(extra_env or {})
     return subprocess.run(
@@ -59,14 +60,14 @@ def violations(tmp_path):
 
 
 def test_guard_is_active_only_when_enabled(tmp_path):
-    probe = "import socket; print(getattr(socket, 'SHUFFIFY_NETGUARD_ACTIVE', False))"
+    probe = "import socket; print(getattr(socket, 'RACCOON_NETGUARD_ACTIVE', False))"
     assert run_guarded(probe, tmp_path).stdout.strip() == "True"
     assert run_guarded(probe, tmp_path, guard="0").stdout.strip() == "False"
 
 
 def test_misconfigured_guard_refuses_to_start(tmp_path):
     """Python's site module skips a failing sitecustomize; the guard must not be skippable."""
-    result = run_guarded("print('ran unguarded')", tmp_path, extra_env={"SHUFFIFY_NETGUARD_ALLOW_PORTS": "8900x"})
+    result = run_guarded("print('ran unguarded')", tmp_path, extra_env={"RACCOON_NETGUARD_ALLOW_PORTS": "8900x"})
     assert result.returncode != 0
     assert "ran unguarded" not in result.stdout
     assert "refusing to start without the network guard" in result.stderr
@@ -112,7 +113,9 @@ def test_resolving_spotify_is_refused(tmp_path, resolver):
         tmp_path,
     )
     assert result.stdout.split() == ["NetguardViolation", "True"], result.stderr
-    assert "api.spotify.com" in violations(tmp_path)[0]
+    lines = violations(tmp_path)
+    assert len(lines) == 1
+    assert re.fullmatch(r"netguard blocked resolve 'api\.spotify\.com' \(pid [0-9]+\)", lines[0])
 
 
 def test_request_through_loopback_proxy_is_refused(tmp_path, listener):
@@ -141,7 +144,7 @@ def test_spotify_client_fails_fast_without_retrying(tmp_path):
     result = run_guarded(
         """
         import time
-        from shuffify.spotify.http_client import SpotifyHTTPClient
+        from raccoon.spotify.http_client import SpotifyHTTPClient
         start = time.monotonic()
         try:
             SpotifyHTTPClient('not-a-real-token').get('/me')

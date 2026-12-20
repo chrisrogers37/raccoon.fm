@@ -11,23 +11,23 @@ from unittest.mock import patch
 import pytest
 from flask.sessions import SecureCookieSession
 
-from shuffify.models.db import ActivityLog, JobExecution
-from shuffify.services.live_action_context_service import (
+from raccoon.models.db import ActivityLog, JobExecution
+from raccoon.services.live_action_context_service import (
     ContextRequestError,
     LiveActionContextService,
     parse_context_request,
     summarize,
 )
-from shuffify.services.live_review_bindings import (
+from raccoon.services.live_review_bindings import (
     before_order_fingerprint,
     fingerprint,
     history_fingerprint,
     scope_fingerprint,
     shuffle_scope,
 )
-from shuffify.services.state_service import StateService
-from shuffify.shuffle_algorithms.registry import ShuffleRegistry
-from shuffify.spotify.exceptions import (
+from raccoon.services.state_service import StateService
+from raccoon.shuffle_algorithms.registry import ShuffleRegistry
+from raccoon.spotify.exceptions import (
     SpotifyAPIError,
     SpotifyNotFoundError,
     SpotifyTokenExpiredError,
@@ -41,9 +41,9 @@ from tests.services.test_live_playlist_service import seed_history
 def nothing_mutates(db_app):
     """No review may shuffle, snapshot, lock or record anything."""
     with (
-        patch("shuffify.services.live_playlist_service.ShuffleService.execute") as execute,
-        patch("shuffify.services.playlist_snapshot_service.PlaylistSnapshotService.create_snapshot") as snap,
-        patch("shuffify.services.playlist_lock._target_lock") as lock,
+        patch("raccoon.services.live_playlist_service.ShuffleService.execute") as execute,
+        patch("raccoon.services.playlist_snapshot_service.PlaylistSnapshotService.create_snapshot") as snap,
+        patch("raccoon.services.playlist_lock._target_lock") as lock,
     ):
         yield
         execute.assert_not_called()

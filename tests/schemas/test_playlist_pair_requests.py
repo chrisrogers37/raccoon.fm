@@ -8,7 +8,7 @@ and UnarchiveTracksRequest Pydantic models.
 import pytest
 from pydantic import ValidationError
 
-from shuffify.schemas.playlist_pair_requests import (
+from raccoon.schemas.playlist_pair_requests import (
     CreatePairRequest,
     UnarchiveTracksRequest,
     UpdatePairRequest,

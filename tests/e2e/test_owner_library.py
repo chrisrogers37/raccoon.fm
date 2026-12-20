@@ -74,6 +74,12 @@ def test_library_preferences(alice, fake, owner, surface, record_property):
     assert sections(alice)["playlists"] == sequence
     record_property("owner.L05", "verified_result")
 
+    # Reset must clear hidden rows and favorites as well as the saved sort order.
+    for playlist, flag in zip(sequence[:2], ("pinned", "hidden"), strict=True):
+        alice.ok("post", f"/playlist-preferences/{playlist}/toggle-{flag}", json={})
+    staged = sections(alice)
+    assert sequence[0] in staged["favorites"] and sequence[1] in staged["hidden"]
+
     if surface == "web":
         alice.ok("post", "/playlist-preferences/reset", json={})
     else:
@@ -117,13 +123,29 @@ def test_direct_actions(alice, fake, owner, surface, record_property):
     operation_id, = previous
     run = owner.mcp("activity list")["items"][0]["run_ref"]
     assert alice.ok("get", f"/activity/runs/{run}")["operation"]["id"] == operation_id
-    alice.ok("post", f"/playlist/{TARGET}/inspect-live", json={"kind": "tracks", "desired_track_uris": order[::-1]})
-    for read, ref in refs.items():
-        observed = read("playlist inspect", playlist_ref=ref, run_ref=run)
-        assert observed["inspection_only"] and observed["track_count"] == len(order)
-        assert observed["run"]["run_ref"] == run and observed["run"]["effect"] == "target_verified"
-    assert fake.uris(TARGET) == order[::-1] and _executions() == previous
-    record_property("owner.L07", "verified_result")
+    retained = owner.mcp("operation get", run_ref=run)
+    assert retained == owner.cli("operation get", run_ref=run) and retained["effect"] == "target_verified"
+
+    def inspect(expected, comparison):
+        prior, playlist = _executions(), fake.playlist(TARGET)
+        response = alice.post(f"/api/playlist/{TARGET}/inspect-live",
+                              json={"kind": "tracks", "desired_track_uris": order[::-1]})
+        assert response.status_code == (200 if comparison == "match" else 502)
+        operation = response.json()["operation"]
+        assert operation["resources"][0]["current_track_uris"] == expected
+        if comparison == "match":
+            assert operation["aggregate_status"] == "complete"
+        else:
+            assert operation["error_code"] == "intent_not_observed"
+        for read, ref in refs.items():
+            assert read("playlist get", playlist_ref=ref)["track_count"] == len(expected)
+            assert read("workshop get", playlist_ref=ref)["total"] == len(expected)
+            observed = read("playlist inspect", playlist_ref=ref, run_ref=run)
+            assert observed["inspection_only"] and observed["track_count"] == len(expected)
+            assert observed["comparison"] == comparison and observed["run"] == retained
+        assert fake.playlist(TARGET) == playlist and _executions() == prior
+
+    inspect(order[::-1], "match")
 
     for read, ref in refs.items():
         history = read("playlist history", playlist_ref=ref)
@@ -136,6 +158,8 @@ def test_direct_actions(alice, fake, owner, surface, record_property):
         owner.execute(alice, owner("playlist undo", playlist_ref=current, expected_revision=history["revision"]))
         assert owner("playlist history", playlist_ref=current)["undo_steps"] == 0
     assert fake.uris(TARGET) == order
+    inspect(order, "mismatch")
+    record_property("owner.L07", "verified_result")
     record_property("owner.L09", "verified_effect")
 
     desired = not before["public"]

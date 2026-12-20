@@ -5,13 +5,13 @@ from unittest.mock import Mock, create_autospec, patch
 
 import pytest
 
-from shuffify.models.db import ActivityLog, JobExecution, PlaylistPreference, Schedule, SpotifyGrantErasure, db
-from shuffify.models.playlist import Playlist
-from shuffify.services import PlaylistAccessError, PlaylistNotFoundError
-from shuffify.services.account_closure import maintain_page
-from shuffify.services.playlist_service import PlaylistService
-from shuffify.services.workspace_control import read_control, withdraw_workspace
-from shuffify.spotify.api import SpotifyAPI
+from raccoon.models.db import ActivityLog, JobExecution, PlaylistPreference, Schedule, SpotifyGrantErasure, db
+from raccoon.models.playlist import Playlist
+from raccoon.services import PlaylistAccessError, PlaylistNotFoundError
+from raccoon.services.account_closure import maintain_page
+from raccoon.services.playlist_service import PlaylistService
+from raccoon.services.workspace_control import read_control, withdraw_workspace
+from raccoon.spotify.api import SpotifyAPI
 from tests.busy_workspace import busy_workspace, over_the_wire
 from tests.routes.test_core_routes import APP_ID, PUBLIC_ORIGIN, set_flow, spotify_callback
 from tests.test_scheduler_registration import snapshot
@@ -21,7 +21,7 @@ from tests.workspaces import make_workspace, workspace_of
 @pytest.fixture
 def context_api(auth_client):
     api = create_autospec(SpotifyAPI, instance=True)
-    with patch("shuffify.routes.require_auth", autospec=True, return_value=api):
+    with patch("raccoon.routes.require_auth", autospec=True, return_value=api):
         yield api
 
 
@@ -142,7 +142,7 @@ def test_routine_task_reads_reject_a_replaced_grant(auth_client, context_api, mo
     workspace.spotify_connection.credential_generation += 1
     db.session.commit()
     lookup = Mock(side_effect=RuntimeError("stale read reached the routine"))
-    monkeypatch.setattr(f"shuffify.routes.schedules.{read}", lookup)
+    monkeypatch.setattr(f"raccoon.routes.schedules.{read}", lookup)
     response = auth_client.get(path, headers={"X-Spotify-Grant-Scope": old_scope})
     assert response.status_code == 409 and response.json["error_code"] == "session_changed"
     assert response.headers["Cache-Control"] == "no-store"
@@ -278,7 +278,7 @@ def test_library_orders_sections_projects_rows_and_preserves_undo(auth_client, c
 
 
 def test_activity_preserves_metadata_and_limits_each_feed(auth_client, db_app, monkeypatch):
-    monkeypatch.setattr("shuffify.routes.require_auth", lambda: pytest.fail("Activity must not construct Spotify"))
+    monkeypatch.setattr("raccoon.routes.require_auth", lambda: pytest.fail("Activity must not construct Spotify"))
     with db_app.app_context():
         workspace = workspace_of("user123")
         db.session.add(ActivityLog(workspace_id=workspace.id, activity_type="shuffle", description="Example action",
@@ -296,7 +296,7 @@ def test_disconnected_activity_hides_spotify_payloads(auth_client, monkeypatch):
     def forbidden_spotify():
         pytest.fail("Activity must not construct Spotify")
 
-    monkeypatch.setattr("shuffify.routes.require_auth", forbidden_spotify)
+    monkeypatch.setattr("raccoon.routes.require_auth", forbidden_spotify)
     workspace = workspace_of("user123")
     other = make_workspace("foreign-owner")
     schedule = Schedule(
@@ -329,13 +329,13 @@ def test_disconnected_activity_hides_spotify_payloads(auth_client, monkeypatch):
 
 
 def test_withdrawal_activity_reads_only_settlement_and_the_current_receipt(auth_client, monkeypatch):
-    monkeypatch.setattr("shuffify.routes.require_auth", lambda: pytest.fail("Withdrawal status is local"))
+    monkeypatch.setattr("raccoon.routes.require_auth", lambda: pytest.fail("Withdrawal status is local"))
     cache = Mock()
     cache.purge_account_page.return_value = (0, True)
     cache.purge_grant_page.return_value = (0, True)
-    monkeypatch.setattr("shuffify.get_spotify_cache", lambda: cache)
+    monkeypatch.setattr("raccoon.get_spotify_cache", lambda: cache)
     now = datetime.now(timezone.utc)
-    monkeypatch.setattr("shuffify.services.account_closure.utcnow", lambda: now)
+    monkeypatch.setattr("raccoon.services.account_closure.utcnow", lambda: now)
     workspace = workspace_of("user123")
     owner_id = workspace.id
     other = make_workspace("foreign-owner")
@@ -368,7 +368,7 @@ def test_withdrawal_activity_reads_only_settlement_and_the_current_receipt(auth_
 
     # With a one-row budget, the derived feed reference and its source occupy
     # separate pages. The local unknown-outcome receipt remains readable across both.
-    from shuffify.models.activity_feed import WorkspaceFeedEvent
+    from raccoon.models.activity_feed import WorkspaceFeedEvent
 
     assert maintain_page(db.session, limit=1)["grants_pending"] == 1
     assert WorkspaceFeedEvent.query.filter_by(workspace_id=owner_id, execution_id=operation.id).count() == 0
@@ -424,7 +424,7 @@ def test_withdrawal_activity_reads_only_settlement_and_the_current_receipt(auth_
 
 
 def test_closing_during_withdrawal_keeps_pending_then_unknown_activity(auth_client, monkeypatch):
-    monkeypatch.setattr("shuffify.get_spotify_cache", lambda: None)
+    monkeypatch.setattr("raccoon.get_spotify_cache", lambda: None)
     workspace = workspace_of("user123")
     operation = JobExecution(
         workspace_id=workspace.id, kind="workshop_commit", state="running", status="running", control_generation=0,
@@ -461,7 +461,7 @@ def test_routines_include_machine_state_and_playlist_refs(auth_client, context_a
         db.session.commit()
         expected = {active.id: ("active", "Active"), paused.id: ("paused", "Paused")}
         memory = snapshot(active)
-    monkeypatch.setattr("shuffify.services.worker_control.WorkerControlClient.registrations", lambda self, ids: memory)
+    monkeypatch.setattr("raccoon.services.worker_control.WorkerControlClient.registrations", lambda self, ids: memory)
     response = auth_client.get("/api/routines")
     assert response.status_code == 200
     assert {row["schedule_id"]: (row["state"], row["state_label"]) for row in response.json["routines"]} == expected
@@ -480,7 +480,7 @@ def test_routines_answer_a_failed_playlist_fetch_with_a_fixed_message(auth_clien
 
 @pytest.mark.parametrize("failure", [PlaylistNotFoundError("Missing"), PlaylistAccessError("Inaccessible")])
 def test_unavailable_workshop_returns_404_without_clearing_session(auth_client, context_api, failure):
-    with patch("shuffify.routes.contexts.PlaylistService", autospec=PlaylistService) as playlists:
+    with patch("raccoon.routes.contexts.PlaylistService", autospec=PlaylistService) as playlists:
         playlists.return_value.validate_user_can_edit.side_effect = failure
         response = auth_client.get("/api/workshop/missing")
     assert response.status_code == 404
@@ -493,7 +493,7 @@ def test_workshop_context_contains_tracks_navigation_and_history(auth_client, co
     with auth_client.session_transaction() as session:
         session["external_playlist_history"] = [{"id": "source", "name": "Source", "owner_id": "example",
                                                  "track_count": 5}]
-    with patch("shuffify.routes.contexts.PlaylistService", autospec=PlaylistService) as playlists:
+    with patch("raccoon.routes.contexts.PlaylistService", autospec=PlaylistService) as playlists:
         playlists.return_value.get_playlist.return_value = Playlist(id="target", name="Target", owner_id="user123")
         playlists.return_value.get_user_playlists.return_value = [raw_playlist("before"), raw_playlist("target"),
                                                                  raw_playlist("after")]
@@ -508,7 +508,7 @@ def test_workshop_context_contains_tracks_navigation_and_history(auth_client, co
 
 def test_the_workshop_loads_without_navigation_when_the_workspace_is_busy(auth_client, context_api):
     playlists_over_the_wire = over_the_wire(lambda **kwargs: [raw_playlist("before"), raw_playlist("target")])
-    with patch("shuffify.routes.contexts.PlaylistService", autospec=PlaylistService) as playlists, busy_workspace():
+    with patch("raccoon.routes.contexts.PlaylistService", autospec=PlaylistService) as playlists, busy_workspace():
         playlists.return_value.get_playlist.return_value = Playlist(id="target", name="Target", owner_id="user123")
         playlists.return_value.get_user_playlists.side_effect = playlists_over_the_wire
         response = auth_client.get("/api/workshop/target")

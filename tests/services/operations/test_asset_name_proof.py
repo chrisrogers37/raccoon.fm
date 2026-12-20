@@ -4,7 +4,7 @@ from copy import deepcopy
 
 import pytest
 
-from shuffify.models.db import ActivityLog, PlaylistPair, RaidPlaylistLink
+from raccoon.models.db import ActivityLog, PlaylistPair, RaidPlaylistLink
 from tests.services.operations.test_asset_commands import asset_operation as asset_operation
 
 

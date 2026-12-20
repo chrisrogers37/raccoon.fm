@@ -10,11 +10,11 @@ from sqlalchemy import event
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError
 
-from shuffify.models.db import LoginHistory, SpotifyConnection, User, Workspace, WorkspaceSettings, db
-from shuffify.services import account_closure, user_service
-from shuffify.services.google_oidc import GoogleIdentity
-from shuffify.services.token_service import TokenService
-from shuffify.services.user_service import (
+from raccoon.models.db import LoginHistory, SpotifyConnection, User, Workspace, WorkspaceSettings, db
+from raccoon.services import account_closure, user_service
+from raccoon.services.google_oidc import GoogleIdentity
+from raccoon.services.token_service import TokenService
+from raccoon.services.user_service import (
     SpotifyAccountInUse,
     SpotifyAppInUse,
     SpotifyConnectionChanged,
@@ -77,9 +77,9 @@ class TestSignInWithGoogle:
 
         assert WorkspaceSettings.query.filter_by(workspace_id=result.workspace.id).count() == 1
 
-    def test_a_settings_failure_does_not_block_the_first_sign_in(self, app_ctx, shuffify_logs):
+    def test_a_settings_failure_does_not_block_the_first_sign_in(self, app_ctx, raccoon_logs):
         with patch(
-            "shuffify.services.user_settings_service.UserSettingsService.get_or_create",
+            "raccoon.services.user_settings_service.UserSettingsService.get_or_create",
             side_effect=RuntimeError("settings unavailable"),
         ):
             result = UserService.sign_in_with_google(identity())
@@ -88,7 +88,7 @@ class TestSignInWithGoogle:
         assert User.query.count() == 1
         # The whole line is pinned: it names the workspace by internal id, and neither the email nor the Google subject.
         failure = f"Failed to create default settings for workspace {result.workspace.id}: settings unavailable"
-        assert failure in shuffify_logs.messages
+        assert failure in raccoon_logs.messages
 
     def test_a_later_sign_in_finds_the_person_and_their_first_workspace(self, app_ctx):
         first = UserService.sign_in_with_google(identity())

@@ -1,1 +1,1 @@
-"""Tests for Shuffify services layer."""
+"""Tests for raccoon.fm services layer."""

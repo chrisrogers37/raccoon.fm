@@ -6,11 +6,11 @@ from urllib.parse import parse_qs, urlsplit
 
 from sqlalchemy import select
 
-from shuffify.models.agent_grant import AgentGrant
-from shuffify.models.agent_preview import AgentPreview
-from shuffify.models.db import JobExecution, db
-from shuffify.services import agent_grants
-from shuffify.services.owner.bindings import READS
+from raccoon.models.agent_grant import AgentGrant
+from raccoon.models.agent_preview import AgentPreview
+from raccoon.models.db import JobExecution, db
+from raccoon.services import agent_grants
+from raccoon.services.owner.bindings import READS
 from tests.routes.test_agent_confirmed_changes import set_write
 from tests.routes.test_agent_connections import create, sign_in
 from tests.routes.test_agent_oauth import ORIGIN, start

@@ -43,7 +43,7 @@ code that is running now.
 4. Builds a new database from the models with `flask create-schema`, which
    stamps it at the migration head and leaves a database that already has a
    revision as it is, then applies migrations with `flask db upgrade`. Both
-   run with `SHUFFIFY_MIGRATION_STEP` set for those processes only.
+   run with `RACCOON_MIGRATION_STEP` set for those processes only.
 5. Unless `--quick`: runs `ruff check .` and `scripts/check-migration-chain.py`,
    and runs `pytest tests/ -m "not integration"` under `env -i` with
    the values of CI's backend jobs and `FLASK_SKIP_DOTENV=1`, so other shell exports
@@ -114,7 +114,7 @@ set -eu
 : "${DATABASE_URL:?set this to the restored local preview copy}"
 : "${PIN_PREVIEW_BASE:?set the verified original base}"
 : "${PIN_PREVIEW_REVISION:?set the verified pin revision}"
-export FLASK_APP=run:app FLASK_SKIP_DOTENV=1 SCHEDULER_ENABLED=false SHUFFIFY_MIGRATION_STEP=1
+export FLASK_APP=run:app FLASK_SKIP_DOTENV=1 SCHEDULER_ENABLED=false RACCOON_MIGRATION_STEP=1
 flask db stamp "$PIN_PREVIEW_BASE"
 flask db upgrade 302000000005
 flask db stamp "$PIN_PREVIEW_REVISION"
@@ -153,7 +153,7 @@ Spotify) cannot reach Spotify or production at all.
     variables, are refused for the same reason;
   - `SENTRY_DSN` is empty;
   - `SPOTIFY_BASE_URL` points Spotify at this machine;
-  - `SHUFFIFY_ALLOW_SCHEMA_DRIFT` is unset.
+  - `RACCOON_ALLOW_SCHEMA_DRIFT` is unset.
 
   The refusal is a `HarnessSafetyError`, not a `ValueError`, because
   `create_app()` logs and continues past a `ValueError` for non-production
@@ -189,7 +189,7 @@ Spotify) cannot reach Spotify or production at all.
   checks both URLs before it. The services must already be up (CI's service
   containers have health checks). The script also unsets every `PG*`
   variable, so its own `psql`/`createdb` calls cannot be redirected.
-- **Spotify is pointed at this machine** (`shuffify/spotify/endpoints.py`).
+- **Spotify is pointed at this machine** (`raccoon/spotify/endpoints.py`).
   The harness sets `SPOTIFY_BASE_URL=http://127.0.0.1:8900`. That one setting
   moves the three Spotify hosts the app uses to that origin, with their paths
   unchanged:
@@ -212,7 +212,7 @@ Spotify) cannot reach Spotify or production at all.
   - `setup` logs in through the local `/authorize`.
   - With it unset, every URL is byte-for-byte the production one
     (`tests/test_spotify_endpoints.py`).
-- **Google is pointed at this machine** (`shuffify/services/google_oidc.py`).
+- **Google is pointed at this machine** (`raccoon/services/google_oidc.py`).
   The harness sets `GOOGLE_BASE_URL=http://127.0.0.1:8901`, which moves both
   Google hosts the app uses, sign-in (`/o/oauth2/v2/auth`) and the token
   endpoint (`/token`), to that origin with their paths unchanged. The fake
@@ -235,7 +235,7 @@ Spotify) cannot reach Spotify or production at all.
 ## The fake Spotify
 
 `harness/fake_spotify/` is a small Flask app standing in for all three Spotify
-hosts at one origin. It answers every call shuffify makes:
+hosts at one origin. It answers every call raccoon.fm makes:
 
 | Spotify host | Paths |
 |---|---|
@@ -243,8 +243,8 @@ hosts at one origin. It answers every call shuffify makes:
 | `api.spotify.com` | `/v1/me`, `/v1/me/playlists` (GET, POST), `/v1/playlists/{id}` (GET, PUT), `/v1/playlists/{id}/items` (GET, POST, PUT, DELETE), `/v1/tracks/{id}`, `/v1/search` |
 | `open.spotify.com` | `/embed/playlist/{id}`, `/playlist/{id}` (the scraper's pages) |
 
-Its rule: **shuffify decides which calls it serves, Spotify's documentation
-decides how each behaves.** It was never written from what shuffify expects,
+Its rule: **raccoon.fm decides which calls it serves, Spotify's documentation
+decides how each behaves.** It was never written from what raccoon.fm expects,
 because a fake built that way agrees with the app's mistakes.
 
 - **Shapes.** `scripts/extract-spotify-shapes.py` pulls the structure of
@@ -253,7 +253,7 @@ because a fake built that way agrees with the app's mistakes.
   descriptions or values), their scopes and whether each is deprecated, out
   of Spotify's published OpenAPI schema into
   `harness/fake_spotify/shapes.json`, which is committed. A test fails if
-  shuffify calls a deprecated operation.
+  raccoon.fm calls a deprecated operation.
   - The fake models a Development Mode app, so the fields Spotify removed
     for those apps are left out (`DEV_MODE_REMOVED` in `shapes.py`).
   - Where Spotify is known to differ from its schema, `shapes.py` corrects
@@ -309,16 +309,16 @@ because a fake built that way agrees with the app's mistakes.
 - **Profile.** It models a Spotify Development Mode app: the field changes
   for those apps apply, and the endpoints removed for them
   (`POST /users/{id}/playlists`, `GET /tracks`) are not served. Nor is
-  `GET /audio-features`, which Spotify withholds from them and shuffify does
+  `GET /audio-features`, which Spotify withholds from them and raccoon.fm does
   not call. A call to one is recorded as a violation.
 - **The real client is held to it.** `tests/test_fake_spotify_client_contract.py`
-  runs shuffify's own `SpotifyAuthManager`, `SpotifyAPI` and scraper, unmocked,
-  against the fake on a loopback socket, with every Spotify URL shuffify
+  runs raccoon.fm's own `SpotifyAuthManager`, `SpotifyAPI` and scraper, unmocked,
+  against the fake on a loopback socket, with every Spotify URL raccoon.fm
   builds (listed in `tests/spotify_urls.py`) repointed there. A test fails on
   a retry backoff, because it means the client misread a documented
   response; on anything the fake recorded; and on a lookup of any other
   host or a connection to anywhere but the fake. A test in
-  `tests/test_spotify_endpoints.py` scans every shuffify module and class
+  `tests/test_spotify_endpoints.py` scans every raccoon.fm module and class
   for a Spotify URL missing from that list.
 - **Seeded state** (`seed.json`). Seven users, `alice` to `grace`, which is
   more than Spotify's five-user cap for Development Mode apps. A generated

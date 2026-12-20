@@ -7,12 +7,12 @@ from unittest.mock import patch
 
 import pytest
 
-from shuffify.models.activity_email import ActivityEmailPreference
-from shuffify.models.agent_preview import AgentPreview
-from shuffify.models.db import WorkspaceSettings, db
-from shuffify.services import activity_deliveries, agent_read, agent_writes
-from shuffify.services.owner import settings
-from shuffify.services.user_settings_service import UserSettingsService
+from raccoon.models.activity_email import ActivityEmailPreference
+from raccoon.models.agent_preview import AgentPreview
+from raccoon.models.db import WorkspaceSettings, db
+from raccoon.services import activity_deliveries, agent_read, agent_writes
+from raccoon.services.owner import settings
+from raccoon.services.user_settings_service import UserSettingsService
 from tests.routes.test_activity_email import choose
 from tests.routes.test_agent_confirmed_changes import set_write
 from tests.routes.test_agent_connections import create, sign_in
@@ -312,7 +312,7 @@ def test_destination_defaults_are_reviewed_without_exposing_retired_values(db_ap
 
 def test_web_patch_rejects_revision_stale_after_owner_client_and_invalidates_pending_review(db_app):
     owner, workspace, token = connect(db_app)
-    with patch("shuffify.routes.require_auth", autospec=True, return_value=object()):
+    with patch("raccoon.routes.require_auth", autospec=True, return_value=object()):
         browser = owner.get("/api/settings").json
         assert browser["revision"] == call(db_app, token, "get_settings")["data"]["revision"]
         args = {"expected_revision": browser["revision"], "auto_snapshot_enabled": False}

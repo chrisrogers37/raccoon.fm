@@ -4,7 +4,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from shuffify.services.workshop_finalize_service import WorkshopFinalizeResult
+from raccoon.services.workshop_finalize_service import WorkshopFinalizeResult
 from tests.paths import api_path
 from tests.workspaces import connected_workspace_stub
 
@@ -42,13 +42,13 @@ def test_actual_csrf_rejection_preserves_source_contract(
     inspect_only,
 ):
     with (
-        patch("shuffify.routes.require_auth") as auth,
-        patch(f"shuffify.routes.{module}.WorkshopFinalizeService") as service,
+        patch("raccoon.routes.require_auth") as auth,
+        patch(f"raccoon.routes.{module}.WorkshopFinalizeService") as service,
         patch(
-            "shuffify.services.activity_log_service.ActivityLogService.log"
+            "raccoon.services.activity_log_service.ActivityLogService.log"
         ) as activity,
         patch(
-            "shuffify.services.pending_raid_service.PendingRaidService.complete_finalize"
+            "raccoon.services.pending_raid_service.PendingRaidService.complete_finalize"
         ) as transition,
     ):
         response = csrf_client.post(
@@ -78,7 +78,7 @@ def test_actual_csrf_rejection_preserves_source_contract(
     assert any(
         expected_reason in record.getMessage()
         for record in caplog.records
-        if record.name == "shuffify.error_handlers"
+        if record.name == "raccoon.error_handlers"
     )
     auth.assert_not_called()
     service.assert_not_called()
@@ -99,9 +99,9 @@ def test_valid_csrf_allows_readonly_finalizer_inspection(
         "source123", "Source", "not_required", "Already verified", extra={count_key: 1}
     )
     with (
-        patch("shuffify.routes.require_auth", return_value=Mock()),
-        patch("shuffify.routes.get_db_workspace", return_value=connected_workspace_stub(id=1)),
-        patch(f"shuffify.routes.{module}.WorkshopFinalizeService") as service,
+        patch("raccoon.routes.require_auth", return_value=Mock()),
+        patch("raccoon.routes.get_db_workspace", return_value=connected_workspace_stub(id=1)),
+        patch(f"raccoon.routes.{module}.WorkshopFinalizeService") as service,
     ):
         finalize = getattr(service.return_value, method)
         finalize.return_value = expected

@@ -5,7 +5,7 @@ Covers split_locked_tracks and reassemble_with_locks.
 """
 
 
-from shuffify.shuffle_algorithms.utils import (
+from raccoon.shuffle_algorithms.utils import (
     reassemble_with_locks,
     split_locked_tracks,
 )

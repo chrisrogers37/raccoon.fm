@@ -4,7 +4,7 @@ import { ApiRequestError, isOutcomeUnknown } from "../../api/errors";
 import { useServices } from "../../auth/SessionProvider";
 import { Button, Field, Select } from "../../components/ui/controls";
 import type { AgentAccount } from "./AgentSetup";
-import { agentAccess, decide, readConsent } from "./model";
+import { agentAccess, cliDisplayName, decide, readConsent } from "./model";
 import type { Consent } from "./model";
 
 const expired = "This request has expired or was already used. Start it again from your client.";
@@ -32,7 +32,7 @@ function ConsentRequest({ request, account }: { request: string; account: AgentA
   const [busy, setBusy] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const destination = consent?.client_name === "Claude" ? "claude.ai" : "your local computer";
-  const cli = consent?.client_name === "Raccoon CLI";
+  const cli = consent?.client_name === cliDisplayName;
   const deciding = useRef(false);
   const lifetime = useRef<AbortSignal | null>(null);
 

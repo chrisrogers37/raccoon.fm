@@ -5,8 +5,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from shuffify.services.operations.journal import OperationDeferred, ReadRetryExhausted
-from shuffify.spotify.exceptions import SpotifyWriteRejectedError
+from raccoon.services.operations.journal import OperationDeferred, ReadRetryExhausted
+from raccoon.spotify.exceptions import SpotifyWriteRejectedError
 from tests.services.operations.test_crash_recovery import Crash, World, uri
 from tests.services.operations.test_restore_command import restoration as restoration
 from tests.services.operations.test_routine_commands import routine as routine
@@ -306,7 +306,7 @@ def test_compensation_started_while_the_forward_write_still_lags_keeps_the_forwa
 
 
 def test_a_dispatched_batch_under_an_earlier_snapshot_is_never_replayed_as_settled():
-    from shuffify.services.operations.recovery import reconcile_resource
+    from raccoon.services.operations.recovery import reconcile_resource
 
     first, second = {"uris": [uri(1)]}, {"uris": [uri(2)]}
     states = [{"track_uris": [], "metadata": {}}, {"track_uris": [uri(1)], "metadata": {}}]
@@ -324,7 +324,7 @@ def test_a_dispatched_batch_under_an_earlier_snapshot_is_never_replayed_as_settl
 
 
 def test_metadata_scope_never_treats_a_snapshot_as_staleness_evidence():
-    from shuffify.services.operations.recovery import CHANGED, CURRENT, observation_verdict
+    from raccoon.services.operations.recovery import CHANGED, CURRENT, observation_verdict
 
     older = {"scope": "metadata", "metadata": {"name": "Old"}}
     newer = {"scope": "metadata", "metadata": {"name": "New"}}
@@ -335,9 +335,9 @@ def test_metadata_scope_never_treats_a_snapshot_as_staleness_evidence():
 def test_paired_reads_that_disagree_after_a_write_defer_instead_of_failing(monkeypatch):
     from types import SimpleNamespace
 
-    from shuffify.services.operations.control import read_retry_delay
-    from shuffify.services.operations.runtime import OperationRuntime
-    from shuffify.services.workshop_commit_service import WorkshopCommitService
+    from raccoon.services.operations.control import read_retry_delay
+    from raccoon.services.operations.runtime import OperationRuntime
+    from raccoon.services.workshop_commit_service import WorkshopCommitService
 
     reads = iter([SimpleNamespace(track_uris=(uri(1),), snapshot_id="new"),
                   SimpleNamespace(track_uris=(uri(1),), snapshot_id="old")])
@@ -449,7 +449,7 @@ def test_a_baseline_frozen_during_lag_still_matches_the_acknowledged_snapshot():
 
 
 def test_a_baseline_read_under_an_unknown_snapshot_is_still_a_changed_baseline():
-    from shuffify.services.operations.journal import NeedsAttention
+    from raccoon.services.operations.journal import NeedsAttention
 
     world = lagging(BASELINE, reads=0)
     journal = world.journal()
@@ -463,8 +463,8 @@ def test_a_baseline_read_under_an_unknown_snapshot_is_still_a_changed_baseline()
 
 
 def test_a_page_total_that_moves_between_pages_is_a_changed_read_not_a_malformed_one(monkeypatch):
-    from shuffify.services import workshop_commit_service as module
-    from shuffify.services.workshop_commit_service import (
+    from raccoon.services import workshop_commit_service as module
+    from raccoon.services.workshop_commit_service import (
         IncompletePlaylistRead,
         PlaylistChangedDuringRead,
         WorkshopCommitService,

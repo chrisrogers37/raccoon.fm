@@ -6,9 +6,9 @@ from datetime import timedelta
 import jsonschema
 from sqlalchemy import select
 
-from shuffify.models.db import JobExecution, db
-from shuffify.models.routine_graph import RoutineGraphNodeRun, RoutineGraphRun
-from shuffify.services import agent_read
+from raccoon.models.db import JobExecution, db
+from raccoon.models.routine_graph import RoutineGraphNodeRun, RoutineGraphRun
+from raccoon.services import agent_read
 from tests.routes.test_agent_routine_run import worker as worker
 from tests.routes.test_mcp_read_tools import call
 from tests.routes.test_mcp_writes import _token

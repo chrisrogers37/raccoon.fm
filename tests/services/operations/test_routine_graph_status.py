@@ -2,10 +2,10 @@
 
 from copy import deepcopy
 
-from shuffify.models import db
-from shuffify.services.operations.commands.routine_facts import proves_playlist_write
-from shuffify.services.routine_graph_activation import accept_reviewed_graph, review_graph
-from shuffify.services.routine_graph_runtime import advance_graphs
+from raccoon.models import db
+from raccoon.services.operations.commands.routine_facts import proves_playlist_write
+from raccoon.services.routine_graph_activation import accept_reviewed_graph, review_graph
+from raccoon.services.routine_graph_runtime import advance_graphs
 from tests.conftest import db_app, sample_token  # noqa: F401
 from tests.services.operations.test_routine_commands import routine  # noqa: F401
 from tests.services.operations.test_routine_graph_runtime import (

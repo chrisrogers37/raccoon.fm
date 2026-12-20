@@ -6,15 +6,15 @@ from dataclasses import FrozenInstanceError, replace
 
 import pytest
 
-from shuffify.services.executors.base_executor import JobExecutionError
-from shuffify.services.operations.journal import NeedsAttention
+from raccoon.services.executors.base_executor import JobExecutionError
+from raccoon.services.operations.journal import NeedsAttention
 from tests.services.operations.test_collect_drip_executors import Runtime
 from tests.services.operations.test_crash_recovery import Crash, World, uri
 from tests.services.operations.test_routine_commands import routine as routine
 
 
 def module():
-    return importlib.import_module("shuffify.services.operations.executors.unarchive")
+    return importlib.import_module("raccoon.services.operations.executors.unarchive")
 
 
 @pytest.fixture
@@ -204,7 +204,7 @@ def test_cached_preparation_resumes_without_expanding_ordered_requests(world):
 def test_source_rejection_propagates_without_helper_compensation_or_false_success(world):
     from types import SimpleNamespace
 
-    from shuffify.spotify.exceptions import SpotifyWriteRejectedError
+    from raccoon.spotify.exceptions import SpotifyWriteRejectedError
 
     runtime = Runtime(world)
     request = runtime.http._session.request
@@ -227,7 +227,7 @@ def test_source_rejection_propagates_without_helper_compensation_or_false_succes
 def test_rate_limit_control_keeps_both_plans_and_does_no_io_before_the_retry_hint(world):
     from types import SimpleNamespace
 
-    from shuffify.services.operations.journal import OperationDeferred
+    from raccoon.services.operations.journal import OperationDeferred
 
     runtime = Runtime(world)
     request = runtime.http._session.request
@@ -256,8 +256,8 @@ def test_no_outer_observer_never_dispatches_either_phase(world):
 
 @pytest.mark.parametrize("denied", ["target", "archive"])
 def test_real_runtime_freshly_authorizes_both_move_resources_before_dispatch(routine, denied):
-    from shuffify.services.operations.runtime import OperationRuntime
-    from shuffify.services.playlist_service import PlaylistAccessError
+    from raccoon.services.operations.runtime import OperationRuntime
+    from raccoon.services.playlist_service import PlaylistAccessError
 
     factory = routine.factory
 
@@ -285,8 +285,8 @@ def test_real_runtime_freshly_authorizes_both_move_resources_before_dispatch(rou
 
 
 def test_real_runtime_verifies_all_pages_and_returns_only_local_action_data(routine):
-    from shuffify.models.db import ActivityLog, PendingRaidTrack, PlaylistSnapshot
-    from shuffify.services.operations.runtime import OperationRuntime
+    from raccoon.models.db import ActivityLog, PendingRaidTrack, PlaylistSnapshot
+    from raccoon.services.operations.runtime import OperationRuntime
 
     requested = [uri(index + 10) for index in range(201)]
     routine.world.playlists["archive"]["track_uris"] = requested * 2

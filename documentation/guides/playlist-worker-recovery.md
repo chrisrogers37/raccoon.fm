@@ -143,16 +143,16 @@ scripts/harness.sh e2e --fail-on-skip -k test_verified_partial_hold_survives_rev
 scripts/harness.sh down
 ```
 
-[journal]: ../../shuffify/services/operations/journal.py
-[recovery]: ../../shuffify/services/operations/recovery.py
-[resources]: ../../shuffify/services/operations/executors/resources.py
-[runtime]: ../../shuffify/services/operations/runtime.py
-[worker]: ../../shuffify/worker.py
-[logs]: ../../shuffify/services/operations/diagnostics.py
-[rotate]: ../../shuffify/services/operations/executors/rotate.py
-[hold]: ../../shuffify/routes/operations.py "playlist_operation_review"
-[restore]: ../../shuffify/routes/operations.py "operation_restore_context"
-[schedule]: ../../shuffify/services/scheduled_admission.py "ineligible_fire"
+[journal]: ../../raccoon/services/operations/journal.py
+[recovery]: ../../raccoon/services/operations/recovery.py
+[resources]: ../../raccoon/services/operations/executors/resources.py
+[runtime]: ../../raccoon/services/operations/runtime.py
+[worker]: ../../raccoon/worker.py
+[logs]: ../../raccoon/services/operations/diagnostics.py
+[rotate]: ../../raccoon/services/operations/executors/rotate.py
+[hold]: ../../raccoon/routes/operations.py "playlist_operation_review"
+[restore]: ../../raccoon/routes/operations.py "operation_restore_context"
+[schedule]: ../../raccoon/services/scheduled_admission.py "ineligible_fire"
 [empty]: ../../tests/services/operations/test_routine_commands.py "test_exhausted_verification_without_writes_does_not_hold_playlists"
 [prefix]: ../../tests/services/operations/test_routine_commands.py "test_interrupted_swap_only_compensates_a_partial_swap_on_read_exhaustion"
 [edit]: ../../tests/services/operations/test_crash_recovery.py "test_compensation_never_restores_over_an_external_edit"

@@ -14,13 +14,13 @@ from unittest.mock import MagicMock, patch
 import pytest
 import requests
 
-from shuffify.services.auth_service import AuthenticationError
-from shuffify.services.executors.base_executor import JobExecutionError
-from shuffify.services.playlist_service import PlaylistAccessError, PlaylistService
-from shuffify.spotify.api import SpotifyAPI
-from shuffify.spotify.auth import SpotifyAuthManager, TokenInfo
-from shuffify.spotify.credentials import SpotifyCredentials
-from shuffify.spotify.exceptions import (
+from raccoon.services.auth_service import AuthenticationError
+from raccoon.services.executors.base_executor import JobExecutionError
+from raccoon.services.playlist_service import PlaylistAccessError, PlaylistService
+from raccoon.spotify.api import SpotifyAPI
+from raccoon.spotify.auth import SpotifyAuthManager, TokenInfo
+from raccoon.spotify.credentials import SpotifyCredentials
+from raccoon.spotify.exceptions import (
     SpotifyAPIError,
     SpotifyAppRejected,
     SpotifyForbiddenError,
@@ -31,7 +31,7 @@ from shuffify.spotify.exceptions import (
     SpotifyUserNotAllowed,
     spotify_failure_of,
 )
-from shuffify.spotify.http_client import SpotifyHTTPClient
+from raccoon.spotify.http_client import SpotifyHTTPClient
 
 NOT_REGISTERED = "User not registered in the Developer Dashboard"
 OAUTH_FAILURES = [("invalid_client", SpotifyAppRejected), ("invalid_grant", SpotifyGrantRevoked)]
@@ -80,7 +80,7 @@ def _api(responses, hook=None):
 @pytest.mark.parametrize("error, failure", OAUTH_FAILURES)
 def test_a_refused_refresh_raises_the_failure_its_oauth_error_names(manager, error, failure):
     body = {"error": error, "error_description": "Refused for the test"}
-    with patch("shuffify.spotify.auth.requests.post", return_value=_response(400, body)):
+    with patch("raccoon.spotify.auth.requests.post", return_value=_response(400, body)):
         with pytest.raises(failure) as raised:
             manager.refresh_token(_token(-1))
     assert (raised.value.error, raised.value.error_description) == (error, "Refused for the test")
@@ -90,7 +90,7 @@ def test_a_refused_refresh_raises_the_failure_its_oauth_error_names(manager, err
 @pytest.mark.parametrize("error, failure", OAUTH_FAILURES)
 def test_a_refused_code_exchange_raises_the_failure_its_oauth_error_names(manager, error, failure):
     body = {"error": error, "error_description": "Refused for the test"}
-    with patch("shuffify.spotify.auth.requests.post", return_value=_response(400, body)):
+    with patch("raccoon.spotify.auth.requests.post", return_value=_response(400, body)):
         with pytest.raises(failure) as raised:
             manager.exchange_code("code", code_verifier="verifier", redirect_uri=REDIRECT)
     assert (raised.value.error, raised.value.error_description) == (error, "Refused for the test")
@@ -106,7 +106,7 @@ def test_a_refused_code_exchange_raises_the_failure_its_oauth_error_names(manage
     ],
 )
 def test_any_other_refused_token_request_stays_a_plain_token_error(manager, body):
-    with patch("shuffify.spotify.auth.requests.post", return_value=_response(400, body)):
+    with patch("raccoon.spotify.auth.requests.post", return_value=_response(400, body)):
         with pytest.raises(SpotifyTokenError) as raised:
             manager.refresh_token(_token(-1))
     assert type(raised.value) is SpotifyTokenError

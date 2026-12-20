@@ -1,18 +1,19 @@
 """Exercise confirmation through /mcp and the real Workshop queue with offline Spotify data."""
 
+import gzip
 import json
 from datetime import timedelta
 
 import pytest
 from sqlalchemy import select
 
-from shuffify.models.agent_grant import AgentHistory
-from shuffify.models.agent_preview import AgentPreview
-from shuffify.models.db import JobExecution, Schedule, UpstreamSource, Workspace, db
-from shuffify.services import agent_grants, agent_playlist_targets, agent_writes
-from shuffify.services.agent_read import parse_ref
-from shuffify.services.operations.commands.registry import COMMAND_HANDLERS
-from shuffify.worker import OperationWorker
+from raccoon.models.agent_grant import AgentHistory
+from raccoon.models.agent_preview import AgentPreview
+from raccoon.models.db import JobExecution, Schedule, UpstreamSource, Workspace, db
+from raccoon.services import agent_grants, agent_playlist_targets, agent_writes
+from raccoon.services.agent_read import parse_ref
+from raccoon.services.operations.commands.registry import COMMAND_HANDLERS
+from raccoon.worker import OperationWorker
 from tests.playlist_setup_fixtures import TARGET, SetupSpotify, add_link
 from tests.routes.test_agent_confirmed_changes import set_write
 from tests.routes.test_agent_connections import create, sign_in
@@ -35,6 +36,25 @@ def worker(monkeypatch):
 
 def tools(app, token):
     return {row["name"]: row for row in rpc(app, token, "tools/list").json["result"]["tools"]}
+
+
+def test_compressed_catalog_tracks_current_permission_per_connection(db_app):
+    client, *_ = sign_in(db_app)
+    grant, token = create(client)
+    _, other = create(client)
+
+    def listed(credential):
+        response = rpc(db_app, credential, "tools/list", headers={"Accept-Encoding": "gzip"})
+        assert response.headers["Content-Encoding"] == "gzip"
+        return json.loads(gzip.decompress(response.data))["result"]["tools"]
+
+    initial = listed(token)
+    set_write(client, grant["ref"], True)
+    assert listed(token) == rpc(db_app, token, "tools/list").json["result"]["tools"]
+    assert listed(token) == initial + agent_writes.definitions()
+    assert listed(other) == initial
+    set_write(client, grant["ref"], False)
+    assert listed(token) == initial
 
 
 @pytest.mark.parametrize("oauth", [False, True])
@@ -257,7 +277,7 @@ def test_confirmed_setup_changes_drip_count_only_without_a_graph(db_app, linked)
 
 
 def test_withdrawal_between_reorder_read_and_storage_cannot_recreate_preview(agent, monkeypatch):
-    from shuffify.services import agent_reorder, workspace_control
+    from raccoon.services import agent_reorder, workspace_control
 
     token = _token(agent)
     context = agent_grants.authenticate(db.session, f"Bearer {token}")
@@ -279,7 +299,7 @@ def test_withdrawal_between_reorder_read_and_storage_cannot_recreate_preview(age
 
 
 def test_spotify_withdrawal_erases_previews_even_though_the_agent_grant_survives(agent):
-    from shuffify.services import account_closure, workspace_control
+    from raccoon.services import account_closure, workspace_control
 
     token = _token(agent)
     args = {"preview_ref": _preview(agent, token)["preview_ref"]}

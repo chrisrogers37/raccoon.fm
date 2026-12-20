@@ -37,7 +37,7 @@ class Callback(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("Referrer-Policy", "no-referrer")
         self.end_headers()
-        self.wfile.write(b"Return to your Raccoon terminal." if recognized else b"Invalid callback.")
+        self.wfile.write(b"Return to your raccoon.fm terminal." if recognized else b"Invalid callback.")
 
 
 class Listener(HTTPServer):

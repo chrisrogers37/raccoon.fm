@@ -2,7 +2,7 @@
 
 ``scripts/harness.sh e2e`` runs these as a harness process (empty environment,
 network guard on, only the harness's own ports reachable), with
-SHUFFIFY_E2E_APP_URL, SHUFFIFY_E2E_FAKE_URL and SHUFFIFY_E2E_FAKE_GOOGLE_URL
+RACCOON_E2E_APP_URL, RACCOON_E2E_FAKE_URL and RACCOON_E2E_FAKE_GOOGLE_URL
 naming the harness app, the fake Spotify and the fake Google. A plain
 ``pytest tests/`` has none of them, so nothing here is collected.
 
@@ -31,11 +31,11 @@ from sqlalchemy.pool import NullPool
 from config import HarnessConfig
 from harness.connection_check import unregistered_apps
 from harness.fake_spotify.store import spotify_id
-from shuffify.services.worker_control import WorkerControlClient
+from raccoon.services.worker_control import WorkerControlClient
 
-APP = os.environ.get("SHUFFIFY_E2E_APP_URL", "")
-FAKE = os.environ.get("SHUFFIFY_E2E_FAKE_URL", "")
-FAKE_GOOGLE = os.environ.get("SHUFFIFY_E2E_FAKE_GOOGLE_URL", "")
+APP = os.environ.get("RACCOON_E2E_APP_URL", "")
+FAKE = os.environ.get("RACCOON_E2E_FAKE_URL", "")
+FAKE_GOOGLE = os.environ.get("RACCOON_E2E_FAKE_GOOGLE_URL", "")
 
 if not (APP and FAKE and FAKE_GOOGLE):
     collect_ignore_glob = ["test_*.py"]
@@ -129,7 +129,7 @@ def reset_harness() -> None:
     libpq exactly as that check read it. First, every Spotify app the
     database holds must be one the fake Spotify registered.
     """
-    if not getattr(socket, "SHUFFIFY_NETGUARD_ACTIVE", False):
+    if not getattr(socket, "RACCOON_NETGUARD_ACTIVE", False):
         raise RuntimeError("the harness is reset only with the network guard loaded: run scripts/harness.sh e2e")
     HarnessConfig.assert_safe()
 
@@ -372,9 +372,9 @@ def alice(fake):
 def hold_playlist_lock(playlist_id):
     """Hold a playlist's advisory lock on a connection of our own, as a routine run or a Workshop save holds it.
 
-    The key is the one shuffify.services.playlist_lock takes; leaving the block releases it and closes the
+    The key is the one raccoon.services.playlist_lock takes; leaving the block releases it and closes the
     connection."""
-    from shuffify.services.playlist_lock import _playlist_lock_key
+    from raccoon.services.playlist_lock import _playlist_lock_key
 
     HarnessConfig.assert_safe()
     engine = create_engine(HarnessConfig.SQLALCHEMY_DATABASE_URI, poolclass=NullPool)

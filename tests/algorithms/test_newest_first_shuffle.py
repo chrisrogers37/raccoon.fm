@@ -7,7 +7,7 @@ Tests cover date-based sorting, jitter behavior, and edge cases.
 
 import pytest
 
-from shuffify.shuffle_algorithms.newest_first import NewestFirstShuffle
+from raccoon.shuffle_algorithms.newest_first import NewestFirstShuffle
 
 
 class TestNewestFirstShuffleProperties:

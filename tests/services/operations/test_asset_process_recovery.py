@@ -11,9 +11,9 @@ import pytest
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import ActivityLog, BlockingIncidentAlert, PlaylistPair, db
-from shuffify.services.operations.commands.asset_capture import capture_asset
-from shuffify.services.operations.repository import OperationRepository
+from raccoon.models.db import ActivityLog, BlockingIncidentAlert, PlaylistPair, db
+from raccoon.services.operations.commands.asset_capture import capture_asset
+from raccoon.services.operations.repository import OperationRepository
 from tests.services.operations.test_creation_executor import CreationWorld
 from tests.workspaces import new_workspace
 
@@ -25,12 +25,12 @@ from urllib.parse import urlsplit
 import requests
 from config import TestConfig
 TestConfig.SQLALCHEMY_DATABASE_URI = sys.argv[1]
-from shuffify import create_app
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.operations.commands.assets import HANDLERS
-from shuffify.spotify.api import SpotifyAPI
-from shuffify.spotify.auth import TokenInfo
-from shuffify.worker import OperationWorker
+from raccoon import create_app
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.operations.commands.assets import HANDLERS
+from raccoon.spotify.api import SpotifyAPI
+from raccoon.spotify.auth import TokenInfo
+from raccoon.worker import OperationWorker
 from tests.services.operations.test_creation_executor import CreationWorld
 app = create_app('testing')
 statefile, mode, operation_id = Path(sys.argv[2]), sys.argv[3], int(sys.argv[4])

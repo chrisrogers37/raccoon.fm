@@ -8,7 +8,7 @@ and repr.
 import pytest
 from sqlalchemy.exc import IntegrityError
 
-from shuffify.models.db import PlaylistPreference, db
+from raccoon.models.db import PlaylistPreference, db
 from tests.workspaces import new_workspace
 
 

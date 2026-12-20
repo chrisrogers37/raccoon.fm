@@ -8,8 +8,8 @@ import pytest
 from requests import Response
 from sqlalchemy import select
 
-from shuffify.models.db import JobExecution, db
-from shuffify.services.agent_read import make_ref, parse_ref
+from raccoon.models.db import JobExecution, db
+from raccoon.services.agent_read import make_ref, parse_ref
 from tests.routes.live_review_helpers import serving
 from tests.routes.test_agent_routine_run import _args, _browser, _dispatch, _friday
 from tests.routes.test_agent_routine_run import worker as worker

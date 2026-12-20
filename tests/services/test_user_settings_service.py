@@ -6,8 +6,8 @@ Tests cover get-or-create, update, validation, and convenience methods.
 
 import pytest
 
-from shuffify.models.db import DEFAULT_SNAPSHOTS_LIMIT, WorkspaceSettings, db
-from shuffify.services.user_settings_service import (
+from raccoon.models.db import DEFAULT_SNAPSHOTS_LIMIT, WorkspaceSettings, db
+from raccoon.services.user_settings_service import (
     UserSettingsError,
     UserSettingsService,
 )

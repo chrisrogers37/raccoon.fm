@@ -9,11 +9,11 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import JobExecution, RoutineActivationReceipt, db
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.schedule_fire_outcomes import process_scheduled_fire
-from shuffify.services.scheduled_admission import GRACE_SECONDS, admit_scheduled, build_cadence, recoverable_fire
-from shuffify.services.worker_scheduler import WorkerScheduler
+from raccoon.models.db import JobExecution, RoutineActivationReceipt, db
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.schedule_fire_outcomes import process_scheduled_fire
+from raccoon.services.scheduled_admission import GRACE_SECONDS, admit_scheduled, build_cadence, recoverable_fire
+from raccoon.services.worker_scheduler import WorkerScheduler
 from tests.services.operations.test_scheduled_admission import NOW
 from tests.services.operations.test_scheduled_admission import schedule as schedule
 
@@ -28,7 +28,7 @@ def scheduler_clock(monkeypatch):
             return clock[0].astimezone(tz)
 
     monkeypatch.setattr("apscheduler.schedulers.base.datetime", ClockedDateTime)
-    monkeypatch.setattr("shuffify.services.schedule_notifications.now_utc", lambda: clock[0])
+    monkeypatch.setattr("raccoon.services.schedule_notifications.now_utc", lambda: clock[0])
     return clock
 
 
@@ -69,7 +69,7 @@ def test_restart_recovers_one_daily_slot_inside_grace_and_deduplicates(
     def forbidden(*args, **kwargs):
         raise AssertionError("Schedule admission must remain local-only")
 
-    monkeypatch.setattr("shuffify.spotify.api.SpotifyAPI.__init__", forbidden)
+    monkeypatch.setattr("raccoon.spotify.api.SpotifyAPI.__init__", forbidden)
     monkeypatch.setattr("requests.sessions.Session.request", forbidden)
     with runtime(db_app, repository, scheduler_clock) as first:
         assert first.ready.wait(2)
@@ -318,14 +318,14 @@ def test_hourly_cron_keeps_elapsed_minimum_across_fractional_dst_and_restart(sch
 def test_workspace_pause_and_resume_skip_the_paused_slot_across_worker_restart(
     schedule, db_app, scheduler_clock, monkeypatch,
 ):
-    from shuffify.services.workspace_control import set_workspace_paused
+    from raccoon.services.workspace_control import set_workspace_paused
 
     class ControlDateTime(datetime):
         @classmethod
         def now(cls, tz=None):
             return scheduler_clock[0].astimezone(tz)
 
-    monkeypatch.setattr("shuffify.services.workspace_control.datetime", ControlDateTime)
+    monkeypatch.setattr("raccoon.services.workspace_control.datetime", ControlDateTime)
     schedule.definition_changed_at = schedule.created_at
     db.session.commit()
     repository = OperationRepository()
@@ -348,7 +348,7 @@ def test_workspace_pause_and_resume_skip_the_paused_slot_across_worker_restart(
             assert original.wait_applied(original.request_refresh(), 2)
 
         with monkeypatch.context() as mock:
-            mock.setattr("shuffify.services.schedule_notifications.poke", refresh)
+            mock.setattr("raccoon.services.schedule_notifications.poke", refresh)
             transition(True)
         assert registration(original) is None
 

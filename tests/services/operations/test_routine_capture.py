@@ -9,9 +9,9 @@ from pydantic import ValidationError
 from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import PlaylistPair, RaidPlaylistLink, Schedule, TrackLock, UpstreamSource, Workspace, db
-from shuffify.services.live_review_scope import direct_parts, direct_scope, routine_parts, schedule_scope
-from shuffify.spotify.api import SpotifyAPI
+from raccoon.models.db import PlaylistPair, RaidPlaylistLink, Schedule, TrackLock, UpstreamSource, Workspace, db
+from raccoon.services.live_review_scope import direct_parts, direct_scope, routine_parts, schedule_scope
+from raccoon.spotify.api import SpotifyAPI
 from tests.services.operations.test_crash_recovery import uri
 from tests.workspaces import new_workspace
 
@@ -52,7 +52,7 @@ def saved(tmp_path):
 
 
 def capture(saved, **kwargs):
-    from shuffify.services.operations.commands.routine_capture import capture_schedule
+    from raccoon.services.operations.commands.routine_capture import capture_schedule
 
     return capture_schedule(saved.storage, 1, saved.schedule.id, now=saved.now, **kwargs)
 
@@ -80,8 +80,8 @@ def test_all_six_declared_routines_capture_complete_sorted_targets(saved, job_ty
 
 
 def test_only_shuffle_captures_optional_pin_dates(saved):
-    from shuffify.services.operations.commands.routine_capture import CaptureChanged, recapture
-    from shuffify.services.operations.commands.routine_schemas import ScheduleRunCommand
+    from raccoon.services.operations.commands.routine_capture import CaptureChanged, recapture
+    from raccoon.services.operations.commands.routine_schemas import ScheduleRunCommand
 
     date = saved.now - timedelta(days=1)
     saved.locks[0].occurrence_added_at = date
@@ -126,7 +126,7 @@ def test_capture_uses_only_explicit_session_selects_without_spotify_or_autoflush
 
 @pytest.mark.parametrize("owner,schedule_id", [(2, None), (1, 999999)])
 def test_missing_or_foreign_schedule_is_not_found(saved, owner, schedule_id):
-    from shuffify.services.operations.commands.routine_capture import CaptureNotFound, capture_schedule
+    from raccoon.services.operations.commands.routine_capture import CaptureNotFound, capture_schedule
 
     with pytest.raises(CaptureNotFound):
         capture_schedule(saved.storage, owner, schedule_id or saved.schedule.id, now=saved.now)
@@ -173,7 +173,7 @@ def test_foreign_associations_and_other_target_rows_never_enter_configuration(sa
                                                       ("raid_and_drip", "raid_and_drip",
                                                        ["archive", "collection", "target"])])
 def test_direct_review_kind_and_forced_drip_preserve_link(saved, kind, review_kind, targets):
-    from shuffify.services.operations.commands.routine_capture import capture_direct, command_parts, command_scope
+    from raccoon.services.operations.commands.routine_capture import capture_direct, command_parts, command_scope
 
     command = capture_direct(saved.storage, 1, "target", kind, source_playlist_ids=["extra"], now=saved.now)
     rows = {"link": saved.link, "pair": saved.pair, "sources": saved.sources}
@@ -190,7 +190,7 @@ def test_direct_review_kind_and_forced_drip_preserve_link(saved, kind, review_ki
 
 
 def test_review_scope_uses_the_original_saved_routine_builders(saved):
-    from shuffify.services.operations.commands.routine_capture import command_parts, command_scope, require_review
+    from raccoon.services.operations.commands.routine_capture import command_parts, command_scope, require_review
 
     command = capture(saved)
     rows = {"link": saved.link, "pair": saved.pair, "sources": saved.sources}
@@ -201,13 +201,13 @@ def test_review_scope_uses_the_original_saved_routine_builders(saved):
     reviewed = capture(saved, reviewed={"reviewed_scope": scope})
     assert require_review(reviewed) == expected
     changed = capture(saved, reviewed={"reviewed_scope": "0" * 64})
-    from shuffify.services.live_review_scope import ReviewChanged
+    from raccoon.services.live_review_scope import ReviewChanged
     with pytest.raises(ReviewChanged):
         require_review(changed)
 
 
 def test_rotate_digest_normalizes_counts_and_ignores_irrelevant_changes(saved):
-    from shuffify.services.operations.commands.routine_capture import assert_revalidated, configuration_digest
+    from raccoon.services.operations.commands.routine_capture import assert_revalidated, configuration_digest
 
     saved.schedule.job_type = "rotate"
     saved.schedule.algorithm_params = {"rotation_count": "05", "target_size": "010", "protect_count": -2}
@@ -227,7 +227,7 @@ def test_rotate_digest_normalizes_counts_and_ignores_irrelevant_changes(saved):
 
 
 def test_direct_forced_drip_digest_ignores_saved_gate_but_tracks_effective_count(saved):
-    from shuffify.services.operations.commands.routine_capture import (
+    from raccoon.services.operations.commands.routine_capture import (
         CaptureChanged,
         assert_revalidated,
         capture_direct,
@@ -247,7 +247,7 @@ def test_direct_forced_drip_digest_ignores_saved_gate_but_tracks_effective_count
 
 
 def test_per_invalid_step_fallback_preserves_invalid_params_and_valid_raid_equivalences(saved):
-    from shuffify.services.operations.commands.routine_capture import assert_revalidated, configuration_digest
+    from raccoon.services.operations.commands.routine_capture import assert_revalidated, configuration_digest
 
     saved.schedule.job_type = "raid_and_shuffle"
     saved.schedule.algorithm_params = ["invalid"]
@@ -265,7 +265,7 @@ def test_per_invalid_step_fallback_preserves_invalid_params_and_valid_raid_equiv
 
 
 def test_missing_cap_stays_capturable_and_raw_semantic_fallback_ignores_unused_params(saved):
-    from shuffify.services.operations.commands.routine_capture import configuration_digest
+    from raccoon.services.operations.commands.routine_capture import configuration_digest
 
     saved.schedule.job_type = "rotate"
     saved.schedule.algorithm_params = {"rotation_count": 2}
@@ -278,7 +278,7 @@ def test_missing_cap_stays_capturable_and_raw_semantic_fallback_ignores_unused_p
 
 
 def test_dependent_step_revalidation_ignores_already_completed_inputs_but_rejects_its_new_target(saved):
-    from shuffify.services.operations.commands.routine_capture import CaptureChanged, assert_revalidated
+    from raccoon.services.operations.commands.routine_capture import CaptureChanged, assert_revalidated
 
     saved.schedule.job_type = "raid_and_shuffle"
     saved.storage.commit()
@@ -292,7 +292,7 @@ def test_dependent_step_revalidation_ignores_already_completed_inputs_but_reject
 
 
 def test_recapture_reads_current_database_even_when_explicit_session_identity_map_is_stale(saved):
-    from shuffify.services.operations.commands.routine_capture import CaptureChanged, recapture
+    from raccoon.services.operations.commands.routine_capture import CaptureChanged, recapture
 
     before = capture(saved)
     with Session(saved.engine) as another, another.begin():
@@ -304,7 +304,7 @@ def test_recapture_reads_current_database_even_when_explicit_session_identity_ma
 
 
 def test_direct_missing_link_or_sources_has_typed_rejection_and_reviewed_loss_stays_comparable(saved):
-    from shuffify.services.operations.commands.routine_capture import CaptureRejected, capture_direct
+    from raccoon.services.operations.commands.routine_capture import CaptureRejected, capture_direct
 
     saved.storage.delete(saved.link)
     for source in saved.sources:
@@ -322,7 +322,7 @@ def test_direct_missing_link_or_sources_has_typed_rejection_and_reviewed_loss_st
 
 
 def test_direct_none_and_explicit_empty_sources_keep_the_existing_distinction(saved):
-    from shuffify.services.operations.commands.routine_capture import CaptureRejected, capture_direct
+    from raccoon.services.operations.commands.routine_capture import CaptureRejected, capture_direct
 
     default = capture_direct(saved.storage, 1, "target", "raid", now=saved.now)
     assert default.definition.source_playlist_ids is None
@@ -332,7 +332,7 @@ def test_direct_none_and_explicit_empty_sources_keep_the_existing_distinction(sa
 
 
 def test_unreviewed_composite_without_link_can_collect_before_its_drip_failure(saved):
-    from shuffify.services.operations.commands.routine_capture import capture_direct
+    from raccoon.services.operations.commands.routine_capture import capture_direct
 
     saved.storage.delete(saved.link)
     saved.storage.commit()
@@ -381,7 +381,7 @@ def test_source_and_definition_mutation_after_capture_cannot_change_saved_comman
 
 
 def test_changed_declared_job_type_is_a_typed_configuration_rejection(saved):
-    from shuffify.services.operations.commands.routine_capture import CaptureChanged, recapture
+    from raccoon.services.operations.commands.routine_capture import CaptureChanged, recapture
 
     before = capture(saved)
     saved.schedule.job_type = "shuffle"
@@ -392,7 +392,7 @@ def test_changed_declared_job_type_is_a_typed_configuration_rejection(saved):
 
 
 def test_direct_drip_retains_owned_cached_target_name_before_any_spotify_read(saved):
-    from shuffify.services.operations.commands.routine_capture import capture_direct
+    from raccoon.services.operations.commands.routine_capture import capture_direct
 
     command = capture_direct(saved.storage, 1, "target", "drip", now=saved.now)
 
@@ -401,7 +401,7 @@ def test_direct_drip_retains_owned_cached_target_name_before_any_spotify_read(sa
 
 @pytest.mark.parametrize("job_type", ["raid", "shuffle", "raid_and_shuffle", "raid_and_drip", "rotate", "drip"])
 def test_all_saved_review_parts_and_scopes_match_the_existing_builders(saved, job_type):
-    from shuffify.services.operations.commands.routine_capture import command_parts, command_scope
+    from raccoon.services.operations.commands.routine_capture import command_parts, command_scope
 
     saved.schedule.job_type = job_type
     saved.schedule.algorithm_params = {"target_size": 10, "rotation_count": "2"} if job_type == "rotate" else {}
@@ -416,7 +416,7 @@ def test_all_saved_review_parts_and_scopes_match_the_existing_builders(saved, jo
 
 
 def test_expiring_active_lock_changes_only_steps_which_consume_locks(saved):
-    from shuffify.services.operations.commands.routine_capture import CaptureChanged, recapture
+    from raccoon.services.operations.commands.routine_capture import CaptureChanged, recapture
 
     saved.schedule.job_type = "raid_and_shuffle"
     saved.storage.commit()
@@ -428,7 +428,7 @@ def test_expiring_active_lock_changes_only_steps_which_consume_locks(saved):
 
 
 def test_rotation_lock_positions_do_not_change_its_uri_only_scope(saved):
-    from shuffify.services.operations.commands.routine_capture import assert_revalidated, configuration_digest
+    from raccoon.services.operations.commands.routine_capture import assert_revalidated, configuration_digest
 
     saved.schedule.job_type = "rotate"
     saved.schedule.algorithm_params = {"target_size": 10}
@@ -443,7 +443,7 @@ def test_rotation_lock_positions_do_not_change_its_uri_only_scope(saved):
 
 
 def test_source_display_and_resolution_metadata_do_not_change_execution_scope(saved):
-    from shuffify.services.operations.commands.routine_capture import assert_revalidated
+    from raccoon.services.operations.commands.routine_capture import assert_revalidated
 
     before = capture(saved)
     saved.sources[0].source_name = "Renamed"
@@ -456,7 +456,7 @@ def test_source_display_and_resolution_metadata_do_not_change_execution_scope(sa
 
 
 def test_invalid_saved_count_remains_capturable_with_closed_gate_and_selective_fallback(saved):
-    from shuffify.services.operations.commands.routine_capture import configuration_digest
+    from raccoon.services.operations.commands.routine_capture import configuration_digest
 
     saved.schedule.job_type = "drip"
     saved.schedule.algorithm_params = {"drip_count": "invalid"}
@@ -472,7 +472,7 @@ def test_invalid_saved_count_remains_capturable_with_closed_gate_and_selective_f
 
 
 def test_dependent_direct_drip_recapture_does_not_reapply_completed_collect_admission_guards(saved):
-    from shuffify.services.operations.commands.routine_capture import capture_direct, recapture
+    from raccoon.services.operations.commands.routine_capture import capture_direct, recapture
 
     before = capture_direct(saved.storage, 1, "target", "raid_and_drip", now=saved.now)
     for source in saved.sources:

@@ -7,7 +7,7 @@ Tests cover playlist state history management, undo/redo functionality.
 
 import pytest
 
-from shuffify.services import (
+from raccoon.services import (
     PLAYLIST_STATES_KEY,
     AlreadyAtOriginalError,
     NoHistoryError,
@@ -358,7 +358,7 @@ class TestVerifiedHistory:
     def test_selection_copies_lists_and_confirmation_advances_once(self):
         from flask.sessions import SecureCookieSession
 
-        from shuffify.services.state_service import StaleHistoryError
+        from raccoon.services.state_service import StaleHistoryError
 
         session = SecureCookieSession({"playlist_states": {"target": {
             "states": [["a", "a"], ["b"], ["c"]], "current_index": 2,
@@ -377,7 +377,7 @@ class TestVerifiedHistory:
     def test_selection_change_rejected_even_when_index_is_unchanged(self):
         from flask.sessions import SecureCookieSession
 
-        from shuffify.services.state_service import StaleHistoryError
+        from raccoon.services.state_service import StaleHistoryError
 
         session = SecureCookieSession({"playlist_states": {"target": {
             "states": [["a"], ["b"]], "current_index": 1,

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from shuffify.services.workshop_save_plan import plan_workshop_save
+from raccoon.services.workshop_save_plan import plan_workshop_save
 
 VECTORS = json.loads(
     (Path(__file__).parents[1] / "fixtures" / "workshop_save_preflight.json").read_text()
@@ -32,8 +32,13 @@ def _expand_recipe(case):
         baseline[-1] = baseline[0]
     dates = [f"2026-01-01T00:{i // 60:02d}:{i % 60:02d}Z" for i in range(size)]
     if recipe["order"] == "reverse":
-        assert set(recipe) == {"size", "duplicate", "order"}
-        sources = list(reversed(range(size)))
+        assert set(recipe) - {"prefix"} == {"size", "duplicate", "order"}
+        prefix = recipe.get("prefix", size)
+        if "prefix" in recipe:
+            assert type(prefix) is int and prefix in {20, 21}
+        # Reversing 20 or 21 rows takes 19 or 20 range moves, respectively.
+        # That puts the estimates at 743 and 773 requests around the 750 limit.
+        sources = [*reversed(range(prefix)), *range(prefix, size)]
     else:
         assert recipe["order"] == "rotate"
         assert set(recipe) == {"size", "duplicate", "order", "left"}

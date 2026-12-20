@@ -4,9 +4,9 @@ import sys
 
 import pytest
 
-from shuffify.models.db import JobExecution, db
-from shuffify.services.operations.history import HistoryStore
-from shuffify.services.operations.repository import OperationRepository
+from raccoon.models.db import JobExecution, db
+from raccoon.services.operations.history import HistoryStore
+from raccoon.services.operations.repository import OperationRepository
 from tests.routes.test_mcp_playlist_targets import URL
 from tests.routes.test_mcp_read_tools import call
 from tests.routes.test_mcp_writes import worker as worker

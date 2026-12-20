@@ -2,7 +2,7 @@
 
 Spotify's syntax is a comma-separated list of keys, with parentheses to
 select keys inside one (``items(track(name,href))``); selecting inside a list
-applies to every element. That is all shuffify sends, so it is all the fake
+applies to every element. That is all raccoon.fm sends, so it is all the fake
 models. The reference also allows dots (``items.added_by.id``) and a leading
 ``!`` to exclude a key; the fake refuses those with a 400 rather than guess.
 """

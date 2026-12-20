@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
-from shuffify.models.db import ActivityLog, Schedule, db
+from raccoon.models.db import ActivityLog, Schedule, db
 from tests.paths import api_path
 from tests.playlist_setup_fixtures import SetupSpotify
 from tests.workspaces import workspace_of
@@ -35,7 +35,7 @@ def flow(auth_client):
     workspace.spotify_connection.encrypted_refresh_token = "stored-test-token"
     db.session.commit()
     api = SetupSpotify()
-    with patch("shuffify.routes.require_auth", return_value=api, autospec=True):
+    with patch("raccoon.routes.require_auth", return_value=api, autospec=True):
         yield FlaskCalls(auth_client), api
 
 

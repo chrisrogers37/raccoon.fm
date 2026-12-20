@@ -2,7 +2,7 @@
 
 Werkzeug leaves every body to MAX_CONTENT_LENGTH. The app-wide CSRF check
 parses the form of every POST before any auth check, so a form body is held to
-the smaller MAX_FORM_MEMORY_SIZE (shuffify.BoundedRequest), and any other body
+the smaller MAX_FORM_MEMORY_SIZE (raccoon.BoundedRequest), and any other body
 to MAX_CONTENT_LENGTH, which the Workshop's JSON has to fit.
 """
 

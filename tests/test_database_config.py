@@ -1,10 +1,12 @@
-"""Database URL compatibility with the PostgreSQL driver shipped by Shuffify."""
+"""Database URL compatibility with the PostgreSQL driver shipped by raccoon.fm."""
 
 import psycopg2
 import pytest
+from flask import Flask
 from sqlalchemy import create_engine
 
 from config import _resolve_database_url
+from raccoon import _keep_existing_sqlite_database
 
 
 @pytest.mark.parametrize("scheme", ["postgres", "postgresql"])
@@ -77,3 +79,21 @@ def test_missing_database_url_preserves_non_bare_postgres_fallback(
     monkeypatch.delenv("DATABASE_URL", raising=False)
 
     assert _resolve_database_url(fallback) == fallback
+
+
+def test_default_local_database_retains_the_existing_file(monkeypatch, tmp_path):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    app = Flask(__name__, instance_path=str(tmp_path))
+    name = "SQLALCHEMY_DATABASE_URI"
+    app.config[name] = "sqlite:///raccoon_dev.db"
+    _keep_existing_sqlite_database(app)
+    assert app.config[name] == "sqlite:///raccoon_dev.db"
+
+    (tmp_path / "shuffify_dev.db").touch()
+    _keep_existing_sqlite_database(app)
+    assert app.config[name] == "sqlite:///shuffify_dev.db"
+
+    monkeypatch.setenv("DATABASE_URL", "sqlite:///raccoon_dev.db")
+    app.config[name] = "sqlite:///raccoon_dev.db"
+    _keep_existing_sqlite_database(app)
+    assert app.config[name] == "sqlite:///raccoon_dev.db"

@@ -8,16 +8,16 @@ from urllib.parse import urlsplit
 import pytest
 from sqlalchemy import update
 
-from shuffify.models.db import JobExecution, PendingRaidTrack, ScrapedPlaylistCache, db
-from shuffify.services.operations.executors.collect_storage import apply_raid_local
-from shuffify.services.operations.executors.raid import RaidConfig, RaidSource, execute_raid, prepare_raid
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.operations.runtime import OperationRuntime, VerifiedStepError
-from shuffify.services.source_resolver.base import ResolveResult
-from shuffify.services.source_resolver.public_scraper_pathway import ScrapeOutcome
-from shuffify.spotify.api import SpotifyAPI
-from shuffify.spotify.auth import TokenInfo
-from shuffify.spotify.exceptions import SpotifyForbiddenError
+from raccoon.models.db import JobExecution, PendingRaidTrack, ScrapedPlaylistCache, db
+from raccoon.services.operations.executors.collect_storage import apply_raid_local
+from raccoon.services.operations.executors.raid import RaidConfig, RaidSource, execute_raid, prepare_raid
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.operations.runtime import OperationRuntime, VerifiedStepError
+from raccoon.services.source_resolver.base import ResolveResult
+from raccoon.services.source_resolver.public_scraper_pathway import ScrapeOutcome
+from raccoon.spotify.api import SpotifyAPI
+from raccoon.spotify.auth import TokenInfo
+from raccoon.spotify.exceptions import SpotifyForbiddenError
 from tests.services.operations.test_collect_drip_executors import Runtime
 from tests.services.operations.test_crash_recovery import Crash, World, uri
 from tests.workspaces import new_workspace
@@ -45,7 +45,7 @@ def accepted_runtime(db_app, sample_token, monkeypatch):
             source_calls.append(source.id)
             return ResolveResult([uri(2)], 'fixture', False, partial=True)
 
-    monkeypatch.setattr('shuffify.services.operations.executors.raid.SourceResolver', Resolver)
+    monkeypatch.setattr('raccoon.services.operations.executors.raid.SourceResolver', Resolver)
 
     def build():
         lease = repository.claim(operation_id=row.id)
@@ -101,7 +101,7 @@ def test_optional_activity_failure_under_real_observer_cannot_rollback_required_
     def unavailable(*args, **kwargs):
         raise ValueError('activity unavailable')
 
-    monkeypatch.setattr('shuffify.services.activity_log_service.ActivityLogService.log', unavailable)
+    monkeypatch.setattr('raccoon.services.activity_log_service.ActivityLogService.log', unavailable)
     runtime = build()
     with runtime.journal.observe():
         result = collect(runtime, config)
@@ -142,7 +142,7 @@ def test_required_stage_failure_keeps_verified_spotify_facts_for_orchestrator_at
     def fail(*args, **kwargs):
         raise ValueError('mandatory staging unavailable')
 
-    monkeypatch.setattr('shuffify.services.operations.executors.collect_storage.stage_pending', fail)
+    monkeypatch.setattr('raccoon.services.operations.executors.collect_storage.stage_pending', fail)
     runtime = build()
     with runtime.journal.observe(), pytest.raises(VerifiedStepError) as caught:
         collect(runtime, config)
@@ -157,7 +157,7 @@ def test_required_stage_failure_keeps_verified_spotify_facts_for_orchestrator_at
 
 
 def test_crash_after_ack_before_local_receipt_reuses_resolution_and_exact_append(accepted_runtime, monkeypatch):
-    from shuffify.services.operations.executors import collect_common
+    from raccoon.services.operations.executors import collect_common
 
     repository, operation_id, world, build, config, source_calls = accepted_runtime
     verify = collect_common.verify_resources
@@ -186,8 +186,8 @@ def test_crash_after_ack_before_local_receipt_reuses_resolution_and_exact_append
 
 
 def test_required_promotion_failure_keeps_both_verified_drip_orders(accepted_runtime, monkeypatch):
-    from shuffify.services.operations.executors.collect_storage import apply_drip_local
-    from shuffify.services.operations.executors.drip import DripConfig, PendingRow, execute_drip
+    from raccoon.services.operations.executors.collect_storage import apply_drip_local
+    from raccoon.services.operations.executors.drip import DripConfig, PendingRow, execute_drip
 
     repository, operation_id, world, build, config, _source_calls = accepted_runtime
     world.playlists['collection']['track_uris'] = [uri(2), uri(2)]
@@ -201,7 +201,7 @@ def test_required_promotion_failure_keeps_both_verified_drip_orders(accepted_run
     def fail(*args, **kwargs):
         raise ValueError('mandatory promotion unavailable')
 
-    monkeypatch.setattr('shuffify.services.operations.executors.collect_storage.promote_pending', fail)
+    monkeypatch.setattr('raccoon.services.operations.executors.collect_storage.promote_pending', fail)
     runtime = build()
     with runtime.journal.observe(), pytest.raises(VerifiedStepError) as caught:
         runtime.composite_step(
@@ -231,7 +231,7 @@ def test_scraper_preparation_returns_cache_receipt_without_database_mutation(db_
         raise SpotifyForbiddenError('Foreign playlist')
 
     runtime.api.get_playlist_tracks = forbidden
-    monkeypatch.setattr('shuffify.services.source_resolver.public_scraper_pathway.PublicScraperPathway._scrape_embed',
+    monkeypatch.setattr('raccoon.services.source_resolver.public_scraper_pathway.PublicScraperPathway._scrape_embed',
                         lambda *args: ScrapeOutcome([uri(2)], True))
     config = RaidConfig(workspace.id, 'target', sources=(RaidSource(None, 'external', 'upstream'),))
     prepared = prepare_raid(runtime, config, prepare_key='raid.v1')

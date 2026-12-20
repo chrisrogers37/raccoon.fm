@@ -9,9 +9,9 @@ from pydantic import ValidationError
 from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import ActivityLog, PendingRaidTrack, RaidPlaylistLink, db
-from shuffify.services.auth_service import AuthService
-from shuffify.spotify.api import SpotifyAPI
+from raccoon.models.db import ActivityLog, PendingRaidTrack, RaidPlaylistLink, db
+from raccoon.services.auth_service import AuthService
+from raccoon.spotify.api import SpotifyAPI
 from tests.workspaces import new_workspace
 
 A, B, C, D = ["spotify:track:" + value * 22 for value in "abcd"]
@@ -19,11 +19,11 @@ NOW = datetime(2026, 10, 15, 12, tzinfo=timezone.utc)
 
 
 def capture_module():
-    return importlib.import_module("shuffify.services.operations.commands.dismiss_capture")
+    return importlib.import_module("raccoon.services.operations.commands.dismiss_capture")
 
 
 def schemas():
-    return importlib.import_module("shuffify.services.operations.commands.dismiss_schemas")
+    return importlib.import_module("raccoon.services.operations.commands.dismiss_schemas")
 
 
 @pytest.fixture
@@ -290,7 +290,7 @@ def test_required_storage_failure_propagates_without_any_internal_commit(saved, 
 def test_capture_database_error_is_authored_and_control_errors_propagate(saved, monkeypatch):
     from sqlalchemy.exc import OperationalError
 
-    from shuffify.services.operations.repository import LeaseLost
+    from raccoon.services.operations.repository import LeaseLost
 
     def unavailable(*args, **kwargs):
         raise OperationalError("private SQL", {}, Exception("private DB details"))

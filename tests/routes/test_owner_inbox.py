@@ -9,11 +9,11 @@ from threading import Barrier
 import jsonschema
 import pytest
 
-from shuffify.models.db import JobExecution, PendingRaidTrack, RaidPlaylistLink, db
-from shuffify.services import agent_read
-from shuffify.services.owner import inbox as service
-from shuffify.services.owner.inbox import effect
-from shuffify.spotify.exceptions import SpotifyForbiddenError
+from raccoon.models.db import JobExecution, PendingRaidTrack, RaidPlaylistLink, db
+from raccoon.services import agent_read
+from raccoon.services.owner import inbox as service
+from raccoon.services.owner.inbox import effect
+from raccoon.spotify.exceptions import SpotifyForbiddenError
 from tests.routes.test_agent_confirmed_changes import set_write
 from tests.routes.test_agent_connections import create, sign_in
 from tests.routes.test_agent_oauth import ORIGIN
