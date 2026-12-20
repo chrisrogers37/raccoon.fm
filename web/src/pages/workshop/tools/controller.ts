@@ -399,8 +399,11 @@ export function createToolsController(
         (a) => a.class_name === state.algorithm.selected,
       );
     if (!a) return false;
-    if (["NewestFirstShuffle", "AlbumSequenceShuffle", "ArtistSpacingShuffle"].includes(a.class_name)
-        && core.getSnapshot().working.some(row => row.restoredAddition)) {
+    const needsDetails = core.getSnapshot().working.some(row => row.restoredAddition && (
+      a.class_name === "NewestFirstShuffle" || a.class_name === "AlbumSequenceShuffle" ||
+      (a.class_name === "ArtistSpacingShuffle" && !row.track.artists[0]?.trim())
+    ));
+    if (needsDetails) {
       update("algorithm", {
         error: "This draft restored the order without source details. Remove the restored additions and add them again to use this method.",
         message: "",
