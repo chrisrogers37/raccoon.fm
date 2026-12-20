@@ -1,6 +1,6 @@
 // The database is opened only by the isolated recovery adapter. Keep network
 // requests and order encoding outside the lock and the IDB transaction.
-const databaseName = "shuffify.workshop.checkpoints";
+const databaseName = "raccoon.fm.workshop.checkpoints";
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {

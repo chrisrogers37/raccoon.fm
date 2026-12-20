@@ -74,7 +74,7 @@ async function tab(context, changes = {}, size = 555) {
       return rows ? { ...header, sources: commitSources(baseline, rows).sources } : header;
     };
     window.dump = async () => {
-      const request = indexedDB.open("shuffify.workshop.checkpoints");
+      const request = indexedDB.open("raccoon.fm.workshop.checkpoints");
       const db = await new Promise((resolve, reject) => {
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
