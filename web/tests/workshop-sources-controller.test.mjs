@@ -1659,20 +1659,24 @@ for (const added of [6, 0]) {
 
 async function sharedSourceHarness({
   findIsInSource = true, shared = true, limitedPreview = false, sourceRead, inconsistent,
+  duplicateCollection = false, hiddenArchiveTwin = false,
 } = {}) {
   const sourceId = "collection";
   const archiveId = shared ? sourceId : "archive";
   const find = { ...pending(3), track_uri: uri(103) };
-  const archiveTracks = limitedPreview
+  const archiveTracks = hiddenArchiveTwin ? [track(103), ...Array.from({ length: 24 }, (_, i) => track(200 + i))]
+    : limitedPreview
     ? Array.from({ length: 25 }, (_, i) => track(200 + i))
-    : [track(findIsInSource ? 103 : 104)];
+    : duplicateCollection ? [track(103), track(104)] : [track(findIsInSource ? 103 : 104)];
   const source = (id, baseline_track_uris) => ({
     id, name: "Source playlist", snapshot_id: id + "-1", baseline_track_uris,
   });
   const archiveOrder = archiveTracks.map((track) => track.uri);
-  if (limitedPreview) archiveOrder.push(find.track_uri);
+  if (limitedPreview || hiddenArchiveTwin) archiveOrder.push(find.track_uri);
   const archive = source(archiveId, archiveOrder);
-  const raid = source(sourceId, shared ? [...archiveOrder] : findIsInSource ? [find.track_uri] : []);
+  const raidOrder = shared ? [...archiveOrder] : findIsInSource ? [find.track_uri] : [];
+  if (duplicateCollection) raidOrder.push(find.track_uri);
+  const raid = source(sourceId, raidOrder);
   if (inconsistent === "snapshot") archive.snapshot_id += "-newer";
   if (inconsistent === "order") archive.baseline_track_uris = [...archiveOrder, find.track_uri];
   const h = await harness(async (path) => {
@@ -1828,6 +1832,85 @@ test("both Inbox staging paths reject inconsistent observations of a shared Arch
     assert.ok(h.calls.every(({ init }) => init.method === "GET"));
   }
 });
+
+test("selected Inbox staging rejects shared-source proof superseded by an Archive refresh", async () => {
+  const held = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const h = await sharedSourceHarness({
+    findIsInSource: false,
+    sourceRead() {
+      started.resolve();
+      return held.promise;
+    },
+  });
+  assert.equal(await h.t.stageArchive(true), true);
+  const before = h.c.getSnapshot();
+  const confirming = h.select();
+  await started.promise;
+  await h.t.loadArchive();
+  held.resolve();
+  assert.equal(await confirming, false);
+  assert.match(h.t.getSnapshot().error, /sources changed/);
+  assert.equal(h.c.getSnapshot(), before);
+  assert.deepEqual(h.t.snapshot().map((entry) => entry.kind), ["archive_restore"]);
+  assert.deepEqual(h.t.getSnapshot().pendingSelection.map((row) => row.id), [h.find.id]);
+  assert.ok(h.calls.every(({ init }) => init.method === "GET"));
+});
+
+for (const second of ["Archive bulk", "Archive one", "Inbox group", "Inbox one/all"]) {
+  test(`an ambiguous distinct collection refuses overlapping ${second} without losing edits`, async () => {
+    const h = await sharedSourceHarness({ shared: false, duplicateCollection: true });
+    const { c, t, find } = h;
+    const original = c.getSnapshot().working;
+    assert.equal(c.moveOccurrence(original[0].key, 2), true);
+    if (second.startsWith("Archive")) assert.equal(await t.stagePending([find.id]), true);
+    else assert.equal(await t.stageArchive(true), true);
+    const before = c.getSnapshot();
+    const canUndo = c.canUndoOrder();
+    const attempted = second === "Archive bulk" ? t.stageArchive(true)
+      : second === "Archive one" ? t.stageArchive(false, find.track_uri)
+      : second === "Inbox group" ? h.select()
+      : t.stagePending([find.id]);
+    assert.equal(await attempted, false);
+    assert.match(t.getSnapshot().error, /multiple copies of a selected track/);
+    assert.equal(c.getSnapshot(), before);
+    assert.deepEqual(t.snapshot(), before.staging);
+    assert.equal(c.canUndoOrder(), canUndo);
+    if (second.startsWith("Archive")) {
+      assert.equal(canUndo, true);
+      assert.equal(c.undoOrder(), true);
+      assert.deepEqual(c.getSnapshot().working.map((row) => row.key),
+        [original[1].key, original[0].key, original[2].key]);
+    }
+    assert.ok(h.calls.every(({ init }) => init.method === "GET"));
+  });
+}
+
+for (const inboxFirst of [true, false]) {
+  test(`a duplicate beyond the distinct Archive preview blocks overlap, Inbox first=${inboxFirst}`, async () => {
+    const h = await sharedSourceHarness({ shared: false, hiddenArchiveTwin: true });
+    const { c, t, find } = h;
+    const original = c.getSnapshot().working;
+    assert.equal(c.moveOccurrence(original[0].key, 2), true);
+    assert.equal(t.visibleArchive().length, 25);
+    assert.equal(t.visibleArchive().filter((song) => song.uri === find.track_uri).length, 1);
+    if (inboxFirst) assert.equal(await h.select(), true);
+    else assert.equal(await t.stageArchive(true), true);
+    const before = c.getSnapshot();
+    const canUndo = c.canUndoOrder();
+    assert.equal(inboxFirst ? await t.stageArchive(true) : await t.stagePending([find.id]), false);
+    assert.match(t.getSnapshot().error, /multiple copies of a selected track/);
+    assert.equal(c.getSnapshot(), before);
+    assert.deepEqual(t.snapshot(), before.staging);
+    assert.equal(c.canUndoOrder(), canUndo);
+    if (inboxFirst) {
+      assert.equal(c.undoOrder(), true);
+      assert.deepEqual(c.getSnapshot().working.map((row) => row.key),
+        [original[1].key, original[0].key, original[2].key]);
+    }
+    assert.ok(h.calls.every(({ init }) => init.method === "GET"));
+  });
+}
 
 test("a vanished find and a changed URI preserve five checks and unrelated draft work", async () => {
   const { c, t, live, pick, writes } = await selectionHarness();
