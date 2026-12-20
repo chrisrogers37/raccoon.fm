@@ -7,9 +7,9 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from werkzeug.datastructures import MultiDict
 
-from shuffify.models.agent_grant import AgentCredential, AgentGrant
-from shuffify.models.db import db
-from shuffify.services import agent_grants
+from raccoon.models.agent_grant import AgentCredential, AgentGrant
+from raccoon.models.db import db
+from raccoon.services import agent_grants
 from tests.routes.test_agent_connections import BASE, create, sign_in
 from tests.routes.test_agent_oauth import (
     ORIGIN,

@@ -7,8 +7,8 @@ from types import SimpleNamespace
 import pytest
 from flask.sessions import SecureCookieSession
 
-from shuffify.services.live_playlist_service import LivePlaylistService
-from shuffify.spotify.api import SpotifyAPI
+from raccoon.services.live_playlist_service import LivePlaylistService
+from raccoon.spotify.api import SpotifyAPI
 from tests.services.operations.test_crash_recovery import Crash, World, uri
 
 
@@ -55,7 +55,7 @@ class Runtime:
 
     def fail_if_verified(self, error):
         if hasattr(self, 'verified_result'):
-            from shuffify.services.operations.runtime import VerifiedStepError
+            from raccoon.services.operations.runtime import VerifiedStepError
 
             raise VerifiedStepError('direct.publication.v1', {'public_result': self.verified_result}) from error
 
@@ -91,7 +91,7 @@ def test_lost_target_step_output_keeps_frozen_shuffle_and_original_before_histor
         calls.append(args)
         return desired
 
-    monkeypatch.setattr('shuffify.services.live_playlist_service.ShuffleService.execute', algorithm)
+    monkeypatch.setattr('raccoon.services.live_playlist_service.ShuffleService.execute', algorithm)
     runtime.lose_step = 'direct.target.v1'
     with runtime.journal.observe(), pytest.raises(Crash):
         LivePlaylistService(api).shuffle('target', runtime.workspace, runtime.history,
@@ -112,8 +112,8 @@ def test_lost_target_step_output_keeps_frozen_shuffle_and_original_before_histor
 
 
 def test_visibility_uses_only_metadata_and_replays_an_acknowledged_change_once():
-    from shuffify.services.live_metadata_service import LiveMetadataService
-    from shuffify.services.operations.journal import DurableJournal
+    from raccoon.services.live_metadata_service import LiveMetadataService
+    from raccoon.services.operations.journal import DurableJournal
 
     world = World([uri(1)])
     world.playlists['target']['metadata']['description'] = None
@@ -149,7 +149,7 @@ def test_visibility_uses_only_metadata_and_replays_an_acknowledged_change_once()
 
 @pytest.mark.parametrize('kind', ['undo', 'snapshot_restore'])
 def test_recovered_restore_consumes_the_original_history_selection_once(kind):
-    from shuffify.services.state_service import UndoSelection
+    from raccoon.services.state_service import UndoSelection
 
     world = World([uri(1), uri(2)])
     world.playlists['target']['metadata']['description'] = None
@@ -181,13 +181,13 @@ def test_recovered_restore_consumes_the_original_history_selection_once(kind):
 
 
 def test_prepared_action_never_overwrites_an_external_edit_before_its_first_plan(monkeypatch):
-    from shuffify.services.operations.journal import NeedsAttention
+    from raccoon.services.operations.journal import NeedsAttention
 
     world = World([uri(1), uri(2)])
     world.playlists['target']['metadata']['description'] = None
     api, runtime = api_for(world), Runtime(world)
     monkeypatch.setattr(
-        'shuffify.services.live_playlist_service.ShuffleService.execute', lambda *a, **k: [uri(2), uri(1)])
+        'raccoon.services.live_playlist_service.ShuffleService.execute', lambda *a, **k: [uri(2), uri(1)])
     prepare = runtime.prepare
 
     def stop_after_prepare(*args):
@@ -211,7 +211,7 @@ def test_prepared_action_never_overwrites_an_external_edit_before_its_first_plan
 
 @pytest.mark.parametrize('kind', ['shuffle', 'undo'])
 def test_no_write_cases_keep_the_existing_history_semantics(kind, monkeypatch):
-    from shuffify.services.state_service import UndoSelection
+    from raccoon.services.state_service import UndoSelection
 
     world = World([uri(1), uri(2)])
     world.playlists['target']['metadata']['description'] = None
@@ -220,7 +220,7 @@ def test_no_write_cases_keep_the_existing_history_semantics(kind, monkeypatch):
     }}}
     api, runtime = api_for(world), Runtime(world, initial)
     monkeypatch.setattr(
-        'shuffify.services.live_playlist_service.ShuffleService.execute', lambda *a, **k: [uri(1), uri(2)])
+        'raccoon.services.live_playlist_service.ShuffleService.execute', lambda *a, **k: [uri(1), uri(2)])
     with runtime.journal.observe():
         service = LivePlaylistService(api)
         if kind == 'shuffle':
@@ -241,9 +241,9 @@ def test_no_write_cases_keep_the_existing_history_semantics(kind, monkeypatch):
 
 @pytest.mark.parametrize('kind', ['shuffle', 'visibility'])
 def test_real_http_rate_limit_is_not_swallowed_or_cached_as_a_failed_service_result(kind, monkeypatch):
-    from shuffify.services.live_metadata_service import LiveMetadataService
-    from shuffify.services.operations.journal import DurableJournal, OperationDeferred
-    from shuffify.spotify.http_client import SpotifyHTTPClient
+    from raccoon.services.live_metadata_service import LiveMetadataService
+    from raccoon.services.operations.journal import DurableJournal, OperationDeferred
+    from raccoon.spotify.http_client import SpotifyHTTPClient
 
     world = World([uri(1), uri(2)])
     world.playlists['target']['metadata']['description'] = None
@@ -260,7 +260,7 @@ def test_real_http_rate_limit_is_not_swallowed_or_cached_as_a_failed_service_res
     runtime.journal = DurableJournal(lambda: world.saved, world.checkpoint, world.read,
         lambda method, path, body: client._request(method, path, json=body), read_metadata=metadata)
     monkeypatch.setattr(
-        'shuffify.services.live_playlist_service.ShuffleService.execute', lambda *a, **k: [uri(2), uri(1)])
+        'raccoon.services.live_playlist_service.ShuffleService.execute', lambda *a, **k: [uri(2), uri(1)])
     with runtime.journal.observe(), pytest.raises(OperationDeferred):
         if kind == 'shuffle':
             LivePlaylistService(api).shuffle('target', runtime.workspace, runtime.history,
@@ -278,9 +278,9 @@ def test_real_http_rate_limit_is_not_swallowed_or_cached_as_a_failed_service_res
 
 @pytest.mark.parametrize('kind', ['shuffle', 'visibility'])
 def test_a_lost_acknowledgment_fence_is_not_swallowed_by_api_or_service(kind, monkeypatch):
-    from shuffify.services.live_metadata_service import LiveMetadataService
-    from shuffify.services.operations.journal import DurableJournal
-    from shuffify.services.operations.repository import LeaseLost
+    from raccoon.services.live_metadata_service import LiveMetadataService
+    from raccoon.services.operations.journal import DurableJournal
+    from raccoon.services.operations.repository import LeaseLost
 
     world = World([uri(1), uri(2)])
     world.playlists['target']['metadata']['description'] = None
@@ -296,7 +296,7 @@ def test_a_lost_acknowledgment_fence_is_not_swallowed_by_api_or_service(kind, mo
                 'snapshot_id': world.playlists[target]['snapshot_id']}
     runtime.journal = DurableJournal(lambda: world.saved, fence, world.read, world.dispatch, read_metadata=metadata)
     monkeypatch.setattr(
-        'shuffify.services.live_playlist_service.ShuffleService.execute', lambda *a, **k: [uri(2), uri(1)])
+        'raccoon.services.live_playlist_service.ShuffleService.execute', lambda *a, **k: [uri(2), uri(1)])
     with runtime.journal.observe(), pytest.raises(LeaseLost):
         if kind == 'shuffle':
             LivePlaylistService(api).shuffle('target', runtime.workspace, runtime.history,
@@ -319,7 +319,7 @@ def test_a_lost_acknowledgment_fence_is_not_swallowed_by_api_or_service(kind, mo
     ],
 )
 def test_a_known_first_batch_rejection_retains_zero_effect_retryable_facts(monkeypatch, error_name, status):
-    from shuffify.spotify import exceptions
+    from raccoon.spotify import exceptions
 
     rejection = getattr(exceptions, error_name)('private provider detail')
     world = World([uri(1), uri(2)])
@@ -327,7 +327,7 @@ def test_a_known_first_batch_rejection_retains_zero_effect_retryable_facts(monke
     api, runtime = api_for(world), Runtime(world)
     runtime.journal.dispatch = lambda *args: (_ for _ in ()).throw(rejection)
     monkeypatch.setattr(
-        'shuffify.services.live_playlist_service.ShuffleService.execute', lambda *a, **k: [uri(2), uri(1)])
+        'raccoon.services.live_playlist_service.ShuffleService.execute', lambda *a, **k: [uri(2), uri(1)])
     with runtime.journal.observe():
         result = LivePlaylistService(api).shuffle('target', runtime.workspace, runtime.history,
                                                 algorithm='BasicShuffle', params={}, runtime=runtime)
@@ -345,7 +345,7 @@ def test_a_known_first_batch_rejection_retains_zero_effect_retryable_facts(monke
 
 
 def test_a_no_write_action_whose_confirming_read_is_refused_reports_its_resource_as_failed(monkeypatch):
-    from shuffify.spotify.exceptions import SpotifyNotFoundError
+    from raccoon.spotify.exceptions import SpotifyNotFoundError
 
     world = World([uri(1), uri(2)])
     world.playlists['target']['metadata']['description'] = None
@@ -360,7 +360,7 @@ def test_a_no_write_action_whose_confirming_read_is_refused_reports_its_resource
 
     api.get_playlist_items_raw = refuse_the_second_read
     monkeypatch.setattr(
-        'shuffify.services.live_playlist_service.ShuffleService.execute', lambda *a, **k: [uri(1), uri(2)])
+        'raccoon.services.live_playlist_service.ShuffleService.execute', lambda *a, **k: [uri(1), uri(2)])
     with runtime.journal.observe():
         result = LivePlaylistService(api).shuffle('target', runtime.workspace, runtime.history,
                                                 algorithm='BasicShuffle', params={}, runtime=runtime)

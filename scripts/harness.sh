@@ -553,7 +553,7 @@ start_worker() {
   local py="$1"
   stop_proc worker
   log "starting the operation worker on ${WORKER_CONTROL_URL}"
-  harness_cmd "${py}" -- "${py}" -m shuffify.worker
+  harness_cmd "${py}" -- "${py}" -m raccoon.worker
   launch_proc worker "${WORKER_CONTROL_URL}/health"
 }
 

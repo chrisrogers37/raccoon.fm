@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 import requests
 
-from shuffify.services import google_oidc as oidc
+from raccoon.services import google_oidc as oidc
 from tests.google_sign_in import CLIENT_ID, unsigned_id_token
 from tests.netrc_server import netrc_named_server
 
@@ -271,7 +271,7 @@ def test_the_identity_repr_names_no_one():
 
 def _load_module(monkeypatch, base_url):
     """A fresh, unregistered copy of the module, loaded with GOOGLE_BASE_URL set."""
-    spec = importlib.util.spec_from_file_location("_google_oidc_probe", REPO_ROOT / "shuffify/services/google_oidc.py")
+    spec = importlib.util.spec_from_file_location("_google_oidc_probe", REPO_ROOT / "raccoon/services/google_oidc.py")
     monkeypatch.setenv("GOOGLE_BASE_URL", base_url)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

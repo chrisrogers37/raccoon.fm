@@ -11,9 +11,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 from sqlalchemy import event
 
-from shuffify.models.db import JobExecution, PendingRaidTrack, db
-from shuffify.models.workspace_control import WorkspaceControl
-from shuffify.services.workshop_finalize_service import WorkshopFinalizeResult
+from raccoon.models.db import JobExecution, PendingRaidTrack, db
+from raccoon.models.workspace_control import WorkspaceControl
+from raccoon.services.workshop_finalize_service import WorkshopFinalizeResult
 from tests.paths import api_path
 from tests.workspaces import saved_workspace
 
@@ -25,7 +25,7 @@ from tests.workspaces import saved_workspace
 class TestPendingRaidsAuth:
     """All pending raid endpoints require authentication."""
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_list_unauth(self, mock_auth, db_app):
         mock_auth.return_value = None
         with db_app.test_client() as client:
@@ -34,7 +34,7 @@ class TestPendingRaidsAuth:
             )
             assert resp.status_code == 401
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_dismiss_unauth(self, mock_auth, db_app):
         mock_auth.return_value = None
         with db_app.test_client() as client:
@@ -44,7 +44,7 @@ class TestPendingRaidsAuth:
             )
             assert resp.status_code == 401
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_dismiss_all_unauth(
         self, mock_auth, db_app
     ):
@@ -64,7 +64,7 @@ class TestPendingRaidsAuth:
 class TestPendingRaidsValidation:
     """Request validation tests."""
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_dismiss_missing_track_ids(
         self, mock_auth, auth_client
     ):
@@ -75,7 +75,7 @@ class TestPendingRaidsValidation:
         )
         assert resp.status_code == 400
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_dismiss_empty_track_ids(
         self, mock_auth, auth_client
     ):
@@ -86,7 +86,7 @@ class TestPendingRaidsValidation:
         )
         assert resp.status_code == 400
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_finalize_missing_track_ids(
         self, mock_auth, auth_client
     ):
@@ -97,7 +97,7 @@ class TestPendingRaidsValidation:
         )
         assert resp.status_code == 400
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_finalize_empty_track_ids(
         self, mock_auth, auth_client
     ):
@@ -116,7 +116,7 @@ class TestPendingRaidsValidation:
 
 class TestPendingRaidsFinalize:
     @pytest.mark.parametrize("endpoint", ["finalize"])
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_unauth(self, mock_auth, db_app, endpoint):
         mock_auth.return_value = None
         with db_app.test_client() as client:
@@ -130,8 +130,8 @@ class TestPendingRaidsFinalize:
         ("complete", 200, False), ("failed", 409, False),
         ("failed", 502, True), ("unknown", 502, False),
     ])
-    @patch("shuffify.routes.raid_panel.WorkshopFinalizeService")
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.raid_panel.WorkshopFinalizeService")
+    @patch("raccoon.routes.require_auth")
     def test_captured_request_and_exact_result_forwarded(
         self, auth, service, auth_client, endpoint, status, http_status, retryable,
     ):
@@ -146,7 +146,7 @@ class TestPendingRaidsFinalize:
             retryable=retryable, extra={"promoted_count": 2 if status == "complete" else 0},
         )
         service.return_value.finalize_raids.return_value = result
-        with patch("shuffify.routes.raid_panel.log_activity") as activity:
+        with patch("raccoon.routes.raid_panel.log_activity") as activity:
             response = auth_client.post(api_path(f"/playlist/p1/pending-raids/{endpoint}"), json=payload)
         assert response.status_code == http_status
         expected = result.to_dict()
@@ -165,8 +165,8 @@ class TestPendingRaidsFinalize:
     @pytest.mark.parametrize("payload", [None, {}, [], {"track_ids": [1]}, {
         "source_playlist_id": None, "target_track_uris": [],
     }])
-    @patch("shuffify.routes.raid_panel.WorkshopFinalizeService")
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.raid_panel.WorkshopFinalizeService")
+    @patch("raccoon.routes.require_auth")
     def test_incomplete_captured_task_rejected(self, auth, service, auth_client, endpoint, payload):
         response = auth_client.post(api_path(f"/playlist/p1/pending-raids/{endpoint}"), json=payload)
         assert response.status_code == 400
@@ -179,9 +179,9 @@ class TestPendingRaidsFinalize:
 class TestPendingRaidsListBounds:
     @pytest.mark.parametrize("field", ["track_ids", "target_track_uris"])
     @pytest.mark.parametrize("inspect_only", [False, True])
-    @patch("shuffify.routes.finalizer_queue.enqueue_command")
-    @patch("shuffify.routes.raid_panel.WorkshopFinalizeService")
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.finalizer_queue.enqueue_command")
+    @patch("raccoon.routes.raid_panel.WorkshopFinalizeService")
+    @patch("raccoon.routes.require_auth")
     def test_over_spotify_playlist_limit_rejected(self, auth, service, enqueue, auth_client, inspect_only, field):
         payload = {
             "inspect_only": inspect_only,
@@ -205,9 +205,9 @@ class TestPendingRaidsListBounds:
         assert JobExecution.query.count() == 0
 
     @pytest.mark.parametrize("inspect_only", [False, True])
-    @patch("shuffify.routes.finalizer_queue.enqueue_command", return_value=({}, 202))
-    @patch("shuffify.routes.raid_panel.WorkshopFinalizeService")
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.finalizer_queue.enqueue_command", return_value=({}, 202))
+    @patch("raccoon.routes.raid_panel.WorkshopFinalizeService")
+    @patch("raccoon.routes.require_auth")
     def test_playlist_limits_forwarded(self, auth, service, enqueue, auth_client, inspect_only):
         values = {
             "track_ids": list(range(1, 10_001)),
@@ -254,7 +254,7 @@ def test_inbox_binds_success_to_session_and_never_writes_or_calls_spotify(raid_t
 
     event.listen(db.engine, "before_cursor_execute", assert_read_only)
     try:
-        with patch("shuffify.services.AuthService.get_authenticated_api", autospec=True) as spotify_auth, patch(
+        with patch("raccoon.services.AuthService.get_authenticated_api", autospec=True) as spotify_auth, patch(
             "requests.sessions.Session.send"
         ) as transport:
             response = client.get("/api/inbox", query_string={"workspace_id": other_id})
@@ -296,7 +296,7 @@ def test_inbox_hides_metadata_on_access_loss(raid_target, access, status):
                                         changed_at=datetime.now(timezone.utc)))
         db.session.commit()
 
-    with patch("shuffify.routes.raid_panel.PendingRaidService.inbox_summary") as summary:
+    with patch("raccoon.routes.raid_panel.PendingRaidService.inbox_summary") as summary:
         response = client.get("/api/inbox")
         summary.assert_not_called()
     assert response.status_code == status

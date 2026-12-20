@@ -311,8 +311,8 @@ def test_the_production_api_queues_incident_alerts_without_a_mail_transport(monk
 def test_activity_production_api_advertises_only_the_selected_worker_backend(monkeypatch, backend, available):
     from flask import Config
 
-    from shuffify.models.activity_email import activity_email_available
-    from shuffify.services.activity_email import transport_for_owner
+    from raccoon.models.activity_email import activity_email_available
+    from raccoon.services.activity_email import transport_for_owner
 
     set_production_credentials(monkeypatch)
     set_google_sign_in(monkeypatch)

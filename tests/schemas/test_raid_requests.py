@@ -8,13 +8,13 @@ and RaidNowRequest Pydantic models.
 import pytest
 from pydantic import ValidationError
 
-from shuffify.enums import IntervalValue
-from shuffify.schemas.raid_requests import (
+from raccoon.enums import IntervalValue
+from raccoon.schemas.raid_requests import (
     AddRaidUrlRequest,
     RaidNowRequest,
     UnwatchPlaylistRequest,
 )
-from shuffify.services.schedule_utils import build_cron
+from raccoon.services.schedule_utils import build_cron
 
 # =============================================================================
 # UnwatchPlaylistRequest

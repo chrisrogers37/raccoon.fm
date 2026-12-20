@@ -3,7 +3,7 @@
 import pytest
 from pydantic import ValidationError
 
-from shuffify.services.operations.commands.schemas import (
+from raccoon.services.operations.commands.schemas import (
     ShuffleCommand,
     SnapshotRestoreCommand,
     UndoCommand,

@@ -6,8 +6,8 @@ from unittest.mock import patch
 
 import pytest
 
-from shuffify.services.state_service import StateService
-from shuffify.spotify.exceptions import (
+from raccoon.services.state_service import StateService
+from raccoon.spotify.exceptions import (
     SpotifyAPIError,
     SpotifyForbiddenError,
     SpotifyNotFoundError,
@@ -30,7 +30,7 @@ def api():
 
 @pytest.mark.parametrize("endpoint", ["shuffle", "undo"])
 def test_unauth_returns_direct_outcome_without_identity(db_app, endpoint):
-    with patch("shuffify.routes.require_auth", return_value=None), db_app.test_client() as client:
+    with patch("raccoon.routes.require_auth", return_value=None), db_app.test_client() as client:
         response = client.post(api_path(f"/{endpoint}/playlist123"))
     data = response.get_json()
     assert response.status_code == 401
@@ -41,7 +41,7 @@ def test_unauth_returns_direct_outcome_without_identity(db_app, endpoint):
 
 def test_shuffle_rejects_non_editable_playlist(auth_client, api):
     api.owner = "someone_else"
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         response = post_and_run(auth_client, api, api_path("/shuffle/playlist123"), data={"algorithm": "BasicShuffle"})
     assert response.status_code == 200
     assert response.operation["state"] == "failed"
@@ -51,9 +51,9 @@ def test_shuffle_rejects_non_editable_playlist(auth_client, api):
 
 def test_successful_form_shuffle_preserves_legacy_fields_and_parameters(auth_client, api):
     with (
-        patch("shuffify.routes.require_auth", return_value=api),
+        patch("raccoon.routes.require_auth", return_value=api),
         patch(
-            "shuffify.services.live_playlist_service.ShuffleService.execute", return_value=[uri(2), uri(1)]
+            "raccoon.services.live_playlist_service.ShuffleService.execute", return_value=[uri(2), uri(1)]
         ) as execute,
     ):
         response = post_and_run(auth_client, api,
@@ -71,8 +71,8 @@ def test_successful_form_shuffle_preserves_legacy_fields_and_parameters(auth_cli
 
 def test_nochange_shuffle_is_verified_informational_success(auth_client, api):
     with (
-        patch("shuffify.routes.require_auth", return_value=api),
-        patch("shuffify.services.live_playlist_service.ShuffleService.execute", return_value=[uri(1), uri(2)]),
+        patch("raccoon.routes.require_auth", return_value=api),
+        patch("raccoon.services.live_playlist_service.ShuffleService.execute", return_value=[uri(1), uri(2)]),
     ):
         response = post_and_run(auth_client, api, api_path("/shuffle/playlist123"), data={"algorithm": "BasicShuffle"})
     data = response.get_json()
@@ -88,7 +88,7 @@ def test_nochange_shuffle_is_verified_informational_success(auth_client, api):
 
 @pytest.mark.parametrize("body", [{"algorithm": "NotReal"}, {"algorithm": "BasicShuffle", "keep_first": "invalid"}])
 def test_invalid_form_has_known_nonretryable_direct_rejection(auth_client, api, body):
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         response = post_and_run(auth_client, api, api_path("/shuffle/playlist123"), data=body)
     assert response.status_code == 400
     assert response.get_json()["operation"]["retryable"] is False
@@ -126,7 +126,7 @@ def test_rejected_undo_preserves_exact_revision_for_explicit_retry(auth_client, 
         raise error
 
     api.faults[("update", "playlist123")] = rejected
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         response = post_and_run(auth_client, api, api_path("/undo/playlist123"))
         assert response.status_code == 200
         if status == 429 and error_type is SpotifyRateLimitError:
@@ -172,7 +172,7 @@ def test_uncertain_undo_never_consumes_or_replays_history(auth_client, api, erro
         raise error
 
     api.faults[("update", "playlist123")] = unknown
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         response = post_and_run(auth_client, api, api_path("/undo/playlist123"))
     assert response.status_code == 200
     assert response.operation["state"] == "needs_attention"

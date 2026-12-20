@@ -141,7 +141,7 @@ def test_spotify_client_fails_fast_without_retrying(tmp_path):
     result = run_guarded(
         """
         import time
-        from shuffify.spotify.http_client import SpotifyHTTPClient
+        from raccoon.spotify.http_client import SpotifyHTTPClient
         start = time.monotonic()
         try:
             SpotifyHTTPClient('not-a-real-token').get('/me')

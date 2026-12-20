@@ -5,7 +5,7 @@ import threading
 import pytest
 from sqlalchemy import text
 
-from shuffify.services.operations.wake import OPERATION_CHANNEL, PostgresWakeListener
+from raccoon.services.operations.wake import OPERATION_CHANNEL, PostgresWakeListener
 from tests.services.operations.test_repository import (
     postgres_repository as postgres_repository,
 )

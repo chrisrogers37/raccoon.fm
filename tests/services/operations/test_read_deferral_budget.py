@@ -8,12 +8,12 @@ import pytest
 from sqlalchemy import update
 from sqlalchemy.exc import OperationalError
 
-from shuffify.models.db import JobExecution
-from shuffify.services.operations.repository import PlaylistNeedsReview
-from shuffify.services.operations.runtime import OperationRuntime
-from shuffify.spotify.deadline import SpotifyDeadlineError
-from shuffify.spotify.dispatch_guard import SpotifyDispatchBusy
-from shuffify.spotify.exceptions import SpotifyRateLimitError, SpotifyReadTransientError
+from raccoon.models.db import JobExecution
+from raccoon.services.operations.repository import PlaylistNeedsReview
+from raccoon.services.operations.runtime import OperationRuntime
+from raccoon.spotify.deadline import SpotifyDeadlineError
+from raccoon.spotify.dispatch_guard import SpotifyDispatchBusy
+from raccoon.spotify.exceptions import SpotifyRateLimitError, SpotifyReadTransientError
 from tests.services.operations.test_composite_runtime import composite as composite
 from tests.services.operations.test_worker_finalization import AFTER, BEFORE, Handler
 from tests.services.operations.test_worker_finalization import terminal as terminal
@@ -42,10 +42,10 @@ def failing_read(_runtime, _target):
 
 @pytest.mark.parametrize("boundary", ["claim", "dispatch"])
 def test_first_lock_wait_crosses_the_cutoff_without_spending_the_last_five_seconds(terminal, monkeypatch, boundary):
-    from shuffify.services import workspace_control
-    from shuffify.services.operations import journal as journal_module
-    from shuffify.services.operations import repository as repository_module
-    from shuffify.services.operations.journal import OperationDeferred, ReadRetryExhausted
+    from raccoon.services import workspace_control
+    from raccoon.services.operations import journal as journal_module
+    from raccoon.services.operations import repository as repository_module
+    from raccoon.services.operations.journal import OperationDeferred, ReadRetryExhausted
     from tests.services.operations.test_crash_recovery import World, uri
 
     class Clock(datetime):
@@ -98,8 +98,8 @@ def test_first_lock_wait_crosses_the_cutoff_without_spending_the_last_five_secon
 
 
 def test_workspace_wait_preserves_active_and_parked_read_windows_across_restarts(monkeypatch):
-    from shuffify.services.operations import journal as journal_module
-    from shuffify.services.operations.journal import OperationDeferred, ReadRetryExhausted
+    from raccoon.services.operations import journal as journal_module
+    from raccoon.services.operations.journal import OperationDeferred, ReadRetryExhausted
     from tests.services.operations.test_crash_recovery import World, uri
 
     class Clock(datetime):
@@ -187,7 +187,7 @@ def test_read_deferral_counter_and_first_time_survive_new_worker_instances(termi
 
 
 def test_successful_safe_reads_reset_consecutive_failure_budget_across_workers(terminal):
-    from shuffify.services.operations.journal import OperationDeferred
+    from raccoon.services.operations.journal import OperationDeferred
 
     outcomes = [False, True] * 8 + [True]
 

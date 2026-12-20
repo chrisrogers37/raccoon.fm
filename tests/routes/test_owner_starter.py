@@ -9,11 +9,11 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy.exc import SQLAlchemyError
 
-from shuffify.models.agent_preview import AgentPreview
-from shuffify.models.db import JobExecution, RoutineActivationReceipt, RoutineStarterVisit, Schedule, Workspace, db
-from shuffify.services import agent_grants, agent_read, signed_digest
-from shuffify.services.routine_starter_eligibility import VISIT_ASSERTION_AGE_S, starter_grant, visit_assertion
-from shuffify.services.starter_provenance import starter_incarnation
+from raccoon.models.agent_preview import AgentPreview
+from raccoon.models.db import JobExecution, RoutineActivationReceipt, RoutineStarterVisit, Schedule, Workspace, db
+from raccoon.services import agent_grants, agent_read, signed_digest
+from raccoon.services.routine_starter_eligibility import VISIT_ASSERTION_AGE_S, starter_grant, visit_assertion
+from raccoon.services.starter_provenance import starter_incarnation
 from tests.routes.test_agent_confirmed_changes import set_write
 from tests.routes.test_agent_connections import create
 from tests.routes.test_mcp_playlist_targets import connected, provider
@@ -155,7 +155,7 @@ def test_only_verified_scheduled_incarnation_satisfies_progress(owner):
                                 started_at=slot, state="succeeded", status="success",
                                 result_json={"metadata": {"triggered_by": "manual"}}))
     db.session.commit()
-    with patch("shuffify.services.owner.starter.get_schedule_registrations", return_value={
+    with patch("raccoon.services.owner.starter.get_schedule_registrations", return_value={
         row.id: {"starter_timing": {"state": "future"}},
     }):
         progress = _offer(send, args)["progress"]

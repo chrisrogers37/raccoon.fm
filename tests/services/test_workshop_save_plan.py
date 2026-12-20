@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from shuffify.services.workshop_save_plan import plan_workshop_save
+from raccoon.services.workshop_save_plan import plan_workshop_save
 
 VECTORS = json.loads(
     (Path(__file__).parents[1] / "fixtures" / "workshop_save_preflight.json").read_text()

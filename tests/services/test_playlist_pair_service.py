@@ -9,8 +9,8 @@ from unittest.mock import patch
 
 import pytest
 
-from shuffify.models.db import db
-from shuffify.services.playlist_pair_service import (
+from raccoon.models.db import db
+from raccoon.services.playlist_pair_service import (
     PlaylistPairExistsError,
     PlaylistPairNotFoundError,
     PlaylistPairService,
@@ -336,7 +336,7 @@ class TestStagedWrites:
     """commit=False flushes, lets errors propagate and leaves the transaction to the caller."""
 
     def test_staged_create_and_update_flush_without_committing(self, workspace):
-        with patch("shuffify.services.base.safe_commit") as commit:
+        with patch("raccoon.services.base.safe_commit") as commit:
             pair = PlaylistPairService.create_pair(workspace.id, "prod1", "arch1", commit=False)
             PlaylistPairService.update_pair(
                 workspace.id, "prod1", archive_playlist_id="arch2", auto_archive_on_remove=False, commit=False
@@ -350,7 +350,7 @@ class TestStagedWrites:
 
     def test_a_staged_delete_flushes_before_a_repair_and_errors_do_not_roll_back(self, workspace):
         PlaylistPairService.create_pair(workspace.id, "prod1", "arch1")
-        with patch("shuffify.services.base.safe_commit") as commit:
+        with patch("raccoon.services.base.safe_commit") as commit:
             PlaylistPairService.delete_pair(workspace.id, "prod1", commit=False)
             assert PlaylistPairService.get_pair_for_playlist(workspace.id, "prod1") is None
             PlaylistPairService.create_pair(workspace.id, "prod1", "arch2", commit=False)

@@ -75,7 +75,7 @@ export default defineRailway((rawContext) => {
   const worker = service("worker", {
     source,
     build: { builder: "DOCKERFILE", dockerfilePath: "Dockerfile" },
-    start: "python -m shuffify.worker",
+    start: "python -m raccoon.worker",
     replicas: 1,
     healthcheck: "/health",
     healthcheckTimeout: 120,

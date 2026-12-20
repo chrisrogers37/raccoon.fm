@@ -2,8 +2,8 @@
 
 from datetime import datetime, timedelta, timezone
 
-from shuffify.models.db import JobExecution, Schedule, db
-from shuffify.services.scheduler_service import SchedulerService
+from raccoon.models.db import JobExecution, Schedule, db
+from raccoon.services.scheduler_service import SchedulerService
 from tests.workspaces import new_workspace
 
 

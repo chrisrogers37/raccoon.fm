@@ -189,7 +189,7 @@ Spotify) cannot reach Spotify or production at all.
   checks both URLs before it. The services must already be up (CI's service
   containers have health checks). The script also unsets every `PG*`
   variable, so its own `psql`/`createdb` calls cannot be redirected.
-- **Spotify is pointed at this machine** (`shuffify/spotify/endpoints.py`).
+- **Spotify is pointed at this machine** (`raccoon/spotify/endpoints.py`).
   The harness sets `SPOTIFY_BASE_URL=http://127.0.0.1:8900`. That one setting
   moves the three Spotify hosts the app uses to that origin, with their paths
   unchanged:
@@ -212,7 +212,7 @@ Spotify) cannot reach Spotify or production at all.
   - `setup` logs in through the local `/authorize`.
   - With it unset, every URL is byte-for-byte the production one
     (`tests/test_spotify_endpoints.py`).
-- **Google is pointed at this machine** (`shuffify/services/google_oidc.py`).
+- **Google is pointed at this machine** (`raccoon/services/google_oidc.py`).
   The harness sets `GOOGLE_BASE_URL=http://127.0.0.1:8901`, which moves both
   Google hosts the app uses, sign-in (`/o/oauth2/v2/auth`) and the token
   endpoint (`/token`), to that origin with their paths unchanged. The fake

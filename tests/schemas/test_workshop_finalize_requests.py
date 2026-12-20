@@ -3,7 +3,7 @@
 import pytest
 from pydantic import ValidationError
 
-from shuffify.schemas.workshop_finalize_requests import (
+from raccoon.schemas.workshop_finalize_requests import (
     FinalizeArchiveRequest,
     FinalizeRaidRequest,
     FinalizeRestoreRequest,

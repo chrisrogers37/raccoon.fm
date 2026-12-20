@@ -8,11 +8,11 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from shuffify.services.operations.journal import NeedsAttention, OperationDeferred
-from shuffify.services.source_resolver.base import ResolveResult
-from shuffify.spotify.api import SpotifyAPI
-from shuffify.spotify.exceptions import SpotifyAPIError
-from shuffify.spotify.http_client import SpotifyHTTPClient
+from raccoon.services.operations.journal import NeedsAttention, OperationDeferred
+from raccoon.services.source_resolver.base import ResolveResult
+from raccoon.spotify.api import SpotifyAPI
+from raccoon.spotify.exceptions import SpotifyAPIError
+from raccoon.spotify.http_client import SpotifyHTTPClient
 from tests.services.operations.test_crash_recovery import Crash, World, uri
 
 
@@ -61,7 +61,7 @@ def world():
 
 
 def modules():
-    return tuple(importlib.import_module('shuffify.services.operations.executors.' + name) for name in ('raid', 'drip'))
+    return tuple(importlib.import_module('raccoon.services.operations.executors.' + name) for name in ('raid', 'drip'))
 
 
 def test_collect_excludes_all_resources_and_historical_pending_before_sampling_and_keeps_first_provenance(

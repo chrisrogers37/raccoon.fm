@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from shuffify.models.db import (
+from raccoon.models.db import (
     ActivityLog,
     JobExecution,
     LoginHistory,

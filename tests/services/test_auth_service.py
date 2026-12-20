@@ -9,14 +9,14 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from shuffify.services import (
+from raccoon.services import (
     AuthenticationError,
     AuthService,
     TokenValidationError,
 )
-from shuffify.services.auth_service import bound_session_token, token_binding
-from shuffify.spotify.credentials import SpotifyCredentials
-from shuffify.spotify.exceptions import (
+from raccoon.services.auth_service import bound_session_token, token_binding
+from raccoon.spotify.credentials import SpotifyCredentials
+from raccoon.spotify.exceptions import (
     SpotifyAppRejected,
     SpotifyGrantRevoked,
     SpotifyUserNotAllowed,
@@ -37,8 +37,8 @@ CONNECTION = SimpleNamespace(
 
 def stored_connection(refresh_token="stored_refresh_token"):
     """A Spotify connection holding a refresh token, for the client's refresher to read."""
-    from shuffify.models.db import SpotifyConnection, db
-    from shuffify.services.token_service import TokenService
+    from raccoon.models.db import SpotifyConnection, db
+    from raccoon.services.token_service import TokenService
     from tests.workspaces import make_workspace
 
     workspace = make_workspace(f"user-{db.session.query(SpotifyConnection).count()}",
@@ -138,7 +138,7 @@ class TestAuthServiceGetAuthUrl:
 class TestAuthServiceExchangeCodeForAccount:
     """The connect callback's exchange and profile read, through clients of its own."""
 
-    @patch("shuffify.services.auth_service.SpotifyAPI", autospec=True)
+    @patch("raccoon.services.auth_service.SpotifyAPI", autospec=True)
     @patch.object(AuthService, "_auth_manager")
     def test_the_code_is_exchanged_as_the_app_then_the_account_read_with_no_refresh_and_no_hook(
         self, mock_manager, mock_api_class, app_context, sample_token, sample_user
@@ -156,7 +156,7 @@ class TestAuthServiceExchangeCodeForAccount:
         assert kwargs["auto_refresh"] is False
         assert "on_typed_failure" not in kwargs and len(mock_api_class.call_args.args) == 1
 
-    @patch("shuffify.services.auth_service.SpotifyAPI", autospec=True)
+    @patch("raccoon.services.auth_service.SpotifyAPI", autospec=True)
     @patch.object(AuthService, "_auth_manager")
     def test_an_invalid_token_answer_is_refused_before_the_account_is_read(
         self, mock_manager, mock_api_class, app_context
@@ -176,7 +176,7 @@ class TestAuthServiceExchangeCodeForAccount:
         ],
         ids=["grant-revoked", "app-rejected", "user-not-allowed"],
     )
-    @patch("shuffify.services.auth_service.SpotifyAPI", autospec=True)
+    @patch("raccoon.services.auth_service.SpotifyAPI", autospec=True)
     @patch.object(AuthService, "_auth_manager")
     def test_a_typed_failure_comes_out_as_raised(
         self, mock_manager, mock_api_class, app_context, sample_token, failing, failure
@@ -198,7 +198,7 @@ class TestAuthServiceAuthManager:
 
     def test_auth_manager_is_built_on_the_given_credentials(self):
         with patch(
-            "shuffify.services.auth_service.SpotifyAuthManager", autospec=True
+            "raccoon.services.auth_service.SpotifyAuthManager", autospec=True
         ) as manager_class:
             AuthService._auth_manager(CREDENTIALS)
 
@@ -208,14 +208,14 @@ class TestAuthServiceAuthManager:
 class TestAuthServiceGetAuthenticatedApi:
     """Tests for get_authenticated_api method."""
 
-    @patch("shuffify.services.auth_service.SpotifyAuthManager")
-    @patch("shuffify.services.auth_service.SpotifyAPI")
+    @patch("raccoon.services.auth_service.SpotifyAuthManager")
+    @patch("raccoon.services.auth_service.SpotifyAPI")
     def test_get_authenticated_api_success(
         self, mock_api_class, mock_manager_class, sample_token
     ):
         """Should return a SpotifyAPI that auto-refreshes from the stored
         refresh token and writes each refreshed access token back to the session."""
-        from shuffify.services.credential_refresher import CredentialRefresher
+        from raccoon.services.credential_refresher import CredentialRefresher
 
         mock_instance = Mock()
         mock_api_class.return_value = mock_instance
@@ -232,8 +232,8 @@ class TestAuthServiceGetAuthenticatedApi:
         assert kwargs["authenticated_user_id"] == "user123"
         assert kwargs["auto_refresh"] is True
 
-    @patch("shuffify.services.auth_service.SpotifyAuthManager")
-    @patch("shuffify.services.auth_service.SpotifyAPI")
+    @patch("raccoon.services.auth_service.SpotifyAuthManager")
+    @patch("raccoon.services.auth_service.SpotifyAPI")
     def test_get_authenticated_api_auto_refresh_is_on(
         self, mock_api_class, mock_manager_class, sample_token
     ):
@@ -244,9 +244,9 @@ class TestAuthServiceGetAuthenticatedApi:
 
         assert mock_api_class.call_args.kwargs["auto_refresh"] is True
 
-    @patch("shuffify.get_spotify_cache")
-    @patch("shuffify.services.auth_service.SpotifyAuthManager")
-    @patch("shuffify.services.auth_service.SpotifyAPI")
+    @patch("raccoon.get_spotify_cache")
+    @patch("raccoon.services.auth_service.SpotifyAuthManager")
+    @patch("raccoon.services.auth_service.SpotifyAPI")
     def test_get_authenticated_api_injects_cache(
         self, mock_api_class, mock_manager_class, mock_get_cache, sample_token
     ):
@@ -259,8 +259,8 @@ class TestAuthServiceGetAuthenticatedApi:
 
         assert mock_api_class.call_args.kwargs["cache"] is sentinel
 
-    @patch("shuffify.services.auth_service.SpotifyAuthManager")
-    @patch("shuffify.services.auth_service.SpotifyAPI")
+    @patch("raccoon.services.auth_service.SpotifyAuthManager")
+    @patch("raccoon.services.auth_service.SpotifyAPI")
     def test_get_authenticated_api_failure(
         self, mock_api_class, mock_manager_class, sample_token
     ):
@@ -273,7 +273,7 @@ class TestAuthServiceGetAuthenticatedApi:
 
     def test_a_refused_refresh_keeps_its_cause(self, app_context, sample_token):
         """The AuthenticationError carries the Spotify failure that caused it."""
-        from shuffify.spotify.auth import SpotifyAuthManager
+        from raccoon.spotify.auth import SpotifyAuthManager
 
         refusal = SpotifyGrantRevoked("Token refresh failed: Refresh token revoked", error="invalid_grant")
         connection = stored_connection()
@@ -286,7 +286,7 @@ class TestAuthServiceGetAuthenticatedApi:
         assert exc_info.value.__cause__ is refusal
         assert spotify_failure_of(exc_info.value) is refusal
 
-    @patch("shuffify.services.auth_service.SpotifyAPI", autospec=True)
+    @patch("raccoon.services.auth_service.SpotifyAPI", autospec=True)
     def test_a_session_without_a_usable_access_token_gets_an_expired_one(
         self, mock_api_class, app_context, sample_token
     ):
@@ -312,8 +312,8 @@ class TestAuthServiceGetAuthenticatedApi:
         """It is not "signed out": the Flask handler answers 503."""
         from sqlalchemy.exc import OperationalError
 
-        from shuffify.services import credential_refresher
-        from shuffify.spotify.exceptions import SpotifyRefreshUnavailable
+        from raccoon.services import credential_refresher
+        from raccoon.spotify.exceptions import SpotifyRefreshUnavailable
 
         def unavailable(storage, connection_id, version):
             raise OperationalError("SELECT", {}, Exception("connection lost"))
@@ -345,7 +345,7 @@ class TestAuthServiceTokenRefreshPersistence:
     def _refreshed_token_info():
         import time
 
-        from shuffify.spotify.auth import TokenInfo
+        from raccoon.spotify.auth import TokenInfo
 
         return TokenInfo(
             access_token="refreshed_access",
@@ -360,14 +360,14 @@ class TestAuthServiceTokenRefreshPersistence:
         requests don't refresh again or fail."""
         from flask import session
 
-        from shuffify.spotify.auth import SpotifyAuthManager
+        from raccoon.spotify.auth import SpotifyAuthManager
 
         refreshed = self._refreshed_token_info()
 
         with app.test_request_context():
             session["spotify_token"] = self._expired_token()
 
-            with patch("shuffify.spotify.api.SpotifyHTTPClient"), patch.object(
+            with patch("raccoon.spotify.api.SpotifyHTTPClient"), patch.object(
                 SpotifyAuthManager,
                 "refresh_token",
                 return_value=refreshed,
@@ -385,9 +385,9 @@ class TestAuthServiceTokenRefreshPersistence:
         on the Spotify connection."""
         from flask import session
 
-        from shuffify.models.db import SpotifyConnection, db
-        from shuffify.services.token_service import TokenService
-        from shuffify.spotify.auth import SpotifyAuthManager
+        from raccoon.models.db import SpotifyConnection, db
+        from raccoon.services.token_service import TokenService
+        from raccoon.spotify.auth import SpotifyAuthManager
 
         refreshed = self._refreshed_token_info()
 
@@ -395,7 +395,7 @@ class TestAuthServiceTokenRefreshPersistence:
             session["spotify_token"] = self._expired_token()
             connection = stored_connection()
 
-            with patch("shuffify.spotify.api.SpotifyHTTPClient", autospec=True), patch.object(
+            with patch("raccoon.spotify.api.SpotifyHTTPClient", autospec=True), patch.object(
                 SpotifyAuthManager,
                 "refresh_token",
                 autospec=True,
@@ -414,13 +414,13 @@ class TestAuthServiceTokenRefreshPersistence:
     def test_refresh_callback_is_noop_without_request_context(self, app):
         """Background executors have no request context; a refresh during
         client creation must not raise."""
-        from shuffify.spotify.auth import SpotifyAuthManager
+        from raccoon.spotify.auth import SpotifyAuthManager
 
         refreshed = self._refreshed_token_info()
 
         # No request context -- callback must no-op, not raise.
         with app.app_context():
-            with patch("shuffify.spotify.api.SpotifyHTTPClient"), patch.object(
+            with patch("raccoon.spotify.api.SpotifyHTTPClient"), patch.object(
                 SpotifyAuthManager,
                 "refresh_token",
                 return_value=refreshed,

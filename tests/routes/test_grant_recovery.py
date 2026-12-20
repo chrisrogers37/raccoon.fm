@@ -10,9 +10,9 @@ from redis.exceptions import ConnectionError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import PlaylistSnapshot, Schedule, SpotifyGrantErasure, db
-from shuffify.services import account_closure
-from shuffify.spotify.cache import SpotifyCache
+from raccoon.models.db import PlaylistSnapshot, Schedule, SpotifyGrantErasure, db
+from raccoon.services import account_closure
+from raccoon.spotify.cache import SpotifyCache
 from tests.routes.test_core_routes import start_connect
 from tests.routes.test_spotify_app import APP, OTHER_APP, dashboard, signed_in
 from tests.routes.test_spotify_app import postgres_app as postgres_app
@@ -28,7 +28,7 @@ def test_fresh_consent_survives_retries_for_two_withdrawn_grants(backend, reques
     monkeypatch.setattr(account_closure, "utcnow", lambda: now)
     redis = MemoryRedis()
     cache = SpotifyCache(redis)
-    monkeypatch.setattr("shuffify.get_spotify_cache", lambda: cache)
+    monkeypatch.setattr("raccoon.get_spotify_cache", lambda: cache)
     cache_unavailable = False
     scan = redis.scan
 

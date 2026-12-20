@@ -2,7 +2,7 @@
 
 import pytest
 
-from shuffify.models.db import JobExecution, PlaylistPair, db
+from raccoon.models.db import JobExecution, PlaylistPair, db
 from tests.workspaces import workspace_of
 
 CASES = [
@@ -23,8 +23,8 @@ def test_asset_admission_is_one_queued_row_and_zero_spotify(auth_client, monkeyp
     def forbidden(*args, **kwargs):
         raise AssertionError("Admission must never authenticate or contact Spotify")
 
-    monkeypatch.setattr("shuffify.routes.require_auth", forbidden)
-    monkeypatch.setattr("shuffify.spotify.api.SpotifyAPI.__init__", forbidden)
+    monkeypatch.setattr("raccoon.routes.require_auth", forbidden)
+    monkeypatch.setattr("raccoon.spotify.api.SpotifyAPI.__init__", forbidden)
     response = auth_client.post(path, json=body, headers={"Idempotency-Key": "one-asset"})
     assert response.status_code == 202
     accepted = response.json["operation"]

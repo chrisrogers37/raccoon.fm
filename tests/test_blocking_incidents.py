@@ -14,14 +14,14 @@ from flask import Flask
 from sqlalchemy import create_engine, event, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from shuffify.models.db import BlockingIncidentAlert, db
-from shuffify.services import blocking_incidents, google_oidc, waitlist
-from shuffify.services.blocking_incidents import (
+from raccoon.models.db import BlockingIncidentAlert, db
+from raccoon.services import blocking_incidents, google_oidc, waitlist
+from raccoon.services.blocking_incidents import (
     BlockingIncident,
     register_blocking_incidents,
     report_blocking_incident,
 )
-from shuffify.spotify.exceptions import (
+from raccoon.spotify.exceptions import (
     SpotifyAPIError,
     SpotifyForbiddenError,
     SpotifyGrantRevoked,
@@ -37,7 +37,7 @@ def events(caplog):
     return [
         json.loads(record.getMessage())
         for record in caplog.records
-        if record.name == "shuffify.services.blocking_incidents"
+        if record.name == "raccoon.services.blocking_incidents"
     ]
 
 
@@ -99,7 +99,7 @@ def alert_database(tmp_path, request):
 
 
 def test_concurrent_reporters_and_drainers_share_the_database(alert_database):
-    from shuffify.services.incident_email import drain_incident_alerts
+    from raccoon.services.incident_email import drain_incident_alerts
 
     apps = [Flask("first"), Flask("second")]
     received = []
@@ -212,7 +212,7 @@ def test_app_factory_observes_normalized_public_api_failure(app, caplog):
 
 
 def test_app_factory_records_no_incident_for_a_busy_workspace(app, caplog):
-    from shuffify.spotify.dispatch_guard import SpotifyDispatchBusy
+    from raccoon.spotify.dispatch_guard import SpotifyDispatchBusy
 
     caplog.set_level(logging.INFO)
 
@@ -271,7 +271,7 @@ def test_pending_alerts_use_shared_email_adapter_and_ambiguous_sends_stay_fenced
         assert result.exit_code == 0, result.exception
         assert json.loads(result.output) == counts
 
-    from shuffify.services.email_delivery import EmailMessage
+    from raccoon.services.email_delivery import EmailMessage
 
     assert received[1:] == [
         EmailMessage(
@@ -295,7 +295,7 @@ def test_waiting_alert_groups_retries_until_it_can_be_delivered(app):
 
 
 def test_drain_expires_old_alerts_and_can_pass_a_code_from_a_newer_release(alert_database):
-    from shuffify.services.incident_email import drain_incident_alerts
+    from raccoon.services.incident_email import drain_incident_alerts
 
     received = []
     app = Flask("incident-retention")
@@ -326,7 +326,7 @@ def test_drain_expires_old_alerts_and_can_pass_a_code_from_a_newer_release(alert
 
 
 def test_request_alert_never_commits_unfinished_sqlite_work(app):
-    from shuffify.models.db import User
+    from raccoon.models.db import User
 
     def fail_after_flush():
         db.session.add(User(google_sub="synthetic-uncommitted-user"))
@@ -351,14 +351,14 @@ def test_internal_server_failure_does_not_log_request_or_exception_text(app, cap
 
 
 def test_spotify_request_reports_fresh_provider_refusal_but_not_expected_disconnect(auth_client, monkeypatch):
-    from shuffify.spotify.exceptions import SpotifyAppRejected, SpotifyGrantRevoked
+    from raccoon.spotify.exceptions import SpotifyAppRejected, SpotifyGrantRevoked
 
     app = auth_client.application
 
     def reject(*args, **kwargs):
         raise failure
 
-    monkeypatch.setattr("shuffify.routes.AuthService.get_authenticated_api", reject)
+    monkeypatch.setattr("raccoon.routes.AuthService.get_authenticated_api", reject)
     failure = SpotifyGrantRevoked("synthetic revoked grant")
     response = auth_client.get("/api/user-playlists")
     assert response.status_code == 401
@@ -669,7 +669,7 @@ def test_report_bounds_a_postgres_connection_that_accepts_tcp_but_never_replies(
 def test_successful_send_with_failed_receipt_write_is_not_replayed(app, caplog):
     from sqlalchemy import event
 
-    from shuffify.services.incident_email import drain_incident_alerts
+    from raccoon.services.incident_email import drain_incident_alerts
 
     received = []
 

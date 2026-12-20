@@ -74,8 +74,8 @@ def validate_required_env_vars(config_name=None):
         # Only the worker owns provider credentials and the operator recipient.
         # A missing recipient pauses that audience independently of the transport.
         if process_role == "worker":
-            from shuffify.services.email_delivery import EmailTransportError, get_email_transport
-            from shuffify.services.waitlist import normalize_email
+            from raccoon.services.email_delivery import EmailTransportError, get_email_transport
+            from raccoon.services.waitlist import normalize_email
 
             try:
                 get_email_transport(os.environ)
@@ -141,7 +141,7 @@ def _is_loopback_url(url: str) -> bool:
     """True when the URL's host is ``localhost`` or a loopback IP literal."""
     # Imported here: shuffify imports this module, so a top-level import of
     # the package would be circular.
-    from shuffify.loopback import is_loopback_host
+    from raccoon.loopback import is_loopback_host
 
     return bool(url) and is_loopback_host(urlsplit(url).hostname or "")
 
@@ -171,7 +171,7 @@ def _libpq_conninfo(url: str):
 
 def _is_local_database_url(url: str) -> bool:
     """True when every host libpq could connect to for this URL is local."""
-    from shuffify.loopback import is_loopback_host
+    from raccoon.loopback import is_loopback_host
 
     conninfo = _libpq_conninfo(url)
     # A service definition can supply a host of its own.
@@ -222,7 +222,7 @@ class Config:
     PUBLIC_ORIGIN = os.getenv("PUBLIC_ORIGIN", "")
 
     # The value the site's edge sends with a visitor's address
-    # (shuffify.edge_origin). The second is also accepted while the value changes.
+    # (raccoon.edge_origin). The second is also accepted while the value changes.
     EDGE_ORIGIN_SECRET = os.getenv("EDGE_ORIGIN_SECRET", "")
     EDGE_ORIGIN_SECRET_NEXT = os.getenv("EDGE_ORIGIN_SECRET_NEXT", "")
 
@@ -242,7 +242,7 @@ class Config:
     EMAIL_SMTP_PASSWORD = os.getenv("EMAIL_SMTP_PASSWORD", "")
 
     # The largest body accepted other than a form, which is held to Flask's
-    # MAX_FORM_MEMORY_SIZE (shuffify.BoundedRequest). A body that declares a
+    # MAX_FORM_MEMORY_SIZE (raccoon.BoundedRequest). A body that declares a
     # bigger length gets a 413 before it is read; one sent without a length
     # (chunked) is cut off at the limit. The largest legitimate body is the
     # Workshop's preview shuffle, a full object per track: 10,000 tracks with
@@ -437,7 +437,7 @@ class HarnessConfig(Config):
             problems.append("SENTRY_DSN must be empty (harness errors must not reach Sentry)")
         # The base the Spotify client will actually use, resolved from
         # SPOTIFY_BASE_URL at import.
-        from shuffify.spotify import endpoints
+        from raccoon.spotify import endpoints
 
         if not _is_loopback_url(endpoints.API_BASE_URL):
             problems.append("SPOTIFY_BASE_URL must point at the local fake Spotify")
@@ -447,7 +447,7 @@ class HarnessConfig(Config):
         ):
             problems.append("Google client credentials must be the harness fakes, never real ones")
         # Both Google hosts, resolved from GOOGLE_BASE_URL at import.
-        from shuffify.services import google_oidc
+        from raccoon.services import google_oidc
 
         if not (_is_loopback_url(google_oidc.AUTHORIZE_URL) and _is_loopback_url(google_oidc.TOKEN_URL)):
             problems.append("GOOGLE_BASE_URL must point at the local fake Google")
@@ -458,7 +458,7 @@ class HarnessConfig(Config):
         # A harness run exists to catch schema drift, so the break-glass
         # override that tolerates it has no place here. Read exactly as the
         # app factory reads it.
-        from shuffify import SCHEMA_DRIFT_OVERRIDE_VAR, _env_is_true
+        from raccoon import SCHEMA_DRIFT_OVERRIDE_VAR, _env_is_true
 
         if _env_is_true(SCHEMA_DRIFT_OVERRIDE_VAR):
             problems.append(f"{SCHEMA_DRIFT_OVERRIDE_VAR} must not be set")

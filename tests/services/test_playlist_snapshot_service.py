@@ -7,9 +7,9 @@ and auto-snapshot settings integration.
 
 import pytest
 
-from shuffify.enums import SnapshotType
-from shuffify.models.db import db
-from shuffify.services.playlist_snapshot_service import (
+from raccoon.enums import SnapshotType
+from raccoon.models.db import db
+from raccoon.services.playlist_snapshot_service import (
     FALLBACK_SNAPSHOTS_LIMIT,
     PlaylistSnapshotNotFoundError,
     PlaylistSnapshotService,
@@ -624,7 +624,7 @@ class TestPlaylistSnapshotServiceAutoEnabled:
     ):
         """When WorkspaceSettings has auto_snapshot_enabled=False."""
         workspace = app_ctx
-        from shuffify.models.db import WorkspaceSettings
+        from raccoon.models.db import WorkspaceSettings
 
         settings = WorkspaceSettings.query.filter_by(
             workspace_id=workspace.id
@@ -650,7 +650,7 @@ class TestPlaylistSnapshotServiceAutoEnabled:
     ):
         """When WorkspaceSettings has auto_snapshot_enabled=True."""
         workspace = app_ctx
-        from shuffify.models.db import WorkspaceSettings
+        from raccoon.models.db import WorkspaceSettings
 
         settings = WorkspaceSettings.query.filter_by(
             workspace_id=workspace.id
@@ -678,7 +678,7 @@ class TestPlaylistSnapshotServiceMaxSnapshots:
     def test_returns_user_setting_value(self, app_ctx):
         """Should return the value from WorkspaceSettings."""
         workspace = app_ctx
-        from shuffify.models.db import WorkspaceSettings
+        from raccoon.models.db import WorkspaceSettings
 
         settings = WorkspaceSettings.query.filter_by(
             workspace_id=workspace.id
@@ -697,7 +697,7 @@ class TestPlaylistSnapshotServiceMaxSnapshots:
 
     def test_respects_user_settings(self, app_ctx):
         workspace = app_ctx
-        from shuffify.models.db import WorkspaceSettings
+        from raccoon.models.db import WorkspaceSettings
 
         settings = WorkspaceSettings.query.filter_by(
             workspace_id=workspace.id
@@ -721,7 +721,7 @@ class TestPlaylistSnapshotServiceMaxSnapshots:
 
     def test_falls_back_without_a_settings_row(self, app_ctx):
         workspace = app_ctx
-        from shuffify.models.db import WorkspaceSettings
+        from raccoon.models.db import WorkspaceSettings
 
         WorkspaceSettings.query.filter_by(workspace_id=workspace.id).delete()
         db.session.commit()

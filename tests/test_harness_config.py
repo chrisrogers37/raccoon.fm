@@ -43,9 +43,9 @@ def harness(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     # As if SPOTIFY_BASE_URL and GOOGLE_BASE_URL pointed at the local fakes
     # when the clients loaded.
-    monkeypatch.setattr("shuffify.spotify.endpoints.API_BASE_URL", "http://127.0.0.1:8900/v1")
-    monkeypatch.setattr("shuffify.services.google_oidc.AUTHORIZE_URL", "http://127.0.0.1:8901/o/oauth2/v2/auth")
-    monkeypatch.setattr("shuffify.services.google_oidc.TOKEN_URL", "http://127.0.0.1:8901/token")
+    monkeypatch.setattr("raccoon.spotify.endpoints.API_BASE_URL", "http://127.0.0.1:8900/v1")
+    monkeypatch.setattr("raccoon.services.google_oidc.AUTHORIZE_URL", "http://127.0.0.1:8901/o/oauth2/v2/auth")
+    monkeypatch.setattr("raccoon.services.google_oidc.TOKEN_URL", "http://127.0.0.1:8901/token")
     return HarnessConfig
 
 
@@ -55,15 +55,15 @@ def test_safe_config_passes(harness):
 
 @pytest.mark.parametrize("failure", [redis.ConnectionError, redis.TimeoutError])
 def test_harness_boot_with_unreachable_loopback_redis(harness, monkeypatch, tmp_path, failure):
-    import shuffify
+    import raccoon
 
     def offline(_url):
         raise failure("Local Redis unavailable")
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(shuffify, "_create_redis_client", offline)
-    monkeypatch.setattr(shuffify, "_init_database", lambda _app: None)
-    app = shuffify.create_app("harness")
+    monkeypatch.setattr(raccoon, "_create_redis_client", offline)
+    monkeypatch.setattr(raccoon, "_init_database", lambda _app: None)
+    app = raccoon.create_app("harness")
     assert app.config["SESSION_TYPE"] == "filesystem"
 
 
@@ -167,7 +167,7 @@ def test_unsafe_value_refused(harness, monkeypatch, attr, value, reason):
 
 def test_real_spotify_hosts_refused(harness, monkeypatch):
     """Without SPOTIFY_BASE_URL the client would talk to api.spotify.com."""
-    monkeypatch.setattr("shuffify.spotify.endpoints.API_BASE_URL", "https://api.spotify.com/v1")
+    monkeypatch.setattr("raccoon.spotify.endpoints.API_BASE_URL", "https://api.spotify.com/v1")
     with pytest.raises(HarnessSafetyError, match="SPOTIFY_BASE_URL"):
         harness.assert_safe()
 
@@ -179,7 +179,7 @@ def test_real_google_hosts_refused(harness, monkeypatch, url_name):
         "AUTHORIZE_URL": "https://accounts.google.com/o/oauth2/v2/auth",
         "TOKEN_URL": "https://oauth2.googleapis.com/token",
     }
-    monkeypatch.setattr(f"shuffify.services.google_oidc.{url_name}", real[url_name])
+    monkeypatch.setattr(f"raccoon.services.google_oidc.{url_name}", real[url_name])
     with pytest.raises(HarnessSafetyError, match="GOOGLE_BASE_URL"):
         harness.assert_safe()
 
@@ -205,7 +205,7 @@ def test_guard_is_not_a_value_error():
 
 def test_create_app_refuses_unsafe_harness_config(harness, monkeypatch):
     """The refusal propagates out of create_app before anything is built."""
-    from shuffify import create_app
+    from raccoon import create_app
 
     # .invalid: were the refusal ever to come too late, nothing could answer.
     monkeypatch.setattr(harness, "SQLALCHEMY_DATABASE_URI", f"{PG}u@ep-x.db.invalid/neondb")

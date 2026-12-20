@@ -31,7 +31,7 @@ from sqlalchemy.pool import NullPool
 from config import HarnessConfig
 from harness.connection_check import unregistered_apps
 from harness.fake_spotify.store import spotify_id
-from shuffify.services.worker_control import WorkerControlClient
+from raccoon.services.worker_control import WorkerControlClient
 
 APP = os.environ.get("SHUFFIFY_E2E_APP_URL", "")
 FAKE = os.environ.get("SHUFFIFY_E2E_FAKE_URL", "")
@@ -372,9 +372,9 @@ def alice(fake):
 def hold_playlist_lock(playlist_id):
     """Hold a playlist's advisory lock on a connection of our own, as a routine run or a Workshop save holds it.
 
-    The key is the one shuffify.services.playlist_lock takes; leaving the block releases it and closes the
+    The key is the one raccoon.services.playlist_lock takes; leaving the block releases it and closes the
     connection."""
-    from shuffify.services.playlist_lock import _playlist_lock_key
+    from raccoon.services.playlist_lock import _playlist_lock_key
 
     HarnessConfig.assert_safe()
     engine = create_engine(HarnessConfig.SQLALCHEMY_DATABASE_URI, poolclass=NullPool)

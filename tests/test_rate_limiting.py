@@ -17,8 +17,8 @@ import redis
 from flask import abort
 from flask_limiter.util import get_qualified_name, get_remote_address
 
-import shuffify
-from shuffify.models.db import db
+import raccoon
+from raccoon.models.db import db
 from tests.workspaces import make_workspace, session_values, workspace_of, workspace_or_none
 
 GOOGLE_CALLBACK = "/auth/google/callback"
@@ -33,7 +33,7 @@ def rate_limited_app(monkeypatch):
     os.environ.pop("DATABASE_URL", None)
 
     from config import DevConfig
-    from shuffify import create_app
+    from raccoon import create_app
 
     monkeypatch.setattr(DevConfig, "REDIS_URL", None)
     monkeypatch.setattr(DevConfig, "SQLALCHEMY_DATABASE_URI", "sqlite:///:memory:")
@@ -42,7 +42,7 @@ def rate_limited_app(monkeypatch):
     app.config["SCHEDULER_ENABLED"] = False
 
     with app.app_context():
-        from shuffify.models.db import db
+        from raccoon.models.db import db
 
         db.create_all()
 
@@ -293,8 +293,8 @@ class TestAddressKey:
     )
     def test_the_key_for_an_address(self, app, address, key):
         with app.test_request_context(environ_base={"REMOTE_ADDR": address}):
-            assert shuffify._address_key() == key
-            assert shuffify._user_or_address_key() == f"ip:{key}"
+            assert raccoon._address_key() == key
+            assert raccoon._user_or_address_key() == f"ip:{key}"
 
     def test_addresses_in_one_ipv6_64_share_a_bucket(self, app):
         client = app.test_client()
@@ -309,26 +309,26 @@ class TestAddressKey:
 
 
 # Each limited endpoint, with its limit and the function that keys its bucket,
-# written out here rather than read from shuffify.RATE_LIMITS. The waitlist
+# written out here rather than read from raccoon.RATE_LIMITS. The waitlist
 # join, which has two limits, has a test of its own.
 LIMITED_ENDPOINTS = {
-    "api.claim_waitlist_invitation": ("10 per 1 minute", shuffify._address_key),
-    "auth.login": ("10 per 1 minute", shuffify._address_key),
-    "auth.google_callback": ("10 per 1 minute", shuffify._address_key),
-    "auth.spotify_connect": ("10 per 1 minute", shuffify._address_key),
-    "auth.spotify_callback": ("10 per 1 minute", shuffify._address_key),
-    "api.shuffle": ("5 per 1 minute", shuffify._address_key),
-    "api.workshop_commit": ("10 per 1 minute", shuffify._address_key),
-    "api.run_schedule_now": ("5 per 1 minute", shuffify._address_key),
-    "api.playlist_setup_create_playlist": ("10 per 1 minute", shuffify._address_key),
-    "api.save_spotify_app": ("10 per 1 minute", shuffify._user_or_address_key),
+    "api.claim_waitlist_invitation": ("10 per 1 minute", raccoon._address_key),
+    "auth.login": ("10 per 1 minute", raccoon._address_key),
+    "auth.google_callback": ("10 per 1 minute", raccoon._address_key),
+    "auth.spotify_connect": ("10 per 1 minute", raccoon._address_key),
+    "auth.spotify_callback": ("10 per 1 minute", raccoon._address_key),
+    "api.shuffle": ("5 per 1 minute", raccoon._address_key),
+    "api.workshop_commit": ("10 per 1 minute", raccoon._address_key),
+    "api.run_schedule_now": ("5 per 1 minute", raccoon._address_key),
+    "api.playlist_setup_create_playlist": ("10 per 1 minute", raccoon._address_key),
+    "api.save_spotify_app": ("10 per 1 minute", raccoon._user_or_address_key),
 }
 
 
 @pytest.fixture
 def production_app(production_boot_env, production_redis, no_schema_check):
     """The production app, built on conftest's stand-in Redis."""
-    from shuffify import create_app
+    from raccoon import create_app
 
     return create_app("production")
 
@@ -358,8 +358,8 @@ class TestLimitsAtBoot:
 
     def test_production_wraps_the_waitlist_join_in_both_its_limits(self, production_app):
         assert _applied_limits(production_app, "api.join_waitlist") == [
-            ("5 per 1 minute", shuffify._address_key),
-            ("30 per 1 day", shuffify._address_key),
+            ("5 per 1 minute", raccoon._address_key),
+            ("30 per 1 day", raccoon._address_key),
         ]
 
     def test_every_sign_in_and_connect_view_has_a_limit(self, production_app):
@@ -377,7 +377,7 @@ class TestLimitsAtBoot:
         ]
         assert auth_views
         for endpoint in [*auth_views, "api.save_spotify_app"]:
-            assert endpoint in shuffify.RATE_LIMITS, endpoint
+            assert endpoint in raccoon.RATE_LIMITS, endpoint
             view = production_app.view_functions[endpoint]
             assert getattr(view, "__wrapped__", None) is not None, endpoint
             assert getattr(view, "__wrapper-limiter-instance", None) == limiter, endpoint
@@ -385,10 +385,10 @@ class TestLimitsAtBoot:
     @pytest.mark.parametrize("limiter_available", [True, False])
     def test_a_limited_endpoint_that_is_not_registered_fails_the_boot(self, monkeypatch, limiter_available):
         if not limiter_available:
-            monkeypatch.setattr(shuffify, "_init_limiter", lambda *_: None)
-        monkeypatch.setitem(shuffify.RATE_LIMITS, "api.renamed_endpoint", ("5/minute", None, get_remote_address))
+            monkeypatch.setattr(raccoon, "_init_limiter", lambda *_: None)
+        monkeypatch.setitem(raccoon.RATE_LIMITS, "api.renamed_endpoint", ("5/minute", None, get_remote_address))
 
-        from shuffify import create_app
+        from raccoon import create_app
 
         with pytest.raises(RuntimeError, match="api.renamed_endpoint"):
             create_app("testing")

@@ -20,8 +20,8 @@ from redis.connection import parse_url as redis_parse_url
 from sqlalchemy.dialects.postgresql.psycopg2 import PGDialect_psycopg2
 from sqlalchemy.engine import make_url
 
-import shuffify
-from shuffify import _loggable_db_url, _loggable_redis_url
+import raccoon
+from raccoon import _loggable_db_url, _loggable_redis_url
 
 FAKE = "fake-55word"  # what every case checks the output for
 FAKE_WITH_AT = "fake@55word"  # an unencoded "@": the two parsers disagree on it
@@ -107,7 +107,7 @@ def test_db_url_with_unencoded_at_is_not_echoed(password):
 def test_database_startup_log_omits_the_password(monkeypatch, caplog):
     """Boot the real factory with a password-bearing URL and read what it logs."""
     from config import TestConfig
-    from shuffify import create_app
+    from raccoon import create_app
 
     monkeypatch.setattr(
         TestConfig, "SQLALCHEMY_DATABASE_URI", f"postgresql+psycopg2://shuffify:{FAKE}@{DB_HOST}:5432/app"
@@ -128,10 +128,10 @@ def test_redis_startup_log_omits_the_password(monkeypatch, caplog):
     app = Flask(__name__)
     # A password with an unencoded "@", which a SQLAlchemy-based masker leaks.
     app.config["REDIS_URL"] = f"rediss://default:{FAKE_WITH_AT}@{REDIS_HOST}:25061/0"
-    monkeypatch.setattr(shuffify, "_create_redis_client", lambda url: MagicMock(spec=redis.Redis))
+    monkeypatch.setattr(raccoon, "_create_redis_client", lambda url: MagicMock(spec=redis.Redis))
 
     with caplog.at_level(logging.INFO):
-        shuffify._init_redis(app)
+        raccoon._init_redis(app)
 
     assert f"Redis session storage configured: rediss://***@{REDIS_HOST}:25061/0" in caplog.text
     assert "55word" not in caplog.text

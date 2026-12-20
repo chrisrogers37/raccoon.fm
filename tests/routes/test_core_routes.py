@@ -11,17 +11,17 @@ import pytest
 import requests
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
-from shuffify.models.db import AccountClosure, ActivityLog, SpotifyConnection, User, Workspace, db
-from shuffify.services import UserService, account_closure, google_oidc
-from shuffify.services.auth_notice import AUTH_NOTICE_MESSAGES, GOOGLE_SIGN_IN
-from shuffify.services.auth_service import bound_session_token
-from shuffify.services.blocking_incidents import BlockingIncident
-from shuffify.services.spotify_connect_flow import SpotifyConnectFlow
-from shuffify.services.token_service import TokenService
-from shuffify.spotify.auth import code_challenge
-from shuffify.spotify.credentials import SpotifyCredentials
-from shuffify.spotify.dispatch_guard import SpotifyDispatchBusy
-from shuffify.spotify.exceptions import SpotifyAppRejected, SpotifyGrantRevoked, SpotifyUserNotAllowed
+from raccoon.models.db import AccountClosure, ActivityLog, SpotifyConnection, User, Workspace, db
+from raccoon.services import UserService, account_closure, google_oidc
+from raccoon.services.auth_notice import AUTH_NOTICE_MESSAGES, GOOGLE_SIGN_IN
+from raccoon.services.auth_service import bound_session_token
+from raccoon.services.blocking_incidents import BlockingIncident
+from raccoon.services.spotify_connect_flow import SpotifyConnectFlow
+from raccoon.services.token_service import TokenService
+from raccoon.spotify.auth import code_challenge
+from raccoon.spotify.credentials import SpotifyCredentials
+from raccoon.spotify.dispatch_guard import SpotifyDispatchBusy
+from raccoon.spotify.exceptions import SpotifyAppRejected, SpotifyGrantRevoked, SpotifyUserNotAllowed
 from tests.google_sign_in import CLIENT_ID, unsigned_id_token
 from tests.paths import api_path
 from tests.workspaces import make_workspace, workspace_of
@@ -29,7 +29,7 @@ from tests.workspaces import make_workspace, workspace_of
 GOOGLE_CALLBACK = "/auth/google/callback"
 SPOTIFY_CALLBACK = "/spotify/callback"
 # The callback's code exchange and profile read, made through clients of its own.
-EXCHANGE = "shuffify.routes.core.AuthService.exchange_code_for_account"
+EXCHANGE = "raccoon.routes.core.AuthService.exchange_code_for_account"
 VERIFIER = "connect-verifier"
 PUBLIC_ORIGIN = "http://127.0.0.1:5000"
 REDIRECT_URL = f"{PUBLIC_ORIGIN}{SPOTIFY_CALLBACK}"
@@ -53,7 +53,7 @@ def google_callback(client, *, state="valid_state", **claims):
     """Store a Google state, then come back to the callback as Google would, with an ID token for it."""
     with client.session_transaction() as sess:
         sess["google_state"] = state
-    with patch("shuffify.services.google_oidc.exchange_code", return_value=unsigned_id_token(state, **claims)):
+    with patch("raccoon.services.google_oidc.exchange_code", return_value=unsigned_id_token(state, **claims)):
         return client.get(GOOGLE_CALLBACK, query_string={"code": "google-code", "state": state})
 
 
@@ -224,7 +224,7 @@ class TestLoginRoute:
         assert "google_state" not in sess
 
     def test_login_logs_neither_the_state_nor_the_nonce(self, db_app, caplog):
-        with caplog.at_level(logging.DEBUG, logger="shuffify.routes.core"):
+        with caplog.at_level(logging.DEBUG, logger="raccoon.routes.core"):
             with db_app.test_client() as client:
                 client.get("/login?legal_consent=1")
                 state = session_of(client)["google_state"]
@@ -298,7 +298,7 @@ class TestGoogleCallback:
             with client.session_transaction() as sess:
                 assert set(sess) - {"_permanent"} == {"google_state"}
                 state, old_sid = sess["google_state"], sess.sid
-            with patch("shuffify.services.google_oidc.exchange_code", return_value=unsigned_id_token(state)):
+            with patch("raccoon.services.google_oidc.exchange_code", return_value=unsigned_id_token(state)):
                 resp = client.get(GOOGLE_CALLBACK, query_string={"code": "google-code", "state": state})
             assert resp.status_code == 302
             with client.session_transaction() as sess:
@@ -324,7 +324,7 @@ class TestGoogleCallback:
         ],
     )
     def test_provider_redirect_alerts_only_for_valid_blocking_returns(self, db_app, error, matches, expected):
-        with db_app.test_client() as client, patch("shuffify.routes.core.report_blocking_incident") as report:
+        with db_app.test_client() as client, patch("raccoon.routes.core.report_blocking_incident") as report:
             with client.session_transaction() as state:
                 state["google_state"] = "stored-state"
             response = client.get(GOOGLE_CALLBACK, query_string={
@@ -352,7 +352,7 @@ class TestGoogleCallback:
         with (
             db_app.test_client() as client,
             patch.object(requests, "post", return_value=reply),
-            patch("shuffify.routes.core.report_blocking_incident") as report,
+            patch("raccoon.routes.core.report_blocking_incident") as report,
         ):
             with client.session_transaction() as state:
                 state["google_state"] = "stored-state"
@@ -394,7 +394,7 @@ class TestGoogleCallback:
     def test_missing_code_redirects_and_logs_at_info(self, db_app, caplog):
         """No authorization code redirects to index. Anyone can send that callback, so it is logged at INFO,
         below the WARNING level error reporting records."""
-        with caplog.at_level(logging.DEBUG, logger="shuffify.routes.core"), db_app.test_client() as client:
+        with caplog.at_level(logging.DEBUG, logger="raccoon.routes.core"), db_app.test_client() as client:
             resp = client.get(GOOGLE_CALLBACK)
             assert resp.status_code == 302
             assert session_of(client)["auth_notice"] == {"code": "missing_code", "flow": GOOGLE_SIGN_IN}
@@ -412,7 +412,7 @@ class TestGoogleCallback:
                 with client.session_transaction() as sess:
                     sess["google_state"] = stored
             query = {"code": "google-code", **({"state": returned} if returned else {})}
-            with patch("shuffify.services.google_oidc.exchange_code") as exchange:
+            with patch("raccoon.services.google_oidc.exchange_code") as exchange:
                 resp = client.get(GOOGLE_CALLBACK, query_string=query)
             notice = client.get(api_path("/session")).get_json()["notice"]
         assert resp.status_code == 302
@@ -466,7 +466,7 @@ class TestGoogleCallback:
             db.session.commit()
 
         with db_app.test_client() as client, patch(
-            "shuffify.services.user_settings_service.UserSettingsService.get_or_create",
+            "raccoon.services.user_settings_service.UserSettingsService.get_or_create",
             side_effect=change_epoch_after_signup,
         ):
             google_callback(client)
@@ -477,7 +477,7 @@ class TestGoogleCallback:
     def test_sign_in_lock_failure_gets_a_safe_notice(self, db_app, caplog):
         private = "synthetic-private@example.test"
         with db_app.test_client() as client, patch(
-            "shuffify.services.account_closure.lock_sign_in", side_effect=SQLAlchemyError(private),
+            "raccoon.services.account_closure.lock_sign_in", side_effect=SQLAlchemyError(private),
         ):
             assert google_callback(client).location == "/"
             assert session_of(client)["auth_notice"] == {
@@ -493,7 +493,7 @@ class TestGoogleCallback:
         with db_app.test_client() as client:
             with client.session_transaction() as sess:
                 sess["google_state"] = state
-            with patch("shuffify.services.google_oidc.exchange_code", return_value=unsigned_id_token(state)):
+            with patch("raccoon.services.google_oidc.exchange_code", return_value=unsigned_id_token(state)):
                 client.get(GOOGLE_CALLBACK, query_string={"code": "google-code", "state": state,
                                                           "id_token": from_the_address})
             sess = session_of(client)
@@ -517,7 +517,7 @@ class TestGoogleCallback:
 
     def test_two_first_sign_ins_at_once_leave_one_person_and_neither_fails(self, db_app, monkeypatch):
         """The second loses on the unique Google subject and signs in the person the first created."""
-        from shuffify.services.user_service import UserService
+        from raccoon.services.user_service import UserService
 
         create = UserService._create
 
@@ -550,7 +550,7 @@ class TestGoogleCallback:
             with client.session_transaction() as sess:
                 sess["google_state"] = "one_time_state"
             token = unsigned_id_token("one_time_state")
-            with patch("shuffify.services.google_oidc.exchange_code", return_value=token):
+            with patch("raccoon.services.google_oidc.exchange_code", return_value=token):
                 client.get(GOOGLE_CALLBACK, query_string=query)
                 assert "google_state" not in session_of(client)
                 client.get(GOOGLE_CALLBACK, query_string={"code": "google-code", "state": "one_time_state"})
@@ -578,7 +578,7 @@ class TestGoogleCallback:
 
     @pytest.mark.parametrize("failure", ["exchange", "token", "save"])
     def test_a_failed_sign_in_keeps_the_signed_in_session(self, auth_client, failure):
-        from shuffify.services.user_service import UserServiceError
+        from raccoon.services.user_service import UserServiceError
 
         before = session_of(auth_client)
         assert {"user_id", "workspace_id", "spotify_token"} <= before.keys()
@@ -590,8 +590,8 @@ class TestGoogleCallback:
             # A token for another state carries another nonce.
             exchange = {"return_value": unsigned_id_token("another_state" if failure == "token" else "valid_state")}
 
-        with patch("shuffify.services.google_oidc.exchange_code", **exchange), patch(
-            "shuffify.routes.core.UserService.sign_in_with_google", side_effect=UserServiceError("save failed")
+        with patch("raccoon.services.google_oidc.exchange_code", **exchange), patch(
+            "raccoon.routes.core.UserService.sign_in_with_google", side_effect=UserServiceError("save failed")
         ) as sign_in:
             resp = auth_client.get(GOOGLE_CALLBACK, query_string={"code": "bad_code", "state": "valid_state"})
 
@@ -614,7 +614,7 @@ class TestGoogleCallback:
     def test_callback_does_not_log_auth_code(self, db_app, caplog):
         """Authorization code must not appear in log output."""
         secret_code = "4/0AdQt8qSENSITIVE_AUTH_CODE_12345"
-        with caplog.at_level(logging.DEBUG, logger="shuffify.routes.core"):
+        with caplog.at_level(logging.DEBUG, logger="raccoon.routes.core"):
             with db_app.test_client() as client:
                 client.get(f"{GOOGLE_CALLBACK}?code={secret_code}")
         assert secret_code not in caplog.text
@@ -825,8 +825,8 @@ class TestSpotifyConnect:
         before = connection_state(connecting)
 
         with (
-            patch("shuffify.spotify.auth.request_with_deadline", side_effect=SpotifyDispatchBusy(retry_after=10)),
-            patch("shuffify.routes.core.report_blocking_incident") as report,
+            patch("raccoon.spotify.auth.request_with_deadline", side_effect=SpotifyDispatchBusy(retry_after=10)),
+            patch("raccoon.routes.core.report_blocking_incident") as report,
         ):
             resp = connecting.get(SPOTIFY_CALLBACK, query_string={"code": "spotify-code", "state": state})
 
@@ -949,7 +949,7 @@ class TestSpotifyConnect:
         before = connection_state(connecting)
         timeout = OperationalError("SELECT ... FOR NO KEY UPDATE", {}, Exception("lock timeout"))
 
-        with patch("shuffify.services.user_service.bound_lock_wait", autospec=True, side_effect=timeout):
+        with patch("raccoon.services.user_service.bound_lock_wait", autospec=True, side_effect=timeout):
             resp = spotify_callback(connecting)
 
         sess = session_of(connecting)
@@ -1005,7 +1005,7 @@ class TestSpotifyConnect:
             reply.status_code, reply._content = status, json.dumps(body).encode()
             return reply
 
-        monkeypatch.setattr("shuffify.spotify.auth.requests.post", spotify)
+        monkeypatch.setattr("raccoon.spotify.auth.requests.post", spotify)
         monkeypatch.setattr(
             "requests.sessions.Session.request", lambda self, method, url, **kwargs: spotify(url, **kwargs)
         )
@@ -1032,7 +1032,7 @@ class TestNoSpotifyAppToConnect:
         assert "auth_notice" not in sess
         assert "spotify_connect" not in sess
 
-    @patch("shuffify.routes.core.AuthService", autospec=True)
+    @patch("raccoon.routes.core.AuthService", autospec=True)
     def test_a_callback_without_a_saved_app_gets_the_invalid_state_notice(
         self, mock_auth_svc, public_origin, new_person
     ):
@@ -1056,7 +1056,7 @@ class TestNoSpotifyAppToConnect:
         assert connect_notice_of(connecting) == "authentication_failed"
         assert flow_of(connecting).get("attempt") == pending
 
-    @patch("shuffify.routes.core.AuthService", autospec=True)
+    @patch("raccoon.routes.core.AuthService", autospec=True)
     def test_a_callback_without_a_public_origin_gets_the_authentication_failed_notice(
         self, mock_auth_svc, db_app, monkeypatch, connecting
     ):
@@ -1074,7 +1074,7 @@ class TestNoSpotifyAppToConnect:
 class TestLogoutRoute:
     """Tests for POST /logout (CSRF-guarded; GET rejected)."""
 
-    @patch("shuffify.routes.core.AuthService", autospec=True)
+    @patch("raccoon.routes.core.AuthService", autospec=True)
     def test_logout_revokes_the_token_as_the_saved_app_clears_the_session_and_redirects(
         self, mock_auth_svc, db_app, auth_client
     ):
@@ -1088,7 +1088,7 @@ class TestLogoutRoute:
         mock_auth_svc.revoke_access_token.assert_called_once_with(saved_app, "test_token")
         assert session_of(auth_client) == {}
 
-    @patch("shuffify.routes.core.AuthService", autospec=True)
+    @patch("raccoon.routes.core.AuthService", autospec=True)
     def test_logout_without_a_saved_app_revokes_nothing(self, mock_auth_svc, new_person):
         with new_person.session_transaction() as sess:
             sess["spotify_token"] = {"access_token": "test_token", "token_type": "Bearer", "expires_at": 0}
@@ -1103,7 +1103,7 @@ class TestLogoutRoute:
             resp = client.post("/logout")
             assert resp.status_code == 302
 
-    @patch("shuffify.routes.core.AuthService")
+    @patch("raccoon.routes.core.AuthService")
     def test_logout_continues_when_revocation_fails(
         self,
         mock_auth_svc,
@@ -1122,12 +1122,12 @@ class TestLogoutRoute:
         resp = auth_client.get("/logout")
         assert resp.status_code == 405
 
-    @patch("shuffify.routes.core.AuthService", autospec=True)
+    @patch("raccoon.routes.core.AuthService", autospec=True)
     def test_logout_records_the_logout_on_the_person_and_the_activity_on_the_workspace(
         self, mock_auth_svc, db_app, auth_client
     ):
         sess = session_of(auth_client)
-        with patch("shuffify.routes.core.LoginHistoryService.record_logout") as record_logout:
+        with patch("raccoon.routes.core.LoginHistoryService.record_logout") as record_logout:
             auth_client.post("/logout")
 
         assert record_logout.call_args.kwargs["user_id"] == sess["user_id"]
@@ -1161,16 +1161,16 @@ class TestPreviousLogin:
 def test_library_counts_from_the_login_before_this_one(auth_client, stored):
     from datetime import datetime
 
-    from shuffify.services.dashboard_service import DashboardService
+    from raccoon.services.dashboard_service import DashboardService
 
     workspace = workspace_of("user123")
     dashboard = DashboardService.get_dashboard_data(workspace.id)
     with auth_client.session_transaction() as session:
         session["previous_login_at"] = stored
-    with patch("shuffify.routes.require_auth", autospec=True, return_value=object()), patch(
-        "shuffify.routes.contexts.PlaylistService", autospec=True
+    with patch("raccoon.routes.require_auth", autospec=True, return_value=object()), patch(
+        "raccoon.routes.contexts.PlaylistService", autospec=True
     ) as playlists, patch(
-        "shuffify.routes.contexts.DashboardService.get_dashboard_data", autospec=True, return_value=dashboard
+        "raccoon.routes.contexts.DashboardService.get_dashboard_data", autospec=True, return_value=dashboard
     ) as read_dashboard:
         playlists.return_value.get_user_playlists.return_value = []
         assert auth_client.get("/api/library").status_code == 200
@@ -1192,7 +1192,7 @@ def test_spotify_redirect_alerts_only_for_valid_blocking_returns(auth_client, pu
     kept = start_connect(auth_client)
     with (
         patch(EXCHANGE, autospec=True) as exchange,
-        patch("shuffify.routes.core.report_blocking_incident") as report,
+        patch("raccoon.routes.core.report_blocking_incident") as report,
     ):
         response = auth_client.get(SPOTIFY_CALLBACK, query_string={
             "error": error, "state": kept["state"] if matches else "other-state",
@@ -1217,7 +1217,7 @@ def test_spotify_exchange_alert_classification(auth_client, public_origin, failu
     kept = start_connect(auth_client)
     with (
         patch(EXCHANGE, autospec=True, side_effect=failure),
-        patch("shuffify.routes.core.report_blocking_incident") as report,
+        patch("raccoon.routes.core.report_blocking_incident") as report,
     ):
         response = auth_client.get(SPOTIFY_CALLBACK, query_string={"code": "fake-code", "state": kept["state"]})
     assert response.status_code == 302
@@ -1245,7 +1245,7 @@ def test_disconnect_during_exchange_blocks_grant_storage(auth_client, public_ori
     def exchange(*args, **kwargs):
         from sqlalchemy.orm import Session
 
-        from shuffify.services.workspace_control import withdraw_workspace
+        from raccoon.services.workspace_control import withdraw_workspace
 
         with Session(db.engine) as storage, storage.begin():
             connection = storage.query(SpotifyConnection).one()

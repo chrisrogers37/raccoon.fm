@@ -9,8 +9,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from shuffify.models.db import JobExecution
-from shuffify.services.workshop_finalize_service import WorkshopFinalizeResult
+from raccoon.models.db import JobExecution
+from raccoon.services.workshop_finalize_service import WorkshopFinalizeResult
 from tests.paths import api_path
 from tests.playlist_setup_fixtures import SetupSpotify
 from tests.queued_operations import post_and_run
@@ -23,14 +23,14 @@ from tests.queued_operations import post_and_run
 class TestPairAuthRequired:
     """All pair endpoints require authentication."""
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_get_pair_unauth(self, mock_auth, db_app):
         mock_auth.return_value = None
         with db_app.test_client() as client:
             resp = client.get(api_path("/playlist/p1/pair"))
             assert resp.status_code == 401
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_create_pair_unauth(self, mock_auth, db_app):
         mock_auth.return_value = None
         with db_app.test_client() as client:
@@ -40,14 +40,14 @@ class TestPairAuthRequired:
             )
             assert resp.status_code == 401
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_delete_pair_unauth(self, mock_auth, db_app):
         mock_auth.return_value = None
         with db_app.test_client() as client:
             resp = client.delete(api_path("/playlist/p1/pair"))
             assert resp.status_code == 401
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_archive_tracks_unauth(
         self, mock_auth, db_app
     ):
@@ -59,7 +59,7 @@ class TestPairAuthRequired:
             )
             assert resp.status_code == 401
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_unarchive_tracks_unauth(
         self, mock_auth, db_app
     ):
@@ -80,7 +80,7 @@ class TestPairAuthRequired:
 class TestGetPair:
     """Tests for GET /playlist/<id>/pair."""
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_no_pair_returns_paired_false(
         self, mock_auth, auth_client
     ):
@@ -100,7 +100,7 @@ class TestGetPair:
 class TestCreatePairRoute:
     """Tests for POST /playlist/<id>/pair."""
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_invalid_body_returns_400(
         self, mock_auth, auth_client
     ):
@@ -111,7 +111,7 @@ class TestCreatePairRoute:
         )
         assert resp.status_code == 400
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_no_json_returns_400(
         self, mock_auth, auth_client
     ):
@@ -123,14 +123,14 @@ class TestCreatePairRoute:
         )
         assert resp.status_code == 400
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_unverified_creation_is_reported_unknown_and_pairs_nothing(
         self, mock_auth, auth_client
     ):
         """A lost answer from Spotify leaves the archive playlist's existence unknown."""
-        from shuffify.models.db import PlaylistPair
-        from shuffify.services.playlist_setup_service import CREATION_UNKNOWN
-        from shuffify.spotify.exceptions import SpotifyWriteUnverifiedError
+        from raccoon.models.db import PlaylistPair
+        from raccoon.services.playlist_setup_service import CREATION_UNKNOWN
+        from raccoon.spotify.exceptions import SpotifyWriteUnverifiedError
 
         api = SetupSpotify(playlists={"p1": {"name": "Mix"}})
         api.create_failure = SpotifyWriteUnverifiedError("timed out")
@@ -151,13 +151,13 @@ class TestCreatePairRoute:
         assert len([call for call in api.calls if call[0] == "create_user_playlist"]) == 1
         assert PlaylistPair.query.count() == 0
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_creation_answered_without_an_id_is_reported_unknown_and_pairs_nothing(
         self, mock_auth, auth_client
     ):
         """An empty 2xx from Spotify may still have created the archive playlist."""
-        from shuffify.models.db import PlaylistPair
-        from shuffify.services.playlist_setup_service import CREATION_UNKNOWN
+        from raccoon.models.db import PlaylistPair
+        from raccoon.services.playlist_setup_service import CREATION_UNKNOWN
         api = SetupSpotify(playlists={"p1": {"name": "Mix"}})
 
         def no_id(name, public=False, description=""):
@@ -191,7 +191,7 @@ class TestCreatePairRoute:
 class TestUpdatePairAuth:
     """Authentication tests for PATCH pair endpoint."""
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_update_pair_unauth(
         self, mock_auth, db_app
     ):
@@ -207,7 +207,7 @@ class TestUpdatePairAuth:
 class TestUpdatePairValidation:
     """Validation tests for PATCH pair endpoint."""
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_no_fields_returns_400(
         self, mock_auth, auth_client
     ):
@@ -218,7 +218,7 @@ class TestUpdatePairValidation:
         )
         assert resp.status_code == 400
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_no_json_returns_400(
         self, mock_auth, auth_client
     ):
@@ -230,15 +230,15 @@ class TestUpdatePairValidation:
         )
         assert resp.status_code == 400
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     @patch(
-        "shuffify.routes.playlist_pairs"
+        "raccoon.routes.playlist_pairs"
         ".PlaylistPairService"
     )
     def test_pair_not_found_returns_404(
         self, mock_svc, mock_auth, auth_client
     ):
-        from shuffify.services.playlist_pair_service import (
+        from raccoon.services.playlist_pair_service import (
             PlaylistPairNotFoundError,
         )
 
@@ -261,7 +261,7 @@ class TestUpdatePairValidation:
 class TestFinalizeRestoreAuth:
     """Authentication tests for finalize-restore endpoint."""
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_finalize_restore_unauth(
         self, mock_auth, db_app
     ):
@@ -281,7 +281,7 @@ class TestFinalizeRestoreAuth:
 
 class TestArchiveFinalizers:
     def test_restore_inspection_reports_a_busy_metadata_reservation(self, auth_client, monkeypatch):
-        from shuffify.spotify.dispatch_guard import SpotifyDispatchBusy, authorize_spotify_wire, guard_spotify_wire
+        from raccoon.spotify.dispatch_guard import SpotifyDispatchBusy, authorize_spotify_wire, guard_spotify_wire
         from tests.busy_workspace import assert_busy_answer
 
         def busy():
@@ -291,10 +291,10 @@ class TestArchiveFinalizers:
             with guard_spotify_wire(busy), authorize_spotify_wire():
                 pytest.fail("A busy read reached Spotify")
 
-        monkeypatch.setattr("shuffify.routes.require_auth", lambda: object())
-        monkeypatch.setattr("shuffify.services.workshop_finalize_service.WorkshopFinalizeService._linked_source",
+        monkeypatch.setattr("raccoon.routes.require_auth", lambda: object())
+        monkeypatch.setattr("raccoon.services.workshop_finalize_service.WorkshopFinalizeService._linked_source",
                             lambda *args: "archive123")
-        monkeypatch.setattr("shuffify.services.workshop_commit_service.WorkshopCommitService.read_complete", read)
+        monkeypatch.setattr("raccoon.services.workshop_commit_service.WorkshopCommitService.read_complete", read)
         uri = "spotify:track:" + "a" * 22
         response = auth_client.post(api_path("/playlist/p1/pair/finalize-restore"), json={
             "source_playlist_id": "archive123", "target_track_uris": [uri], "track_uris": [uri], "inspect_only": True,
@@ -309,8 +309,8 @@ class TestArchiveFinalizers:
         ("complete", 200, False), ("failed", 409, False),
         ("failed", 502, True), ("unknown", 502, False),
     ])
-    @patch("shuffify.routes.playlist_pairs.WorkshopFinalizeService")
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.playlist_pairs.WorkshopFinalizeService")
+    @patch("raccoon.routes.require_auth")
     def test_captured_request_and_exact_result_forwarded(
         self, auth, service, auth_client, endpoint, method, count_key,
         status, http_status, retryable,
@@ -329,7 +329,7 @@ class TestArchiveFinalizers:
         )
         finalize = getattr(service.return_value, method)
         finalize.return_value = result
-        with patch("shuffify.routes.playlist_pairs.log_activity") as activity:
+        with patch("raccoon.routes.playlist_pairs.log_activity") as activity:
             response = auth_client.post(api_path(f"/playlist/p1/pair/{endpoint}"), json=payload)
         assert response.status_code == http_status
         expected = result.to_dict()
@@ -345,8 +345,8 @@ class TestArchiveFinalizers:
     @pytest.mark.parametrize("payload", [None, {}, [], {"track_uris": []}, {
         "track_uris": ["spotify:track:" + "a" * 22],
     }])
-    @patch("shuffify.routes.playlist_pairs.WorkshopFinalizeService")
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.playlist_pairs.WorkshopFinalizeService")
+    @patch("raccoon.routes.require_auth")
     def test_incomplete_captured_task_rejected(self, auth, service, auth_client, endpoint, payload):
         response = auth_client.post(api_path(f"/playlist/p1/pair/{endpoint}"), json=payload)
         assert response.status_code == 400
@@ -364,9 +364,9 @@ class TestArchiveFinalizerListBounds:
         ("finalize-restore", "target_track_uris"),
     ])
     @pytest.mark.parametrize("inspect_only", [False, True])
-    @patch("shuffify.routes.finalizer_queue.enqueue_command")
-    @patch("shuffify.routes.playlist_pairs.WorkshopFinalizeService")
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.finalizer_queue.enqueue_command")
+    @patch("raccoon.routes.playlist_pairs.WorkshopFinalizeService")
+    @patch("raccoon.routes.require_auth")
     def test_over_spotify_playlist_limit_rejected(
         self, auth, service, enqueue, auth_client, inspect_only, endpoint, field,
     ):
@@ -397,9 +397,9 @@ class TestArchiveFinalizerListBounds:
         ("finalize-restore", "workshop_finalize_restore", "finalize_restore"),
     ])
     @pytest.mark.parametrize("inspect_only", [False, True])
-    @patch("shuffify.routes.finalizer_queue.enqueue_command", return_value=({}, 202))
-    @patch("shuffify.routes.playlist_pairs.WorkshopFinalizeService")
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.finalizer_queue.enqueue_command", return_value=({}, 202))
+    @patch("raccoon.routes.playlist_pairs.WorkshopFinalizeService")
+    @patch("raccoon.routes.require_auth")
     def test_playlist_limits_forwarded(
         self, auth, service, enqueue, auth_client, endpoint, kind, method, inspect_only,
     ):
@@ -444,7 +444,7 @@ def test_finalizers_distinguish_empty_orders_from_missing_orders_and_empty_selec
     if needs_baseline:
         payload["baseline_track_uris"] = []
     path = api_path(f"/playlist/p1/{path}")
-    with patch("shuffify.routes.finalizer_queue.enqueue_command", autospec=True, return_value=({}, 202)) as enqueue:
+    with patch("raccoon.routes.finalizer_queue.enqueue_command", autospec=True, return_value=({}, 202)) as enqueue:
         assert auth_client.post(path, json=payload).status_code == 202
         assert enqueue.call_args.args[2] == {"playlist_id": "p1", **payload}
         enqueue.reset_mock()

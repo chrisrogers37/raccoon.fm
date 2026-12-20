@@ -7,9 +7,9 @@ defers it instead, and a run already under way recovers as before.
 import pytest
 from sqlalchemy.exc import OperationalError
 
-from shuffify.enums import ConnectionStatus
-from shuffify.models.db import db
-from shuffify.worker import OperationWorker
+from raccoon.enums import ConnectionStatus
+from raccoon.models.db import db
+from raccoon.worker import OperationWorker
 from tests.services.operations.test_routine_commands import _expire, handlers
 from tests.services.operations.test_routine_commands import routine as routine
 from tests.workspaces import break_connection

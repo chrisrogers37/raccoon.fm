@@ -9,7 +9,7 @@ from unittest.mock import patch
 import pytest
 from flask import request
 
-from shuffify.models.db import LoginHistory
+from raccoon.models.db import LoginHistory
 from tests.google_sign_in import unsigned_id_token
 
 # Fixed test values, never a deployed one. Documentation addresses (RFC 5737, RFC 3849).
@@ -132,7 +132,7 @@ class TestThroughTheSite:
         with client.session_transaction() as sess:
             sess["google_state"] = "state-edge"
         token = unsigned_id_token("state-edge", sub="google-sub-edge", email="edge@example.com")
-        with patch("shuffify.services.google_oidc.exchange_code", return_value=token):
+        with patch("raccoon.services.google_oidc.exchange_code", return_value=token):
             response = client.get("/auth/google/callback?code=code-edge&state=state-edge", headers=_edge())
         assert response.status_code == 302
         with db_app.app_context():

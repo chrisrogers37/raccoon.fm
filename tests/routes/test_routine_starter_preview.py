@@ -8,9 +8,9 @@ from unittest.mock import Mock, call
 import pytest
 from sqlalchemy import event
 
-from shuffify.models.db import Schedule, TrackLock, db
-from shuffify.services.track_lock_service import TrackLockService
-from shuffify.services.workspace_control import set_workspace_paused, withdraw_workspace
+from raccoon.models.db import Schedule, TrackLock, db
+from raccoon.services.track_lock_service import TrackLockService
+from raccoon.services.workspace_control import set_workspace_paused, withdraw_workspace
 from tests.workspaces import saved_workspace, workspace_of
 
 PREVIEW = "/api/playlist/target/routines/starter-preview"
@@ -27,7 +27,7 @@ def spotify(db_app, monkeypatch):
     db_app.config.update(SCHEDULER_ENABLED=True)
     api = Mock(spec=["get_playlist", "get_playlist_items_raw"])
     auth = Mock(return_value=api)
-    monkeypatch.setattr("shuffify.routes.require_auth", auth)
+    monkeypatch.setattr("raccoon.routes.require_auth", auth)
     _order(api, [_item("A"), _item("B")])
     return api, auth
 

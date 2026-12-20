@@ -13,8 +13,8 @@ from sqlalchemy import update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from shuffify.enums import SnapshotType
-from shuffify.models.db import (
+from raccoon.enums import SnapshotType
+from raccoon.models.db import (
     ActivityLog,
     JobExecution,
     PendingRaidTrack,
@@ -26,20 +26,20 @@ from shuffify.models.db import (
     UpstreamSource,
     db,
 )
-from shuffify.schemas.playlist_setup_requests import DRIP_COUNT_RANGE
-from shuffify.services.operations import journal
-from shuffify.services.operations.commands.routine_capture import capture_direct, capture_schedule
-from shuffify.services.operations.commands.routine_facts import input_key, plan_key
-from shuffify.services.operations.executors import rotate
-from shuffify.services.operations.journal import READ_DEADLINE_LIMIT, READ_DEFERRAL_LIMIT, READ_DEFERRAL_WINDOW_SECONDS
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.operations.runtime import OperationRuntime
-from shuffify.services.source_resolver.base import ResolveResult
-from shuffify.spotify.api import SpotifyAPI
-from shuffify.spotify.auth import TokenInfo
-from shuffify.spotify.deadline import SpotifyDeadlineError
-from shuffify.spotify.exceptions import SpotifyRateLimitError
-from shuffify.worker import OperationWorker
+from raccoon.schemas.playlist_setup_requests import DRIP_COUNT_RANGE
+from raccoon.services.operations import journal
+from raccoon.services.operations.commands.routine_capture import capture_direct, capture_schedule
+from raccoon.services.operations.commands.routine_facts import input_key, plan_key
+from raccoon.services.operations.executors import rotate
+from raccoon.services.operations.journal import READ_DEADLINE_LIMIT, READ_DEFERRAL_LIMIT, READ_DEFERRAL_WINDOW_SECONDS
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.operations.runtime import OperationRuntime
+from raccoon.services.source_resolver.base import ResolveResult
+from raccoon.spotify.api import SpotifyAPI
+from raccoon.spotify.auth import TokenInfo
+from raccoon.spotify.deadline import SpotifyDeadlineError
+from raccoon.spotify.exceptions import SpotifyRateLimitError
+from raccoon.worker import OperationWorker
 from tests.playlist_setup_fixtures import collect_sources
 from tests.services.operations.recovery_faults import (
     after_batches,
@@ -58,13 +58,13 @@ from tests.workspaces import new_workspace
 
 
 def handlers():
-    module = importlib.import_module("shuffify.services.operations.commands.routines")
+    module = importlib.import_module("raccoon.services.operations.commands.routines")
     return {name: getattr(module, name) for name in ("schedule_run", "raid_now", "drip_now", "raid_and_drip")}
 
 
 @pytest.fixture
 def routine(db_app, sample_token, monkeypatch):
-    from shuffify.shuffle_algorithms.basic import BasicShuffle
+    from raccoon.shuffle_algorithms.basic import BasicShuffle
 
     monkeypatch.setattr(
         BasicShuffle, "shuffle", lambda self, tracks, **kwargs: [track["uri"] for track in reversed(tracks)]
@@ -615,8 +615,8 @@ def test_exhausted_verification_without_writes_does_not_hold_playlists(routine, 
     "fresh", "lost_reply", "legacy_lost_reply", "legacy_without_dates", "mapped_without_dates",
 ])
 def test_pre_upgrade_scheduled_shuffle_reconciles_duplicate_pin_dates_after_replacement(routine, monkeypatch, mode):
-    from shuffify.services.operations.commands import routine_capture
-    from shuffify.shuffle_algorithms.newest_first import NewestFirstShuffle
+    from raccoon.services.operations.commands import routine_capture
+    from raccoon.shuffle_algorithms.newest_first import NewestFirstShuffle
 
     duplicate, other, newest = uri(1), uri(2), uri(3)
     before_dates = [f"2026-01-0{day}T00:00:00Z" for day in (3, 1, 2, 5, 4, 6)]
@@ -682,7 +682,7 @@ def test_pre_upgrade_scheduled_shuffle_reconciles_duplicate_pin_dates_after_repl
     monkeypatch.setattr(routine.world, "dispatch", replace)
     row, _ = routine.enqueue("shuffle", origin="scheduler", params={"jitter": 1}, algorithm="NewestFirstShuffle")
     # Simulate a v1 worker freezing the original replacement. Recovery runs the current worker.
-    from shuffify.services.operations.commands.routine_schemas import RoutineDefinition
+    from raccoon.services.operations.commands.routine_schemas import RoutineDefinition
     with monkeypatch.context() as old:
         old.setattr(RoutineDefinition, "exact_newest_first", False)
         if mode == "fresh":
@@ -726,7 +726,7 @@ def test_pre_upgrade_scheduled_shuffle_reconciles_duplicate_pin_dates_after_repl
 
 @pytest.mark.parametrize("ordered", [False, True])
 def test_scheduled_shuffle_keeps_pin_identity_when_duplicate_uri_order_does_not_change(routine, monkeypatch, ordered):
-    from shuffify.services.operations.planner import advance
+    from raccoon.services.operations.planner import advance
 
     duplicate = uri(1)
     dates = [f"2026-01-0{day}T00:00:00Z" for day in (1, 2, 3)]
@@ -764,7 +764,7 @@ def test_scheduled_shuffle_keeps_pin_identity_when_duplicate_uri_order_does_not_
 
 
 def test_scheduled_shuffle_refuses_a_frozen_legacy_plan_that_moves_a_held_row(routine, monkeypatch):
-    from shuffify.services.operations.executors import shuffle
+    from raccoon.services.operations.executors import shuffle
 
     db.session.add_all([
         TrackLock(workspace_id=routine.workspace.id, spotify_playlist_id="target", track_uri=uri(track), position=0)
@@ -825,7 +825,7 @@ def test_scheduled_shuffle_resolves_unique_moved_pin(routine):
 def test_scheduled_shuffle_rejects_a_dated_pin_mismatch_before_writing(
     routine, monkeypatch, provider_change, legacy_inputs,
 ):
-    from shuffify.services.operations.commands import routine_capture
+    from raccoon.services.operations.commands import routine_capture
 
     duplicate, other = uri(1), uri(2)
     dates = [f"2026-01-0{day}T00:00:00Z" for day in (1, 2, 3)]
@@ -909,10 +909,10 @@ def test_explicit_actions_share_the_same_step_executor_and_recorded_identity(rou
 
 
 def test_partial_collect_is_accepted_and_stops_the_dependent_drip(routine, monkeypatch):
-    from shuffify.services.source_resolver.base import ResolveResult
+    from raccoon.services.source_resolver.base import ResolveResult
 
     monkeypatch.setattr(
-        "shuffify.services.operations.executors.raid.SourceResolver.resolve",
+        "raccoon.services.operations.executors.raid.SourceResolver.resolve",
         lambda *args, **kwargs: ResolveResult([uri(5)], "fixture", False, partial=True),
     )
     row, _ = routine.enqueue("raid_and_drip", direct=True)
@@ -931,7 +931,7 @@ def test_partial_collect_is_accepted_and_stops_the_dependent_drip(routine, monke
 def test_empty_source_collects_nothing_and_the_dependent_drip_runs(routine, monkeypatch):
     # The owner's source playlist has no tracks and, like a private playlist, no public page.
     monkeypatch.setattr(
-        "shuffify.services.source_resolver.public_scraper_pathway.request_with_deadline",
+        "raccoon.services.source_resolver.public_scraper_pathway.request_with_deadline",
         lambda *args, **kwargs: SimpleNamespace(status_code=404, text="", headers={}),
     )
     routine.world.playlists["source"]["track_uris"] = []
@@ -1005,7 +1005,7 @@ def test_later_drip_failure_restores_only_drip_and_reports_retained_collect(rout
     def reject(method, path, body):
         if method == "DELETE" and path == "/playlists/collection/items" and not rejected:
             rejected.append(True)
-            from shuffify.spotify.exceptions import SpotifyWriteRejectedError
+            from raccoon.spotify.exceptions import SpotifyWriteRejectedError
 
             raise SpotifyWriteRejectedError("Example rejection")
         return dispatch(method, path, body)
@@ -1021,7 +1021,7 @@ def test_later_drip_failure_restores_only_drip_and_reports_retained_collect(rout
             try:
                 return send(*args, **kwargs)
             except Exception as error:
-                from shuffify.spotify.exceptions import SpotifyWriteRejectedError
+                from raccoon.spotify.exceptions import SpotifyWriteRejectedError
 
                 if not isinstance(error, SpotifyWriteRejectedError):
                     raise
@@ -1057,7 +1057,7 @@ def test_required_promotion_failure_preserves_verified_drip_facts_without_compen
     def unavailable(*args, **kwargs):
         raise ValueError("promotion unavailable")
 
-    monkeypatch.setattr("shuffify.services.operations.executors.collect_storage.promote_pending", unavailable)
+    monkeypatch.setattr("raccoon.services.operations.executors.collect_storage.promote_pending", unavailable)
     row, _ = routine.enqueue("raid_and_drip", direct=True)
     completed = routine.run(row)
     assert completed.state == "needs_attention"
@@ -1188,7 +1188,7 @@ def test_saved_schedule_keeps_nested_run_summary_with_the_same_parent_identity(r
 
 
 def test_source_resolution_configuration_drift_is_refused_before_first_write(routine, monkeypatch):
-    from shuffify.services.operations.executors.raid import SourceResolver
+    from raccoon.services.operations.executors.raid import SourceResolver
 
     resolve = SourceResolver.resolve
 
@@ -1231,7 +1231,7 @@ def test_dependent_step_revalidates_after_collect_acceptance_and_retains_collect
 
 @pytest.mark.parametrize("status", ["failed", "failed_rolled_back", "skipped"])
 def test_contradictory_producer_status_keeps_verified_collect_and_stops_drip(routine, monkeypatch, status):
-    module = importlib.import_module("shuffify.services.operations.commands.routines")
+    module = importlib.import_module("raccoon.services.operations.commands.routines")
     prepare, execute = module.EXECUTORS["raid"]
 
     def contradictory(*args, **kwargs):
@@ -1262,7 +1262,7 @@ def test_optional_run_receipts_record_failure_once_without_reversing_verified_ef
     helper,
     receipt,
 ):
-    from shuffify.services.operations.bookkeeping import OperationBookkeeping
+    from raccoon.services.operations.bookkeeping import OperationBookkeeping
 
     calls = []
 
@@ -1287,7 +1287,7 @@ def test_changed_review_scope_refuses_before_authentication_or_run_metadata(rout
     completed = routine.run(row)
     assert completed.state == "failed"
     assert completed.journal["result"]["error_code"] == "review_changed"
-    from shuffify.services.live_review_bindings import REVIEW_CHANGED
+    from raccoon.services.live_review_bindings import REVIEW_CHANGED
 
     assert completed.journal["result"]["message"] == REVIEW_CHANGED
     assert routine.factories == []
@@ -1308,10 +1308,10 @@ def _expire(routine, operation_id):
 
 
 def test_prepared_drip_recovery_promotes_only_frozen_pending_row_ids(routine, monkeypatch):
-    from shuffify.services.operations.runtime import OperationRuntime
+    from raccoon.services.operations.runtime import OperationRuntime
 
     monkeypatch.setattr(
-        "shuffify.services.operations.executors.drip.random.sample", lambda pool, count: list(pool)[:count]
+        "raccoon.services.operations.executors.drip.random.sample", lambda pool, count: list(pool)[:count]
     )
     prepare = OperationRuntime.prepare
     crashed = []
@@ -1406,12 +1406,12 @@ def test_provider_retry_hint_defers_the_same_operation_without_compensation_or_c
 
 
 def test_lost_lease_from_local_commit_is_not_converted_into_a_cached_child_failure(routine, monkeypatch):
-    from shuffify.services.operations.repository import LeaseLost
+    from raccoon.services.operations.repository import LeaseLost
 
     def lost(*args, **kwargs):
         raise LeaseLost("Claim changed")
 
-    monkeypatch.setattr("shuffify.services.operations.commands.routines.apply_raid_local", lost)
+    monkeypatch.setattr("raccoon.services.operations.commands.routines.apply_raid_local", lost)
     row, _ = routine.enqueue("raid", direct=True)
     runner = OperationWorker(
         routine.app,
@@ -1445,7 +1445,7 @@ def test_required_staging_failure_keeps_verified_collection_count_and_needs_revi
     def unavailable(*args, **kwargs):
         raise ValueError("Inbox storage unavailable")
 
-    monkeypatch.setattr("shuffify.services.operations.executors.collect_storage.stage_pending", unavailable)
+    monkeypatch.setattr("raccoon.services.operations.executors.collect_storage.stage_pending", unavailable)
     row, _ = routine.enqueue("raid", direct=True)
     completed = routine.run(row)
     result = completed.journal["result"]
@@ -1524,7 +1524,7 @@ def test_accepted_collect_receipt_exactly_identifies_staged_rows_and_source_trac
 
 
 def test_collect_resolves_the_owners_saved_sources_for_its_target_then_each_unsaved_extra_once(routine, monkeypatch):
-    from shuffify.services.operations.executors import raid
+    from raccoon.services.operations.executors import raid
 
     other = new_workspace(spotify_id="other-owner")
     db.session.add(other)
@@ -1608,15 +1608,15 @@ def test_each_step_of_a_composite_snapshots_under_its_own_label(routine):
 
 def test_a_run_whose_spotify_app_is_refused_fails_with_spotify_app_rejected(routine, monkeypatch):
     """The worker's client refreshes the stored token before its first call, and Spotify refuses the app."""
-    from shuffify.services.executors.base_executor import JobExecutorService
-    from shuffify.services.token_service import TokenService
+    from raccoon.services.executors.base_executor import JobExecutorService
+    from raccoon.services.token_service import TokenService
 
     routine.workspace.spotify_connection.encrypted_refresh_token = TokenService.encrypt_token("stored-refresh")
     db.session.commit()
     refused = requests.Response()
     refused.status_code = 400
     refused._content = json.dumps({"error": "invalid_client", "error_description": "Invalid client"}).encode()
-    monkeypatch.setattr("shuffify.spotify.auth.request_with_deadline", lambda *args, **kwargs: refused)
+    monkeypatch.setattr("raccoon.spotify.auth.request_with_deadline", lambda *args, **kwargs: refused)
     row, _ = routine.enqueue("shuffle")
     runner = OperationWorker(
         routine.app,
@@ -1671,7 +1671,7 @@ def test_each_step_exposes_its_own_outcome_code_and_preserves_known_bookkeeping_
     def unavailable(*args, **kwargs):
         raise ValueError("Storage unavailable")
 
-    monkeypatch.setattr("shuffify.services.operations.commands.routines.apply_drip_local", unavailable)
+    monkeypatch.setattr("raccoon.services.operations.commands.routines.apply_drip_local", unavailable)
     row, _ = routine.enqueue("raid_and_drip", direct=True)
     result = routine.run(row).journal["result"]
     assert result["operation"]["aggregate_status"] == "partial"
@@ -1692,7 +1692,7 @@ def test_internal_comparison_errors_use_authored_phase_codes_without_exception_d
     def broken(*args, **kwargs):
         raise ValueError("private implementation detail")
 
-    monkeypatch.setattr("shuffify.services.operations.commands.routines." + point, broken)
+    monkeypatch.setattr("raccoon.services.operations.commands.routines." + point, broken)
     row, _ = routine.enqueue("shuffle")
     result = routine.run(row).journal["result"]
     assert result["operation"]["error_code"] == expected
@@ -1706,7 +1706,7 @@ def test_database_comparison_outage_is_authored_retryable_and_does_not_leak_driv
     def unavailable(*args, **kwargs):
         raise OperationalError("SELECT private_column", {}, Exception("private database details"))
 
-    monkeypatch.setattr("shuffify.services.operations.commands.routines.recapture", unavailable)
+    monkeypatch.setattr("raccoon.services.operations.commands.routines.recapture", unavailable)
     row, _ = routine.enqueue("shuffle")
     result = routine.run(row).journal["result"]
     assert (result["error_code"], result["operation"]["retryable"]) == ("database_read_failed", True)
@@ -1766,7 +1766,7 @@ def test_postwrite_verification_outage_does_not_republish_stale_acknowledged_cur
 
 
 def test_nonfinite_config_after_initial_binding_is_authored_configuration_change(routine, monkeypatch):
-    from shuffify.services.operations.commands import routines
+    from raccoon.services.operations.commands import routines
 
     bind = routines._initial_binding
 
@@ -1854,7 +1854,7 @@ def test_a_saved_drip_count_above_its_range_runs_at_that_count_and_warns(routine
     assert [
         (record.levelname, record.getMessage())
         for record in shuffify_logs.records
-        if record.name == "shuffify.services.operations.commands.routines"
+        if record.name == "raccoon.services.operations.commands.routines"
     ] == [("WARNING", f"Drip count outside {low} to {high}: {count} (schedule_id={command.definition.schedule_id})")]
 
 
@@ -1872,9 +1872,9 @@ def test_closed_saved_gate_is_retryable_only_when_no_prior_child_effects_exist(r
 
 @pytest.mark.parametrize("kind,expected", [("drip", None), ("raid_and_drip", "routine_partial")])
 def test_scheduled_closed_drip_projects_only_the_earlier_committed_effects(routine, kind, expected):
-    from shuffify.models.activity_feed import WorkspaceFeedEvent
-    from shuffify.services.routine_incidents import drain_routine_incidents
-    from shuffify.services.routine_slot_evidence import classify
+    from raccoon.models.activity_feed import WorkspaceFeedEvent
+    from raccoon.services.routine_incidents import drain_routine_incidents
+    from raccoon.services.routine_slot_evidence import classify
 
     RaidPlaylistLink.query.one().drip_enabled = False
     db.session.commit()

@@ -17,7 +17,7 @@ import pytest
 @pytest.fixture(scope="module")
 def model_table_names():
     """Get all table names defined in SQLAlchemy models."""
-    from shuffify.models.db import db
+    from raccoon.models.db import db
     return set(db.metadata.tables.keys())
 
 

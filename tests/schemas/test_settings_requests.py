@@ -8,7 +8,7 @@ form payload validation.
 import pytest
 from pydantic import ValidationError
 
-from shuffify.schemas.settings_requests import (
+from raccoon.schemas.settings_requests import (
     UserSettingsUpdateRequest,
 )
 

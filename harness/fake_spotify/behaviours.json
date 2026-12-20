@@ -11,7 +11,7 @@
     {
       "id": "paging.limit-zero-refused",
       "summary": "A limit of 0 is refused, though the schema allows it.",
-      "source": "shuffify/routes/playlist_pairs.py (\"Spotify API rejects limit=0\")",
+      "source": "raccoon/routes/playlist_pairs.py (\"Spotify API rejects limit=0\")",
       "label": "checked-live",
       "checked": "Observed in real Spotify responses; the archive view records the refusal.",
       "scenario": "items-paging"

@@ -14,10 +14,10 @@ import requests
 from flask import request, session
 from sqlalchemy.exc import OperationalError
 
-from shuffify.models.db import User, db
-from shuffify.routes import get_db_workspace, require_auth
-from shuffify.services import credential_refresher
-from shuffify.services.token_service import TokenService
+from raccoon.models.db import User, db
+from raccoon.routes import get_db_workspace, require_auth
+from raccoon.services import credential_refresher
+from raccoon.services.token_service import TokenService
 from tests.paths import api_path
 from tests.routes.test_core_routes import google_callback
 from tests.workspaces import make_workspace, session_values, workspace_of
@@ -47,7 +47,7 @@ class Spotify:
     def __init__(self, monkeypatch):
         self.grants, self.presented = [], []
         # A token request inside a request's Spotify deadline goes through a Session, as every API call does.
-        monkeypatch.setattr("shuffify.spotify.auth.requests.post", self.token)
+        monkeypatch.setattr("raccoon.spotify.auth.requests.post", self.token)
         monkeypatch.setattr("requests.sessions.Session.request", self.request)
 
     def request(self, method, url, **kwargs):
@@ -307,7 +307,7 @@ class TestNoAccessToken:
         def unavailable(workspace_id):
             raise OperationalError("SELECT workspaces", {}, Exception("connection lost"))
 
-        monkeypatch.setattr("shuffify.routes._load_workspace", unavailable)
+        monkeypatch.setattr("raccoon.routes._load_workspace", unavailable)
         before = session_of(client)
 
         response = client.get(api_path("/user-playlists"))
@@ -339,7 +339,7 @@ def test_an_unreadable_stored_token_blocks_spotify_access_and_logs_safely(
     assert "Token decryption failed: invalid token or a different key" in shuffify_logs.text
     auth_errors = [
         record for record in shuffify_logs.records
-        if record.name == "shuffify.services.auth_service" and record.levelname == "ERROR"
+        if record.name == "raccoon.services.auth_service" and record.levelname == "ERROR"
     ]
     assert [record.getMessage() for record in auth_errors] == ["Token initialization failed (SpotifyTokenError)"]
     assert auth_errors[0].exc_info is None

@@ -29,7 +29,7 @@ import yaml
 SCHEMA_URL = "https://developer.spotify.com/reference/web-api/open-api-schema.yaml"
 OUT = Path(__file__).resolve().parent.parent / "harness" / "fake_spotify" / "shapes.json"
 
-# Every Web API operation shuffify's client makes (shuffify/spotify/api.py),
+# Every Web API operation shuffify's client makes (raccoon/spotify/api.py),
 # and so every one the fake serves. Spotify does not serve
 # POST /users/{user_id}/playlists or GET /tracks to Development Mode apps, so
 # the client calls POST /me/playlists and GET /tracks/{id} instead.

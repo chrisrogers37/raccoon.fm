@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from shuffify.services.operations.planner import PlanTooLarge, plan, replay
+from raccoon.services.operations.planner import PlanTooLarge, plan, replay
 from tests.services.operations.test_crash_recovery import uri
 
 METADATA = {"name": "Target", "public": False}

@@ -8,10 +8,10 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from alembic.script import ScriptDirectory
 
-from shuffify.models.activity_feed import WorkspaceFeedEvent
-from shuffify.models.db import JobExecution, Schedule, db
-from shuffify.services.activity_feed import lookup_entry
-from shuffify.services.scheduler_service import SchedulerService
+from raccoon.models.activity_feed import WorkspaceFeedEvent
+from raccoon.models.db import JobExecution, Schedule, db
+from raccoon.services.activity_feed import lookup_entry
+from raccoon.services.scheduler_service import SchedulerService
 from tests.workspaces import make_workspace
 
 

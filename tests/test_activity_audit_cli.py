@@ -6,10 +6,10 @@ from datetime import datetime, timezone
 import pytest
 from sqlalchemy import delete, select
 
-from shuffify.models.activity_email import ActivityEmailDelivery as Delivery
-from shuffify.models.activity_feed import WorkspaceFeedEvent as Event
-from shuffify.models.db import ActivityLog, JobExecution, Workspace, db
-from shuffify.services.activity_audit import activity_audit
+from raccoon.models.activity_email import ActivityEmailDelivery as Delivery
+from raccoon.models.activity_feed import WorkspaceFeedEvent as Event
+from raccoon.models.db import ActivityLog, JobExecution, Workspace, db
+from raccoon.services.activity_audit import activity_audit
 from tests.routes.test_spotify_app import postgres_app as postgres_app
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
 from tests.workspaces import make_workspace
@@ -53,7 +53,7 @@ def test_report_finds_missing_canonical_sources_before_replay_and_scopes_export(
 
 @pytest.mark.parametrize("has_transport", [True, False])
 def test_cancel_backlog_requires_paused_transport_or_workspace_consent(db_app, has_transport):
-    from shuffify.services.activity_email import set_preference
+    from raccoon.services.activity_email import set_preference
 
     if has_transport:
         db_app.config["EMAIL_TRANSPORT"] = lambda message: pytest.fail("Maintenance dispatched mail")
@@ -70,7 +70,7 @@ def test_cancel_backlog_requires_paused_transport_or_workspace_consent(db_app, h
 
 
 def test_audit_covers_retained_starter_skip_and_all_linked_summaries_after_routine_deletion(db_app):
-    from shuffify.services.scheduler_service import SchedulerService
+    from raccoon.services.scheduler_service import SchedulerService
     from tests.services.test_routine_incidents import make_schedule
 
     routine = make_schedule(db.session)
@@ -137,7 +137,7 @@ def test_pause_cancels_only_unsubmitted_work_and_preserves_unknown_for_inspectio
 
 
 def test_audit_finds_damaged_terminal_projection_with_intact_feed_roots(db_app):
-    from shuffify.models.routine_slot_fact import RoutineSlotFact as Slot
+    from raccoon.models.routine_slot_fact import RoutineSlotFact as Slot
     from tests.services.test_routine_incidents import accepted, drain, events, finish, make_schedule
 
     routine = make_schedule(db.session)
@@ -176,7 +176,7 @@ def audit_database(request):
 
 
 def test_threshold_audit_checks_authoritative_neighbors_after_deleting_all_derived_slots(audit_database):
-    from shuffify.models.routine_slot_fact import RoutineSlotFact as Slot
+    from raccoon.models.routine_slot_fact import RoutineSlotFact as Slot
     from tests.services.test_routine_incidents import accepted, drain, finish, make_schedule, skip
 
     routine = make_schedule(db.session)
@@ -214,13 +214,13 @@ def test_threshold_audit_checks_authoritative_neighbors_after_deleting_all_deriv
 
 
 def test_duplicate_opening_attempt_log_has_only_bounded_type_and_unknown_sample_is_owner_scoped(db_app, caplog):
-    from shuffify.models.activity_feed import insert_feed_event
+    from raccoon.models.activity_feed import insert_feed_event
 
     owner = make_workspace()
     other = make_workspace("foreign-owner")
     now = datetime.now(timezone.utc)
     unknown = []
-    with caplog.at_level("INFO", logger="shuffify.models.activity_feed"):
+    with caplog.at_level("INFO", logger="raccoon.models.activity_feed"):
         for number in range(13):
             ws = other if number == 1 else owner
             kind = "connection_paused" if number != 1 else "private-malformed-input"
@@ -238,7 +238,7 @@ def test_duplicate_opening_attempt_log_has_only_bounded_type_and_unknown_sample_
             if ws.id == owner.id:
                 unknown.append(row.id)
     db.session.commit()
-    signals = [r.getMessage() for r in caplog.records if r.name == "shuffify.models.activity_feed"]
+    signals = [r.getMessage() for r in caplog.records if r.name == "raccoon.models.activity_feed"]
     assert signals == ["activity_duplicate_opening_attempt type=connection_paused",
                        "activity_duplicate_opening_attempt type=other"]
     result = activity_audit(db.session, owner.id)
@@ -286,7 +286,7 @@ def test_export_preserves_retained_step_details_and_withholds_hidden_parent_hist
 
 
 def test_threshold_audit_marks_lost_historical_cadence_without_guessing_a_pair(db_app):
-    from shuffify.models.routine_slot_fact import RoutineSlotFact as Slot
+    from raccoon.models.routine_slot_fact import RoutineSlotFact as Slot
     from tests.services.test_routine_incidents import DAY, MON, drain, make_schedule, skip
 
     routine = make_schedule(db.session)

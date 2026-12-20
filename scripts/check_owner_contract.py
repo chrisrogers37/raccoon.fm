@@ -8,10 +8,10 @@ from collections import Counter
 from pathlib import Path
 
 from cli.src.raccoon_cli.arguments import LOCAL
+from raccoon.services import agent_read, agent_writes
+from raccoon.services.owner.bindings import BINDINGS
 from scripts.owner_acceptance import candidate_revision, check_harness, check_review
 from scripts.owner_contracts import ROOT, generated
-from shuffify.services import agent_read, agent_writes
-from shuffify.services.owner.bindings import BINDINGS
 
 INVENTORY = ROOT / "tests/contracts/owner/coverage.json"
 FAMILIES = {"R": 22, "L": 10, "W": 17, "S": 25, "A": 14, "C": 25}

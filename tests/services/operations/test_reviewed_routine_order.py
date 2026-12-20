@@ -4,19 +4,19 @@ import pytest
 import requests
 from pydantic import ValidationError
 
-from shuffify.models.db import Schedule, db
-from shuffify.services.agent_reorder_preview import (
+from raccoon.models.db import Schedule, db
+from raccoon.services.agent_reorder_preview import (
     ReorderRejected,
     exact_order_digest,
     preview_newest_first,
     preview_routine_order,
 )
-from shuffify.services.operations.commands.routine_capture import capture_schedule, command_scope
-from shuffify.services.operations.commands.routine_facts import plan_key, proves_playlist_write
-from shuffify.services.operations.commands.routine_schemas import CapturedLock, ScheduleRunCommand
-from shuffify.services.operations.planner import advance
-from shuffify.services.workshop_commit_service import ObservedPlaylist
-from shuffify.worker import OperationWorker
+from raccoon.services.operations.commands.routine_capture import capture_schedule, command_scope
+from raccoon.services.operations.commands.routine_facts import plan_key, proves_playlist_write
+from raccoon.services.operations.commands.routine_schemas import CapturedLock, ScheduleRunCommand
+from raccoon.services.operations.planner import advance
+from raccoon.services.workshop_commit_service import ObservedPlaylist
+from raccoon.worker import OperationWorker
 from tests.services.operations.test_crash_recovery import Crash, expire_lease, uri
 from tests.services.operations.test_routine_commands import handlers
 from tests.services.operations.test_routine_commands import routine as routine
@@ -135,7 +135,7 @@ def test_approved_replacement_survives_lost_response_without_replanning_or_dupli
         with pytest.raises(Crash):
             routine.run(row)
         expire_lease(routine.repository, row.id)
-        monkeypatch.setattr("shuffify.services.operations.executors.shuffle.preview_routine_order",
+        monkeypatch.setattr("raccoon.services.operations.executors.shuffle.preview_routine_order",
                             lambda *args: pytest.fail("A prepared plan cannot be recomputed."))
     completed = routine.run(row)
     assert completed.state == "succeeded", completed.journal["result"]

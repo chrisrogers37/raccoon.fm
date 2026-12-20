@@ -308,7 +308,7 @@ JavaScript reads these core values; it does not introduce another motion recipe.
 ## Mark and icons
 
 The mark is a raccoon's face in the ink, base and accent tokens. The header shows
-`shuffify/static/images/mark.svg` at 34 px beside the raccoon.fm wordmark, whose
+`raccoon/static/images/mark.svg` at 34 px beside the raccoon.fm wordmark, whose
 .fm takes the accent. Below 320 px wide, the public header steps the lockup down
 to a 28 px mark and the 18 px `brand-narrow` wordmark, so its links still fit
 beside it. `favicon.svg` puts the face on a base-colored tile with
@@ -334,14 +334,14 @@ provided metadata legible and unchanged, link it back to the Spotify service,
 and attribute Spotify content with the full logo. Fictional landing-preview
 tracks must be clearly identified as illustrative data.
 
-`shuffify/static/images/spotify-logo-white.svg` is the verbatim
+`raccoon/static/images/spotify-logo-white.svg` is the verbatim
 `Full_Logo_White_RGB.svg` entry in Spotify's official logo download. Render it
 through an image element, maintaining its aspect ratio. Do not inline its SVG
 markup into components.
 
 ## Self-hosted assets
 
-The fonts are self-hosted: `shuffify/static/fonts/` holds the canonical files and the
+The fonts are self-hosted: `raccoon/static/fonts/` holds the canonical files and the
 frontend build serves them from `/fonts/`, satisfying `font-src 'self'` with no runtime
 font-service request and no new package dependency. Both use `font-display: swap`.
 The Latin subsets cover the public interface; unsupported glyphs use the fallback.

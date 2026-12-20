@@ -27,29 +27,29 @@ from config import HARNESS_FAKE_CLIENT_ID as FAKE_CLIENT_ID
 from config import TestConfig
 from harness.fake_spotify import create_app as create_fake_spotify
 from harness.fake_spotify import tokens as fake_tokens
-from shuffify import create_app
-from shuffify.models.db import ActivityLog, PlaylistSnapshot, SpotifyConnection, Workspace, db
-from shuffify.routes import require_auth
-from shuffify.services import credential_refresher
-from shuffify.services.auth_service import AuthService, session_token, token_binding
-from shuffify.services.credential_refresher import LOCK_TIMEOUT_SECONDS, CredentialRefresher, expired_token
-from shuffify.services.executors import JobExecutorService
-from shuffify.services.operations.control import read_retry_delay
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.token_service import TokenEncryptionError, TokenService
-from shuffify.services.workshop_commit_service import WorkshopCommitService
-from shuffify.spotify.api import SpotifyAPI
-from shuffify.spotify.auth import DEFAULT_SCOPES, SpotifyAuthManager, TokenInfo
-from shuffify.spotify.credentials import SpotifyCredentials
-from shuffify.spotify.dispatch_guard import guard_spotify_dispatch
-from shuffify.spotify.exceptions import (
+from raccoon import create_app
+from raccoon.models.db import ActivityLog, PlaylistSnapshot, SpotifyConnection, Workspace, db
+from raccoon.routes import require_auth
+from raccoon.services import credential_refresher
+from raccoon.services.auth_service import AuthService, session_token, token_binding
+from raccoon.services.credential_refresher import LOCK_TIMEOUT_SECONDS, CredentialRefresher, expired_token
+from raccoon.services.executors import JobExecutorService
+from raccoon.services.operations.control import read_retry_delay
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.token_service import TokenEncryptionError, TokenService
+from raccoon.services.workshop_commit_service import WorkshopCommitService
+from raccoon.spotify.api import SpotifyAPI
+from raccoon.spotify.auth import DEFAULT_SCOPES, SpotifyAuthManager, TokenInfo
+from raccoon.spotify.credentials import SpotifyCredentials
+from raccoon.spotify.dispatch_guard import guard_spotify_dispatch
+from raccoon.spotify.exceptions import (
     SpotifyAppRejected,
     SpotifyGrantRevoked,
     SpotifyReadTransientError,
     SpotifyRefreshUnavailable,
     SpotifyTokenError,
 )
-from shuffify.worker import OperationWorker
+from raccoon.worker import OperationWorker
 from tests import spotify_urls
 from tests.mutable_spotify import MutableSpotify, uri
 from tests.playlist_setup_fixtures import PLAYLISTS, SetupSpotify
@@ -391,7 +391,7 @@ class TestFailedSave:
         assert TokenService.decrypt_token(stored(connection.id)) == "refresh-2"
 
     def test_kept_rotation_expires_without_another_lookup_after_withdrawal(self, connection, commits_fail, monkeypatch):
-        from shuffify.services.workspace_control import withdraw_workspace
+        from raccoon.services.workspace_control import withdraw_workspace
 
         connection_id, workspace_id = connection.id, connection.workspace_id
         monkeypatch.setattr(credential_refresher, "KEPT_TOKEN_TTL_SECONDS", 1.0)
@@ -1040,8 +1040,8 @@ def test_a_path_that_locks_the_users_row_ends_its_transaction_before_calling_spo
     Spotify in the same request or run. The routes that save or delete a
     snapshot or a saved session take it and call Spotify not at all.
     """
-    monkeypatch.setattr("shuffify.services.worker_control.WorkerControlClient.poke", lambda self: None)
-    monkeypatch.setattr("shuffify.services.worker_control.WorkerControlClient.registrations", lambda *args: None)
+    monkeypatch.setattr("raccoon.services.worker_control.WorkerControlClient.poke", lambda self: None)
+    monkeypatch.setattr("raccoon.services.worker_control.WorkerControlClient.registrations", lambda *args: None)
     workshop = path.startswith("worker") or path.startswith("workshop")
     owner = "alice" if workshop else "user123"
     stand_in = (MutableSpotify(SimpleNamespace(spotify_id=owner), target=[uri(1)]) if workshop else SetupSpotify(
@@ -1050,7 +1050,7 @@ def test_a_path_that_locks_the_users_row_ends_its_transaction_before_calling_spo
     ))
     ids = add_workspace(owner)
     spotify = LockProbe(stand_in, postgres_repository.engine, ids.workspace)
-    monkeypatch.setattr("shuffify.routes.require_auth", lambda: spotify)
+    monkeypatch.setattr("raccoon.routes.require_auth", lambda: spotify)
     client = sign_in(postgres_app, owner)
 
     if path == "raid watch":
@@ -1068,7 +1068,7 @@ def test_a_path_that_locks_the_users_row_ends_its_transaction_before_calling_spo
     else:
         # The snapshot fails after it has taken the lock; the write to Spotify goes ahead.
         with postgres_app.test_request_context(), patch(
-            "shuffify.services.playlist_snapshot_service.check_storage_growth", side_effect=RuntimeError("unexpected"),
+            "raccoon.services.playlist_snapshot_service.check_storage_growth", side_effect=RuntimeError("unexpected"),
         ):
             WorkshopCommitService(spotify).commit(
                 "target", db.session.get(Workspace, ids.workspace), SecureCookieSession(), [uri(1)], [uri(2)],
@@ -1082,8 +1082,8 @@ def test_a_path_that_locks_the_users_row_ends_its_transaction_before_calling_spo
 
 @pytest.mark.parametrize("paused", [False, True])
 def test_consent_probe_can_check_broken_retained_grant_without_issuing_access(connection, paused):
-    from shuffify.services.workspace_control import set_workspace_paused
-    from shuffify.spotify.dispatch_guard import SpotifyDispatchBlocked
+    from raccoon.services.workspace_control import set_workspace_paused
+    from raccoon.spotify.dispatch_guard import SpotifyDispatchBlocked
 
     connection.status = "broken"
     connection.broken_reason = "user_not_allowed"
@@ -1113,7 +1113,7 @@ def test_consent_probe_can_check_broken_retained_grant_without_issuing_access(co
 
 
 def test_consent_probe_refuses_withdrawal_and_stale_control_generation(connection):
-    from shuffify.services.workspace_control import withdraw_workspace
+    from raccoon.services.workspace_control import withdraw_workspace
 
     connection_id, workspace_id = connection.id, connection.workspace_id
     spotify = RotatingSpotify()

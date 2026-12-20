@@ -7,10 +7,10 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import JobExecution, db
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.scheduled_admission import build_cadence
-from shuffify.services.worker_scheduler import WorkerScheduler
+from raccoon.models.db import JobExecution, db
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.scheduled_admission import build_cadence
+from raccoon.services.worker_scheduler import WorkerScheduler
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
 from tests.services.operations.test_scheduled_admission import NOW
 from tests.services.operations.test_scheduled_admission import schedule as schedule
@@ -52,14 +52,14 @@ def test_busy_fire_is_readmitted_at_original_slot_after_worker_restart(schedule,
 
 
 def attempt(repo, schedule, due, now, *, retry=False, leader=True):
-    from shuffify.services.schedule_fire_outcomes import process_scheduled_fire
+    from raccoon.services.schedule_fire_outcomes import process_scheduled_fire
 
     return process_scheduled_fire(repo, schedule.id, build_cadence(schedule).fingerprint, due,
                                  clock=lambda: now, is_leader=lambda: leader, default_timezone="UTC", retry=retry)
 
 
 def test_running_scheduler_readmits_after_busy_without_shifting_cadence(schedule, db_app, scheduler_clock):
-    from shuffify.models.db import DeferredScheduleFire
+    from raccoon.models.db import DeferredScheduleFire
 
     schedule_id, _ = prepare(schedule)
     repo = OperationRepository()
@@ -88,7 +88,7 @@ def test_running_scheduler_readmits_after_busy_without_shifting_cadence(schedule
 def test_busy_expiry_is_visible_once_to_owner_and_keeps_foreign_id_private(
     schedule, auth_client, db_app, sample_token, monkeypatch,
 ):
-    from shuffify.models.db import DeferredScheduleFire
+    from raccoon.models.db import DeferredScheduleFire
 
     foreign_owner = schedule.workspace_id
     schedule.workspace_id = workspace_of("user123").id
@@ -106,7 +106,7 @@ def test_busy_expiry_is_visible_once_to_owner_and_keeps_foreign_id_private(
     assert DeferredScheduleFire.query.count() == 0
     history = JobExecution.query.filter_by(status="skipped").one()
     assert history.scheduled_for is None and history.result_json["blocking_operation_id"] == blocker.id
-    monkeypatch.setattr("shuffify.routes.require_auth", lambda *a, **kw: object())
+    monkeypatch.setattr("raccoon.routes.require_auth", lambda *a, **kw: object())
     for path, key in [("/api/activity", "executions"), (f"/api/schedules/{schedule.id}/history", "history")]:
         response = auth_client.get(path)
         assert response.status_code == 200
@@ -128,7 +128,7 @@ def test_busy_expiry_is_visible_once_to_owner_and_keeps_foreign_id_private(
     ("attention", "needs_attention"), ("handoff", "leadership_lost"), ("released", None),
 ])
 def test_retry_rechecks_current_policy_and_exact_grace_boundary(schedule, change, code):
-    from shuffify.models.db import DeferredScheduleFire
+    from raccoon.models.db import DeferredScheduleFire
 
     prepare(schedule)
     repo = OperationRepository()
@@ -152,7 +152,7 @@ def test_retry_rechecks_current_policy_and_exact_grace_boundary(schedule, change
 
 @pytest.mark.integration
 def test_postgres_same_slot_contenders_share_deferral_and_one_queue_row(postgres_repository):
-    from shuffify.models.db import DeferredScheduleFire
+    from raccoon.models.db import DeferredScheduleFire
     from tests.services.operations.test_repository import race
     from tests.services.operations.test_worker_scheduler_postgres import make_schedule
 
@@ -215,7 +215,7 @@ def test_executor_and_direct_misfire_share_owner_history_and_log_at_info(
 
 @pytest.mark.integration
 def test_postgres_blocker_commit_wakes_leader_before_retry_timer(postgres_repository, db_app, scheduler_clock):
-    from shuffify.services.operations.wake import PostgresWakeListener
+    from raccoon.services.operations.wake import PostgresWakeListener
     from tests.services.operations.test_worker_scheduler_postgres import make_schedule
 
     repo = postgres_repository
@@ -331,8 +331,8 @@ def test_capacity_skip_does_not_occupy_fire_key_on_readmission(schedule):
 
 @pytest.mark.parametrize("release_in_grace", [False, True])
 def test_capacity_then_deferred_expiry_preserves_the_actual_streak(schedule, release_in_grace):
-    from shuffify.models.db import DeferredScheduleFire
-    from shuffify.models.routine_slot_fact import RoutineSlotFact as Slot
+    from raccoon.models.db import DeferredScheduleFire
+    from raccoon.models.routine_slot_fact import RoutineSlotFact as Slot
     from tests.services.test_routine_incidents import drain, events
 
     prepare(schedule)
@@ -427,9 +427,9 @@ def test_postgres_delete_waits_for_parent_before_removing_retry_or_history(
 
     from sqlalchemy import event
 
-    from shuffify.models.db import DeferredScheduleFire
-    from shuffify.services import scheduled_admission
-    from shuffify.services.scheduler_service import SchedulerService
+    from raccoon.models.db import DeferredScheduleFire
+    from raccoon.services import scheduled_admission
+    from raccoon.services.scheduler_service import SchedulerService
     from tests.services.operations.test_worker_scheduler_postgres import make_schedule
 
     repo = postgres_repository
@@ -488,7 +488,7 @@ def test_expired_retry_records_misfire_when_blocker_finished_inside_grace(schedu
 
 
 def test_first_busy_attempt_crossing_deadline_keeps_observed_blocker(schedule, monkeypatch):
-    from shuffify.services.schedule_fire_outcomes import process_scheduled_fire
+    from raccoon.services.schedule_fire_outcomes import process_scheduled_fire
 
     schedule_id, cadence = prepare(schedule)
     repo = OperationRepository()
@@ -514,8 +514,8 @@ def test_leader_lost_while_expired_retry_waits_for_schedule_preserves_pending(po
 
     from sqlalchemy import event
 
-    from shuffify.models.db import DeferredScheduleFire, Schedule
-    from shuffify.services.schedule_fire_outcomes import process_scheduled_fire
+    from raccoon.models.db import DeferredScheduleFire, Schedule
+    from raccoon.services.schedule_fire_outcomes import process_scheduled_fire
     from tests.services.operations.test_worker_scheduler_postgres import make_schedule
 
     repo = postgres_repository
@@ -551,8 +551,8 @@ def test_leader_lost_while_expired_retry_waits_for_schedule_preserves_pending(po
 
 
 def test_loss_of_leadership_during_busy_lookup_creates_no_deferral(schedule, monkeypatch):
-    from shuffify.models.db import DeferredScheduleFire
-    from shuffify.services.schedule_fire_outcomes import process_scheduled_fire
+    from raccoon.models.db import DeferredScheduleFire
+    from raccoon.services.schedule_fire_outcomes import process_scheduled_fire
 
     schedule_id, cadence = prepare(schedule)
     repo = OperationRepository()
@@ -605,8 +605,8 @@ def test_expired_busy_slot_switches_to_one_history_only_job(schedule, db_app, sc
 def test_leadership_loss_during_history_flush_rolls_back_and_preserves_waiter(schedule):
     from sqlalchemy import event
 
-    from shuffify.models.db import DeferredScheduleFire
-    from shuffify.services.schedule_fire_outcomes import process_scheduled_fire
+    from raccoon.models.db import DeferredScheduleFire
+    from raccoon.services.schedule_fire_outcomes import process_scheduled_fire
 
     schedule_id, cadence = prepare(schedule)
     repo = OperationRepository()
@@ -631,7 +631,7 @@ def test_leadership_loss_during_history_flush_rolls_back_and_preserves_waiter(sc
 
 @pytest.mark.parametrize("capacity_first", [False, True])
 def test_held_slot_is_final_after_review_and_worker_restart(schedule, capacity_first):
-    from shuffify.models.db import Schedule
+    from raccoon.models.db import Schedule
     from tests.services.test_routine_incidents import drain, events, result
 
     prepare(schedule)
@@ -704,7 +704,7 @@ def test_concurrent_held_fires_share_disposition_after_playlist_release(postgres
     repo = postgres_repository
     schedule = make_schedule(repo)
     with Session(repo.engine) as storage, storage.begin():
-        from shuffify.models.db import Schedule
+        from raccoon.models.db import Schedule
 
         storage.get(Schedule, schedule.id).definition_changed_at = schedule.created_at
     monday = NOW - timedelta(days=1)

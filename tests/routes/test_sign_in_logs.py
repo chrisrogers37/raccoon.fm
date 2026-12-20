@@ -11,9 +11,9 @@ from unittest.mock import patch
 import pytest
 from cryptography.fernet import Fernet
 
-from shuffify.models.db import ActivityLog, LoginHistory
-from shuffify.services.token_service import TokenService
-from shuffify.spotify.auth import SpotifyAuthManager, TokenInfo
+from raccoon.models.db import ActivityLog, LoginHistory
+from raccoon.services.token_service import TokenService
+from raccoon.spotify.auth import SpotifyAuthManager, TokenInfo
 from tests.google_sign_in import unsigned_id_token
 from tests.routes.test_core_routes import start_connect
 
@@ -45,7 +45,7 @@ def spotify():
     )
     with (
         patch.object(SpotifyAuthManager, "exchange_code", autospec=True, return_value=token),
-        patch("shuffify.spotify.api.SpotifyHTTPClient", autospec=True) as http,
+        patch("raccoon.spotify.api.SpotifyHTTPClient", autospec=True) as http,
     ):
         http.return_value.get.return_value = {
             "id": SPOTIFY_ID,
@@ -59,7 +59,7 @@ def _sign_in(client):
     with client.session_transaction() as sess:
         sess["google_state"] = "state-5d41"
     token = unsigned_id_token("state-5d41", sub=GOOGLE_SUB, email=EMAIL, name=DISPLAY_NAME)
-    with patch("shuffify.services.google_oidc.exchange_code", return_value=token):
+    with patch("raccoon.services.google_oidc.exchange_code", return_value=token):
         return client.get(
             "/auth/google/callback?code=code-5d41&state=state-5d41",
             environ_base={"REMOTE_ADDR": CLIENT_IP},

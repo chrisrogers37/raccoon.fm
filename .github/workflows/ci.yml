@@ -287,7 +287,7 @@ jobs:
         run: |
           cp .test_durations "durations-shard-$TEST_GROUP.json"
           pytest tests/ -m "not integration" \
-            --cov=shuffify --cov-report= \
+            --cov=raccoon --cov-report= \
             --splits "$TEST_SPLITS" --group "$TEST_GROUP" \
             --splitting-algorithm least_duration \
             --durations-path "durations-shard-$TEST_GROUP.json" \

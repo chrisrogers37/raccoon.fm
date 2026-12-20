@@ -4,12 +4,12 @@ from datetime import timedelta
 
 import pytest
 
-from shuffify.models.activity_email import ActivityEmailPreference as Preference
-from shuffify.models.activity_email import ActivityEmailRecipient as Recipient
-from shuffify.models.db import AccountClosure, WorkspaceSettings, db
-from shuffify.services import account_closure as closure
-from shuffify.services import activity_email as consent
-from shuffify.services.user_service import UserService
+from raccoon.models.activity_email import ActivityEmailPreference as Preference
+from raccoon.models.activity_email import ActivityEmailRecipient as Recipient
+from raccoon.models.db import AccountClosure, WorkspaceSettings, db
+from raccoon.services import account_closure as closure
+from raccoon.services import activity_email as consent
+from raccoon.services.user_service import UserService
 from tests.routes.test_spotify_app import postgres_app as postgres_app
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
 from tests.services.test_account_closure import controls as controls
@@ -374,7 +374,7 @@ def test_expired_pending_confirmations_do_not_starve_other_owners(auth_client, s
 def test_worker_maintenance_sends_a_request_queued_by_an_api_without_transport(postgres_app, monkeypatch):
     from threading import Event
 
-    from shuffify.services import account_maintenance
+    from raccoon.services import account_maintenance
 
     received = Event()
     messages = []

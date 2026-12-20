@@ -16,15 +16,15 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from config import TestConfig
-from shuffify import create_app
-from shuffify.models.db import SpotifyConnection, User, Workspace, db
-from shuffify.services.base import lock_workspace_inventory
-from shuffify.services.credential_refresher import CredentialRefresher, serialize_refresh
-from shuffify.services.token_service import TokenService
-from shuffify.services.user_service import UserService
-from shuffify.spotify.auth import SpotifyAuthManager, TokenInfo
-from shuffify.spotify.dispatch_guard import authorize_spotify_wire
-from shuffify.spotify.exceptions import SpotifyAppRejected, SpotifyRefreshUnavailable
+from raccoon import create_app
+from raccoon.models.db import SpotifyConnection, User, Workspace, db
+from raccoon.services.base import lock_workspace_inventory
+from raccoon.services.credential_refresher import CredentialRefresher, serialize_refresh
+from raccoon.services.token_service import TokenService
+from raccoon.services.user_service import UserService
+from raccoon.spotify.auth import SpotifyAuthManager, TokenInfo
+from raccoon.spotify.dispatch_guard import authorize_spotify_wire
+from raccoon.spotify.exceptions import SpotifyAppRejected, SpotifyRefreshUnavailable
 from tests.paths import api_path
 from tests.routes.test_core_routes import (
     EXCHANGE,
@@ -331,7 +331,7 @@ def test_redis_keeps_flow_and_login_keys_separate_and_bounds_active_ttl(db_app, 
 
 
 def test_a_legacy_binding_requires_a_fresh_link_and_the_original_account(db_app, monkeypatch):
-    from shuffify.models.db import SpotifyConnection
+    from raccoon.models.db import SpotifyConnection
 
     monkeypatch.setitem(db_app.config, "PUBLIC_ORIGIN", "http://127.0.0.1:5000")
     client = signed_in(db_app, client_id=APP)
@@ -390,7 +390,7 @@ def test_callback_rechecks_attempt_at_socket_write(flow_race_app, monkeypatch, c
         serving = pool.submit(server.serve_forever, 0.01)
         origin = f"http://127.0.0.1:{server.server_port}"
         monkeypatch.setattr(SpotifyAuthManager, "_TOKEN_URL", f"{origin}/token")
-        monkeypatch.setattr("shuffify.spotify.http_client.BASE_URL", origin)
+        monkeypatch.setattr("raccoon.spotify.http_client.BASE_URL", origin)
         monkeypatch.setenv("NO_PROXY", "127.0.0.1")
         reservations = iter(["POST", "GET"])
 
@@ -401,7 +401,7 @@ def test_callback_rechecks_attempt_at_socket_write(flow_race_app, monkeypatch, c
             with authorize_spotify_wire():
                 yield
 
-        monkeypatch.setattr("shuffify.spotify.transport.authorize_spotify_wire", before_socket_write)
+        monkeypatch.setattr("raccoon.spotify.transport.authorize_spotify_wire", before_socket_write)
         try:
             response = client.get("/spotify/callback", query_string={"state": pending["state"], "code": "fixture"})
         finally:
@@ -452,8 +452,8 @@ def test_same_app_callback_waits_for_refresh_rotation(flow_race_app, monkeypatch
         workspace_locked.set()
         lock_workspace_inventory(workspace_id)
 
-    monkeypatch.setattr("shuffify.services.user_service.serialize_refresh", observe_refresh_lock)
-    monkeypatch.setattr("shuffify.services.user_service.lock_workspace_inventory", observe_workspace_lock)
+    monkeypatch.setattr("raccoon.services.user_service.serialize_refresh", observe_refresh_lock)
+    monkeypatch.setattr("raccoon.services.user_service.lock_workspace_inventory", observe_workspace_lock)
     token, profile = exchanged({**PROFILE, "id": original["spotify_id"]})
     token.pop("refresh_token")
     with patch(EXCHANGE, return_value=(token, profile)), ThreadPoolExecutor(max_workers=2) as pool:

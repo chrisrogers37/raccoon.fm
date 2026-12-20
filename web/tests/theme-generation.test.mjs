@@ -153,7 +153,7 @@ test("the web app manifest, browser color and mark follow the color tokens", asy
     assert.ok(html.includes(`<meta name="theme-color" content="${base}" />`));
     for (const name of ["favicon.svg", "mark.svg"]) {
       const svg = await readFile(
-        resolve(source, "shuffify/static/images", name),
+        resolve(source, "raccoon/static/images", name),
         "utf8",
       );
       const fills = new Set(

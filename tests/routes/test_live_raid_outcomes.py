@@ -4,15 +4,15 @@ from unittest.mock import patch
 
 import pytest
 
-from shuffify.enums import JobType, PendingRaidStatus
-from shuffify.models.db import (
+from raccoon.enums import JobType, PendingRaidStatus
+from raccoon.models.db import (
     ActivityLog,
     JobExecution,
     PendingRaidTrack,
     Schedule,
     db,
 )
-from shuffify.spotify.exceptions import (
+from raccoon.spotify.exceptions import (
     SpotifyAPIError,
     SpotifyWriteRejectedError,
 )
@@ -105,7 +105,7 @@ def test_collect_keeps_saved_composite_paused_and_target_untouched(live_raid):
     )
     db.session.add(routine)
     db.session.commit()
-    with patch("shuffify.scheduler.add_job_for_schedule") as register:
+    with patch("raccoon.scheduler.add_job_for_schedule") as register:
         response = post_and_run(
             client, api,
             api_path("/playlist/target/raid-now"), json={"source_playlist_ids": ["extra"]},
@@ -168,7 +168,7 @@ def test_combined_retains_collection_when_drip_first_write_rejected(live_raid):
 def test_collection_db_failure_keeps_verified_spotify_effect(live_raid):
     client, api, _user, _link = live_raid
     with patch(
-        "shuffify.services.operations.commands.routines.apply_raid_local",
+        "raccoon.services.operations.commands.routines.apply_raid_local",
         side_effect=RuntimeError("private staging detail"),
     ):
         response = post_and_run(client, api, api_path("/playlist/target/raid-now"), json={})
@@ -268,7 +268,7 @@ def test_direct_drip_runs_once_without_changing_saved_routine(live_raid, enabled
     )
     db.session.add(routine)
     db.session.commit()
-    with patch("shuffify.scheduler.add_job_for_schedule") as register:
+    with patch("raccoon.scheduler.add_job_for_schedule") as register:
         response = post_and_run(client, api, api_path("/playlist/target/drip-now"), json={})
     data = response.get_json()
     assert response.status_code == 200, data
@@ -368,7 +368,7 @@ def test_contradictory_legacy_label_cannot_report_success_or_start_drip(
         "operation": {"kind": "raid", "aggregate_status": "complete",
                       "resources": [], "bookkeeping": [], "retryable": False},
     }
-    from shuffify.services.operations.commands import routines
+    from raccoon.services.operations.commands import routines
 
     if action == "schedule":
         routine = Schedule(
@@ -416,8 +416,8 @@ def test_contradictory_legacy_label_cannot_report_success_or_start_drip(
 ])
 def test_invalid_source_playlist_ids_are_structured_preflight(auth_client, endpoint, body):
     with (
-        patch("shuffify.routes.routine_queue.enqueue_command") as enqueue,
-        patch("shuffify.routes.require_auth") as authenticate_spotify,
+        patch("raccoon.routes.routine_queue.enqueue_command") as enqueue,
+        patch("raccoon.routes.require_auth") as authenticate_spotify,
     ):
         response = auth_client.post(api_path(f"/playlist/target/{endpoint}"), json=body)
     data = response.get_json()
@@ -440,7 +440,7 @@ def test_invalid_source_playlist_ids_are_structured_preflight(auth_client, endpo
 ])
 def test_raid_source_selection_reaches_queue(raid_target, endpoint, body):
     with (
-        patch("shuffify.routes.require_auth") as authenticate_spotify,
+        patch("raccoon.routes.require_auth") as authenticate_spotify,
         patch("requests.sessions.Session.request") as request,
     ):
         response = raid_target.client.post(api_path(f"/playlist/target/{endpoint}"), **body)

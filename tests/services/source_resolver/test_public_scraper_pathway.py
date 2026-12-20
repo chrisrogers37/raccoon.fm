@@ -11,10 +11,10 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from shuffify.services.source_resolver.base import (
+from raccoon.services.source_resolver.base import (
     find_nested_key as _find_key,
 )
-from shuffify.services.source_resolver.public_scraper_pathway import (
+from raccoon.services.source_resolver.public_scraper_pathway import (
     PublicScraperPathway,
     _extract_from_next_data,
     _extract_from_track_list,
@@ -651,7 +651,7 @@ class TestCanHandle:
 class TestResolve:
     """Tests for PublicScraperPathway.resolve()."""
 
-    @patch("shuffify.services.source_resolver.public_scraper_pathway.requests.get")
+    @patch("raccoon.services.source_resolver.public_scraper_pathway.requests.get")
     def test_embed_success_with_next_data(self, mock_get, pathway, mock_source):
         resp = Mock(status_code=200, text=NEXT_DATA_TRACKS_ITEMS_HTML)
         mock_get.return_value = resp
@@ -662,7 +662,7 @@ class TestResolve:
         assert len(result.track_uris) == 3
         assert mock_get.call_count == 1
 
-    @patch("shuffify.services.source_resolver.public_scraper_pathway.requests.get")
+    @patch("raccoon.services.source_resolver.public_scraper_pathway.requests.get")
     def test_embed_success_with_track_list(self, mock_get, pathway, mock_source):
         resp = Mock(status_code=200, text=SCRIPT_TRACK_LIST_HTML)
         mock_get.return_value = resp
@@ -672,7 +672,7 @@ class TestResolve:
         assert len(result.track_uris) == 2
         assert mock_get.call_count == 1
 
-    @patch("shuffify.services.source_resolver.public_scraper_pathway.requests.get")
+    @patch("raccoon.services.source_resolver.public_scraper_pathway.requests.get")
     def test_embed_success_with_regex_fallback(self, mock_get, pathway, mock_source):
         resp = Mock(status_code=200, text=LEGACY_URI_HTML)
         mock_get.return_value = resp
@@ -681,7 +681,7 @@ class TestResolve:
         assert result.success is True
         assert len(result.track_uris) == 2
 
-    @patch("shuffify.services.source_resolver.public_scraper_pathway.requests.get")
+    @patch("raccoon.services.source_resolver.public_scraper_pathway.requests.get")
     def test_embed_fails_falls_to_public_page(self, mock_get, pathway, mock_source):
         embed_resp = Mock(status_code=404, text="")
         page_resp = Mock(status_code=200, text=LEGACY_URL_HTML)
@@ -691,7 +691,7 @@ class TestResolve:
         assert result.success is True
         assert mock_get.call_count == 2
 
-    @patch("shuffify.services.source_resolver.public_scraper_pathway.requests.get")
+    @patch("raccoon.services.source_resolver.public_scraper_pathway.requests.get")
     def test_both_strategies_find_no_tracks(self, mock_get, pathway, mock_source):
         mock_get.return_value = Mock(status_code=200, text="<html></html>")
 
@@ -699,7 +699,7 @@ class TestResolve:
         assert result.success is True
         assert result.track_uris == []
 
-    @patch("shuffify.services.source_resolver.public_scraper_pathway.requests.get")
+    @patch("raccoon.services.source_resolver.public_scraper_pathway.requests.get")
     def test_http_error(self, mock_get, pathway, mock_source):
         mock_get.side_effect = Exception("Connection refused")
         result = pathway.resolve(mock_source)
@@ -716,7 +716,7 @@ class TestResolve:
     def test_name_property(self, pathway):
         assert pathway.name == "public_scraper"
 
-    @patch("shuffify.services.source_resolver.public_scraper_pathway.requests.get")
+    @patch("raccoon.services.source_resolver.public_scraper_pathway.requests.get")
     def test_browser_headers_sent(self, mock_get, pathway, mock_source):
         """Verify browser-like headers are used for requests."""
         mock_get.return_value = Mock(status_code=200, text=NEXT_DATA_TRACKS_ITEMS_HTML)
@@ -741,7 +741,7 @@ class TestCaching:
         """Pre-populated cache row is returned directly."""
         from datetime import datetime, timedelta, timezone
 
-        from shuffify.models.db import (
+        from raccoon.models.db import (
             ScrapedPlaylistCache,
             db,
         )
@@ -770,7 +770,7 @@ class TestCaching:
         """Cached empty result returns an empty result, not a failure."""
         from datetime import datetime, timedelta, timezone
 
-        from shuffify.models.db import (
+        from raccoon.models.db import (
             ScrapedPlaylistCache,
             db,
         )
@@ -792,10 +792,10 @@ class TestCaching:
             assert result.success is True
             assert result.track_uris == []
 
-    @patch("shuffify.services.source_resolver.public_scraper_pathway.requests.get")
+    @patch("raccoon.services.source_resolver.public_scraper_pathway.requests.get")
     def test_cache_miss_fetches_and_stores(self, mock_get, mock_source, db_app):
         """Cache miss triggers scraping and stores result."""
-        from shuffify.models.db import (
+        from raccoon.models.db import (
             ScrapedPlaylistCache,
         )
 
@@ -817,17 +817,17 @@ class TestCaching:
     def test_cache_read_error_returns_none(self, db_app):
         """DB errors in _get_cached return None gracefully."""
         with db_app.app_context():
-            with patch("shuffify.models.db.ScrapedPlaylistCache.query") as mock_q:
+            with patch("raccoon.models.db.ScrapedPlaylistCache.query") as mock_q:
                 mock_q.filter.side_effect = Exception("DB down")
                 result = PublicScraperPathway._get_cached("pl_test123")
                 assert result is None
 
-    @patch("shuffify.services.source_resolver.public_scraper_pathway.requests.get")
+    @patch("raccoon.services.source_resolver.public_scraper_pathway.requests.get")
     def test_expired_cache_triggers_rescrape(self, mock_get, mock_source, db_app):
         """Expired cache row is ignored; fresh scrape runs."""
         from datetime import datetime, timedelta, timezone
 
-        from shuffify.models.db import (
+        from raccoon.models.db import (
             ScrapedPlaylistCache,
             db,
         )
@@ -857,10 +857,10 @@ class TestCaching:
             # Should have new tracks, not the old cached one
             assert "spotify:track:oldoldoldoldoldoldoldold" not in result.track_uris
 
-    @patch("shuffify.services.source_resolver.public_scraper_pathway.requests.get")
+    @patch("raccoon.services.source_resolver.public_scraper_pathway.requests.get")
     def test_empty_scrape_caches_empty(self, mock_get, mock_source, db_app):
         """A confirmed page with no tracks caches an empty result."""
-        from shuffify.models.db import (
+        from raccoon.models.db import (
             ScrapedPlaylistCache,
         )
 
@@ -891,9 +891,9 @@ class TestCachePoisoningRegression:
     and parsed the body may cache.
     """
 
-    @patch("shuffify.services.source_resolver.public_scraper_pathway.requests.get")
+    @patch("raccoon.services.source_resolver.public_scraper_pathway.requests.get")
     def test_403_response_does_not_cache(self, mock_get, mock_source, db_app):
-        from shuffify.models.db import ScrapedPlaylistCache
+        from raccoon.models.db import ScrapedPlaylistCache
 
         with db_app.app_context():
             mock_get.return_value = Mock(status_code=403, text="")
@@ -908,13 +908,13 @@ class TestCachePoisoningRegression:
             )
 
     @patch(
-        "shuffify.services.source_resolver.public_scraper_pathway._sleep_with_backoff"
+        "raccoon.services.source_resolver.public_scraper_pathway._sleep_with_backoff"
     )
-    @patch("shuffify.services.source_resolver.public_scraper_pathway.requests.get")
+    @patch("raccoon.services.source_resolver.public_scraper_pathway.requests.get")
     def test_429_response_does_not_cache(
         self, mock_get, mock_sleep, mock_source, db_app
     ):
-        from shuffify.models.db import ScrapedPlaylistCache
+        from raccoon.models.db import ScrapedPlaylistCache
 
         with db_app.app_context():
             mock_get.return_value = Mock(status_code=429, text="", headers={})
@@ -925,9 +925,9 @@ class TestCachePoisoningRegression:
             row = ScrapedPlaylistCache.query.filter_by(playlist_id="pl_test123").first()
             assert row is None
 
-    @patch("shuffify.services.source_resolver.public_scraper_pathway.requests.get")
+    @patch("raccoon.services.source_resolver.public_scraper_pathway.requests.get")
     def test_network_exception_does_not_cache(self, mock_get, mock_source, db_app):
-        from shuffify.models.db import ScrapedPlaylistCache
+        from raccoon.models.db import ScrapedPlaylistCache
 
         with db_app.app_context():
             mock_get.side_effect = Exception("Connection refused")
@@ -938,13 +938,13 @@ class TestCachePoisoningRegression:
             row = ScrapedPlaylistCache.query.filter_by(playlist_id="pl_test123").first()
             assert row is None
 
-    @patch("shuffify.services.source_resolver.public_scraper_pathway.requests.get")
+    @patch("raccoon.services.source_resolver.public_scraper_pathway.requests.get")
     def test_mixed_embed_403_then_public_200_with_tracks_caches(
         self, mock_get, mock_source, db_app
     ):
         """If embed 403s but public page returns tracks, normal
         success path applies — cache stores the found tracks."""
-        from shuffify.models.db import ScrapedPlaylistCache
+        from raccoon.models.db import ScrapedPlaylistCache
 
         with db_app.app_context():
             embed_resp = Mock(status_code=403, text="")
@@ -960,12 +960,12 @@ class TestCachePoisoningRegression:
             assert row is not None
             assert len(row.track_uris) == len(result.track_uris)
 
-    @patch("shuffify.services.source_resolver.public_scraper_pathway.requests.get")
+    @patch("raccoon.services.source_resolver.public_scraper_pathway.requests.get")
     def test_mixed_embed_403_then_public_403_does_not_cache(
         self, mock_get, mock_source, db_app
     ):
         """Both strategies 403 → no cache write."""
-        from shuffify.models.db import ScrapedPlaylistCache
+        from raccoon.models.db import ScrapedPlaylistCache
 
         with db_app.app_context():
             embed_resp = Mock(status_code=403, text="")
@@ -979,11 +979,11 @@ class TestCachePoisoningRegression:
             row = ScrapedPlaylistCache.query.filter_by(playlist_id="pl_test123").first()
             assert row is None
 
-    @patch("shuffify.services.source_resolver.public_scraper_pathway.requests.get")
+    @patch("raccoon.services.source_resolver.public_scraper_pathway.requests.get")
     def test_confirmed_empty_still_caches(self, mock_get, mock_source, db_app):
         """A 200 response with no extractable tracks IS a confirmed
         empty playlist — cache it so we don't re-scrape repeatedly."""
-        from shuffify.models.db import ScrapedPlaylistCache
+        from raccoon.models.db import ScrapedPlaylistCache
 
         with db_app.app_context():
             mock_get.return_value = Mock(status_code=200, text="<html></html>")
@@ -1002,7 +1002,7 @@ class TestCachePoisoningRegression:
 # ======================================================================
 
 
-@patch("shuffify.services.source_resolver.public_scraper_pathway._sleep_with_backoff")
+@patch("raccoon.services.source_resolver.public_scraper_pathway._sleep_with_backoff")
 class TestRetryBackoff:
     """Retry behavior for transient scraper failures.
 
@@ -1014,7 +1014,7 @@ class TestRetryBackoff:
     Sleep is patched out class-wide so the suite stays fast.
     """
 
-    @patch("shuffify.services.source_resolver.public_scraper_pathway.requests.get")
+    @patch("raccoon.services.source_resolver.public_scraper_pathway.requests.get")
     def test_429_then_200_succeeds(
         self,
         mock_get,
@@ -1038,7 +1038,7 @@ class TestRetryBackoff:
             assert mock_get.call_count == 2
             assert mock_sleep.call_count == 1
 
-    @patch("shuffify.services.source_resolver.public_scraper_pathway.requests.get")
+    @patch("raccoon.services.source_resolver.public_scraper_pathway.requests.get")
     def test_all_429s_exhaust_attempts_no_cache(
         self,
         mock_get,
@@ -1048,7 +1048,7 @@ class TestRetryBackoff:
     ):
         """Three 429s in a row exhaust retries. The result is unconfirmed
         and the cache must stay clean so the next call can retry."""
-        from shuffify.models.db import ScrapedPlaylistCache
+        from raccoon.models.db import ScrapedPlaylistCache
 
         with db_app.app_context():
             mock_get.return_value = Mock(status_code=429, text="", headers={})
@@ -1061,7 +1061,7 @@ class TestRetryBackoff:
             row = ScrapedPlaylistCache.query.filter_by(playlist_id="pl_test123").first()
             assert row is None
 
-    @patch("shuffify.services.source_resolver.public_scraper_pathway.requests.get")
+    @patch("raccoon.services.source_resolver.public_scraper_pathway.requests.get")
     def test_403_short_circuits_no_retry(
         self,
         mock_get,
@@ -1073,7 +1073,7 @@ class TestRetryBackoff:
         cache write. Spotify returning 403 for playlists the user
         does not own is the common case; retrying it just burns
         budget."""
-        from shuffify.models.db import ScrapedPlaylistCache
+        from raccoon.models.db import ScrapedPlaylistCache
 
         with db_app.app_context():
             mock_get.return_value = Mock(status_code=403, text="", headers={})
@@ -1087,7 +1087,7 @@ class TestRetryBackoff:
             row = ScrapedPlaylistCache.query.filter_by(playlist_id="pl_test123").first()
             assert row is None
 
-    @patch("shuffify.services.source_resolver.public_scraper_pathway.requests.get")
+    @patch("raccoon.services.source_resolver.public_scraper_pathway.requests.get")
     def test_timeout_then_200_succeeds(
         self,
         mock_get,
@@ -1112,7 +1112,7 @@ class TestRetryBackoff:
             assert mock_get.call_count == 2
             assert mock_sleep.call_count == 1
 
-    @patch("shuffify.services.source_resolver.public_scraper_pathway.requests.get")
+    @patch("raccoon.services.source_resolver.public_scraper_pathway.requests.get")
     def test_200_zero_retries(
         self,
         mock_get,
@@ -1132,7 +1132,7 @@ class TestRetryBackoff:
             assert mock_get.call_count == 1
             assert mock_sleep.call_count == 0
 
-    @patch("shuffify.services.source_resolver.public_scraper_pathway.requests.get")
+    @patch("raccoon.services.source_resolver.public_scraper_pathway.requests.get")
     def test_retry_after_header_honored(
         self,
         mock_get,
@@ -1175,7 +1175,7 @@ class TestRequestTimeoutConfig:
     """
 
     def test_uses_default_outside_app_context(self):
-        from shuffify.services.source_resolver.public_scraper_pathway import (
+        from raccoon.services.source_resolver.public_scraper_pathway import (
             DEFAULT_REQUEST_TIMEOUT,
             _get_request_timeout,
         )
@@ -1183,7 +1183,7 @@ class TestRequestTimeoutConfig:
         assert _get_request_timeout() == DEFAULT_REQUEST_TIMEOUT
 
     def test_reads_from_flask_config(self, db_app):
-        from shuffify.services.source_resolver.public_scraper_pathway import (
+        from raccoon.services.source_resolver.public_scraper_pathway import (
             _get_request_timeout,
         )
 
@@ -1191,7 +1191,7 @@ class TestRequestTimeoutConfig:
             db_app.config["SOURCE_RESOLVER_TIMEOUT"] = 25
             assert _get_request_timeout() == 25
 
-    @patch("shuffify.services.source_resolver.public_scraper_pathway.requests.get")
+    @patch("raccoon.services.source_resolver.public_scraper_pathway.requests.get")
     def test_scrape_passes_configured_timeout(self, mock_get, mock_source, db_app):
         """The configured timeout flows through to ``requests.get``."""
         with db_app.app_context():
@@ -1209,13 +1209,13 @@ class TestSleepWithBackoff:
     """Direct tests for the backoff helper. Patches ``time.sleep`` so
     we can verify the computed delay without actually waiting."""
 
-    @patch("shuffify.services.source_resolver.public_scraper_pathway.time.sleep")
+    @patch("raccoon.services.source_resolver.public_scraper_pathway.time.sleep")
     @patch(
-        "shuffify.services.source_resolver.public_scraper_pathway.random.uniform",
+        "raccoon.services.source_resolver.public_scraper_pathway.random.uniform",
         return_value=0.0,
     )
     def test_exponential_backoff_doubles_per_attempt(self, _mock_rand, mock_sleep):
-        from shuffify.services.source_resolver.public_scraper_pathway import (
+        from raccoon.services.source_resolver.public_scraper_pathway import (
             BACKOFF_BASE,
             _sleep_with_backoff,
         )
@@ -1231,28 +1231,28 @@ class TestSleepWithBackoff:
             BACKOFF_BASE * 4,
         ]
 
-    @patch("shuffify.services.source_resolver.public_scraper_pathway.time.sleep")
+    @patch("raccoon.services.source_resolver.public_scraper_pathway.time.sleep")
     @patch(
-        "shuffify.services.source_resolver.public_scraper_pathway.random.uniform",
+        "raccoon.services.source_resolver.public_scraper_pathway.random.uniform",
         return_value=0.0,
     )
     def test_retry_after_overrides_exponential(self, _mock_rand, mock_sleep):
-        from shuffify.services.source_resolver.public_scraper_pathway import (
+        from raccoon.services.source_resolver.public_scraper_pathway import (
             _sleep_with_backoff,
         )
 
         _sleep_with_backoff(0, retry_after="5")
         assert mock_sleep.call_args.args[0] == 5.0
 
-    @patch("shuffify.services.source_resolver.public_scraper_pathway.time.sleep")
+    @patch("raccoon.services.source_resolver.public_scraper_pathway.time.sleep")
     @patch(
-        "shuffify.services.source_resolver.public_scraper_pathway.random.uniform",
+        "raccoon.services.source_resolver.public_scraper_pathway.random.uniform",
         return_value=0.0,
     )
     def test_unparseable_retry_after_falls_back_to_exponential(
         self, _mock_rand, mock_sleep
     ):
-        from shuffify.services.source_resolver.public_scraper_pathway import (
+        from raccoon.services.source_resolver.public_scraper_pathway import (
             BACKOFF_BASE,
             _sleep_with_backoff,
         )
@@ -1260,14 +1260,14 @@ class TestSleepWithBackoff:
         _sleep_with_backoff(1, retry_after="soon")
         assert mock_sleep.call_args.args[0] == BACKOFF_BASE * 2
 
-    @patch("shuffify.services.source_resolver.public_scraper_pathway.time.sleep")
+    @patch("raccoon.services.source_resolver.public_scraper_pathway.time.sleep")
     @patch(
-        "shuffify.services.source_resolver.public_scraper_pathway.random.uniform",
+        "raccoon.services.source_resolver.public_scraper_pathway.random.uniform",
         return_value=0.0,
     )
     def test_long_provider_wait_is_reported_without_retrying_early(self, _mock_rand, mock_sleep):
-        from shuffify.services.source_resolver.public_scraper_pathway import _sleep_with_backoff
-        from shuffify.spotify.exceptions import SpotifyRateLimitError
+        from raccoon.services.source_resolver.public_scraper_pathway import _sleep_with_backoff
+        from raccoon.spotify.exceptions import SpotifyRateLimitError
 
         with pytest.raises(SpotifyRateLimitError) as error:
             _sleep_with_backoff(0, retry_after="999")
@@ -1343,7 +1343,7 @@ class TestScraperFailureModes:
         boundary on both sides."""
         from datetime import datetime, timedelta, timezone
 
-        from shuffify.models.db import (
+        from raccoon.models.db import (
             ScrapedPlaylistCache,
             db,
         )
@@ -1364,7 +1364,7 @@ class TestScraperFailureModes:
             db.session.commit()
 
             with patch(
-                "shuffify.services.source_resolver.public_scraper_pathway.requests.get"
+                "raccoon.services.source_resolver.public_scraper_pathway.requests.get"
             ) as mock_get:
                 pathway = PublicScraperPathway()
                 result = pathway.resolve(mock_source)
@@ -1378,7 +1378,7 @@ class TestScraperFailureModes:
 
     # -- Concurrent cache write idempotency ----------------------------
 
-    @patch("shuffify.services.source_resolver.public_scraper_pathway.requests.get")
+    @patch("raccoon.services.source_resolver.public_scraper_pathway.requests.get")
     def test_set_cached_is_idempotent_for_same_playlist(
         self, mock_get, mock_source, db_app
     ):
@@ -1386,7 +1386,7 @@ class TestScraperFailureModes:
         must upsert into a single row, not insert duplicates. The
         unique constraint on ``playlist_id`` would otherwise raise
         on the second write."""
-        from shuffify.models.db import ScrapedPlaylistCache
+        from raccoon.models.db import ScrapedPlaylistCache
 
         with db_app.app_context():
             PublicScraperPathway._set_cached(
@@ -1419,7 +1419,7 @@ class TestScraperFailureModes:
         a state that subsequent operations can use. Without the
         rollback, SQLAlchemy holds the failed transaction and
         every later query raises ``PendingRollbackError``."""
-        from shuffify.models.db import (
+        from raccoon.models.db import (
             ScrapedPlaylistCache,
             db,
         )

@@ -8,11 +8,11 @@ import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import JobExecution, db
-from shuffify.models.journal_storage import ARRAY_REF, ARRAY_TABLE, JournalStorageError, read_journal
-from shuffify.services.operations.history import HistoryStore
-from shuffify.services.operations.repository import OperationRepository, public_operation
-from shuffify.services.operations.retention import cleanup_page, report_page
+from raccoon.models.db import JobExecution, db
+from raccoon.models.journal_storage import ARRAY_REF, ARRAY_TABLE, JournalStorageError, read_journal
+from raccoon.services.operations.history import HistoryStore
+from raccoon.services.operations.repository import OperationRepository, public_operation
+from raccoon.services.operations.retention import cleanup_page, report_page
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
 from tests.workspaces import add_owners
 

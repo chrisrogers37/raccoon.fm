@@ -22,10 +22,10 @@ from unittest.mock import patch
 import pytest
 from sentry_sdk.transport import Transport
 
-from shuffify import _init_sentry, _strip_pii
-from shuffify.spotify.auth import SpotifyAuthManager
-from shuffify.spotify.credentials import SpotifyCredentials
-from shuffify.spotify.exceptions import SpotifyTokenError
+from raccoon import _init_sentry, _strip_pii
+from raccoon.spotify.auth import SpotifyAuthManager
+from raccoon.spotify.credentials import SpotifyCredentials
+from raccoon.spotify.exceptions import SpotifyTokenError
 from tests.google_sign_in import unsigned_id_token
 
 # Distinctive values so a substring search over the payload cannot produce a
@@ -141,7 +141,7 @@ def _trigger_token_exchange_error():
                 "expires_in": "not-a-number",
             }
 
-    with patch("shuffify.spotify.auth.requests.post", return_value=_MalformedResponse):
+    with patch("raccoon.spotify.auth.requests.post", return_value=_MalformedResponse):
         with pytest.raises(SpotifyTokenError):
             manager.exchange_code(AUTH_CODE, code_verifier=SPOTIFY_VERIFIER, redirect_uri=REDIRECT)
 
@@ -168,7 +168,7 @@ class TestSentryEgress:
     ):
         from flask import Flask, request
 
-        from shuffify.routes.core import _log_oauth_error
+        from raccoon.routes.core import _log_oauth_error
 
         config = _sink_config(sentry_sink)
         config.SENTRY_TRACES_SAMPLE_RATE = 1.0
@@ -351,7 +351,7 @@ class TestPersonalDataEgress:
     ):
         assert _init_sentry(_sink_config(sentry_sink)) is True
 
-        logging.getLogger("shuffify.routes.core").info(
+        logging.getLogger("raccoon.routes.core").info(
             "User %s authenticated successfully", self.DISPLAY_NAME
         )
         _emit_error("sign-in follow-up failed")
@@ -669,7 +669,7 @@ def _app_failing_in(where):
     """A Flask app with the real error handlers whose one API route fails in the view or after it."""
     from flask import Flask
 
-    from shuffify.error_handlers import register_error_handlers
+    from raccoon.error_handlers import register_error_handlers
 
     app = Flask(__name__)
     register_error_handlers(app)
@@ -723,9 +723,9 @@ class TestUnexpectedFailureReports:
         assert line.exc_info is None and line.module == "error_handlers"
 
     def test_a_worker_failure_sends_one_event_with_its_stack(self, db_app, sentry_client_teardown, shuffify_logs):
-        from shuffify.models.db import db
-        from shuffify.services.operations.repository import OperationRepository
-        from shuffify.worker import OperationWorker
+        from raccoon.models.db import db
+        from raccoon.services.operations.repository import OperationRepository
+        from raccoon.worker import OperationWorker
         from tests.workspaces import new_workspace
 
         workspace = new_workspace(spotify_id="alice", display_name="Alice")

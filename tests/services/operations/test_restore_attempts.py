@@ -7,8 +7,8 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import JobExecution
-from shuffify.services.operations.restore_attempts import conclusively_no_dispatch
+from raccoon.models.db import JobExecution
+from raccoon.services.operations.restore_attempts import conclusively_no_dispatch
 from tests.services.operations.test_history import stores as stores
 
 

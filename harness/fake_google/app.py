@@ -15,7 +15,7 @@ refused request is recorded in ``violations`` (GET /_fake/violations), as is a
 call to a path the fake does not serve: the harness fails on a non-empty list.
 
 The ID token is unsigned (``"alg": "none"``). The app checks its claims
-(shuffify/services/google_oidc.py), so the fake needs no keys.
+(raccoon/services/google_oidc.py), so the fake needs no keys.
 """
 
 import base64

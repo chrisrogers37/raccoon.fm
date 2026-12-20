@@ -7,13 +7,13 @@ Tests Pydantic models for shuffle requests.
 import pytest
 from pydantic import ValidationError
 
-from shuffify.schemas import (
+from raccoon.schemas import (
     ExternalPlaylistRequest,
     ShuffleRequest,
     WorkshopCommitRequest,
     parse_shuffle_request,
 )
-from shuffify.shuffle_algorithms.registry import ShuffleRegistry
+from raccoon.shuffle_algorithms.registry import ShuffleRegistry
 
 
 class TestShuffleRequest:
@@ -417,7 +417,7 @@ class TestCommitRowSources:
     B = "spotify:track:" + "b" * 22
 
     def _request(self, baseline, desired, sources):
-        from shuffify.schemas.requests import WorkshopCommitRequest
+        from raccoon.schemas.requests import WorkshopCommitRequest
 
         return WorkshopCommitRequest(
             baseline_track_uris=baseline, track_uris=desired, sources=sources

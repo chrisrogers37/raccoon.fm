@@ -9,7 +9,7 @@ attention state after it dispatched a write.
 Call the hook from a request or worker with an app context:
 
 ```python
-from shuffify.services.blocking_incidents import BlockingIncident, report_blocking_incident
+from raccoon.services.blocking_incidents import BlockingIncident, report_blocking_incident
 
 report_blocking_incident(BlockingIncident.SIGN_IN_UNAVAILABLE)
 ```

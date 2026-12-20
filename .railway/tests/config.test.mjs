@@ -80,7 +80,7 @@ test("the API starts only the bounded Gunicorn service and upgrades in a distinc
 });
 
 test("one private worker starts the real command processor and receives time to drain", () => {
-  assert.equal(worker.deploy.startCommand, "python -m shuffify.worker");
+  assert.equal(worker.deploy.startCommand, "python -m raccoon.worker");
   assert.equal(worker.deploy.numReplicas, 1);
   assert.equal(worker.deploy.drainingSeconds, 1800);
   assert.equal(worker.deploy.healthcheckPath, "/health");

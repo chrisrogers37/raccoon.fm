@@ -15,9 +15,9 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 from sqlalchemy.schema import CreateSchema, DropSchema
 
-from shuffify.models.db import JobExecution, Schedule, db
-from shuffify.services import workspace_control
-from shuffify.services.operations.repository import (
+from raccoon.models.db import JobExecution, Schedule, db
+from raccoon.services import workspace_control
+from raccoon.services.operations.repository import (
     BusyOperation,
     LeaseLost,
     OperationRepository,
@@ -26,8 +26,8 @@ from shuffify.services.operations.repository import (
     PlaylistNeedsReview,
     RequestKeyConflict,
 )
-from shuffify.services.operations.wake import direct_url
-from shuffify.services.playlist_lock import _playlist_lock_key, playlist_lock
+from raccoon.services.operations.wake import direct_url
+from raccoon.services.playlist_lock import _playlist_lock_key, playlist_lock
 from tests.workspaces import add_owners, new_workspace
 
 
@@ -381,7 +381,7 @@ def test_production_target_lock_engine_requires_tls(monkeypatch, ssl_query, expe
     engine = create_engine(f"postgresql+psycopg2://u:p@ep-test-pooler.us-east-2.aws.neon.tech/db{ssl_query}")
     app = Flask(__name__)
     app.config["CONFIG_NAME"] = "production"
-    monkeypatch.setattr("shuffify.services.operations.repository.db", SimpleNamespace(engine=engine))
+    monkeypatch.setattr("raccoon.services.operations.repository.db", SimpleNamespace(engine=engine))
     try:
         with app.app_context():
             lock_engine = OperationRepository()._target_lock_engine()
@@ -692,7 +692,7 @@ def test_postgres_target_locks_hold_a_direct_connection_of_their_own_until_relea
 def test_postgres_a_target_lock_missing_at_release_is_logged(postgres_repository, monkeypatch, caplog):
     repository = postgres_repository
     opened = opened_connections(monkeypatch, repository._target_lock_engine())
-    with caplog.at_level(logging.WARNING, logger="shuffify.services.operations.repository"):
+    with caplog.at_level(logging.WARNING, logger="raccoon.services.operations.repository"):
         with repository.target_locks(["a"], timeout_s=0) as acquired:
             assert acquired is True
             [connection] = opened

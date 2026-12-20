@@ -224,12 +224,12 @@ def app():
     os.environ["SECRET_KEY"] = "test-secret-key-for-testing"
     os.environ.pop("DATABASE_URL", None)
 
-    from shuffify import create_app
+    from raccoon import create_app
 
     app = create_app("testing")
 
     with app.app_context():
-        from shuffify.models.db import db
+        from raccoon.models.db import db
 
         db.create_all()
 
@@ -273,7 +273,7 @@ def no_schema_check(monkeypatch):
     headers are not exercising a production boot, and must not depend on
     whatever migration state the local SQLite file happens to be in.
     """
-    monkeypatch.setattr("shuffify._verify_schema_at_head", lambda _dir: None)
+    monkeypatch.setattr("raccoon._verify_schema_at_head", lambda _dir: None)
 
 
 @pytest.fixture
@@ -332,8 +332,8 @@ def db_app():
 
     os.environ.pop("DATABASE_URL", None)
 
-    from shuffify import create_app
-    from shuffify.models.db import db
+    from raccoon import create_app
+    from raccoon.models.db import db
 
     app = create_app("testing")
 
@@ -365,8 +365,8 @@ def auth_client(db_app):
     an access token bound to it. Use for route tests that require
     authentication.
     """
-    from shuffify.models.db import db
-    from shuffify.services.user_settings_service import UserSettingsService
+    from raccoon.models.db import db
+    from raccoon.services.user_settings_service import UserSettingsService
     from tests.workspaces import make_workspace, session_values
 
     with db_app.app_context():
@@ -391,7 +391,7 @@ def shuffify_logs(caplog):
     logs would pass while proving nothing. This turns them back on first.
     """
     for name in list(logging.root.manager.loggerDict):
-        if name == "shuffify" or name.startswith("shuffify."):
+        if name == "raccoon" or name.startswith("raccoon."):
             logging.getLogger(name).disabled = False
     caplog.set_level(logging.DEBUG)
     return caplog
@@ -405,7 +405,7 @@ def shuffify_logs(caplog):
 @pytest.fixture
 def basic_algorithm():
     """An instance of BasicShuffle algorithm."""
-    from shuffify.shuffle_algorithms.basic import BasicShuffle
+    from raccoon.shuffle_algorithms.basic import BasicShuffle
 
     return BasicShuffle()
 
@@ -413,6 +413,6 @@ def basic_algorithm():
 @pytest.fixture
 def all_algorithms():
     """Dictionary of all available algorithms."""
-    from shuffify.shuffle_algorithms.registry import ShuffleRegistry
+    from raccoon.shuffle_algorithms.registry import ShuffleRegistry
 
     return ShuffleRegistry.get_available_algorithms()

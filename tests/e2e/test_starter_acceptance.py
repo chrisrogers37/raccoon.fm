@@ -10,9 +10,9 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
 from config import HarnessConfig
-from shuffify.models.db import JobExecution, PlaylistSnapshot, RoutineStarterVisit
-from shuffify.services.operations.retention import RETENTION_DAYS, cleanup_page
-from shuffify.services.routine_starter_report import starter_cohort_report
+from raccoon.models.db import JobExecution, PlaylistSnapshot, RoutineStarterVisit
+from raccoon.services.operations.retention import RETENTION_DAYS, cleanup_page
+from raccoon.services.routine_starter_report import starter_cohort_report
 from tests.e2e.conftest import APP, App, pid
 from tests.e2e.test_pages import Visit
 from tests.e2e.test_pages import browser as browser

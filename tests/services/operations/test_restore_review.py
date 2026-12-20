@@ -4,12 +4,12 @@ from copy import deepcopy
 
 import pytest
 
-from shuffify.services.operations.restoration import RestoreUnavailable, capture_restore
+from raccoon.services.operations.restoration import RestoreUnavailable, capture_restore
 from tests.services.operations.test_restore_capture import changed, row
 
 
 def test_review_is_read_only_bounded_and_its_payload_round_trips():
-    from shuffify.services.operations.restore_review import RestoreReview, build_context
+    from raccoon.services.operations.restore_review import RestoreReview, build_context
 
     world, journal = changed()
     world.playlists["target"]["track_uris"] = [f"spotify:track:{index:022d}" for index in range(250)]
@@ -28,7 +28,7 @@ def test_review_is_read_only_bounded_and_its_payload_round_trips():
 
 
 def test_every_reserved_resource_must_match_before_a_review_is_accepted():
-    from shuffify.services.operations.restore_review import assert_reviewed, build_context
+    from raccoon.services.operations.restore_review import assert_reviewed, build_context
 
     world, journal = changed()
     world.playlists["guard"] = deepcopy(world.playlists["target"])
@@ -42,7 +42,7 @@ def test_every_reserved_resource_must_match_before_a_review_is_accepted():
 
 
 def test_metadata_previews_are_bounded_while_complete_values_remain_digest_bound():
-    from shuffify.services.operations.restore_review import build_context
+    from raccoon.services.operations.restore_review import build_context
 
     world, journal = changed(metadata=True)
     journal.doc["boundaries"]["current"]["baselines"]["target"]["baseline"]["metadata"]["description"] = "d" * 2048

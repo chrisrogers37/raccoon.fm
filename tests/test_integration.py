@@ -10,12 +10,12 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from shuffify.services import (
+from raccoon.services import (
     PlaylistService,
     ShuffleService,
     StateService,
 )
-from shuffify.spotify import (
+from raccoon.spotify import (
     SpotifyAPI,
     SpotifyAuthManager,
     SpotifyCredentials,
@@ -125,7 +125,7 @@ class TestAuthFlowIntegration:
         """Should exchange code for token and create working client."""
         auth_manager = SpotifyAuthManager(credentials)
 
-        with patch('shuffify.spotify.auth.requests.post') as mock_post:
+        with patch('raccoon.spotify.auth.requests.post') as mock_post:
             mock_response = Mock()
             mock_response.status_code = 200
             mock_response.json.return_value = valid_token_data
@@ -137,7 +137,7 @@ class TestAuthFlowIntegration:
             assert token_info.access_token == valid_token_data['access_token']
 
         # Create API client with token
-        with patch('shuffify.spotify.api.SpotifyHTTPClient') as MockHTTP:
+        with patch('raccoon.spotify.api.SpotifyHTTPClient') as MockHTTP:
             mock_http = MockHTTP.return_value
             mock_http.get.return_value = sample_user
 
@@ -156,7 +156,7 @@ class TestPlaylistServiceIntegration:
 
     def test_get_and_update_playlist(self, valid_token_data, sample_playlist, sample_tracks):
         """Should get playlist, shuffle, and update."""
-        with patch('shuffify.spotify.api.SpotifyHTTPClient') as MockHTTP:
+        with patch('raccoon.spotify.api.SpotifyHTTPClient') as MockHTTP:
             mock_http = MockHTTP.return_value
             mock_http.get.return_value = sample_playlist
             mock_http.get_all_pages.return_value = [
@@ -337,7 +337,7 @@ class TestFullFlowIntegration:
     ):
         """Test the complete flow: auth -> get playlist -> shuffle -> undo."""
         # Setup mock Spotify HTTP client
-        with patch('shuffify.spotify.api.SpotifyHTTPClient') as MockHTTP:
+        with patch('raccoon.spotify.api.SpotifyHTTPClient') as MockHTTP:
             mock_http = MockHTTP.return_value
             mock_http.get.return_value = sample_playlist
             mock_http.get_all_pages.return_value = [
@@ -401,7 +401,7 @@ class TestSpotifyModuleIntegration:
         """Test flow from credentials through auth manager to API."""
         auth_manager = SpotifyAuthManager(credentials)
 
-        with patch('shuffify.spotify.auth.requests.post') as mock_post:
+        with patch('raccoon.spotify.auth.requests.post') as mock_post:
             mock_response = Mock()
             mock_response.status_code = 200
             mock_response.json.return_value = valid_token_data
@@ -409,7 +409,7 @@ class TestSpotifyModuleIntegration:
 
             token_info = auth_manager.exchange_code('test_code', code_verifier='verifier', redirect_uri=REDIRECT)
 
-        with patch('shuffify.spotify.api.SpotifyHTTPClient') as MockHTTP:
+        with patch('raccoon.spotify.api.SpotifyHTTPClient') as MockHTTP:
             mock_http = MockHTTP.return_value
             mock_http.get.return_value = sample_user
 

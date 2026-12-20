@@ -7,8 +7,8 @@ Tests cover playlist retrieval and updates.
 
 import pytest
 
-from shuffify.models.playlist import Playlist
-from shuffify.services import (
+from raccoon.models.playlist import Playlist
+from raccoon.services import (
     PlaylistAccessError,
     PlaylistError,
     PlaylistNotFoundError,
@@ -56,7 +56,7 @@ class TestPlaylistServiceAssertUserCanEdit:
 
     def test_rejects_when_playlist_not_accessible(self, mock_spotify_api):
         """A playlist the user can't even fetch (404/private) is rejected."""
-        from shuffify.spotify.exceptions import SpotifyNotFoundError
+        from raccoon.spotify.exceptions import SpotifyNotFoundError
 
         mock_spotify_api.get_playlist.side_effect = SpotifyNotFoundError(
             "not found"
@@ -74,7 +74,7 @@ class TestPlaylistServiceLeanEditability:
     def check(summary=None, error=None, workspace="alice"):
         from unittest.mock import Mock
 
-        from shuffify.spotify.api import SpotifyAPI
+        from raccoon.spotify.api import SpotifyAPI
 
         api = Mock(spec=SpotifyAPI)
         api.get_playlist_summary.return_value = summary
@@ -101,7 +101,7 @@ class TestPlaylistServiceLeanEditability:
 
     @pytest.mark.parametrize("failure", ["SpotifyNotFoundError", "SpotifyForbiddenError"])
     def test_a_missing_or_forbidden_playlist_is_not_accessible(self, failure):
-        from shuffify.spotify import exceptions
+        from raccoon.spotify import exceptions
 
         cause = getattr(exceptions, failure)("API error")
         with pytest.raises(PlaylistAccessError, match="not found or not accessible") as error:
@@ -196,7 +196,7 @@ class TestPlaylistServiceGetPlaylist:
 
     def test_get_playlist_withheld_tracks_raise_access_error(self, mock_spotify_api):
         """Spotify answers another user's playlist items with 403."""
-        from shuffify.spotify.exceptions import SpotifyForbiddenError
+        from raccoon.spotify.exceptions import SpotifyForbiddenError
 
         mock_spotify_api.get_playlist_tracks.side_effect = SpotifyForbiddenError("API error 403: Forbidden")
         service = PlaylistService(mock_spotify_api)
@@ -207,7 +207,7 @@ class TestPlaylistServiceGetPlaylist:
     def test_get_playlist_lets_a_dead_session_through(self, mock_spotify_api):
         """A token Spotify refuses, and cannot be refreshed, is not a playlist
         problem: callers must be able to tell it from one."""
-        from shuffify.spotify.exceptions import SpotifyTokenExpiredError
+        from raccoon.spotify.exceptions import SpotifyTokenExpiredError
 
         mock_spotify_api.get_playlist.side_effect = SpotifyTokenExpiredError("Token expired or invalid")
         service = PlaylistService(mock_spotify_api)
@@ -250,8 +250,8 @@ class TestPlaylistServiceGetPlaylistMetadata:
         makes no network request."""
         from unittest.mock import create_autospec
 
-        from shuffify.services import playlist_service
-        from shuffify.spotify.exceptions import SpotifyNotFoundError
+        from raccoon.services import playlist_service
+        from raccoon.spotify.exceptions import SpotifyNotFoundError
 
         # The public page has nothing either.
         scraper = create_autospec(playlist_service.scrape_playlist_metadata, return_value=None)

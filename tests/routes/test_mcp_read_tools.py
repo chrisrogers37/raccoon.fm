@@ -8,14 +8,14 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import event
 
-from shuffify.models.activity_feed import linked_run_id, summarizes_run
-from shuffify.models.agent_grant import AgentHistory
-from shuffify.models.db import ActivityLog, JobExecution, Schedule, db
-from shuffify.services import agent_read
-from shuffify.services.account_closure import maintain_page
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.operations.restoration import RestoreUnavailable
-from shuffify.services.workspace_control import set_workspace_paused, withdraw_workspace
+from raccoon.models.activity_feed import linked_run_id, summarizes_run
+from raccoon.models.agent_grant import AgentHistory
+from raccoon.models.db import ActivityLog, JobExecution, Schedule, db
+from raccoon.services import agent_read
+from raccoon.services.account_closure import maintain_page
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.operations.restoration import RestoreUnavailable
+from raccoon.services.workspace_control import set_workspace_paused, withdraw_workspace
 from tests.routes.test_agent_connections import BASE, create, sign_in
 from tests.services.operations.test_crash_recovery import World, uri
 from tests.services.operations.test_direct_worker_integration import accept, worker_for
@@ -73,7 +73,7 @@ def call(app, token, tool, arguments=None, **kwargs):
     assert result["structuredContent"] == json.loads(result["content"][0]["text"])
     assert result["isError"] is (not result["structuredContent"]["ok"])
     # Exercise the published lifecycle against real route projections, including replayed receipts.
-    from shuffify.services import agent_writes
+    from raccoon.services import agent_writes
 
     if not result["isError"] and tool in agent_writes.RESULTS:
         data = result["structuredContent"]["data"]
@@ -193,7 +193,7 @@ def test_revocation_ends_access_at_once(mcp_app):
 
 def test_setup_status_follows_the_workspace_and_touches_no_provider(mcp_app):
     client, workspace_id, token = owner_token(mcp_app)
-    with patch("shuffify.spotify.SpotifyAPI", autospec=True, side_effect=AssertionError("no Spotify")):
+    with patch("raccoon.spotify.SpotifyAPI", autospec=True, side_effect=AssertionError("no Spotify")):
         data = call(mcp_app, token, "get_setup_status")["data"]
     assert data["step"] == "ready" and data["paused_routines"] == 0
     assert data["web_url"].endswith("/library")
@@ -397,11 +397,11 @@ def test_status_is_conservative_about_effect_and_keeps_local_restore_candidacy(m
     with mcp_app.app_context():
         add_run(a, minutes=2, state="needs_attention", journal=journal)
     ref = run_ref_for(mcp_app, token)
-    with patch("shuffify.services.operations.restoration.capture_restore", return_value=object()):
+    with patch("raccoon.services.operations.restoration.capture_restore", return_value=object()):
         attention = call(mcp_app, token, "get_operation_status", {"run_ref": ref})["data"]
     assert attention["restore_candidate"] is True and attention["next_action"] == "review_restore"
     assert attention["attention_resolution"] == "open" and attention["effect"] == "unknown"
-    with patch("shuffify.services.operations.restoration.capture_restore",
+    with patch("raccoon.services.operations.restoration.capture_restore",
                side_effect=RestoreUnavailable("operation_not_restorable", "x")):
         blocked = call(mcp_app, token, "get_operation_status", {"run_ref": ref})["data"]
     assert blocked["restore_candidate"] is False and blocked["next_action"] == "inspect_attention"
@@ -521,7 +521,7 @@ def test_protocol_activity_and_failed_reads_do_not_verify(mcp_app):
     assert _verified(client) is None
     assert call(mcp_app, token, "list_recent_activity", {"limit": 0})["error"]["code"] == "invalid_input"
     assert call(mcp_app, token, "get_operation_status", {"run_ref": "A" * 32})["error"]["code"] == "not_found"
-    with patch("shuffify.services.agent_read.MAX_RESPONSE_BYTES", 10):
+    with patch("raccoon.services.agent_read.MAX_RESPONSE_BYTES", 10):
         assert call(mcp_app, token, "get_setup_status")["error"]["code"] == "unavailable"
     assert _verified(client) is None
     with mcp_app.app_context():
@@ -553,7 +553,7 @@ def test_a_read_that_loses_its_grant_midway_is_unauthorized_and_records_nothing(
         assert client.post(f"{BASE}/grants/{ref}/rotate", json={}).status_code == 200
         return data
 
-    with patch("shuffify.services.agent_read.run_tool", side_effect=rotate_then_read):
+    with patch("raccoon.services.agent_read.run_tool", side_effect=rotate_then_read):
         response = rpc(mcp_app, token, "tools/call", {"name": "get_setup_status", "arguments": {}})
     assert response.status_code == 401 and response.headers["WWW-Authenticate"] == BEARER_CHALLENGE
     assert response.json["error_code"] == "unauthorized" and "get_setup_status" not in response.get_data(as_text=True)
@@ -566,7 +566,7 @@ def test_a_database_failure_is_a_safe_retryable_error_without_detail(mcp_app):
     _, a, token = owner_token(mcp_app)
     from sqlalchemy.exc import OperationalError
 
-    with patch("shuffify.services.agent_read.recent_activity",
+    with patch("raccoon.services.agent_read.recent_activity",
                side_effect=OperationalError("SELECT secret-sql", {}, Exception("dsn=postgres://u:p@h"))):
         result = call(mcp_app, token, "list_recent_activity")
     assert result == {"ok": False, "error": {"code": "unavailable", "retryable": True}}
@@ -574,7 +574,7 @@ def test_a_database_failure_is_a_safe_retryable_error_without_detail(mcp_app):
 
 def test_an_oversized_result_becomes_unavailable_not_a_truncated_page(mcp_app):
     _, a, token = owner_token(mcp_app)
-    with patch("shuffify.services.agent_read.MAX_RESPONSE_BYTES", 10):
+    with patch("raccoon.services.agent_read.MAX_RESPONSE_BYTES", 10):
         result = call(mcp_app, token, "get_setup_status")
     assert result["error"]["code"] == "unavailable"
 
@@ -981,7 +981,7 @@ def test_a_parent_resolved_by_a_completed_restore_reports_restored_without_proof
     assert (detail.json["effect"], detail.json["next_action"], detail.json["attention_resolution"]) == (
         "unknown", "none", "restored",
     )
-    with patch("shuffify.services.operations.restoration.capture_restore", return_value=object()):
+    with patch("raccoon.services.operations.restoration.capture_restore", return_value=object()):
         assert status_of(mcp_app, token, a, parent)["attention_resolution"] == "restored"
         assert status_of(mcp_app, token, a, parent)["next_action"] == "none"
 
@@ -1083,7 +1083,7 @@ def test_existing_tokens_get_all_read_tools_with_no_playlist_or_draft_configurat
             return Schedule.query.count(), JobExecution.query.count()
 
     before = writes()
-    with patch("shuffify.spotify.SpotifyAPI", autospec=True, side_effect=AssertionError("no Spotify")):
+    with patch("raccoon.spotify.SpotifyAPI", autospec=True, side_effect=AssertionError("no Spotify")):
         draft = call(mcp_app, token, "draft_routine", {
             "trigger": {"kind": "daily", "time": "07:30", "timezone": "UTC"}, "steps": [{"action": "shuffle"}],
         })
@@ -1177,12 +1177,12 @@ def test_interactive_shuffle_reports_its_persisted_readback_from_one_owned_run_r
 ):
     client, workspace_id, token = owner_token(mcp_app, "owner")
     desired = [uri(2), uri(1), uri(1)]
-    monkeypatch.setattr("shuffify.services.live_playlist_service.ShuffleService.execute", lambda *a, **k: desired)
+    monkeypatch.setattr("raccoon.services.live_playlist_service.ShuffleService.execute", lambda *a, **k: desired)
     if history_fails:
         def unavailable(*args, **kwargs):
             raise RuntimeError("history unavailable")
 
-        monkeypatch.setattr("shuffify.services.state_service.StateService.record_verified_change", unavailable)
+        monkeypatch.setattr("raccoon.services.state_service.StateService.record_verified_change", unavailable)
     with mcp_app.app_context():
         repository = OperationRepository()
         world = World([uri(1), uri(2), uri(1)])
@@ -1315,7 +1315,7 @@ def test_a_restored_parent_with_a_partial_original_effect_has_no_next_action(mcp
 
 
 def test_a_historical_receipt_summary_bound_in_the_feed_is_not_listed_twice(mcp_app):
-    from shuffify.models.activity_feed import WorkspaceFeedEvent
+    from raccoon.models.activity_feed import WorkspaceFeedEvent
 
     _, a, token = owner_token(mcp_app, "owner-a")
     _, b, _ = owner_token(mcp_app, "owner-b")

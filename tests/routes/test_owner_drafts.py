@@ -4,8 +4,8 @@ import json
 
 import pytest
 
-from shuffify.models.agent_preview import AgentPreview
-from shuffify.models.db import WorkshopSession
+from raccoon.models.agent_preview import AgentPreview
+from raccoon.models.db import WorkshopSession
 from tests.routes.test_owner_selections import EXTERNAL, QUERY, _pair, _read
 from tests.routes.test_owner_selections import choices as choices
 
@@ -134,8 +134,8 @@ def test_session_lifecycle_preserves_exact_preview_and_quota(choices):
 def test_saved_draft_rechecks_revision_after_last_provider_read(choices, monkeypatch):
     from uuid import uuid4
 
-    from shuffify.models import db
-    from shuffify.services import agent_grants
+    from raccoon.models import db
+    from raccoon.services import agent_grants
 
     _grant(choices)
     saved = _apply(choices, _write(choices, "preview_saved_draft", **_which(_stage(choices)), name="Night"))
@@ -156,7 +156,7 @@ def test_saved_draft_rechecks_revision_after_last_provider_read(choices, monkeyp
 
     monkeypatch.setattr(choices.api, "get_playlist_summary", concurrent_edit)
     monkeypatch.setattr(agent_grants, "lock_current_grant", record_lock)
-    monkeypatch.setattr("shuffify.services.agent_playlist_targets.lock_current_grant", record_lock)
+    monkeypatch.setattr("raccoon.services.agent_playlist_targets.lock_current_grant", record_lock)
     _read(choices, "get_saved_draft", session_ref=saved["session_ref"], error="review_changed")
     assert events[:2] == ["provider", "lock"]
 
@@ -203,7 +203,7 @@ def test_editable_picker_rechecks_collaboration_for_live_workshop_and_each_edit(
 def test_late_picker_draft_has_its_own_expiry(choices, monkeypatch):
     from types import SimpleNamespace
 
-    from shuffify.services import agent_playlist_targets as targets
+    from raccoon.services import agent_playlist_targets as targets
 
     timestamp = targets.time.time()
     clock = SimpleNamespace(time=lambda: timestamp)
@@ -242,7 +242,7 @@ def test_load_legacy_session_matches_only_unambiguous_copies_and_checks_revision
     _grant(choices)
     original = _stage(choices, [{"op": "remove", "position": 3}])
     receipt = _apply(choices, _write(choices, "preview_saved_draft", **_which(original), name="Night"))
-    from shuffify.models.db import db
+    from raccoon.models.db import db
 
     # Simulate a saved browser session from before occurrence maps.
     WorkshopSession.query.one().occurrence_map = None
@@ -347,7 +347,7 @@ def test_batch_budget_matches_cli_and_mcp_at_full_unicode_boundary(choices, caps
 
 
 def test_unframed_request_cannot_exceed_wire_budget(choices):
-    from shuffify.services.agent_read import MAX_WIRE_BYTES
+    from raccoon.services.agent_read import MAX_WIRE_BYTES
     from tests.routes.test_cli_oauth import issue
 
     token = issue(choices.app, choices.owner)["access_token"]
@@ -367,7 +367,7 @@ def test_named_session_copy_map_matches_the_browser_and_rejects_tampered_positio
     from pathlib import Path
     from types import SimpleNamespace
 
-    from shuffify.services.workshop_draft_identity import matches_map, occurrence_map
+    from raccoon.services.workshop_draft_identity import matches_map, occurrence_map
 
     vectors = Path(__file__).parents[1] / "fixtures/workshop_draft_identity.json"
     for case in json.loads(vectors.read_text()):

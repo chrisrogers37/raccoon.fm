@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from shuffify.services.operations.restoration import RestoreUnavailable, capture_restore
+from raccoon.services.operations.restoration import RestoreUnavailable, capture_restore
 from tests.services.operations.test_crash_recovery import World, uri
 
 
@@ -138,7 +138,7 @@ def test_a_resolved_parent_returns_the_actual_restoration_identity():
 def test_capture_survives_actual_json_round_trip_without_losing_order_or_types():
     import json
 
-    from shuffify.services.operations.restoration import RestoreCapture
+    from raccoon.services.operations.restoration import RestoreCapture
 
     _world, journal = changed()
     captured = capture_restore(row(journal.doc), 1)
@@ -154,7 +154,7 @@ def test_capture_survives_actual_json_round_trip_without_losing_order_or_types()
 def test_capture_schema_rejects_noncanonical_or_unauthorized_shape(alter):
     from pydantic import ValidationError
 
-    from shuffify.services.operations.restoration import RestoreCapture
+    from raccoon.services.operations.restoration import RestoreCapture
 
     _world, journal = changed()
     value = capture_restore(row(journal.doc), 1).model_dump(mode="json")
@@ -218,7 +218,7 @@ def test_unreserved_read_only_ledger_resource_cannot_be_omitted_from_the_guard()
 
 @pytest.mark.parametrize("metadata", [False, True])
 def test_known_rejected_compensation_keeps_original_effects_available_for_review(metadata):
-    from shuffify.spotify.exceptions import SpotifyWriteRejectedError
+    from raccoon.spotify.exceptions import SpotifyWriteRejectedError
 
     _world, journal = changed(metadata=metadata)
 

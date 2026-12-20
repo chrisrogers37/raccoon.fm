@@ -9,16 +9,16 @@ from unittest.mock import MagicMock
 import pytest
 from sqlalchemy import select
 
-from shuffify.enums import JOB_STEPS
-from shuffify.models.activity_feed import WorkspaceFeedEvent as Event
-from shuffify.models.activity_feed import project_source
-from shuffify.models.db import ActivityLog, JobExecution, PendingRaidTrack, RaidPlaylistLink, Workspace, db
-from shuffify.services import activity_deliveries as delivery
-from shuffify.services import activity_email as consent
-from shuffify.services.activity_feed import FEED_TYPES, lookup_entry
-from shuffify.services.agent_read import parse_ref
-from shuffify.services.owner.routines import routine_evidence
-from shuffify.services.source_resolver.base import ResolveResult
+from raccoon.enums import JOB_STEPS
+from raccoon.models.activity_feed import WorkspaceFeedEvent as Event
+from raccoon.models.activity_feed import project_source
+from raccoon.models.db import ActivityLog, JobExecution, PendingRaidTrack, RaidPlaylistLink, Workspace, db
+from raccoon.services import activity_deliveries as delivery
+from raccoon.services import activity_email as consent
+from raccoon.services.activity_feed import FEED_TYPES, lookup_entry
+from raccoon.services.agent_read import parse_ref
+from raccoon.services.owner.routines import routine_evidence
+from raccoon.services.source_resolver.base import ResolveResult
 from tests.routes.live_review_helpers import serving
 from tests.routes.test_agent_routine_run import _admit, _args, _browser, _dispatch, _friday
 from tests.routes.test_agent_routine_run import worker as worker
@@ -202,7 +202,7 @@ def test_completed_routine_mail_uses_verified_effect(routine, sink, kind, noop, 
     _subscribe(routine.workspace)
     if noop:
         monkeypatch.setattr(
-            "shuffify.services.source_resolver.public_scraper_pathway.request_with_deadline",
+            "raccoon.services.source_resolver.public_scraper_pathway.request_with_deadline",
             lambda *args, **kwargs: SimpleNamespace(status_code=404, text="", headers={}),
         )
         for resource in ("source", "collection", "archive"):
@@ -253,7 +253,7 @@ def _assert_missing_proof_rejected(completed):
 def test_collect_source_failure_delivery_follows_its_origin(routine, sink, monkeypatch, mode, partial):
     _subscribe(routine.workspace)
     monkeypatch.setattr(
-        "shuffify.services.operations.executors.raid.SourceResolver.resolve",
+        "raccoon.services.operations.executors.raid.SourceResolver.resolve",
         lambda *args, **kwargs: ResolveResult([uri(5)] if partial else [], "fixture", False, partial=partial),
     )
     row, _ = routine.enqueue("raid", direct=mode == "direct", origin="scheduler" if mode == "scheduler" else "manual")
@@ -299,7 +299,7 @@ def test_saved_collect_verifies_inbox_independently_of_shuffle(routine, sink, mo
     if not selected:
         routine.world.playlists["source"]["track_uris"] = [uri(1), uri(2)]
     if expected_positions == 0:
-        monkeypatch.setattr("shuffify.shuffle_algorithms.basic.BasicShuffle.shuffle",
+        monkeypatch.setattr("raccoon.shuffle_algorithms.basic.BasicShuffle.shuffle",
                             lambda self, tracks, **kwargs: [track["uri"] for track in tracks])
     row, _ = routine.enqueue("raid" if expected_positions is None else "raid_and_shuffle")
     completed = routine.run(row)

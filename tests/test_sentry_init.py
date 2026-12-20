@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import pytest
 
-from shuffify import (
+from raccoon import (
     _SENTRY_PII_DENYLIST,
     _SENTRY_PII_EXACT_KEYS,
     _SENTRY_SECRET_CONFIG_ATTRS,
@@ -377,7 +377,7 @@ class TestStripPiiFreeText:
         """A secret with NO shape, NO label and NO registration is NOT redacted.
 
         This test asserts the leak on purpose. It is the executable form of the
-        bound the ``_strip_pii`` docstring (``shuffify/__init__.py``) states in
+        bound the ``_strip_pii`` docstring (``raccoon/__init__.py``) states in
         prose -- value matching is "best-effort", "a
         backstop for the credential someone interpolates into a message, not a
         licence to do so". The four value locators are registered-secret,

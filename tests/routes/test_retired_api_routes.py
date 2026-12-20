@@ -29,9 +29,9 @@ from tests.routes.test_api_namespace import assert_envelope
     ('POST', '/api/workshop/search-playlists', 405),
 ])
 def test_retired_route_uses_routing_error_without_running_services(app, method, path, status):
-    with patch("shuffify.routes.require_auth", autospec=True) as authenticate, patch(
-        "shuffify.routes.get_db_workspace", autospec=True
-    ) as workspace, patch("shuffify.spotify.http_client.SpotifyHTTPClient._request_url", autospec=True) as spotify:
+    with patch("raccoon.routes.require_auth", autospec=True) as authenticate, patch(
+        "raccoon.routes.get_db_workspace", autospec=True
+    ) as workspace, patch("raccoon.spotify.http_client.SpotifyHTTPClient._request_url", autospec=True) as spotify:
         response = app.test_client().open(path, method=method, json={})
     assert response.status_code == status
     assert_envelope(response)

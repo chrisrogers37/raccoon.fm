@@ -9,10 +9,10 @@ from unittest.mock import MagicMock
 import pytest
 import requests
 
-from shuffify.models.db import JobExecution, PlaylistPair, RaidPlaylistLink, Schedule, UpstreamSource, db
-from shuffify.services import agent_grants, agent_writes
-from shuffify.services.agent_read import parse_ref
-from shuffify.services.owner import creation
+from raccoon.models.db import JobExecution, PlaylistPair, RaidPlaylistLink, Schedule, UpstreamSource, db
+from raccoon.services import agent_grants, agent_writes
+from raccoon.services.agent_read import parse_ref
+from raccoon.services.owner import creation
 from tests.playlist_setup_fixtures import SetupSpotify, add_source
 from tests.routes.test_agent_oauth import ORIGIN
 from tests.routes.test_mcp_playlist_targets import provider

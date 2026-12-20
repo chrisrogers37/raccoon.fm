@@ -1,7 +1,7 @@
 # Durable direct operations
 
 Shuffle, Undo, visibility changes, snapshot restoration and Workshop target
-commits are admitted by the API and executed by `python -m shuffify.worker`.
+commits are admitted by the API and executed by `python -m raccoon.worker`.
 Their HTTP handlers validate the session, database, CSRF token and local input
 without constructing a Spotify client. Read endpoints can contact Spotify.
 

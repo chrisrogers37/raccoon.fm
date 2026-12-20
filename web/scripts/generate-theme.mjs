@@ -86,7 +86,7 @@ for (const font of Object.values(tokens.fonts.roles)) {
     throw Error(`Invalid local font: ${font.source}`);
   try {
     await readFile(
-      resolve(source, "shuffify/static/fonts", basename(font.source)),
+      resolve(source, "raccoon/static/fonts", basename(font.source)),
     );
   } catch {
     throw Error(`Invalid local font: ${font.source} is missing`);
@@ -199,11 +199,11 @@ const images = [
 for (const directory of ["fonts", "images"]) {
   await mkdir(resolve(outputRoot, "public", directory), { recursive: true });
   for (const name of await readdir(
-    resolve(source, "shuffify/static", directory),
+    resolve(source, "raccoon/static", directory),
   )) {
     if (directory === "images" && !images.includes(name)) continue;
     await copyAsset(
-      resolve(source, "shuffify/static", directory, name),
+      resolve(source, "raccoon/static", directory, name),
       resolve(outputRoot, "public", directory, name),
       `${directory}/${name}`,
     );
@@ -211,7 +211,7 @@ for (const directory of ["fonts", "images"]) {
 }
 // Browsers and other clients request /favicon.ico without reading the page.
 await copyAsset(
-  resolve(source, "shuffify/static/images/favicon.ico"),
+  resolve(source, "raccoon/static/images/favicon.ico"),
   resolve(outputRoot, "public/favicon.ico"),
   "favicon.ico",
 );

@@ -10,18 +10,18 @@ import pytest
 from flask.sessions import SecureCookieSession
 from requests import Response
 
-from shuffify.models.db import ActivityLog, PlaylistSnapshot, TrackLock, WorkspaceSettings, db
-from shuffify.services.operations.history import HistoryError, HistoryStore, get_history_scope
-from shuffify.services.operations.journal import NeedsAttention, OperationAborted, OperationDeferred
-from shuffify.services.operations.repository import LeaseLost, OperationRepository
-from shuffify.services.operations.runtime import OperationRuntime
-from shuffify.services.workshop_commit_service import WorkshopCommitService
-from shuffify.spotify.api import SpotifyAPI
-from shuffify.spotify.http_client import SpotifyHTTPClient
+from raccoon.models.db import ActivityLog, PlaylistSnapshot, TrackLock, WorkspaceSettings, db
+from raccoon.services.operations.history import HistoryError, HistoryStore, get_history_scope
+from raccoon.services.operations.journal import NeedsAttention, OperationAborted, OperationDeferred
+from raccoon.services.operations.repository import LeaseLost, OperationRepository
+from raccoon.services.operations.runtime import OperationRuntime
+from raccoon.services.workshop_commit_service import WorkshopCommitService
+from raccoon.spotify.api import SpotifyAPI
+from raccoon.spotify.http_client import SpotifyHTTPClient
 from tests.services.test_workshop_commit_service import A, B, C, PlaylistAPI
 from tests.workspaces import new_workspace
 
-MODULE = "shuffify.services.workshop_commit_service"
+MODULE = "raccoon.services.workshop_commit_service"
 
 
 @pytest.fixture
@@ -199,7 +199,7 @@ def queued(db_app):
 
 
 def run(runtime):
-    from shuffify.services.operations.commands.workshop import workshop_commit
+    from raccoon.services.operations.commands.workshop import workshop_commit
 
     with runtime.journal.observe():
         return workshop_commit(runtime)
@@ -290,7 +290,7 @@ def test_real_persisted_rate_limit_passes_service_and_reentry_performs_no_io_bef
 
 def test_optional_bookkeeping_failure_does_not_compensate_or_repeat_verified_write(queued):
     _operation, lease = queued.accept()
-    with patch("shuffify.services.operations.bookkeeping.OperationBookkeeping.activity", autospec=True,
+    with patch("raccoon.services.operations.bookkeeping.OperationBookkeeping.activity", autospec=True,
                side_effect=RuntimeError("optional database failure")) as activity:
         result = run(queued.runtime(lease))
         again = run(queued.runtime(lease))
@@ -377,7 +377,7 @@ def test_invalid_envelope_is_rejected_before_history_or_api(queued, version):
     _operation, lease = queued.accept()
     runtime = queued.runtime(lease)
     runtime.operation.payload = {**runtime.operation.payload, "version": version}
-    from shuffify.services.operations.commands.workshop import workshop_commit
+    from raccoon.services.operations.commands.workshop import workshop_commit
 
     with pytest.raises(ValueError):
         workshop_commit(runtime)
@@ -401,7 +401,7 @@ def test_durable_later_batch_rejection_preserves_confirmed_partial_counts(queued
 
 
 def test_target_binding_is_validated_before_runtime_work():
-    from shuffify.services.operations.commands.workshop import workshop_commit
+    from raccoon.services.operations.commands.workshop import workshop_commit
     from tests.services.operations.test_direct_command_guards import GuardRuntime
 
     runtime = GuardRuntime({"version": 1, "command": {

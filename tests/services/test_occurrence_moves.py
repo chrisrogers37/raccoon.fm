@@ -4,7 +4,7 @@ import itertools
 
 import pytest
 
-from shuffify.services.occurrence_moves import (
+from raccoon.services.occurrence_moves import (
     fingerprints,
     plan_moves,
     plan_ranges,

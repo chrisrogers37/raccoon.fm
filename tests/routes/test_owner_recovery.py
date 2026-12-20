@@ -4,10 +4,10 @@ from copy import deepcopy
 
 import pytest
 
-from shuffify.models.db import JobExecution, db
-from shuffify.services import agent_read, agent_writes
-from shuffify.services.operations.commands.restore import operation_restore
-from shuffify.services.operations.repository import OperationRepository
+from raccoon.models.db import JobExecution, db
+from raccoon.services import agent_read, agent_writes
+from raccoon.services.operations.commands.restore import operation_restore
+from raccoon.services.operations.repository import OperationRepository
 from tests.routes.test_mcp_read_tools import call
 from tests.routes.test_mcp_writes import worker as worker
 from tests.routes.test_owner_settings import reviewed
@@ -125,7 +125,7 @@ def test_order_only_confirmation_cannot_acknowledge_a_metadata_change(db_app):
 
 
 def test_restore_preflight_loser_recovers_exact_receipt(db_app, worker, monkeypatch):
-    from shuffify.services.owner import recovery
+    from raccoon.services.owner import recovery
 
     with connected(db_app) as (_, wid, token, world, _):
         parent = held(wid, world)

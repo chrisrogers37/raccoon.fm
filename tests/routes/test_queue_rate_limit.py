@@ -6,10 +6,10 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from shuffify.models.db import JobExecution, Schedule, db
-from shuffify.services import AuthService
-from shuffify.services.operations.repository import ACTIVE_STATES, OperationRepository
-from shuffify.services.scheduled_admission import admit_scheduled, build_cadence
+from raccoon.models.db import JobExecution, Schedule, db
+from raccoon.services import AuthService
+from raccoon.services.operations.repository import ACTIVE_STATES, OperationRepository
+from raccoon.services.scheduled_admission import admit_scheduled, build_cadence
 from tests.workspaces import workspace_of
 
 SHARED_IP = {"REMOTE_ADDR": "192.0.2.10"}
@@ -80,7 +80,7 @@ def test_replay_identity_user_isolation_and_window_reset(full_budget, signed_in_
     bob = signed_in_limiter_client("bob")
     clock.return_value += 30
     original_key = {"Idempotency-Key": "action-0"}
-    with patch("shuffify.routes.shuffle.capture_direct_history", autospec=True) as capture:
+    with patch("raccoon.routes.shuffle.capture_direct_history", autospec=True) as capture:
         blocked = alice.post(SHUFFLE, environ_base=SHARED_IP)
         assert_limited(blocked)
         assert int(blocked.headers["Retry-After"]) == 30

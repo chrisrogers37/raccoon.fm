@@ -1,6 +1,6 @@
 """The fake Spotify: every call shuffify makes, served from local state.
 
-Which calls come from shuffify's client (shuffify/spotify/, the scraper);
+Which calls come from raccoon's client (raccoon/spotify/, the scraper);
 how each behaves comes from Spotify's documentation, never from what
 shuffify expects. One origin stands in for all three Spotify hosts, which is
 what SPOTIFY_BASE_URL does on the app side:

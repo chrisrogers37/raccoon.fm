@@ -30,7 +30,7 @@ DEV_MODE_REMOVED = {
 # we know. Applied to the loaded shapes, so the fake follows them.
 #
 # The schema allows limit=0; shuffify's archive view records Spotify rejecting
-# it (shuffify/routes/playlist_pairs.py, "Spotify API rejects limit=0").
+# it (raccoon/routes/playlist_pairs.py, "Spotify API rejects limit=0").
 # offset is "the index of the first item to return", so never negative, and
 # the Get Current User's Playlists reference gives "Maximum offset: 100.000".
 for _operation in ("GET /me/playlists", "GET /playlists/{playlist_id}/items", "GET /search"):

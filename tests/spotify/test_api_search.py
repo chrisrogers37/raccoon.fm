@@ -9,11 +9,11 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from shuffify.schemas.requests import WorkshopSearchRequest
-from shuffify.spotify.api import SpotifyAPI
-from shuffify.spotify.auth import SpotifyAuthManager, TokenInfo
-from shuffify.spotify.cache import SpotifyCache
-from shuffify.spotify.credentials import SpotifyCredentials
+from raccoon.schemas.requests import WorkshopSearchRequest
+from raccoon.spotify.api import SpotifyAPI
+from raccoon.spotify.auth import SpotifyAuthManager, TokenInfo
+from raccoon.spotify.cache import SpotifyCache
+from raccoon.spotify.credentials import SpotifyCredentials
 
 # =============================================================================
 # Fixtures
@@ -55,7 +55,7 @@ def mock_http():
 def api(valid_token, auth_manager, mock_http):
     """SpotifyAPI with mocked HTTP client."""
     with patch(
-        "shuffify.spotify.api.SpotifyHTTPClient",
+        "raccoon.spotify.api.SpotifyHTTPClient",
         return_value=mock_http,
     ):
         return SpotifyAPI(valid_token, auth_manager)
@@ -280,7 +280,7 @@ class TestSearchPlaylistsWithCache:
         mock_redis.get.return_value = b'[{"id": "cached", "name": "Cached Playlist"}]'
 
         with patch(
-            "shuffify.spotify.api.SpotifyHTTPClient",
+            "raccoon.spotify.api.SpotifyHTTPClient",
             return_value=mock_http,
         ):
             api = SpotifyAPI(valid_token, auth_manager, cache=cache)
@@ -313,7 +313,7 @@ class TestSearchPlaylistsWithCache:
         }
 
         with patch(
-            "shuffify.spotify.api.SpotifyHTTPClient",
+            "raccoon.spotify.api.SpotifyHTTPClient",
             return_value=mock_http,
         ):
             api = SpotifyAPI(valid_token, auth_manager, cache=cache)
@@ -330,13 +330,13 @@ def test_private_search_skips_reads_and_writes_without_changing_default_cache(
     """A small owner selection page must never replace another caller's cached search results."""
     import redis
 
-    caplog.set_level("DEBUG", logger="shuffify.spotify")
+    caplog.set_level("DEBUG", logger="raccoon.spotify")
     query = "private search phrase"
     provider_label = "private provider title"
     client = Mock(spec=redis.Redis)
     client.get.return_value = None
     mock_http.get.return_value = {key: {"items": [{"id": "fresh", "name": provider_label, "uri": "private-uri"}]}}
-    with patch("shuffify.spotify.api.SpotifyHTTPClient", autospec=True, return_value=mock_http):
+    with patch("raccoon.spotify.api.SpotifyHTTPClient", autospec=True, return_value=mock_http):
         search = getattr(SpotifyAPI(valid_token, auth_manager, cache=SpotifyCache(client)), method)
         assert search(query, limit=1, skip_cache=True)[0]["id"] == "fresh"
         client.get.assert_not_called()

@@ -11,8 +11,8 @@ import pytest
 from sqlalchemy import event
 from sqlalchemy.dialects import postgresql
 
-from shuffify.models.db import UpstreamSource, db
-from shuffify.services.upstream_source_service import (
+from raccoon.models.db import UpstreamSource, db
+from raccoon.services.upstream_source_service import (
     UpstreamSourceError,
     UpstreamSourceLimitError,
     UpstreamSourceNotFoundError,
@@ -320,7 +320,7 @@ class TestStagedWrites:
     """commit=False flushes, lets errors propagate and leaves the transaction to the caller."""
 
     def test_staged_additions_flush_without_committing(self, app_ctx):
-        with patch("shuffify.services.base.safe_commit") as commit:
+        with patch("raccoon.services.base.safe_commit") as commit:
             source = UpstreamSourceService.add_source(owner_id(), "t1", "s1", source_type="own", commit=False)
             search = UpstreamSourceService.add_search_source(owner_id(), "t1", "lofi", commit=False)
         commit.assert_not_called()
@@ -332,7 +332,7 @@ class TestStagedWrites:
     def test_staged_count_and_delete_flush_without_committing(self, app_ctx):
         workspace = workspace_of("user123")
         source = UpstreamSourceService.add_source(owner_id(), "t1", "s1")
-        with patch("shuffify.services.base.safe_commit") as commit:
+        with patch("raccoon.services.base.safe_commit") as commit:
             staged = UpstreamSourceService.update_raid_count(workspace.id, "t1", source.id, 9, commit=False)
             assert staged.raid_count == 9
             assert UpstreamSourceService.delete_source(source.id, owner_id(), "t1", commit=False) is True

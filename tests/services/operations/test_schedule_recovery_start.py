@@ -4,8 +4,8 @@ import importlib
 from datetime import datetime, timedelta
 from threading import Event
 
-from shuffify.models.db import db
-from shuffify.services.operations.repository import OperationRepository
+from raccoon.models.db import db
+from raccoon.services.operations.repository import OperationRepository
 from tests.services.operations.test_scheduled_admission import NOW
 from tests.services.operations.test_scheduled_admission import schedule as schedule
 from tests.services.operations.test_scheduler_recovery import executions, runtime, wait_for_fire
@@ -20,7 +20,7 @@ def test_existing_schedule_bookkeeping_does_not_hide_a_missed_restart_fire(
         def now(cls, tz=None):
             return scheduler_clock[0].astimezone(tz)
 
-    monkeypatch.setattr(importlib.import_module("shuffify.models.db"), "datetime", BookkeepingDateTime)
+    monkeypatch.setattr(importlib.import_module("raccoon.models.db"), "datetime", BookkeepingDateTime)
     schedule.definition_changed_at = None
     schedule.updated_at = schedule.created_at
     db.session.commit()
@@ -53,7 +53,7 @@ def test_upgrade_backfills_a_legacy_schedule_even_after_bookkeeping_passed_the_d
     from alembic.operations import Operations
     from sqlalchemy.orm import Session
 
-    from shuffify.models.db import Schedule
+    from raccoon.models.db import Schedule
 
     migration_path = (
         Path(__file__).resolve().parents[3] / "migrations/versions/c9d0e1f2a3b4_schedule_recovery_start.py"

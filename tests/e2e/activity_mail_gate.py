@@ -8,11 +8,11 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
 from config import HarnessConfig
-from shuffify import create_app
-from shuffify.models.activity_email import ActivityEmailDelivery as Delivery
-from shuffify.models.activity_feed import WorkspaceFeedEvent as Event
-from shuffify.models.db import JobExecution
-from shuffify.services.activity_deliveries import drain_activity_deliveries, reconcile_activity_email
+from raccoon import create_app
+from raccoon.models.activity_email import ActivityEmailDelivery as Delivery
+from raccoon.models.activity_feed import WorkspaceFeedEvent as Event
+from raccoon.models.db import JobExecution
+from raccoon.services.activity_deliveries import drain_activity_deliveries, reconcile_activity_email
 from tests.e2e.conftest import APP, FAKE_GOOGLE, App, pid
 from tests.e2e.test_activity_incident_journey import (
     LONG,

@@ -6,8 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from shuffify.services.operations.journal import JournalError, NeedsAttention, OperationAborted, OperationDeferred
-from shuffify.spotify.api import SpotifyAPI
+from raccoon.services.operations.journal import JournalError, NeedsAttention, OperationAborted, OperationDeferred
+from raccoon.spotify.api import SpotifyAPI
 from tests.services.operations.test_crash_recovery import World, uri
 
 
@@ -194,7 +194,7 @@ def test_a_later_step_cannot_overwrite_an_observed_edit_to_an_accepted_resource(
 
 
 def test_reload_adopts_atomic_acceptance_preserving_the_observer_and_cursor():
-    from shuffify.spotify.observation import current_observer
+    from raccoon.spotify.observation import current_observer
 
     world, client = World([uri(1)]), api()
     journal = world.journal()
