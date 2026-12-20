@@ -1353,6 +1353,15 @@ test("find, jump, move and undo keep the exact song and its control visible", as
     page.getByRole("button", { name: "Move up", exact: true }),
   ).toBeFocused();
   await expect(rows.last()).toBeInViewport({ ratio: 1 });
+  const moved = await rows.last().getAttribute("data-occurrence");
+  const redo = page.getByRole("button", { name: "Redo move", exact: true });
+  await expect(redo).toBeInViewport({ ratio: 1 });
+  await redo.press("Enter");
+  await expect(rows.first()).toHaveAttribute("data-occurrence", moved!);
+  await expect(rows.first()).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("button", { name: "Move down", exact: true })).toBeFocused();
+  await expect(search).toHaveValue("#1");
+  await expect(page.getByRole("button", { name: "Review changes" })).toBeDisabled();
   expect(calls.some((x) => x.method !== "GET")).toBe(false);
 });
 

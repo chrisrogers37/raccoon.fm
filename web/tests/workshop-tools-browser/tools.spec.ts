@@ -2,6 +2,45 @@ import { test, expect } from "@playwright/test";
 import { checks, start, open, close, panel } from "./helpers";
 import { workshopContext, workshopTrack } from "../../src/fixtures/workshop";
 checks();
+test("move and shuffle replay the same copies with one preview and no writes", async ({ page }) => {
+  const calls = await start(page);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const rows = page.locator("[data-occurrence]");
+  const order = () => rows.evaluateAll((items) => items.map((row) => row.getAttribute("data-occurrence")));
+  await expect(rows).toHaveCount(3);
+  const [first, middle, last] = await order();
+  await rows.last().locator("[data-row-actions]").click();
+  await button("Move up").press("Enter");
+  await button("Close actions").press("Enter");
+  const moved = [first, last, middle];
+  const shuffled = [...moved].reverse();
+  await button("Preview shuffle").click();
+  await expect(button("Undo shuffle")).toBeVisible();
+  expect(await order()).toEqual(shuffled);
+  await button("Undo shuffle").press("Enter");
+  await expect(button("Undo move")).toBeFocused();
+  await expect(button("Redo shuffle")).toBeInViewport({ ratio: 1 });
+  await expect(button("Review changes")).toBeInViewport({ ratio: 1 });
+  expect(await order()).toEqual(moved);
+  await page.keyboard.press("Enter");
+  await expect(button("Redo move")).toBeFocused();
+  await expect(button("Review changes")).toBeDisabled();
+  expect(await order()).toEqual([first, middle, last]);
+  await page.keyboard.press("Enter");
+  await expect(button("Redo shuffle")).toBeFocused();
+  expect(await order()).toEqual(moved);
+  await page.keyboard.press("Enter");
+  await expect(button("Undo shuffle")).toBeFocused();
+  expect(await order()).toEqual(shuffled);
+  await button("Undo shuffle").click();
+  await rows.first().locator("[data-row-actions]").click();
+  await button("Move down").press("Enter");
+  await expect(button("Redo shuffle")).toHaveCount(0);
+  expect(await order()).toEqual([last, first, middle]);
+  expect(calls.filter((call) => call.method !== "GET").map((call) => call.path))
+    .toEqual(["/api/workshop/target/preview-shuffle"]);
+});
+
 test("a busy Workshop save displays refusal without the other operation's result", async ({ page }, info) => {
   await start(page);
   let blockerObserved = false;

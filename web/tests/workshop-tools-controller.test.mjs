@@ -1055,7 +1055,32 @@ test("changing shuffle options keeps the last move or shuffle undoable", async (
   assert.equal(c.getSnapshot().orderUndo.kind, "shuffle");
   assert.equal(c.undoOrder(), true);
   assert.deepEqual(c.getSnapshot().working, beforeShuffle);
+  const count = calls.length;
+  assert.equal(c.redoOrder(), true);
+  assert.deepEqual(c.getSnapshot().working, shuffled);
+  assert.equal(calls.length, count);
   assert.equal(calls.filter(({ path }) => path.endsWith("/preview-shuffle")).length, 1);
+});
+test("a late shuffle after undo and redo cannot replace the same order at a new revision", async () => {
+  const pending = deferred();
+  const { c, t, calls } = await harness((path) =>
+    path.endsWith("/preview-shuffle") ? pending.promise : null,
+  );
+  await t.initialize();
+  c.moveOccurrence(c.getSnapshot().working[2].key, 1);
+  const preview = t.preview();
+  const moved = c.getSnapshot().working;
+  assert.equal(c.undoOrder(), true);
+  assert.equal(c.redoOrder(), true);
+  pending.resolve(json({
+    success: true, shuffled_uris: [uri(2), uri(1), uri(1)],
+    shuffled_sources: [2, 1, 0], algorithm_name: "Basic",
+  }));
+  assert.equal(await preview, false);
+  assert.deepEqual(c.getSnapshot().working, moved);
+  assert.equal(c.getSnapshot().orderUndo.kind, "move");
+  assert.deepEqual(calls.filter(({ init }) => init.method !== "GET").map(({ path }) => path),
+    ["/api/workshop/target/preview-shuffle"]);
 });
 test("preview skips the request when there are fewer than two draft tracks", async () => {
   const { c, t, calls } = await harness();

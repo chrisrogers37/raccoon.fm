@@ -332,13 +332,45 @@ test("manual duplicate removal and filtered append publish exact events atomical
   assert.equal(e.origin, "catalog");
   assert.ok(Object.isFrozen(e.occurrences));
 });
+test("history preserves unchanged staging and stops at a source-only change or retained work", async () => {
+  for (const event of ["staging", "retained"]) {
+    const h = await harness();
+    const { c, calls } = h;
+    const size = calls.length;
+    const { working, sourceRevision } = c.getSnapshot();
+    c.moveOccurrence(working[0].key, 2);
+    assert.equal(c.undoOrder(), true);
+    assert.deepEqual(c.getSnapshot().working, working);
+    assert.equal(c.hasDraft(), true); // still staged, even at the baseline order
+    h.setStaging(stage());
+    assert.equal(c.getSnapshot().sourceRevision, sourceRevision);
+    assert.equal(c.redoOrder(), true);
+    assert.equal(c.undoOrder(), true);
+    const input = c.getPreviewInput();
+    if (event === "staging") {
+      h.setStaging([]);
+      h.setStaging(stage());
+    } else {
+      h.setWork([{ ...task(), operationId: null, status: "unknown" }]);
+      h.setWork([]);
+    }
+    assert.equal(c.getSnapshot().revision, input.draftRevision);
+    assert.equal(c.redoOrder(), false);
+    assert.equal(c.applyPreview(input, input.track_uris, [2, 1, 0]), false);
+    assert.deepEqual(c.getSnapshot().working, working);
+    assert.equal(c.undoOrder(), false);
+    assert.deepEqual(c.getSnapshot().staging, stage());
+    assert.deepEqual(h.events, []);
+    assert.equal(calls.length, size);
+  }
+});
 test("reorder, preview, replacement, adoption and reset never fabricate manual archive events", async () => {
   const h = await harness();
   h.setStaging([]);
   const rows = h.c.getSnapshot().working;
   h.c.moveOccurrence(rows[0].key, 3);
   const p = h.c.getPreviewInput();
-  h.c.applyPreview(p, [uri(1), uri(2), uri(1)]);
+  assert.equal(h.c.applyPreview(p, [uri(1), uri(2), uri(1)], [2, 0, 1]), true);
   h.c.replaceDraftOrder([uri(2)], {
     expectedRevision: h.c.getSnapshot().revision,
   });

@@ -83,6 +83,7 @@ export interface ResourceClaim {
   readonly reason: string;
 }
 export interface PreviewInput {
+  readonly previewGeneration: number;
   readonly draftRevision: number;
   readonly lockRevision: number;
   /** Occurrence keys of the draft rows, in the order previewed. */
@@ -272,15 +273,8 @@ export type ToolId =
   | "archive"
   | "routines";
 export interface WorkshopState {
-  readonly orderUndo: null | {
-    readonly kind: "move" | "shuffle" | "remove";
-    readonly restoreStaging?: () => void;
-    readonly configRevision?: number;
-    readonly before: readonly Occurrence[];
-    readonly revision: number;
-    readonly lockRevision: number;
-    readonly sourceRevision: number;
-  };
+  readonly orderUndo: { readonly kind: "move" | "shuffle" | "remove" } | null;
+  readonly orderRedo: { readonly kind: "move" | "shuffle" } | null;
   readonly phase: "idle" | "loading" | "ready" | "error";
   readonly context: WorkshopContext | null;
   readonly error: Error | null;
