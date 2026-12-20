@@ -67,8 +67,8 @@ function assertApiPath(path: string): void {
   ) {
     throw new TypeError("API requests require a root-relative /api/ path.");
   }
-  const url = new URL(path, "https://shuffify.invalid");
-  if (url.origin !== "https://shuffify.invalid" || url.pathname !== pathname) {
+  const url = new URL(path, "https://raccoon.invalid");
+  if (url.origin !== "https://raccoon.invalid" || url.pathname !== pathname) {
     throw new TypeError(
       "API paths cannot escape or normalize to another endpoint.",
     );

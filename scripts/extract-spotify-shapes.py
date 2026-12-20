@@ -2,7 +2,7 @@
 """Extract the shapes of the calls the fake Spotify serves from Spotify's docs.
 
 Spotify publishes an OpenAPI schema for its Web API. This keeps only what the
-fake needs -- for each operation shuffify calls, the structure of its query
+fake needs -- for each operation raccoon.fm calls, the structure of its query
 parameters, its request body and each response (names, types, nullability,
 required fields, enums and numeric bounds), the OAuth scopes it requires,
 and whether it is deprecated. No descriptions and no example values are
@@ -29,7 +29,7 @@ import yaml
 SCHEMA_URL = "https://developer.spotify.com/reference/web-api/open-api-schema.yaml"
 OUT = Path(__file__).resolve().parent.parent / "harness" / "fake_spotify" / "shapes.json"
 
-# Every Web API operation shuffify's client makes (raccoon/spotify/api.py),
+# Every Web API operation raccoon.fm's client makes (raccoon/spotify/api.py),
 # and so every one the fake serves. Spotify does not serve
 # POST /users/{user_id}/playlists or GET /tracks to Development Mode apps, so
 # the client calls POST /me/playlists and GET /tracks/{id} instead.
@@ -187,7 +187,7 @@ class Extractor:
         return {
             "_about": (
                 "Query parameters, request bodies, response shapes and scopes for the "
-                "Web API operations shuffify calls, extracted "
+                "Web API operations raccoon.fm calls, extracted "
                 "from Spotify's published OpenAPI schema by scripts/extract-spotify-shapes.py. "
                 "Structure only: no descriptions or example values. Regenerate with that "
                 "script; do not edit by hand."

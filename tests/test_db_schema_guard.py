@@ -106,6 +106,9 @@ CLEARED_VARS = (
     SCHEMA_DRIFT_OVERRIDE_VAR,
     MIGRATION_STEP_VAR,
     PREDEPLOY_CREATE_SCHEMA_VAR,
+    "SHUFFIFY_ALLOW_SCHEMA_DRIFT",
+    "SHUFFIFY_MIGRATION_STEP",
+    "SHUFFIFY_PREDEPLOY_CREATE_SCHEMA",
 )
 
 
@@ -181,7 +184,7 @@ class TestVerifySchemaAtHead:
     def test_message_includes_the_production_migration_marker(self, schema_app):
         with pytest.raises(SchemaOutOfDateError) as exc:
             _verify_schema_at_head(MIGRATIONS_DIR)
-        assert "SCHEDULER_ENABLED=false SHUFFIFY_MIGRATION_STEP=1 flask db upgrade" in str(exc.value)
+        assert "SCHEDULER_ENABLED=false RACCOON_MIGRATION_STEP=1 flask db upgrade" in str(exc.value)
 
 
 class TestBreakGlassOverride:
@@ -375,10 +378,11 @@ class TestPredeploy:
         assert result.returncode == 0
         assert result.stdout.splitlines() == ["stub flask: db upgrade"]
 
-    def test_a_failed_create_schema_blocks_the_deploy(self, tmp_path):
+    @pytest.mark.parametrize("flag", [PREDEPLOY_CREATE_SCHEMA_VAR, "SHUFFIFY_PREDEPLOY_CREATE_SCHEMA"])
+    def test_a_failed_create_schema_blocks_the_deploy(self, tmp_path, flag):
         result = run_entrypoint(
             tmp_path, 'if [ "$1" = create-schema ]; then exit 23; fi; echo "stub flask: $*"',
-            env={PREDEPLOY_CREATE_SCHEMA_VAR: "ep-made-up-123456"},
+            env={flag: "ep-made-up-123456"},
             script=PREDEPLOY, command=[]
         )
         assert result.returncode == 23
@@ -401,8 +405,9 @@ class TestMigrationStepIsExempt:
     redeploying.
     """
 
-    def test_migration_step_bypasses_the_guard(self, schema_app):
-        os.environ[MIGRATION_STEP_VAR] = "1"
+    @pytest.mark.parametrize("flag", [MIGRATION_STEP_VAR, "SHUFFIFY_MIGRATION_STEP"])
+    def test_migration_step_bypasses_the_guard(self, schema_app, flag):
+        os.environ[flag] = "1"
         _verify_schema_at_head(MIGRATIONS_DIR)  # stale schema, must not raise
 
     @pytest.mark.parametrize("value", ["", "false", "0", "no"])

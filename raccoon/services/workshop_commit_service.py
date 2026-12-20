@@ -1,6 +1,6 @@
 """Compare fresh Workshop baselines and report verified target-save outcomes.
 
-The target lock coordinates participating Shuffify writers only. Spotify does
+The target lock coordinates participating raccoon.fm writers only. Spotify does
 not provide a conditional replacement, so external edits can still race us.
 """
 

@@ -383,7 +383,7 @@ def caused_by(error, cause):
     (SpotifyWriteRejectedError("API error 400: synthetic"), 400, logging.WARNING),
 ], ids=["forbidden", "read-rejected", "write-rejected"])
 def test_a_request_spotify_refuses_is_answered_as_a_refusal_without_an_alert(
-    app, shuffify_logs, refusal, status, level
+    app, raccoon_logs, refusal, status, level
 ):
     def refuse():
         raise refusal
@@ -394,7 +394,7 @@ def test_a_request_spotify_refuses_is_answered_as_a_refusal_without_an_alert(
     assert response.json["message"] == "Spotify refused this request."
     assert alerts(app) == []
     levels = [
-        record.levelno for record in shuffify_logs.records
+        record.levelno for record in raccoon_logs.records
         if record.getMessage().startswith("Spotify refused the request")
     ]
     assert levels == [level]

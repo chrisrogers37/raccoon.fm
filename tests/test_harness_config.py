@@ -39,7 +39,7 @@ def harness(monkeypatch):
     """HarnessConfig with every attribute set to a safe value."""
     for name, value in SAFE.items():
         monkeypatch.setattr(HarnessConfig, name, value)
-    for name in ("SHUFFIFY_ALLOW_SCHEMA_DRIFT", "PGHOSTADDR", "PGSERVICE"):
+    for name in ("RACCOON_ALLOW_SCHEMA_DRIFT", "PGHOSTADDR", "PGSERVICE"):
         monkeypatch.delenv(name, raising=False)
     # As if SPOTIFY_BASE_URL and GOOGLE_BASE_URL pointed at the local fakes
     # when the clients loaded.
@@ -153,7 +153,7 @@ def test_libpq_redirecting_environment_refused(harness, monkeypatch, name, value
         ("GOOGLE_CLIENT_ID", "any-other-google-client-id", "Google client credentials"),
         ("GOOGLE_CLIENT_SECRET", "any-other-google-client-secret", "Google client credentials"),
         ("GOOGLE_CLIENT_SECRET", None, "Google client credentials"),
-        ("PUBLIC_ORIGIN", "https://shuffify.app", "PUBLIC_ORIGIN"),
+        ("PUBLIC_ORIGIN", "https://different-site.invalid", "PUBLIC_ORIGIN"),
         ("PUBLIC_ORIGIN", "http://127.attacker.example:8000", "PUBLIC_ORIGIN"),
         ("PUBLIC_ORIGIN", "", "PUBLIC_ORIGIN"),
         ("SECRET_KEY", None, "SECRET_KEY"),
@@ -185,8 +185,8 @@ def test_real_google_hosts_refused(harness, monkeypatch, url_name):
 
 
 def test_schema_drift_override_refused(harness, monkeypatch):
-    monkeypatch.setenv("SHUFFIFY_ALLOW_SCHEMA_DRIFT", "true")
-    with pytest.raises(HarnessSafetyError, match="SHUFFIFY_ALLOW_SCHEMA_DRIFT"):
+    monkeypatch.setenv("RACCOON_ALLOW_SCHEMA_DRIFT", "true")
+    with pytest.raises(HarnessSafetyError, match="RACCOON_ALLOW_SCHEMA_DRIFT"):
         harness.assert_safe()
 
 

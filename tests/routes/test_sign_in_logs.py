@@ -77,7 +77,7 @@ def _connect_spotify(client):
 
 
 def test_a_sign_in_logs_no_ip_address_email_google_subject_or_display_name(
-    db_app, token_encryption, spotify, shuffify_logs, monkeypatch
+    db_app, token_encryption, spotify, raccoon_logs, monkeypatch
 ):
     monkeypatch.setitem(db_app.config, "PUBLIC_ORIGIN", "http://127.0.0.1:5000")
     with db_app.test_client() as client:
@@ -97,9 +97,9 @@ def test_a_sign_in_logs_no_ip_address_email_google_subject_or_display_name(
         "Stored encrypted refresh token for connection",
         "Connected Spotify to workspace",
     ):
-        assert line in shuffify_logs.text
+        assert line in raccoon_logs.text
     for value in (CLIENT_IP, EMAIL, GOOGLE_SUB, SPOTIFY_ID, DISPLAY_NAME, APP):
-        assert value not in shuffify_logs.text
+        assert value not in raccoon_logs.text
     # Login history keeps the address in its table.
     assert [row.ip_address for row in LoginHistory.query.all()] == [CLIENT_IP, CLIENT_IP]
     # The activity names no one either.

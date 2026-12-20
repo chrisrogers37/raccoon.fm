@@ -1,5 +1,5 @@
 """
-Shuffify Models Package.
+raccoon.fm Models Package.
 
 Exports the SQLAlchemy database instance and the database models listed in
 __all__; import any other model from raccoon.models.db.

@@ -1,5 +1,5 @@
 """
-Flask routes package for Shuffify.
+Flask routes package for raccoon.fm.
 
 This module handles HTTP requests and responses only.
 All business logic is delegated to the services layer.

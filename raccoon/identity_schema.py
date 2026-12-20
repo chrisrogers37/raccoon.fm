@@ -7,12 +7,12 @@ from sqlalchemy import inspect
 def rebuild_guidance(target):
     return (
         f"Keep the original database for recovery. Point DATABASE_URL at a new, empty {target} "
-        "and run `FLASK_APP=run:app SCHEDULER_ENABLED=false SHUFFIFY_MIGRATION_STEP=1 flask create-schema`."
+        "and run `FLASK_APP=run:app SCHEDULER_ENABLED=false RACCOON_MIGRATION_STEP=1 flask create-schema`."
     )
 
 
 SQLITE_REBUILD = rebuild_guidance("SQLite file")
-UPGRADE_COMMAND = "`FLASK_APP=run:app SCHEDULER_ENABLED=false SHUFFIFY_MIGRATION_STEP=1 flask db upgrade`."
+UPGRADE_COMMAND = "`FLASK_APP=run:app SCHEDULER_ENABLED=false RACCOON_MIGRATION_STEP=1 flask db upgrade`."
 
 
 def workspace_owner_problem(connection):

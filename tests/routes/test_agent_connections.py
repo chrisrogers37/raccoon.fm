@@ -412,7 +412,7 @@ def test_mutations_need_a_csrf_token_and_a_same_origin_request(agent_app, owner,
 # --- secrets, history and retention ---------------------------------------------------
 
 
-def test_no_secret_reaches_logs_or_storage(agent_app, owner, shuffify_logs):
+def test_no_secret_reaches_logs_or_storage(agent_app, owner, raccoon_logs):
     client, *_ = owner
     grant, token = create(client)
     rotated = client.post(f"{BASE}/grants/{grant['ref']}/rotate", json={}).json["token"]
@@ -421,7 +421,7 @@ def test_no_secret_reaches_logs_or_storage(agent_app, owner, shuffify_logs):
     with agent_app.app_context():
         text_ = stored_text()
         for secret in (token, rotated):
-            assert secret not in text_ and secret not in shuffify_logs.text
+            assert secret not in text_ and secret not in raccoon_logs.text
             assert agent_grants.digest_of(secret) not in client.get(f"{BASE}/history").get_data(as_text=True)
 
 

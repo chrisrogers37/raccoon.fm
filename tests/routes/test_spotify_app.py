@@ -112,7 +112,7 @@ def test_staging_a_dashboard_link_keeps_only_the_public_id_in_the_session(db_app
     {"dashboard_url": dashboard(APP[:-1])}, {"dashboard_url": dashboard(APP + "0")},
     {"dashboard_url": dashboard(APP) + "\n"},
 ])
-def test_invalid_input_is_never_reflected_logged_staged_or_persisted(db_app, shuffify_logs, body):
+def test_invalid_input_is_never_reflected_logged_staged_or_persisted(db_app, raccoon_logs, body):
     client = signed_in(db_app)
     response = client.put(PATH, json=body)
 
@@ -120,7 +120,7 @@ def test_invalid_input_is_never_reflected_logged_staged_or_persisted(db_app, shu
     assert response.json["retryable"] is False
     for marker in (APP, OTHER_APP):
         assert marker not in response.get_data(as_text=True)
-        assert marker not in shuffify_logs.text
+        assert marker not in raccoon_logs.text
     assert connection_of(db_app, client) is None
     assert flow_of(client) == {}
 

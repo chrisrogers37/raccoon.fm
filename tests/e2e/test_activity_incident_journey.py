@@ -29,7 +29,7 @@ from raccoon.services.worker_control import WorkerControlClient
 from tests.e2e.conftest import APP, App, pid
 from tests.e2e.test_pages import Visit
 from tests.e2e.test_pages import browser as browser
-from tests.e2e.test_reviewed_operation_restore import edit_outside_shuffify
+from tests.e2e.test_reviewed_operation_restore import edit_outside_raccoon
 from tests.paths import api_path
 from tests.routine_flow import add_playlist_source, create_routine, save_setup, set_routine_enabled
 
@@ -52,7 +52,7 @@ def eventually(read, *, timeout=45):
 @pytest.fixture
 def database(record_property):
     HarnessConfig.assert_safe()
-    assert getattr(socket, "SHUFFIFY_NETGUARD_ACTIVE", False)
+    assert getattr(socket, "RACCOON_NETGUARD_ACTIVE", False)
     assert HarnessConfig.EMAIL_TRANSPORT_BACKEND == "disabled"
     engine = create_engine(HarnessConfig.SQLALCHEMY_DATABASE_URI, poolclass=NullPool)
     try:
@@ -324,7 +324,7 @@ def test_verified_partial_without_hold_leaves_tuesday_eligible(alice, fake, data
     collected = set(fake.uris(collection))
     previous = fake.uris(SOURCE)
     new_track = next(uri for uri in fake.uris(LONG) if uri not in collected | set(previous) | set(fake.uris(MIX)))
-    edit_outside_shuffify("bob", SOURCE, [new_track, *previous])
+    edit_outside_raccoon("bob", SOURCE, [new_track, *previous])
     before_tuesday = writes(fake)
     release()
     tuesday = run(alice, database, routine, tue)

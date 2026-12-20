@@ -99,7 +99,7 @@ def test_current_sign_in_claim_fences_address_and_verification_cycles(auth_clien
     assert consent.eligible_recipient(db.session, ws.id, PARTIAL, first_event) is None
 
 
-def test_recipient_replacement_pauses_and_cannot_cross_owner_or_replay(auth_client, db_app, sink, shuffify_logs):
+def test_recipient_replacement_pauses_and_cannot_cross_owner_or_replay(auth_client, db_app, sink, raccoon_logs):
     ws = workspace_of("user123")
     other = make_workspace("second-owner")
     db.session.commit()
@@ -132,7 +132,7 @@ def test_recipient_replacement_pauses_and_cannot_cross_owner_or_replay(auth_clie
     assert choose(auth_client, ws.id, "confirm", token=cancelled).status_code == 400
     assert consent.eligible_recipient(db.session, ws.id, PARTIAL, active) is None
     assert choose(auth_client, ws.id, "use_sign_in").json["recipient"] == "signed-in@gmail.com"
-    assert all(s not in shuffify_logs.text for s in (first, token, cancelled, "second@example.test"))
+    assert all(s not in raccoon_logs.text for s in (first, token, cancelled, "second@example.test"))
     assert token not in repr(sink[1]) and snap.address not in repr(sink[1]) and snap.address not in repr(snap)
 
 
@@ -153,7 +153,7 @@ def test_challenge_is_bounded_and_expiry_does_not_resume_mail(auth_client, sink,
     assert issue(auth_client, ws.id, sink, "another@example.test") != token
 
 
-def test_uncertain_verification_preserves_pause(auth_client, db_app, sink, monkeypatch, shuffify_logs):
+def test_uncertain_verification_preserves_pause(auth_client, db_app, sink, monkeypatch, raccoon_logs):
     ws = workspace_of("user123")
 
     def uncertain(message):
@@ -167,7 +167,7 @@ def test_uncertain_verification_preserves_pause(auth_client, db_app, sink, monke
     assert consent.drain_verification_emails() == {"sent": 0, "unknown": 0, "canceled": 0}
     assert auth_client.get(PATH).json["pending"] == "pending@example.test"
     assert choose(auth_client, ws.id, "cancel").json["pending"] is None
-    assert len(sink) == 1 and "pending@example.test" not in shuffify_logs.text
+    assert len(sink) == 1 and "pending@example.test" not in raccoon_logs.text
 
 
 def test_csrf_and_signed_out_owners_cannot_change_settings(auth_client, db_app, sink, monkeypatch):

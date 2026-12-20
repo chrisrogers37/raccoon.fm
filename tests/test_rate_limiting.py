@@ -88,15 +88,15 @@ class TestRateLimitLog:
     """A rate-limited request is logged at INFO, below the WARNING level error reporting records,
     and without the client's address."""
 
-    def test_a_429_logs_at_info_without_the_client_address(self, rate_client, shuffify_logs):
+    def test_a_429_logs_at_info_without_the_client_address(self, rate_client, raccoon_logs):
         statuses = [
             rate_client.get(GOOGLE_CALLBACK, environ_base={"REMOTE_ADDR": "203.0.113.77"}).status_code
             for _ in range(21)
         ]
         assert 429 in statuses
-        levels = {record.levelno for record in shuffify_logs.records if "Rate limit exceeded" in record.getMessage()}
+        levels = {record.levelno for record in raccoon_logs.records if "Rate limit exceeded" in record.getMessage()}
         assert levels == {logging.INFO}
-        assert "203.0.113.77" not in shuffify_logs.text
+        assert "203.0.113.77" not in raccoon_logs.text
 
 
 class TestCallbackRateLimit:

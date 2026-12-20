@@ -183,7 +183,7 @@ class TestCreateManualSnapshot:
 
     @patch("raccoon.routes.require_auth")
     def test_create_logs_the_user_by_internal_id(
-        self, mock_auth, auth_client, shuffify_logs
+        self, mock_auth, auth_client, raccoon_logs
     ):
         mock_auth.return_value = MagicMock()
         resp = auth_client.post(
@@ -192,8 +192,8 @@ class TestCreateManualSnapshot:
         )
         assert resp.status_code == 200
         workspace_id = workspace_of("user123").id
-        assert f"Workspace {workspace_id} created manual snapshot for playlist p1" in shuffify_logs.text
-        assert "user123" not in shuffify_logs.text
+        assert f"Workspace {workspace_id} created manual snapshot for playlist p1" in raccoon_logs.text
+        assert "user123" not in raccoon_logs.text
 
     @patch("raccoon.routes.require_auth")
     def test_create_empty_track_list(

@@ -22,8 +22,9 @@ try {
   if (error.code !== "ENOENT") throw error;
 }
 const source =
-  process.env.SHUFFIFY_SOURCE_ROOT || local.sourceRoot || resolve(root, "..");
+  process.env.RACCOON_SOURCE_ROOT || process.env.SHUFFIFY_SOURCE_ROOT || local.sourceRoot || resolve(root, "..");
 const tokenPath =
+  process.env.RACCOON_TOKENS_FILE ||
   process.env.SHUFFIFY_TOKENS_FILE ||
   (local.tokensFile
     ? resolve(root, local.tokensFile)

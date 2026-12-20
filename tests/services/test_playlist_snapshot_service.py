@@ -728,7 +728,7 @@ class TestPlaylistSnapshotServiceMaxSnapshots:
 
         assert PlaylistSnapshotService._get_max_snapshots(workspace.id) == FALLBACK_SNAPSHOTS_LIMIT
 
-    def test_a_failed_settings_read_falls_back_and_is_logged(self, app_ctx, monkeypatch, shuffify_logs):
+    def test_a_failed_settings_read_falls_back_and_is_logged(self, app_ctx, monkeypatch, raccoon_logs):
         workspace = app_ctx
 
         def fail(*args, **kwargs):
@@ -740,8 +740,8 @@ class TestPlaylistSnapshotServiceMaxSnapshots:
         assert (
             f"Could not read the snapshot limit for workspace {workspace.id}; "
             f"falling back to {FALLBACK_SNAPSHOTS_LIMIT} (RuntimeError)"
-        ) in shuffify_logs.text
-        assert "settings unavailable" not in shuffify_logs.text
+        ) in raccoon_logs.text
+        assert "settings unavailable" not in raccoon_logs.text
 
 
 class TestPlaylistSnapshotToDict:

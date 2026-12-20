@@ -10,7 +10,7 @@ per-request maximums, removal of every occurrence, scopes.
 
 How each behaviour is known, docs-only or checked-live, is labelled in
 harness/fake_spotify/behaviours.json, and the scenarios a live replay checks
-them with are harness/scenarios/ (tests/test_scenarios.py). shuffify's own
+them with are harness/scenarios/ (tests/test_scenarios.py). raccoon.fm's own
 client, run against the fake, is tests/test_fake_spotify_client_contract.py.
 """
 
@@ -121,7 +121,7 @@ def local(url):
 
 
 # ---------------------------------------------------------------------------
-# The fake covers exactly the operations shuffify calls
+# The fake covers exactly the operations raccoon.fm calls
 # ---------------------------------------------------------------------------
 
 
@@ -146,7 +146,7 @@ def test_shapes_cover_the_operations_the_extractor_lists():
 
 def test_no_operation_shuffify_calls_is_deprecated():
     """Spotify's schema marks the calls it withholds from Development Mode
-    apps as deprecated. shuffify makes none of them."""
+    apps as deprecated. raccoon.fm makes none of them."""
     assert [op for op, spec in SHAPES["operations"].items() if spec["deprecated"]] == []
 
 
@@ -637,7 +637,7 @@ class TestPlaylistItems:
         "items(item(name",
         "items()",
         "a(" * 20 + "b" + ")" * 20,
-        # Documented, but shuffify sends neither, so the fake refuses them.
+        # Documented, but raccoon.fm sends neither, so the fake refuses them.
         "items.added_by.id",
         "!items",
     ])
@@ -726,7 +726,7 @@ class TestWrites:
         assert resp.status_code == 400 and "collaborative" in resp.get_json()["error"]["message"]
 
     def test_create_playlist_for_the_current_user(self, client, store, alice):
-        made = client.post("/v1/me/playlists", headers=alice, json={"name": "Archive [Shuffify]", "public": False})
+        made = client.post("/v1/me/playlists", headers=alice, json={"name": "Archive [raccoon.fm]", "public": False})
         assert made.status_code == 201
         playlist = store.playlists[made.get_json()["id"]]
         assert playlist.owner == "alice" and playlist.public is False
@@ -781,7 +781,7 @@ class TestSearch:
 
 
 # ---------------------------------------------------------------------------
-# The public pages shuffify's scraper reads
+# The public pages raccoon.fm's scraper reads
 # ---------------------------------------------------------------------------
 
 

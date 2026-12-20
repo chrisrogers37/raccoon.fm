@@ -1838,7 +1838,7 @@ def test_saved_closed_drip_gate_precedes_invalid_count_conversion(routine):
     assert routine.world.writes == []
 
 
-def test_a_saved_drip_count_above_its_range_runs_at_that_count_and_warns(routine, shuffify_logs):
+def test_a_saved_drip_count_above_its_range_runs_at_that_count_and_warns(routine, raccoon_logs):
     low, high = DRIP_COUNT_RANGE
     count = high + 10
     routine.world.playlists["collection"]["track_uris"] = [uri(index) for index in range(100, 100 + count + 5)]
@@ -1853,7 +1853,7 @@ def test_a_saved_drip_count_above_its_range_runs_at_that_count_and_warns(routine
     assert len(routine.world.playlists["collection"]["track_uris"]) == 5
     assert [
         (record.levelname, record.getMessage())
-        for record in shuffify_logs.records
+        for record in raccoon_logs.records
         if record.name == "raccoon.services.operations.commands.routines"
     ] == [("WARNING", f"Drip count outside {low} to {high}: {count} (schedule_id={command.definition.schedule_id})")]
 

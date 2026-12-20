@@ -3,6 +3,7 @@ import logging
 import os
 import re
 from contextlib import nullcontext
+from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import unquote, urlsplit
 from uuid import uuid4
@@ -296,7 +297,7 @@ def _init_limiter(app, redis_client):
             # RedisStorage connects lazily. Use the same atomic write as a
             # fixed-window hit, with a short-lived counter outside user budgets.
             try:
-                limiter.storage.incr(f"shuffify:boot:{uuid4().hex}", expiry=1)
+                limiter.storage.incr(f"raccoon:boot:{uuid4().hex}", expiry=1)
             except redis.RedisError as error:
                 raise RuntimeError("Production Redis could not write a rate-limit counter") from error
         logger.info("Flask-Limiter initialized")
@@ -365,20 +366,27 @@ def _init_token_encryption(app):
 # log. It exists so a
 # misfiring guard can be cleared from the platform console in one restart,
 # rather than blocking every deploy until a code change ships.
-SCHEMA_DRIFT_OVERRIDE_VAR = "SHUFFIFY_ALLOW_SCHEMA_DRIFT"
+SCHEMA_DRIFT_OVERRIDE_VAR = "RACCOON_ALLOW_SCHEMA_DRIFT"
 
 # Internal handshake, set by whatever process applies migrations. Not an
 # operator knob. `flask db upgrade` imports run.py and builds the whole
 # application, so without this the schema check would fire inside the
 # migration step and refuse to let it run: the check would be asserting the
 # very invariant that step exists to establish.
-MIGRATION_STEP_VAR = "SHUFFIFY_MIGRATION_STEP"
+MIGRATION_STEP_VAR = "RACCOON_MIGRATION_STEP"
 
 _TRUTHY = ("1", "true", "yes", "on")
+_PREVIOUS_SCHEMA_ENV = {
+    SCHEMA_DRIFT_OVERRIDE_VAR: "SHUFFIFY_ALLOW_SCHEMA_DRIFT",
+    MIGRATION_STEP_VAR: "SHUFFIFY_MIGRATION_STEP",
+}
 
 
 def _env_is_true(name):
-    return os.getenv(name, "").strip().lower() in _TRUTHY
+    value = os.getenv(name)
+    if value is None and name in _PREVIOUS_SCHEMA_ENV:
+        value = os.getenv(_PREVIOUS_SCHEMA_ENV[name])
+    return (value or "").strip().lower() in _TRUTHY
 
 
 class SchemaOutOfDateError(RuntimeError):
@@ -442,7 +450,7 @@ def _verify_schema_at_head(migrations_dir):
     message = (
         "Database schema is not at Alembic head: current=%s, head=%s. "
         "The app does not apply migrations at startup; apply them "
-        "with 'SCHEDULER_ENABLED=false SHUFFIFY_MIGRATION_STEP=1 flask db upgrade', "
+        "with 'SCHEDULER_ENABLED=false RACCOON_MIGRATION_STEP=1 flask db upgrade', "
         "or set %s=true to start anyway and serve "
         "against the current schema."
         % (
@@ -540,7 +548,7 @@ def _init_database(app):
       app is expected to have run ``flask db upgrade`` already, so the factory
       only verifies the result and refuses to serve a stale one.
     - ``MIGRATE_ON_STARTUP=True`` applies migrations in-process.
-    - In a migration-step process (``SHUFFIFY_MIGRATION_STEP``) the factory
+    - In a migration-step process (``RACCOON_MIGRATION_STEP``) the factory
       does none of these: the step's own commands build, upgrade and stamp.
 
     ``DevConfig`` sets ``TESTING=True``, so development takes the
@@ -1077,6 +1085,18 @@ class BoundedRequest(Request):
         Request.max_content_length.fset(self, value)  # a view can still set its own
 
 
+def _keep_existing_sqlite_database(app):
+    """Continue to use a local database created under the original default filename."""
+    if "DATABASE_URL" in os.environ:
+        return
+    previous_name = {
+        "sqlite:///raccoon.db": "shuffify.db",
+        "sqlite:///raccoon_dev.db": "shuffify_dev.db",
+    }.get(app.config["SQLALCHEMY_DATABASE_URI"])
+    if previous_name and (Path(app.instance_path) / previous_name).exists():
+        app.config["SQLALCHEMY_DATABASE_URI"] = f"sqlite:///{previous_name}"
+
+
 def create_app(config_name=None):
     """Create the API application."""
     if config_name is None:
@@ -1115,6 +1135,7 @@ def create_app(config_name=None):
     app = Flask(__name__, template_folder=None)
     app.request_class = BoundedRequest
     app.config.from_object(config[config_name])
+    _keep_existing_sqlite_database(app)
 
     from raccoon.csrf_origin import CanonicalCsrfOrigin, is_local_http_origin
     from raccoon.edge_origin import EdgeVisitorAddress

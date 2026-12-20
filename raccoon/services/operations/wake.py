@@ -11,6 +11,7 @@ from sqlalchemy.pool import NullPool
 
 logger = logging.getLogger(__name__)
 # Operation admission notifies OPERATION_CHANNEL; a schedule-definition change notifies SCHEDULE_CHANNEL.
+# Keep these channel names shared between old and new API and worker processes.
 OPERATION_CHANNEL = 'shuffify_operations'
 SCHEDULE_CHANNEL = 'shuffify_schedules'
 COMPLETION_CHANNEL = 'shuffify_operation_finishes'

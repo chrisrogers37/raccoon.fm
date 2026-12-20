@@ -637,7 +637,7 @@ def test_busy_grant_does_not_hold_up_following_erasures(postgres_repository, mon
         assert closure.maintain_page(maintenance)["grants_erased"] == 1
 
 
-def test_a_failing_account_does_not_delay_the_closures_after_it(app, monkeypatch, controls, shuffify_logs):
+def test_a_failing_account_does_not_delay_the_closures_after_it(app, monkeypatch, controls, raccoon_logs):
     with app.app_context():
         failing, following = [_google_account(db.session, subject).user_id for subject in ("failing", "following")]
         for user_id in (failing, following):
@@ -656,12 +656,12 @@ def test_a_failing_account_does_not_delay_the_closures_after_it(app, monkeypatch
         assert closure.maintain_page(db.session, after_id=failing, limit=1)["settled"] == 1
         assert db.session.get(AccountClosure, following).settled_at is not None
         assert db.session.get(AccountClosure, failing).settled_at is None
-    assert f"failed for account {failing} (RuntimeError)" in shuffify_logs.text
-    assert '"incident_code": "server_failure"' in shuffify_logs.text
-    assert "person@example.test" not in shuffify_logs.text
+    assert f"failed for account {failing} (RuntimeError)" in raccoon_logs.text
+    assert '"incident_code": "server_failure"' in raccoon_logs.text
+    assert "person@example.test" not in raccoon_logs.text
 
 
-def test_a_failing_grant_erasure_does_not_delay_the_workspaces_after_it(app, monkeypatch, controls, shuffify_logs):
+def test_a_failing_grant_erasure_does_not_delay_the_workspaces_after_it(app, monkeypatch, controls, raccoon_logs):
     with app.app_context():
         failing, following = [_google_account(db.session, subject).id for subject in ("failing", "following")]
         db.session.commit()
@@ -680,8 +680,8 @@ def test_a_failing_grant_erasure_does_not_delay_the_workspaces_after_it(app, mon
         assert closure.maintain_page(db.session, grant_after_id=failing, limit=1)["grants_erased"] == 1
         assert closure.grant_erasure_complete(db.session, following, 1)
         assert not closure.grant_erasure_complete(db.session, failing, 1)
-    assert f"failed for workspace {failing} (RuntimeError)" in shuffify_logs.text
-    assert "person@example.test" not in shuffify_logs.text
+    assert f"failed for workspace {failing} (RuntimeError)" in raccoon_logs.text
+    assert "person@example.test" not in raccoon_logs.text
 
 
 def test_overtaken_settings_request_cannot_write_after_withdrawal(db_app, monkeypatch):

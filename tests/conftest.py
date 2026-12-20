@@ -1,5 +1,5 @@
 """
-Pytest configuration and shared fixtures for Shuffify tests.
+Pytest configuration and shared fixtures for raccoon.fm tests.
 
 This module provides common fixtures used across all test modules,
 including mock Spotify clients, sample data, and Flask app contexts.
@@ -382,11 +382,11 @@ def auth_client(db_app):
 
 
 @pytest.fixture
-def shuffify_logs(caplog):
-    """Capture every log record at DEBUG, with shuffify's loggers enabled.
+def raccoon_logs(caplog):
+    """Capture every log record at DEBUG, with raccoon.fm's loggers enabled.
 
     A migration run applies alembic.ini's logging config, which disables the
-    loggers that exist by then, shuffify's among them. A disabled logger drops
+    loggers that exist by then, raccoon.fm's among them. A disabled logger drops
     its records silently, so a test that asserts something is absent from the
     logs would pass while proving nothing. This turns them back on first.
     """

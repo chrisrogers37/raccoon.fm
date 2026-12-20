@@ -14,7 +14,8 @@ from flask import Flask
 
 # Set on the api only while a new database is being built, to that database's
 # Neon endpoint id; scripts/pre-deploy.sh runs create-schema only while it is set.
-PREDEPLOY_CREATE_SCHEMA_VAR = "SHUFFIFY_PREDEPLOY_CREATE_SCHEMA"
+PREDEPLOY_CREATE_SCHEMA_VAR = "RACCOON_PREDEPLOY_CREATE_SCHEMA"
+_PREVIOUS_PREDEPLOY_CREATE_SCHEMA_VAR = "SHUFFIFY_PREDEPLOY_CREATE_SCHEMA"
 _NEON_ENDPOINT_ID = re.compile(r"ep-[a-z0-9]+(?:-[a-z0-9]+)*")
 
 
@@ -234,7 +235,7 @@ def register_cli(app: Flask) -> None:
         leave one behind. The tables and the stamp are written in one
         transaction.
 
-        While SHUFFIFY_PREDEPLOY_CREATE_SCHEMA is set, it must be the Neon
+        While RACCOON_PREDEPLOY_CREATE_SCHEMA is set, it must be the Neon
         endpoint id of the database's host; any other value, or a host that
         isn't Neon's, is refused before the database is read. The output
         names the stamped revision and the endpoint, never the URL.
@@ -247,7 +248,7 @@ def register_cli(app: Flask) -> None:
         from raccoon.services.operations.wake import neon_endpoint_id
 
         endpoint = neon_endpoint_id(db.engine.url)
-        expected = os.environ.get(PREDEPLOY_CREATE_SCHEMA_VAR)
+        expected = os.getenv(PREDEPLOY_CREATE_SCHEMA_VAR, os.getenv(_PREVIOUS_PREDEPLOY_CREATE_SCHEMA_VAR))
         refusal = _endpoint_refusal(expected, endpoint) if expected else None
         if refusal:
             raise click.ClickException(f"{refusal}; refusing to build.")

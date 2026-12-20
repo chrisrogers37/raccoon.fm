@@ -320,7 +320,7 @@ class TestNoAccessToken:
 
 @pytest.mark.parametrize("token", [EXPIRED, None], ids=["expired-access-token", "no-access-token"])
 def test_an_unreadable_stored_token_blocks_spotify_access_and_logs_safely(
-    spotify_app, monkeypatch, shuffify_logs, token,
+    spotify_app, monkeypatch, raccoon_logs, token,
 ):
     spotify = Spotify(monkeypatch)
     ciphertext = "not-a-fernet-token"
@@ -336,14 +336,14 @@ def test_an_unreadable_stored_token_blocks_spotify_access_and_logs_safely(
     assert response.status_code == 401
     assert session_of(client)["workspace_id"] == workspace.id
     assert spotify.grants == []
-    assert "Token decryption failed: invalid token or a different key" in shuffify_logs.text
+    assert "Token decryption failed: invalid token or a different key" in raccoon_logs.text
     auth_errors = [
-        record for record in shuffify_logs.records
+        record for record in raccoon_logs.records
         if record.name == "raccoon.services.auth_service" and record.levelname == "ERROR"
     ]
     assert [record.getMessage() for record in auth_errors] == ["Token initialization failed (SpotifyTokenError)"]
     assert auth_errors[0].exc_info is None
-    assert ciphertext not in shuffify_logs.text
+    assert ciphertext not in raccoon_logs.text
     assert ciphertext not in response.get_data(as_text=True)
 
 

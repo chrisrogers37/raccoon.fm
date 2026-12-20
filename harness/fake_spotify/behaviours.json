@@ -93,7 +93,7 @@
       "source": "https://developer.spotify.com/documentation/web-api/concepts/scopes",
       "label": "docs-only",
       "scenario": null,
-      "why": "Needs a token granted fewer scopes than shuffify asks for; a replay has the one token."
+      "why": "Needs a token granted fewer scopes than raccoon.fm asks for; a replay has the one token."
     },
     {
       "id": "scopes.read-private",
@@ -101,7 +101,7 @@
       "source": "https://developer.spotify.com/documentation/web-api/reference/get-a-list-of-current-users-playlists",
       "label": "docs-only",
       "scenario": null,
-      "why": "Needs a token granted fewer scopes than shuffify asks for; a replay has the one token."
+      "why": "Needs a token granted fewer scopes than raccoon.fm asks for; a replay has the one token."
     },
     {
       "id": "oauth.redirect-uris",

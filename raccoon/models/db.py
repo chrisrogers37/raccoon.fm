@@ -1,5 +1,5 @@
 """
-SQLAlchemy database models for Shuffify.
+SQLAlchemy database models for raccoon.fm.
 
 Supports PostgreSQL (production) and SQLite (development/testing).
 """

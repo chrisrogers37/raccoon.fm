@@ -930,7 +930,7 @@ class TestSpotifyConnect:
         ids=["cancelled", "another-authorization-error", "anything-else", "no-code"],
     )
     def test_a_callback_without_a_code_is_its_notice_and_logs_only_a_known_error(
-        self, connecting, shuffify_logs, returned, notice, logged
+        self, connecting, raccoon_logs, returned, notice, logged
     ):
         state = start_connect(connecting)["state"]
         before = connection_state(connecting)
@@ -942,8 +942,8 @@ class TestSpotifyConnect:
         assert (resp.headers["Location"], connect_notice_of(connecting)) == ("/setup/4", notice)
         assert connection_state(connecting) == before
         if logged is not None:
-            assert f"Spotify returned an authorization error: {logged}" in shuffify_logs.text
-        assert "untrusted" not in shuffify_logs.text
+            assert f"Spotify returned an authorization error: {logged}" in raccoon_logs.text
+        assert "untrusted" not in raccoon_logs.text
 
     def test_a_connect_the_database_refuses_is_the_authentication_failed_notice_and_marks_nothing(self, connecting):
         before = connection_state(connecting)

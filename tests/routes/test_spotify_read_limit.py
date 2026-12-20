@@ -207,7 +207,7 @@ def test_embed_fallback_requires_its_own_unit(spotify, signed_in_limiter_client)
 
 @pytest.fixture
 def private_redis_url(tmp_path):
-    if port := os.environ.get("SHUFFIFY_TEST_REDIS_PORT"):
+    if port := os.environ.get("RACCOON_TEST_REDIS_PORT"):
         yield f"redis://127.0.0.1:{int(port)}/0"
         return
     binary = shutil.which("redis-server")

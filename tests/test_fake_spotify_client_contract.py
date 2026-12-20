@@ -1,4 +1,4 @@
-"""shuffify's real Spotify client, run against the fake Spotify over a real socket.
+"""raccoon.fm's real Spotify client, run against the fake Spotify over a real socket.
 
 tests/test_fake_spotify.py holds the fake to Spotify's documentation. This
 holds shuffify to the fake: the production SpotifyAuthManager, SpotifyAPI
@@ -9,7 +9,7 @@ records anything undocumented the client sends, or any call to an endpoint
 it does not serve, and every test fails at teardown unless that record is
 empty.
 
-Nothing leaves the machine: every Spotify URL shuffify builds
+Nothing leaves the machine: every Spotify URL raccoon.fm builds
 (tests/spotify_urls.py) is repointed at the fake, and guards fail the test
 on a lookup of any other host or a connection to anywhere else.
 """

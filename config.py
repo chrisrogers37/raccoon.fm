@@ -25,7 +25,7 @@ def _resolve_database_url(fallback: str) -> str:
     Resolve DATABASE_URL with PostgreSQL compatibility fixes.
 
     Bare ``postgres://`` and ``postgresql://`` URLs explicitly select the
-    psycopg2 driver installed by Shuffify. SQLAlchemy 2.1 otherwise defaults
+    psycopg2 driver installed by raccoon.fm. SQLAlchemy 2.1 otherwise defaults
     to psycopg3, which is not installed. Explicit driver URLs are preserved.
 
     Args:
@@ -59,7 +59,7 @@ def validate_required_env_vars(config_name=None):
     required_vars = []
     if config_name == "production":
         required_vars.append("SECRET_KEY")
-        process_role = os.getenv("SHUFFIFY_PROCESS_ROLE")
+        process_role = os.getenv("RACCOON_PROCESS_ROLE") or os.getenv("SHUFFIFY_PROCESS_ROLE")
         if process_role in {"api", "worker"} and not os.getenv("DATABASE_URL"):
             raise ValueError(
                 "DATABASE_URL is required for the production API and worker; "
@@ -139,7 +139,7 @@ class HarnessSafetyError(RuntimeError):
 
 def _is_loopback_url(url: str) -> bool:
     """True when the URL's host is ``localhost`` or a loopback IP literal."""
-    # Imported here: shuffify imports this module, so a top-level import of
+    # Imported here: the raccoon package imports this module, so a top-level import of
     # the package would be circular.
     from raccoon.loopback import is_loopback_host
 
@@ -249,7 +249,7 @@ class Config:
     # long titles are 5.3 MiB.
     MAX_CONTENT_LENGTH = 8 * 1024 * 1024
 
-    # Redis caching configuration for Spotify API responses
+    # Keep the shared cache namespace for invalidation across API and worker releases.
     CACHE_KEY_PREFIX = "shuffify:cache:"
     CACHE_DEFAULT_TTL = 300  # 5 minutes default TTL
     CACHE_PLAYLIST_TTL = 60  # 1 minute for playlist data (changes frequently)
@@ -262,7 +262,7 @@ class Config:
     SOURCE_RESOLVER_TIMEOUT = int(os.getenv("SOURCE_RESOLVER_TIMEOUT", "10"))
 
     # Database configuration
-    SQLALCHEMY_DATABASE_URI = _resolve_database_url("sqlite:///shuffify.db")
+    SQLALCHEMY_DATABASE_URI = _resolve_database_url("sqlite:///raccoon.db")
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     # Keep bound values out of the exception text SQLAlchemy builds, and so out
     # of logs and error reports. A subclass's dict replaces this one, so
@@ -323,7 +323,7 @@ class ProdConfig(Config):
     REDIS_URL = os.getenv("REDIS_URL")  # Must be explicitly set in production
 
     # Production database - PostgreSQL
-    SQLALCHEMY_DATABASE_URI = _resolve_database_url("sqlite:///shuffify.db")
+    SQLALCHEMY_DATABASE_URI = _resolve_database_url("sqlite:///raccoon.db")
 
     # PostgreSQL engine options: connection pooling, SSL for managed providers,
     # and a connect timeout, so a new connection to a host that does not answer
@@ -356,7 +356,7 @@ class DevConfig(Config):
     REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 
     # Development database - PostgreSQL if DATABASE_URL is set, else SQLite
-    SQLALCHEMY_DATABASE_URI = _resolve_database_url("sqlite:///shuffify_dev.db")
+    SQLALCHEMY_DATABASE_URI = _resolve_database_url("sqlite:///raccoon_dev.db")
 
     SCHEDULER_ENABLED = os.getenv("SCHEDULER_ENABLED", "true").lower() == "true"
 

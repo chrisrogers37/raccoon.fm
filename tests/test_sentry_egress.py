@@ -45,9 +45,9 @@ ALL_SECRETS = (AUTH_CODE, ACCESS_TOKEN, REFRESH_TOKEN, CLIENT_SECRET, SPOTIFY_VE
 # and length that the shape locator keys on.
 SHAPED_ACCESS_TOKEN = "BQ" + "SECRETMARKERaccesstoken" + "A" * 35
 
-# Each test logs through shuffify's loggers, which a migration run earlier in
+# Each test logs through raccoon.fm's loggers, which a migration run earlier in
 # the session may have disabled.
-pytestmark = pytest.mark.usefixtures("shuffify_logs")
+pytestmark = pytest.mark.usefixtures("raccoon_logs")
 
 
 class _SinkHandler(BaseHTTPRequestHandler):
@@ -347,7 +347,7 @@ class TestPersonalDataEgress:
     DISPLAY_NAME = "Marker Display Name 5d41"
 
     def test_an_info_line_naming_a_person_does_not_egress(
-        self, sentry_sink, sentry_client_teardown, shuffify_logs
+        self, sentry_sink, sentry_client_teardown, raccoon_logs
     ):
         assert _init_sentry(_sink_config(sentry_sink)) is True
 
@@ -358,7 +358,7 @@ class TestPersonalDataEgress:
         payload = _flush_and_read(sentry_sink)
 
         # The line was logged, so the integration saw it, and the event arrived.
-        assert self.DISPLAY_NAME in shuffify_logs.text
+        assert self.DISPLAY_NAME in raccoon_logs.text
         assert "sign-in follow-up failed" in payload
         assert self.DISPLAY_NAME not in payload
 
@@ -703,7 +703,7 @@ class TestUnexpectedFailureReports:
 
     @pytest.mark.parametrize("where", ["view", "after_request"])
     def test_an_unhandled_route_error_sends_one_event_with_its_stack(
-        self, sentry_client_teardown, shuffify_logs, where
+        self, sentry_client_teardown, raccoon_logs, where
     ):
         initialized, transport = _init_recording(_RecordedConfig)
         assert initialized
@@ -719,10 +719,10 @@ class TestUnexpectedFailureReports:
         assert "the request carried" in payload
         assert body["note"] not in payload
         assert "SECRETMARKER" not in payload
-        [line] = [record for record in shuffify_logs.records if record.msg == "Internal server error in %s (%s)"]
+        [line] = [record for record in raccoon_logs.records if record.msg == "Internal server error in %s (%s)"]
         assert line.exc_info is None and line.module == "error_handlers"
 
-    def test_a_worker_failure_sends_one_event_with_its_stack(self, db_app, sentry_client_teardown, shuffify_logs):
+    def test_a_worker_failure_sends_one_event_with_its_stack(self, db_app, sentry_client_teardown, raccoon_logs):
         from raccoon.models.db import db
         from raccoon.services.operations.repository import OperationRepository
         from raccoon.worker import OperationWorker
@@ -748,16 +748,16 @@ class TestUnexpectedFailureReports:
         kind, functions = _stack(event)
         assert kind == "RuntimeError" and "fail" in functions
         assert "SECRETMARKER" not in transport.payload()
-        [line] = [record for record in shuffify_logs.records if record.msg == "Operation %s did not complete (%s)"]
+        [line] = [record for record in raccoon_logs.records if record.msg == "Operation %s did not complete (%s)"]
         assert line.getMessage() == f"Operation {accepted.id} did not complete (RuntimeError)"
         assert line.exc_info is None and line.module == "worker"
 
-    def test_without_a_dsn_a_route_error_is_logged_and_nothing_is_sent(self, sentry_client_teardown, shuffify_logs):
+    def test_without_a_dsn_a_route_error_is_logged_and_nothing_is_sent(self, sentry_client_teardown, raccoon_logs):
         initialized, transport = _init_recording(_NoDsnConfig)
         assert initialized is False
 
         response = _app_failing_in("view").test_client().post("/api/failure", json={})
 
         assert response.status_code == 500
-        assert "Internal server error in failure (RuntimeError)" in shuffify_logs.text
+        assert "Internal server error in failure (RuntimeError)" in raccoon_logs.text
         assert transport.envelopes == []

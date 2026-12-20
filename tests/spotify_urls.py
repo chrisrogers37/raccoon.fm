@@ -1,4 +1,4 @@
-"""Every Spotify URL shuffify builds: where it is bound, and its path.
+"""Every Spotify URL raccoon.fm builds: where it is bound, and its path.
 
 Each is a module-level name bound once, at import, from
 raccoon/spotify/endpoints.py. test_spotify_endpoints reads them all to prove
@@ -32,7 +32,7 @@ def _owner(module: str, attribute: str):
 
 
 def current() -> dict:
-    """Each URL as shuffify has it bound right now."""
+    """Each URL as raccoon.fm has it bound right now."""
     return {key: getattr(*_owner(module, attr)) for key, (module, attr, _) in SPOTIFY_URLS.items()}
 
 

@@ -23,9 +23,9 @@ _DATABASE_WAIT_SECONDS = 2
 _WINDOW_SECONDS = 900
 ALERT_RETENTION = timedelta(days=30)
 _PRUNE_LIMIT = 100
-_REQUEST_INCIDENT = "shuffify.blocking_incident"
+_REQUEST_INCIDENT = "raccoon.blocking_incident"
 # Set on a 5xx answer to an expected, short-lived state, which the server failure hook then passes over.
-_NOT_A_SERVER_FAILURE = "shuffify_not_a_server_failure"
+_NOT_A_SERVER_FAILURE = "raccoon_not_a_server_failure"
 
 
 class BlockingIncident(str, Enum):

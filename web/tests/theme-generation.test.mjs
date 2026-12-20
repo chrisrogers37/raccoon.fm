@@ -16,9 +16,9 @@ try {
   if (error.code !== "ENOENT") throw error;
 }
 const source =
-  process.env.SHUFFIFY_SOURCE_ROOT || local.sourceRoot || resolve(root, "..");
+  process.env.RACCOON_SOURCE_ROOT || local.sourceRoot || resolve(root, "..");
 const tokenFile =
-  process.env.SHUFFIFY_TOKENS_FILE ||
+  process.env.RACCOON_TOKENS_FILE ||
   (local.tokensFile
     ? resolve(root, local.tokensFile)
     : resolve(source, "assets/design/tokens.json"));
@@ -31,15 +31,15 @@ function run(directory, check = false, tokenPath = tokenFile) {
       encoding: "utf8",
       env: {
         ...process.env,
-        SHUFFIFY_SOURCE_ROOT: source,
-        SHUFFIFY_TOKENS_FILE: tokenPath,
+        RACCOON_SOURCE_ROOT: source,
+        RACCOON_TOKENS_FILE: tokenPath,
       },
     },
   );
 }
 
 test("theme exposes token-backed Tailwind typography, layout, spacing and motion", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "shuffify-theme-"));
+  const directory = await mkdtemp(join(tmpdir(), "raccoon-theme-"));
   try {
     const generated = run(directory);
     assert.equal(generated.status, 0, generated.stderr);
@@ -82,7 +82,7 @@ test("theme exposes token-backed Tailwind typography, layout, spacing and motion
 });
 
 test("font tokens must identify existing local bundled font files", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "shuffify-font-"));
+  const directory = await mkdtemp(join(tmpdir(), "raccoon-font-"));
   try {
     for (const invalid of [
       "https://fonts.example.invalid/ui.woff2",
@@ -103,7 +103,7 @@ test("font tokens must identify existing local bundled font files", async () => 
 });
 
 test("font tokens must name at least one non-blank font family", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "shuffify-font-family-"));
+  const directory = await mkdtemp(join(tmpdir(), "raccoon-font-family-"));
   try {
     for (const invalid of [[], [""], ["  "], ["DM Sans", ""], [42], "DM Sans"]) {
       const changed = structuredClone(tokens);
@@ -120,7 +120,7 @@ test("font tokens must name at least one non-blank font family", async () => {
 });
 
 test("the web app manifest, browser color and mark follow the color tokens", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "shuffify-icons-"));
+  const directory = await mkdtemp(join(tmpdir(), "raccoon-icons-"));
   try {
     const generated = run(directory);
     assert.equal(generated.status, 0, generated.stderr);

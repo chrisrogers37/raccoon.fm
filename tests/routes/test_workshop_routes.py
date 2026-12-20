@@ -773,7 +773,7 @@ class TestSaveWorkshopSession:
     """POST /workshop/<playlist_id>/sessions"""
 
     @patch("raccoon.routes.require_auth")
-    def test_save_logs_the_user_by_internal_id(self, mock_auth, auth_client, shuffify_logs):
+    def test_save_logs_the_user_by_internal_id(self, mock_auth, auth_client, raccoon_logs):
         mock_auth.return_value = MagicMock()
         resp = auth_client.post(
             api_path("/workshop/p1/sessions"),
@@ -781,9 +781,9 @@ class TestSaveWorkshopSession:
         )
         assert resp.status_code == 200
         workspace_id = workspace_of("user123").id
-        assert f"Workspace {workspace_id} saved workshop session 'Evening' for playlist p1" in shuffify_logs.text
-        assert f"save workshop session 'Evening' for workspace {workspace_id}, playlist p1" in shuffify_logs.text
-        assert "user123" not in shuffify_logs.text
+        assert f"Workspace {workspace_id} saved workshop session 'Evening' for playlist p1" in raccoon_logs.text
+        assert f"save workshop session 'Evening' for workspace {workspace_id}, playlist p1" in raccoon_logs.text
+        assert "user123" not in raccoon_logs.text
 
 
 @pytest.mark.parametrize("method", ["post", "put", "delete"])

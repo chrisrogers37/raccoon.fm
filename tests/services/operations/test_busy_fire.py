@@ -191,7 +191,7 @@ def test_dropped_fire_records_one_history_row_without_taking_the_queue_key(sched
 
 
 def test_executor_and_direct_misfire_share_owner_history_and_log_at_info(
-    schedule, db_app, scheduler_clock, shuffify_logs,
+    schedule, db_app, scheduler_clock, raccoon_logs,
 ):
     from apscheduler.events import EVENT_JOB_MISSED
 
@@ -207,7 +207,7 @@ def test_executor_and_direct_misfire_share_owner_history_and_log_at_info(
         assert runtime._fire(schedule_id, cadence, runtime._generation, scheduled_for=due).code == "misfire"
     row = JobExecution.query.one()
     assert row.result_json["schedule_skip_code"] == "misfire" and row.started_at == due
-    logs = [record for record in shuffify_logs.records if "Scheduled fire skipped" in record.getMessage()]
+    logs = [record for record in raccoon_logs.records if "Scheduled fire skipped" in record.getMessage()]
     assert len(logs) == 2
     assert all(r.levelname == "INFO" and f"schedule_id={schedule_id}" in r.getMessage() and
                f"scheduled_for={due.isoformat()} code=misfire" in r.getMessage() for r in logs)

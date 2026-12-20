@@ -1,5 +1,5 @@
 """
-Shuffify Services Package
+raccoon.fm Services Package
 
 This package provides a clean service layer with separation of concerns.
 All services can be imported directly from this package.

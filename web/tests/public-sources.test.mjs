@@ -15,9 +15,9 @@ const config = JSON.parse(
   ),
 );
 const source =
-  process.env.SHUFFIFY_SOURCE_ROOT || config.sourceRoot || resolve(root, "..");
+  process.env.RACCOON_SOURCE_ROOT || config.sourceRoot || resolve(root, "..");
 function run(directory, { check = false, contact } = {}) {
-  const env = { ...process.env, SHUFFIFY_SOURCE_ROOT: source };
+  const env = { ...process.env, RACCOON_SOURCE_ROOT: source };
   delete env.CONTACT_ADDRESS;
   if (contact !== undefined) env.CONTACT_ADDRESS = contact;
   return spawnSync(
@@ -32,7 +32,7 @@ function run(directory, { check = false, contact } = {}) {
 }
 
 test("public legal generation preserves authoritative fragments with the published contact", async () => {
-  const output = await mkdtemp(join(tmpdir(), "shuffify-public-"));
+  const output = await mkdtemp(join(tmpdir(), "raccoon-public-"));
   try {
     const result = run(output);
     assert.equal(result.status, 0, result.stderr);
@@ -79,7 +79,7 @@ test("public legal generation preserves authoritative fragments with the publish
 });
 
 test("build contact input is escaped in both legal text and mailto attributes", async () => {
-  const output = await mkdtemp(join(tmpdir(), "shuffify-contact-"));
+  const output = await mkdtemp(join(tmpdir(), "raccoon-contact-"));
   try {
     const contact = 'team+test@example.invalid" onclick="alert(1)<&';
     const result = run(output, { contact });
@@ -140,7 +140,7 @@ test("prerender document keeps external entry/CSS and rejects inline behavior", 
 
 for (const contact of ["CONTACT_ADDRESS", "contact_address", "team-CONTACT_ADDRESS@example.invalid"]) {
   test(`unresolved public contact refuses generation: ${contact}`, async () => {
-    const output = await mkdtemp(join(tmpdir(), "shuffify-unresolved-contact-"));
+    const output = await mkdtemp(join(tmpdir(), "raccoon-unresolved-contact-"));
     try {
       const result = run(output, { contact });
       assert.notEqual(result.status, 0);

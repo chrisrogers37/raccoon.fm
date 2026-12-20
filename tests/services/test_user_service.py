@@ -77,7 +77,7 @@ class TestSignInWithGoogle:
 
         assert WorkspaceSettings.query.filter_by(workspace_id=result.workspace.id).count() == 1
 
-    def test_a_settings_failure_does_not_block_the_first_sign_in(self, app_ctx, shuffify_logs):
+    def test_a_settings_failure_does_not_block_the_first_sign_in(self, app_ctx, raccoon_logs):
         with patch(
             "raccoon.services.user_settings_service.UserSettingsService.get_or_create",
             side_effect=RuntimeError("settings unavailable"),
@@ -88,7 +88,7 @@ class TestSignInWithGoogle:
         assert User.query.count() == 1
         # The whole line is pinned: it names the workspace by internal id, and neither the email nor the Google subject.
         failure = f"Failed to create default settings for workspace {result.workspace.id}: settings unavailable"
-        assert failure in shuffify_logs.messages
+        assert failure in raccoon_logs.messages
 
     def test_a_later_sign_in_finds_the_person_and_their_first_workspace(self, app_ctx):
         first = UserService.sign_in_with_google(identity())

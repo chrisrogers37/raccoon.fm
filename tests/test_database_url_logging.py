@@ -113,7 +113,7 @@ def test_database_startup_log_omits_the_password(monkeypatch, caplog):
         TestConfig, "SQLALCHEMY_DATABASE_URI", f"postgresql+psycopg2://shuffify:{FAKE}@{DB_HOST}:5432/app"
     )
     # Exercise the configured-URL log without connecting to the fixture host.
-    monkeypatch.setenv("SHUFFIFY_MIGRATION_STEP", "1")
+    monkeypatch.setenv("RACCOON_MIGRATION_STEP", "1")
 
     with caplog.at_level(logging.DEBUG):
         create_app("testing")

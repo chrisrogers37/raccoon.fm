@@ -27,7 +27,7 @@ _TOKEN_KEYS = frozenset(("version", "issued_at", "signature"))
 
 
 def key(purpose: str) -> bytes:
-    """The signing key for one purpose: HMAC-SHA256(SECRET_KEY, "shuffify.signed:" + purpose)."""
+    """Derive a purpose's signing key in the versioned wire namespace."""
     secret = current_app.secret_key
     if isinstance(secret, str):
         secret = secret.encode("utf-8")

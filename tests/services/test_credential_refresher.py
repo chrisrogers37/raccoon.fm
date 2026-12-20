@@ -507,7 +507,7 @@ class TestFailedSave:
         assert credential_refresher._kept == {}
 
     def test_no_log_line_or_exception_text_holds_a_refresh_token(
-        self, connection, commits_fail, shuffify_logs, monkeypatch,
+        self, connection, commits_fail, raccoon_logs, monkeypatch,
     ):
         spotify = RotatingSpotify()
         commits_fail(2)
@@ -522,18 +522,18 @@ class TestFailedSave:
 
         kept = credential_refresher._kept[connection.id]
         assert kept.token == "refresh-2"
-        assert "Storing the rotated refresh token" in shuffify_logs.text
-        for logged in (shuffify_logs.text, str(raised.value), repr(credential_refresher._kept)):
+        assert "Storing the rotated refresh token" in raccoon_logs.text
+        for logged in (raccoon_logs.text, str(raised.value), repr(credential_refresher._kept)):
             assert "refresh-2" not in logged
             assert "refresh-1" not in logged
 
-    def test_its_log_lines_name_the_user_by_internal_id(self, connection, commits_fail, shuffify_logs):
+    def test_its_log_lines_name_the_user_by_internal_id(self, connection, commits_fail, raccoon_logs):
         commits_fail(2)
 
         bound_refresher(auth_manager(RotatingSpotify()), connection.id).refresh_token()
 
-        assert f"refresh token for connection {connection.id} failed again" in shuffify_logs.text
-        assert connection.spotify_id not in shuffify_logs.text
+        assert f"refresh token for connection {connection.id} failed again" in raccoon_logs.text
+        assert connection.spotify_id not in raccoon_logs.text
 
 
 class TestTypedFailureHook:
@@ -982,7 +982,7 @@ class TestADatabaseRefusalIsTransient:
 
 @pytest.mark.integration
 def test_a_failed_save_keeps_the_rotated_token_for_the_next_refresh(
-    postgres_app, fake_spotify, postgres_repository, shuffify_logs,
+    postgres_app, fake_spotify, postgres_repository, raccoon_logs,
 ):
     fake_spotify.config["FAULTS"].arm(ROTATE)
     first = fake_refresh_token()
@@ -1001,7 +1001,7 @@ def test_a_failed_save_keeps_the_rotated_token_for_the_next_refresh(
 
     assert stored_token(engine, ids.connection) not in (first, kept)
     assert credential_refresher._kept == {}
-    assert first not in shuffify_logs.text and kept not in shuffify_logs.text
+    assert first not in raccoon_logs.text and kept not in raccoon_logs.text
 
 
 class LockProbe:

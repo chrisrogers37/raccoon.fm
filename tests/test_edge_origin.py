@@ -113,13 +113,13 @@ class TestThroughTheSite:
         assert not any(name.lower().startswith(("x-raccoon-", "x-middleware-")) for name in response.headers.keys())
         assert EDGE_VALUE not in response.get_data(as_text=True)
 
-    def test_two_visitors_keep_separate_sign_in_buckets(self, edge_app, shuffify_logs):
+    def test_two_visitors_keep_separate_sign_in_buckets(self, edge_app, raccoon_logs):
         first, second = edge_app.test_client(), edge_app.test_client()
         statuses = [_sign_in_status(first) for _ in range(11)]
         assert statuses == [302] * 10 + [429]
         assert _sign_in_status(second, visitor=OTHER_VISITOR) == 302
-        assert EDGE_VALUE not in shuffify_logs.text
-        assert VISITOR not in shuffify_logs.text
+        assert EDGE_VALUE not in raccoon_logs.text
+        assert VISITOR not in raccoon_logs.text
 
     def test_without_the_value_a_claimed_visitor_shares_the_reported_bucket(self, edge_app):
         client = edge_app.test_client()

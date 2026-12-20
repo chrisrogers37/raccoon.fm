@@ -1,5 +1,5 @@
 """
-Integration tests for Shuffify.
+Integration tests for raccoon.fm.
 
 Tests cover the full flow from authentication through shuffle and undo.
 These tests verify that all modules work together correctly.
@@ -326,7 +326,7 @@ class TestStateServiceIntegration:
 # =============================================================================
 
 class TestFullFlowIntegration:
-    """Tests for the complete Shuffify flow."""
+    """Tests for the complete raccoon.fm flow."""
 
     def test_complete_shuffle_flow(
         self,
