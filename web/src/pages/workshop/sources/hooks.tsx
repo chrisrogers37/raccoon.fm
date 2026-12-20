@@ -1,6 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import { useSession } from "../../../auth/SessionProvider";
+import { confirmedWorkspace } from "../../../auth/workspace";
 import { useConfirm } from "../../../components/tasks/ConfirmDialog";
 import { Link } from "react-router";
 import { Button } from "../../../components/ui/controls";
@@ -22,10 +23,8 @@ export function SourceActor({
   children: ReactNode;
 }) {
   const session = useSession();
-  return session.status === "ready" &&
-    session.session.signed_in &&
-    session.session.user.id === c.actor &&
-    session.session.workspace.id === c.workspaceId ? (
+  return c.workspaceId !== null &&
+    confirmedWorkspace(session, c.actor) === c.workspaceId ? (
     <>{children}</>
   ) : (
     <p>

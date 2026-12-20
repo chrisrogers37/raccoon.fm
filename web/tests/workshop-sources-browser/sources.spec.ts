@@ -1249,6 +1249,73 @@ test("direct archive return reviews every matching copy and confirms only its or
 test.describe("selected Inbox group", () => {
   test.use({ hasTouch: true });
 
+  for (const inboxFirst of [true, false]) {
+    test(`a shared source refuses the second staged removal, Inbox first=${inboxFirst}`, async ({ page }) => {
+      const calls = await start(page, "workshop-sources-selection", "/workshop/target?tool=inbox");
+      const button = (name: string) => page.getByRole("button", { name, exact: true });
+      const song = workshopTrack(103);
+      const source = {
+        id: "collection", name: "Collected discoveries", snapshot_id: "shared-1",
+        baseline_track_uris: [song.uri],
+      };
+      const read = (path: string, json: object) => page.route(path, (route) => {
+        expect(route.request().method()).toBe("GET");
+        return route.fulfill({ json });
+      });
+      await read("**/api/playlist/target/pair", {
+        success: true, paired: true, pair: {
+          id: 9, production_playlist_id: "target", archive_playlist_id: source.id,
+          archive_playlist_name: source.name, auto_archive_on_remove: true,
+        },
+      });
+      await read("**/api/playlist/target/pair/archive-tracks", { success: true, tracks: [song], total: 1 });
+      await read("**/api/workshop/target/source-context?*", {
+        success: true, target: workshopContext().playlist, raid: source, archive: source,
+      });
+      await page.reload();
+      await expect(button("Select finds")).toBeVisible();
+      const pick = async () => {
+        await button("Select finds").click();
+        await panel(page).locator('[data-pending-id="3"] input').check();
+        await button("Review 1 find").click();
+      };
+      const blocked = /Inbox and Archive are linked to the same playlist.*Save each source change separately/;
+      const rows = page.locator("[data-occurrence]");
+      const keys = () => rows.evaluateAll((items) => items.map((item) => item.getAttribute("data-occurrence")));
+      if (inboxFirst) {
+        await pick();
+        await button("Stage 1 find").click();
+        await expect(panel(page)).toContainText("1 find reviewed");
+        await close(page);
+        await expect(rows).toHaveCount(4);
+        const staged = await keys();
+        await open(page, "Archive");
+        await button("Add all to draft").click();
+        await expect(panel(page)).toContainText(blocked);
+        await close(page);
+        expect(await keys()).toEqual(staged);
+        await button("Undo Inbox group").click();
+        await expect(rows).toHaveCount(3);
+      } else {
+        await close(page);
+        await open(page, "Archive");
+        await button("Add all to draft").click();
+        await expect(panel(page)).toContainText("1 archive rows staged for restoration.");
+        await close(page);
+        await expect(rows).toHaveCount(4);
+        const staged = await keys();
+        await open(page, "Inbox");
+        await pick();
+        await button("Stage 1 with no new tracks").click();
+        await expect(panel(page)).toContainText(blocked);
+        await expect(panel(page).locator('[data-pending-id="3"] input')).toBeChecked();
+        await close(page);
+        expect(await keys()).toEqual(staged);
+      }
+      expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
+    });
+  }
+
   for (const removeBeforeRefresh of [true, false]) {
     test(`a confirmed missing find ${removeBeforeRefresh ? "blocks removal Undo" : "changes the removal prompt"}`, async ({ page }) => {
       const scenario = "workshop-sources-selection";
@@ -1293,7 +1360,7 @@ test.describe("selected Inbox group", () => {
         await expect(button("Review 1 find")).toBeVisible();
         await close(page);
         await button("Undo removal").click();
-        await expect(page.getByText(/Cannot undo the removal.*#3.*missing or changed/)).toBeVisible();
+        await expect(page.locator(".sh-workshop-notice")).toContainText(/Cannot undo the removal.*#3.*missing or changed/);
         expect(await keys()).toEqual(initial);
         await open(page, "Inbox");
         await expect(checkbox(3)).toHaveCount(0);

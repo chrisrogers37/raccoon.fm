@@ -142,13 +142,13 @@ export function ArchivePanel(context: WorkshopToolContext) {
                   <Button
                     variant="secondary"
                     aria-disabled={!draft.allowed}
-                    onClick={(e) => {
+                    onClick={async (e) => {
                       const back = rowReturn.after(
                         e.currentTarget,
                         "data-archive-row",
                         "button",
                       );
-                      if (t.stageArchive(false, track.uri)) back();
+                      if (await t.stageArchive(false, track.uri)) back();
                     }}
                   >
                     Add to draft
@@ -160,8 +160,8 @@ export function ArchivePanel(context: WorkshopToolContext) {
           {tracks.length > 0 && (
             <Button
               aria-disabled={!draft.allowed}
-              onClick={() => {
-                if (t.stageArchive(true)) rowReturn.fallback.current?.focus();
+              onClick={async () => {
+                if (await t.stageArchive(true)) rowReturn.fallback.current?.focus();
               }}
             >
               Add all to draft
