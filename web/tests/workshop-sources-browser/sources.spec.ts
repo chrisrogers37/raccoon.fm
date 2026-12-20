@@ -1293,7 +1293,7 @@ test.describe("selected Inbox group", () => {
         await expect(button("Review 1 find")).toBeVisible();
         await close(page);
         await button("Undo removal").click();
-        await expect(page.getByText(/Cannot undo the removal.*#3.*missing or changed/)).toBeVisible();
+        await expect(page.locator(".sh-workshop-notice")).toContainText(/Cannot undo the removal.*#3.*missing or changed/);
         expect(await keys()).toEqual(initial);
         await open(page, "Inbox");
         await expect(checkbox(3)).toHaveCount(0);
