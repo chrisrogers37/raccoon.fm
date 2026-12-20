@@ -1704,6 +1704,10 @@ test.describe("selected Inbox group", () => {
     await button("Done").click();
     await expect(button("Add all to draft")).toBeVisible();
     await expect(panel(page).locator("[data-pending-id]")).toHaveCount(50);
+    await button("Select finds").click();
+    await expect(panel(page).getByRole("checkbox", { checked: true })).toHaveCount(0);
+    await expect(button("Review 0 finds")).toBeDisabled();
+    await button("Done").click();
     await close(page);
     await expect(page.locator("[data-occurrence]")).toHaveCount(3);
     await expect(button("Review changes")).toBeDisabled();
@@ -1765,6 +1769,10 @@ test.describe("selected Inbox group", () => {
     const staged = await keys();
     expect(staged).toHaveLength(9);
     expect(staged.slice(0, 3)).toEqual(initial);
+    for (const [index, id] of [3, 5, 7, 9, 11, 13].entries()) {
+      const url = workshopTrack(100 + id).track_url;
+      await expect(rows.nth(3 + index).locator('a[href^="https://open.spotify.com/track/"]').first()).toHaveAttribute("href", url!);
+    }
     await button("Undo Inbox group").click();
     expect(await keys()).toEqual(initial);
     await open(page, "Inbox");
@@ -1776,6 +1784,30 @@ test.describe("selected Inbox group", () => {
     const sources = page.getByRole("region", { name: "Source changes after target save" });
     await expect(sources).toContainText("All 7 stay pending");
     await expect(sources).toContainText("7 tracks will be removed from Collected discoveries.");
+    await close(page);
+    await open(page, "Inbox");
+    const pending = await createWorkshopSourcesFixtures("workshop-sources-selection")("/api/playlist/target/pending-raids", "GET");
+    const { tracks } = await pending!.json();
+    await page.route("**/api/playlist/target/pending-raids", (route) => {
+      expect(route.request().method()).toBe("GET");
+      return route.fulfill({ json: { success: true, tracks: tracks.filter((row: { id: number }) => ![5, 7].includes(row.id)) } });
+    });
+    const refresh = async () => {
+      const response = page.waitForResponse("**/api/playlist/target/pending-raids");
+      await button("Refresh pending tracks").click();
+      await response;
+      await expect(button("Keep song and release pending #7")).toBeEnabled();
+    };
+    await refresh();
+    await button("Keep song and release pending #5").click();
+    await expect(button("Keep song and release pending #5")).toHaveCount(0);
+    await refresh();
+    await close(page);
+    await button("Undo Inbox release").click();
+    expect(await keys()).toEqual(staged);
+    await open(page, "Inbox");
+    await expect(button("Keep song and release pending #5")).toBeVisible();
+    await expect(button("Keep song and release pending #7")).toBeVisible();
     expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
   });
 });

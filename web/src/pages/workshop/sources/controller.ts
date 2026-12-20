@@ -56,6 +56,7 @@ import type {
   PendingIdentity,
   SelectionReview,
   QueuedAction,
+  RaidStatus,
   ReadState,
   RetainedTask,
   SourceState,
@@ -120,6 +121,7 @@ export function createSourcesController(
   let syncActionClaims = () => {};
   // Keep successful evidence when a later refresh is in progress or fails.
   let confirmedPending: readonly PendingTrack[] | null = null;
+  let dripDraft: { value: string } | null = null;
   const candidate = (patch: Partial<SourceState>) => {
     const next = { ...state, ...patch };
     if (patch.pending || patch.stagedPending) {
@@ -196,17 +198,17 @@ export function createSourcesController(
         acceptPending(value as PendingTrack[]);
         return;
       }
+      if (name === "status") {
+        acceptStatus(value as RaidStatus | null);
+        return;
+      }
       const pairingChanged =
         name === "pair" &&
         (state.pair.value?.archive_playlist_id ?? null) !==
           ((value as ArchivePair | null)?.archive_playlist_id ?? null);
       if (pairingChanged)
         reading.set("archive", (reading.get("archive") ?? 0) + 1);
-      const oldLink = state.status.value?.raid_link;
-      const newLink = name === "status" ? (value as SourceState["status"]["value"])?.raid_link : oldLink;
-      const relinked = oldLink?.id !== newLink?.id ||
-        oldLink?.raid_playlist_id !== newLink?.raid_playlist_id;
-      if ((relinked && state.status.value) || (pairingChanged && state.pair.value))
+      if (pairingChanged && state.pair.value)
         c.configurationChanged();
       update({
         [name]: { phase: "ready", value, error: "", retryUntil: 0 },
@@ -244,17 +246,18 @@ export function createSourcesController(
       pairPromise = null;
     }
   }
-  async function loadStatus() {
+  function acceptStatus(value: RaidStatus | null, sourceChanged = false) {
     const previous = state.status.value?.raid_link;
-    await read("status", client.status);
-    const link = state.status.value?.raid_link;
-    if (
-      state.status.phase === "ready" &&
-      (state.dripInput === "" ||
-        state.dripInput === String(previous?.drip_count ?? ""))
-    )
-      update({ dripInput: link ? String(link.drip_count) : "" });
+    const link = value?.raid_link;
+    const relinked = previous?.id !== link?.id ||
+      previous?.raid_playlist_id !== link?.raid_playlist_id;
+    if (sourceChanged || (relinked && state.status.value)) c.configurationChanged();
+    update({
+      status: { phase: "ready", value, error: "", retryUntil: 0 },
+      dripInput: dripDraft?.value ?? (link ? String(link.drip_count) : ""),
+    });
   }
+  const loadStatus = () => read("status", client.status);
   const loadPending = () => read("pending", client.pending);
   const loadArchive = () =>
     state.pair.value ? read("archive", client.archive) : Promise.resolve();
@@ -394,11 +397,22 @@ export function createSourcesController(
       state.status.phase === "ready";
   }
   function acceptPending(value: PendingTrack[]) {
+    const staged = state.stagedPending;
+    const before = confirmedPending;
+    let changed = false;
+    if (staged.length) {
+      if (before) {
+        const prior = new Map(before.map((row) => [row.id, row.track_uri]));
+        const current = new Map(value.map((row) => [row.id, row.track_uri]));
+        changed = staged.some(({ id }) => prior.get(id) !== current.get(id));
+      } else {
+        changed = mismatches(value, staged).length > 0;
+      }
+    }
     confirmedPending = value;
     const lost = mismatches(value, state.pendingSelection ?? []);
-    const missing = mismatches(value, state.stagedPending);
-    // A changed source fact fences older save reviews and reversible links.
-    if (missing.length || state.missingPending.length) c.configurationChanged();
+    // Compare confirmed identities. Loading and failed reads clear the visible warning only.
+    if (changed) c.configurationChanged();
     update({
       pending: { phase: "ready", value, error: "", retryUntil: 0 },
       ...(lost.length && {
@@ -538,11 +552,9 @@ export function createSourcesController(
       if ((link?.id ?? null) !== review.linkId ||
           (link?.raid_playlist_id ?? null) !== (review.collection?.id ?? null) ||
           (scope.raid?.id ?? null) !== (review.collection?.id ?? null)) {
-        c.configurationChanged();
-        update({ status: { ...state.status, value: status } });
+        acceptStatus(status, true);
         throw Error("The linked collection changed. Review the new source before staging.");
       }
-      confirmedPending = pending;
       if (!matchPendingRows(pending, review.rows)) {
         acceptPending(pending);
         return false;
@@ -551,6 +563,11 @@ export function createSourcesController(
         acceptPending(pending);
         throw Error("Earlier staged finds changed. Review their Inbox links before staging more.");
       }
+      if (confirmedPending && mismatches(confirmedPending, state.stagedPending).length) {
+        acceptPending(pending);
+        throw Error("Previously missing finds returned. Review the draft again.");
+      }
+      confirmedPending = pending;
       if (links) {
         checkSources?.();
         reviewJointStaging(scope, links, finds, restores);
@@ -896,16 +913,16 @@ export function createSourcesController(
           !reviewMatches(draft, before) ||
           (collection(state)?.id ?? null) !== raid.source_playlist_id)
         throw Error("The draft or Inbox changed. Review it again.");
-      confirmedPending = pending;
       const missing = mismatches(pending, raid.pending_rows);
       if (missing.length) {
         acceptPending(pending);
         throw Error(`Pending finds changed: #${missing.join(", #")}. Open Inbox to review their links.`);
       }
-      if (state.missingPending.length) {
+      if (confirmedPending && mismatches(confirmedPending, raid.pending_rows).length) {
         acceptPending(pending);
         throw Error("Previously missing finds returned. Review the draft again.");
       }
+      confirmedPending = pending;
     }
     return prepareTasks(input.staging, input.desired, input.sourceContext, key);
   }
@@ -2252,7 +2269,10 @@ export function createSourcesController(
     },
     getSnapshot: () => state,
     setURL: (url: string) => update({ url }),
-    setDripInput: (dripInput: string) => update({ dripInput }),
+    setDripInput: (dripInput: string) => {
+      dripDraft = { value: dripInput };
+      update({ dripInput });
+    },
     setSourceCountInput: (id: number, value: string) =>
       update({
         sourceCountInputs: { ...state.sourceCountInputs, [id]: value },
@@ -2276,7 +2296,8 @@ export function createSourcesController(
         : Promise.resolve(false),
     saveCount: () => {
       const n = Number(state.dripInput),
-        drip = state.status.value?.drip_count_range;
+        drip = state.status.value?.drip_count_range,
+        submitted = dripDraft;
       if (!drip) return Promise.resolve(false);
       if (!inRange(n, drip)) {
         update({ error: `Tracks per run must be ${drip[0]}–${drip[1]}.` });
@@ -2284,7 +2305,10 @@ export function createSourcesController(
       }
       return local(
         () => client.updateLink({ drip_count: n }, drip),
-        loadStatus,
+        async () => {
+          if (dripDraft === submitted) dripDraft = null;
+          await loadStatus();
+        },
       );
     },
     toggleDrip: () => {
