@@ -218,7 +218,9 @@ def test_checker_rejects_a_clean_revision_change_during_verification(monkeypatch
 def test_general_collection_retains_parameters_and_rejects_truncation(monkeypatch):
     from scripts import owner_acceptance
 
-    output = "tests/e2e/test_behavior.py::test_general[phone]\n1/2 tests collected (1 deselected)"
+    output = ("tests/e2e/test_behavior.py::test_general[phone]\n"
+              "tests/e2e/test_behavior.py::TestView::test_resize[phone::narrow]\n"
+              "2/3 tests collected (1 deselected)")
 
     def collect(command, *, cwd, env, text):
         assert "--collect-only" in command and "PYTEST_ADDOPTS" not in env
@@ -227,8 +229,11 @@ def test_general_collection_retains_parameters_and_rejects_truncation(monkeypatc
 
     monkeypatch.setenv("PYTEST_ADDOPTS", "-k phone")
     monkeypatch.setattr(owner_acceptance.subprocess, "check_output", collect)
-    assert owner_acceptance._collected_cases("results") == {("tests.e2e.test_behavior", "test_general[phone]")}
-    output = output.replace("1/2", "2/3")
+    assert owner_acceptance._collected_cases("results") == {
+        ("tests.e2e.test_behavior", "test_general[phone]"),
+        ("tests.e2e.test_behavior.TestView", "test_resize[phone::narrow]"),
+    }
+    output = output.replace("2/3", "3/4")
     with pytest.raises(ValueError, match="complete results"):
         owner_acceptance._collected_cases("results")
 

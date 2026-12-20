@@ -91,7 +91,11 @@ def _collected_cases(name):
     for line in output.splitlines():
         if line.startswith("tests/e2e/") and ".py::" in line:
             path, case = line.split(".py::", 1)
-            nodes.add((path.replace("/", "."), case))
+            # JUnit includes class names in classname. Parameter IDs may themselves contain "::".
+            address, bracket, parameters = case.partition("[")
+            *classes, function = address.split("::")
+            module = ".".join([path.replace("/", "."), *classes])
+            nodes.add((module, function + bracket + parameters))
     count = re.search(r"^(\d+)(?:/\d+)? tests? collected\b", output, re.MULTILINE)
     if not nodes or not count or len(nodes) != int(count[1]):
         raise ValueError(f"Could not identify the complete {name} harness collection")
