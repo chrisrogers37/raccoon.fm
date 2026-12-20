@@ -235,6 +235,7 @@ export interface SetupReview {
   acknowledgment: JsonRecord;
 }
 export interface RunReview {
+  localDeadline?: number;
   run_once?: SavedRunReview;
   review_binding: { scope: string };
   resources: {

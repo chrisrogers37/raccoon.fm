@@ -298,7 +298,8 @@ export function createRoutinesFixtures(scenario: string) {
             run_once: {
               changes_schedule: false, enabled: row.schedule.is_enabled, revision: row.schedule_revision,
               graph_role: null, timing: row.timing, next_run_at: row.registration.next_run_at,
-              expires_at: new Date(Date.now() + 600_000).toISOString(), pinned_positions: [],
+              request_started_at: new Date().toISOString(), expires_at: new Date(Date.now() + 600_000).toISOString(),
+              pinned_positions: [],
             },
             resources: [
               {

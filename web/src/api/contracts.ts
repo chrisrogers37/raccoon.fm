@@ -4,6 +4,7 @@ import type { Routine as OwnerRoutine } from "./owner.ts";
 /** Extra fields on a server-issued saved-run review. Omitted by earlier API versions. */
 export type SavedRunReview = Pick<OwnerRoutine, "revision" | "enabled" | "timing" | "graph_role" | "next_run_at"> & {
   changes_schedule: false;
+  request_started_at?: string;
   expires_at: string;
   pinned_positions: number[];
   move_count?: number | null;

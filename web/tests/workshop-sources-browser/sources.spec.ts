@@ -503,6 +503,19 @@ test("manual Collect and add keeps a completed Collect result when its Add fails
     1,
   );
 });
+test("an expired Workshop run review blocks a new submission", async ({ page }) => {
+  await page.clock.install();
+  const calls = await start(page);
+  await open(page, "Routines");
+  await panel(page).locator('[data-routine-id="1"]').getByRole("button", { name: "Run now", exact: true }).click();
+  const confirm = panel(page).getByRole("button", { name: "Run reviewed action" });
+  await expect(confirm).toBeEnabled();
+  await page.clock.fastForward(601_000);
+  await expect(confirm).toBeDisabled();
+  await expect(panel(page).getByRole("status").filter({ hasText: "This review expired." })).toBeVisible();
+  expect(calls.filter((call) => call.path.endsWith("/run"))).toHaveLength(0);
+});
+
 test("routine panel uses exact IDs and revisions for state, retained history and deletion focus", async ({
   page,
 }) => {

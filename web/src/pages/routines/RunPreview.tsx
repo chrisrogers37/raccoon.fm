@@ -1,4 +1,6 @@
+import { useEffect, useState, type ComponentProps } from "react";
 import { record } from "../../api/guards";
+import { Button } from "../../components/ui/controls";
 import { operationLabel } from "./model";
 import { formatNextRun } from "./timingDisplay";
 
@@ -20,6 +22,39 @@ function clock(timing: Record<string, unknown>) {
       ? String(timing.expression ?? "Advanced schedule")
       : [weekday ? weekday[0]!.toUpperCase() + weekday.slice(1) : "Daily", time].join(" ");
   return [label, zone].filter(Boolean).join(" · ");
+}
+
+/** Only a new decision expires. Recovery reuses the original request without a new review. */
+export function RunConfirmation({ review, onClick, ...props }: ComponentProps<typeof Button> & {
+  review: Record<string, unknown> | null | undefined;
+}) {
+  const deadline = typeof review?.localDeadline === "number" ? review.localDeadline : null;
+  const [expiredAt, setExpiredAt] = useState<number | null>(null);
+  const expired = deadline !== null && deadline === expiredAt;
+  useEffect(() => {
+    if (deadline === null) return;
+    const timer = window.setTimeout(() => setExpiredAt(deadline), Math.max(0, deadline - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [deadline]);
+  return (
+    <>
+      <span role="status" className={expired ? undefined : "sr-only"}>
+        {expired && "This review expired. Open a new review to run this routine."}
+      </span>
+      <Button
+        {...props}
+        aria-disabled={expired || props["aria-disabled"]}
+        onClick={(event) => {
+          // In a suspended tab, the click can arrive before the timeout.
+          if (deadline !== null && Date.now() >= deadline) {
+            setExpiredAt(deadline);
+            return;
+          }
+          onClick?.(event);
+        }}
+      />
+    </>
+  );
 }
 
 /** A single saved run, including a graph anchor, leaves the registered timer alone. */
