@@ -119,6 +119,9 @@ export interface SourceTargetConfirmation {
 }
 export interface SourceRetainedWork {
   readonly id: string;
+  /** Original Workshop save, absent for standalone actions. */
+  readonly targetOperationId?: number;
+  readonly waitingForRemoval?: boolean;
   /** Presentation only: this never selects an endpoint or permission. */
   readonly kind: string;
   readonly label: string;

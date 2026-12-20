@@ -1227,21 +1227,22 @@ export function createSourcesController(
       resources: actionResources(task.source?.id ?? null, "read"),
     });
   }
+  function waitingForRemoval(task: SourceTask) {
+    return task.dependsOn.some(
+      (dep) =>
+        !state.retained.some(
+          (x) =>
+            x.task.id === dep &&
+            x.result &&
+            ["complete", "not_required"].includes(x.result.status),
+        ),
+    );
+  }
   async function runTask(id: string) {
     const t = state.retained.find((x) => x.task.id === id);
     if (!t || !active() || cooling() || !["ready", "failed"].includes(t.phase))
       return false;
-    if (
-      t.task.dependsOn.some(
-        (dep) =>
-          !state.retained.some(
-            (x) =>
-              x.task.id === dep &&
-              x.result &&
-              ["complete", "not_required"].includes(x.result.status),
-          ),
-      )
-    ) {
+    if (waitingForRemoval(t.task)) {
       update({
         error: "Finish the earlier removal on this source before appending.",
       });
@@ -1273,18 +1274,7 @@ export function createSourcesController(
     for (const id of ids) {
       const t = state.retained.find((x) => x.task.id === id);
       if (!t || t.phase !== "ready") continue;
-      if (
-        t.task.dependsOn.some(
-          (dep) =>
-            !state.retained.some(
-              (x) =>
-                x.task.id === dep &&
-                x.result &&
-                ["complete", "not_required"].includes(x.result.status),
-            ),
-        )
-      )
-        continue;
+      if (waitingForRemoval(t.task)) continue;
       await runTask(id);
     }
   }
@@ -1480,6 +1470,8 @@ export function createSourcesController(
         )
         .map((x) => ({
           id: x.task.id,
+          targetOperationId: x.targetOperationId,
+          waitingForRemoval: waitingForRemoval(x.task),
           kind: x.task.kind,
           label: x.task.label,
           source: x.task.source,
@@ -2122,6 +2114,7 @@ export function createSourcesController(
     dismiss,
     dismissMany,
     createAsset,
+    waitingForRemoval,
     runTask,
     reviewRetry,
     canReviewRetry,

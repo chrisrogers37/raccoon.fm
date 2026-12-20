@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import { useSession } from "../../../auth/SessionProvider";
 import { useConfirm } from "../../../components/tasks/ConfirmDialog";
@@ -8,6 +8,8 @@ import { useRetry } from "../tools/hooks";
 import { useAnnouncer } from "../../../a11y/Announcer";
 import type { WorkshopController } from "../core/controller";
 import { useWorkshop } from "../workspace";
+import { ResultActivityLink } from "../ResultActivityLink";
+import { selectedStep, stepEffect, type StepSelection } from "./linked-review";
 import { getSourcesController } from "./controller";
 import type { QueuedAction } from "./types";
 import { OperationRestoration } from "../../../components/results/OperationRestoration";
@@ -138,10 +140,12 @@ function ReadFeedback({
   );
 }
 export function ActionReceipt({
+  focused = false,
   controller: c,
   action,
   outcome = action.phase,
 }: {
+  focused?: boolean;
   controller: WorkshopController;
   action: QueuedAction;
   outcome?: QueuedAction["phase"];
@@ -155,7 +159,13 @@ export function ActionReceipt({
       <h4>{action.label}</h4>
       <p>{outcome.replaceAll("_", " ")}</p>
       {action.error && <p className="sh-sources-error">{action.error}</p>}
-      {action.phase === "unknown" && (
+      {action.phase === "unknown" && focused && (
+        <p>
+          The original request may already have been accepted. You can inspect
+          the source as it is now. That cannot tell you whether this request ran.
+        </p>
+      )}
+      {action.phase === "unknown" && !focused && (
         <>
           <p>
             The original request may already be accepted. Keep its identity;
@@ -176,16 +186,28 @@ export function ActionReceipt({
         <p>
           Another operation #{action.blockingOperationId} blocked this action.
           It is not this action’s receipt.{" "}
-          <Link to={`/activity#run-${action.blockingOperationId}`}>
-            Inspect blocking operation
-          </Link>
+          {focused ? (
+            <ResultActivityLink operationId={action.blockingOperationId}>
+              Inspect blocking operation #{action.blockingOperationId} in Activity
+            </ResultActivityLink>
+          ) : (
+            <Link to={`/activity#run-${action.blockingOperationId}`}>
+              Inspect blocking operation
+            </Link>
+          )}
         </p>
       )}
       {action.operationId && (
         <>
-          <Link to={`/activity#run-${action.operationId}`}>
-            Open operation #{action.operationId} in Activity
-          </Link>
+          {focused ? (
+            <ResultActivityLink operationId={action.operationId}>
+              Open source operation #{action.operationId} in Activity
+            </ResultActivityLink>
+          ) : (
+            <Link to={`/activity#run-${action.operationId}`}>
+              Open operation #{action.operationId} in Activity
+            </Link>
+          )}
           <Button
             variant="secondary"
             aria-disabled={!c.permission("pause").allowed}
@@ -313,54 +335,107 @@ export function ResultFacts({
 }
 export function Continuations({
   controller: c,
+  selection,
 }: {
   controller: WorkshopController;
+  selection?: StepSelection;
 }) {
   const { t, state } = useSources(c);
-  if (!state.retained.length) return null;
+  const [acted, setActed] = useState(false);
+  const selected = selection && selectedStep(state, selection);
+  if (selection && !selected) {
+    return (
+      <div className="sh-sources-stack">
+        <p role="status">
+          This saved step is no longer available here. Go back to the save results
+          and check the current step before making any changes.
+        </p>
+        <ResultActivityLink operationId={selection.targetOperationId}>
+          View save #{selection.targetOperationId} in Activity
+        </ResultActivityLink>
+        {selection.operationId && (
+          <ResultActivityLink operationId={selection.operationId}>
+            View earlier source operation #{selection.operationId} in Activity
+          </ResultActivityLink>
+        )}
+      </div>
+    );
+  }
+  const items = selected ? [selected] : state.retained;
+  const blocked = selected && t.waitingForRemoval(selected.task);
+  if (!items.length) return null;
   return (
     <section
       className="sh-sources-stack"
       aria-labelledby="saved-source-heading"
     >
-      <h3 id="saved-source-heading">Saved source work</h3>
-      <p>
-        The target save remains recorded. These steps affect only their captured
-        source and inbox, never undoing that target save.
-      </p>
-      {state.retained.map((item) => (
+      <h3 id="saved-source-heading">{selection ? "Linked playlist step" : "Saved source work"}</h3>
+      {selection ? (
+        <p>Reviewing this step leaves the saved playlist and your current draft unchanged.</p>
+      ) : (
+        <p>
+          The target save remains recorded. These steps affect only their captured
+          source and inbox, never undoing that target save.
+        </p>
+      )}
+      {selection && acted && state.error && (
+        <p role="status" className="sh-sources-error">
+          {state.error}
+        </p>
+      )}
+      {items.map((item) => (
         <article key={item.task.id} className="sh-sources-card">
           <h4>{item.task.label}</h4>
           <p>
             {item.task.source?.name ?? "Review inbox"} ·{" "}
             {item.task.source?.id ?? "No linked collection"}
           </p>
-          <p>
-            {item.task.selectedCount} selected · {retainedOutcome(item)}
-          </p>
-          <Link to={`/activity#run-${item.targetOperationId}`}>
-            Target save #{item.targetOperationId}
-          </Link>
+          {blocked ? (
+            <p>Finish the earlier removal first. Close this review to see the other updates.</p>
+          ) : (
+            <p>
+              {item.task.selectedCount} selected · {retainedOutcome(item)}
+            </p>
+          )}
+          {selection ? (
+            <>
+              <p>{stepEffect(item.task)}</p>
+              <ResultActivityLink operationId={item.targetOperationId}>
+                View save #{item.targetOperationId} in Activity
+              </ResultActivityLink>
+            </>
+          ) : (
+            <Link to={`/activity#run-${item.targetOperationId}`}>
+              Target save #{item.targetOperationId}
+            </Link>
+          )}
           {item.result && (
             <>
               <p>{item.result.message}</p>
               <ResultFacts facts={item.result.facts} />
             </>
           )}
-          {item.phase === "ready" && (
+          {item.phase === "ready" && !blocked && (
             <Button
-              onClick={() => {
+              onClick={(event) => {
+                // A second click on Review can land on the newly opened action.
+                if (selection && event.detail > 1) return;
+                if (selection) setActed(true);
                 void t.runTask(item.task.id);
               }}
             >
-              Run reviewed cleanup
+              {!selection ? "Run reviewed cleanup"
+                : item.task.kind === "raid_promotion" ? "Finish Inbox update"
+                : item.task.kind === "archive_restore" ? "Finish Archive removal"
+                : "Finish updating Archive"}
             </Button>
           )}
-          {t.canReviewRetry(item.task.id) && (
+          {t.canReviewRetry(item.task.id) && (!selection || item.phase !== "unknown") && (
             <Button
               variant="secondary"
               busy={state.busy}
               onClick={() => {
+                if (selection) setActed(true);
                 void t.reviewRetry(item.task.id);
               }}
             >
@@ -371,6 +446,7 @@ export function Continuations({
             <Button
               variant="secondary"
               onClick={() => {
+                if (selection) setActed(true);
                 void t.inspect(item.task.id);
               }}
             >
@@ -391,7 +467,13 @@ export function Continuations({
           {state.actions
             .filter((x) => x.id === item.task.id)
             .map((action) => (
-              <ActionReceipt key={action.id} controller={c} action={action} outcome={retainedOutcome(item)} />
+              <ActionReceipt
+                key={action.id}
+                controller={c}
+                action={action}
+                focused={!!selection}
+                outcome={retainedOutcome(item)}
+              />
             ))}
         </article>
       ))}

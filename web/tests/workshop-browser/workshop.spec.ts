@@ -253,6 +253,7 @@ test("lost admission retains exact request; inspection match cannot authorize a 
   await expect(
     page.getByRole("button", { name: "Retry this exact request", exact: true }),
   ).toBeVisible();
+  await expect(page.getByRole("link", { name: /View this save in Activity/ })).toHaveCount(0);
   await page
     .getByRole("button", { name: "Check current Spotify", exact: true })
     .click();
