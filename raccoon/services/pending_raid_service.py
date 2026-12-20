@@ -80,11 +80,11 @@ class PendingRaidService:
 
     @staticmethod
     def pending_identities(workspace_id, target_playlist_id, *, for_draft=False):
-        """Only staging needs album membership for a later private shuffle."""
+        """Only staging needs artist and album membership for a later private shuffle."""
         row = PendingRaidTrack
         columns = [row.id, row.track_uri, row.created_at]
         if for_draft:
-            columns.append(row.track_album)
+            columns.extend([row.track_album, row.track_artists])
         statement = _pending_query(workspace_id, *columns).where(
             row.target_playlist_id == target_playlist_id,
         ).order_by(*_NEWEST_FIRST)

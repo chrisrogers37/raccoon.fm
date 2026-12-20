@@ -1408,6 +1408,24 @@ test("Artist Spacing can use a named draft addition with a primary artist", asyn
   }
   assert.equal(requests, 1);
 });
+test("a shortened or missing primary artist cannot become an exact label after a second save", async () => {
+  const { encodeDraft, restoreMappedDraft } = await import("../src/pages/workshop/core/draft-identity.ts");
+  const h = await harness();
+  await h.t.initialize();
+  h.c.appendTracks([
+    { ...track(3), artists: [null, "Guest artist"] },
+    { ...track(4), artists: ["a".repeat(129)] },
+    { ...track(5), artists: ["Full artist"] },
+  ], { mode: "append", origin: "catalog" });
+  const { working, baseline } = h.c.getSnapshot();
+  const order = working.map(row => row.uri);
+  const map = await encodeDraft("target", baseline, working, "s1");
+  assert.equal(map.additions[5].primary_exact, true);
+  delete map.additions[5].primary_exact; // Legacy display labels carry no provenance.
+  const restored = await restoreMappedDraft("target", order, map, baseline, "s1");
+  const next = await encodeDraft("target", baseline, restored, "s1");
+  for (const label of Object.values(next.additions)) assert.equal(label.primary_exact, undefined);
+});
 test("single adds recheck only the original raw slot, bulk adds still recheck the full source", async () => {
   const selected = { ...track(3, "2026-02-02T00:00:00Z"), source_position: 4 };
   const revision = "e".repeat(64);

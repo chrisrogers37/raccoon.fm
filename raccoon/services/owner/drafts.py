@@ -212,6 +212,7 @@ def _from_page(page, positions, refs, source):
         position = choices[ref]
         pick = positions[position]
         rows.append(_row(source, position, pick.uri, ref=ref, album_group=pick.album_group,
+                         artist_group=pick.artist_group,
                          added_at=pick.added_at if source == "external" else None))
     return rows
 
@@ -230,7 +231,8 @@ def _selected(context, edit, pages, api):
         if not set(edit.occurrence_refs) <= selected.keys():
             raise ToolError("not_found")
         return [_row("catalog", selected[ref][1], selected[ref][0].uri, ref=ref,
-                     album_group=selected[ref][0].album_group) for ref in edit.occurrence_refs]
+                     album_group=selected[ref][0].album_group, artist_group=selected[ref][0].artist_group)
+                for ref in edit.occurrence_refs]
     return _from_page(page["tracks"], selected, edit.occurrence_refs, "external")
 
 
@@ -318,24 +320,28 @@ def shuffle_draft(context, arguments):
         "algorithm_params": request.algorithm_params.model_dump(exclude_unset=True),
     })
     rows = body["rows"]
-    # As in Workshop, catalog, Inbox and Archive additions have no playlist date.
-    # Older external drafts predate source-date capture. Do not guess their order.
-    if not rows or (request.algorithm_name == "NewestFirstShuffle"
-                    and any(row["source"] == "external" and "added_at" not in row for row in rows)):
+    if not rows:
         raise ToolError("unsupported_order")
-    tracks = [dict(observed.tracks[r["position"] - 1]) if r["source"] == "live"
-              else {"uri": r["uri"], "added_at": r.get("added_at")} for r in rows]
-    if request.algorithm_name == "AlbumSequenceShuffle":
-        for row, track in zip(rows, tracks, strict=True):
-            if row["source"] == "live":
-                group = selections.album_group(track.get("album_name"))
-            elif row["source"] == "saved":
-                group = selections.album_group(None)  # Saved additions have only a URI in Workshop.
-            elif "album_group" in row:
-                group = row["album_group"]
-            else:
-                raise ToolError("unsupported_order")  # Older drafts predate album capture.
-            track["album_name"] = group
+    tracks = []
+    for row in rows:
+        live = row["source"] == "live"
+        track = (dict(observed.tracks[row["position"] - 1]) if live
+                 else {"uri": row["uri"], "added_at": row.get("added_at")})
+        # Order-only restores and drafts created before source details were captured
+        # must not silently substitute a different sort. Fresh catalog/Inbox/archive
+        # choices, like their browser equivalents, have no date on the target yet.
+        if request.algorithm_name == "NewestFirstShuffle":
+            if row["source"] == "saved" or (row["source"] == "external" and "added_at" not in row):
+                raise ToolError("unsupported_order")
+        elif request.algorithm_name == "AlbumSequenceShuffle":
+            if not live and "album_group" not in row:
+                raise ToolError("unsupported_order")
+            track["album_name"] = selections.album_group(track.get("album_name")) if live else row["album_group"]
+        elif request.algorithm_name == "ArtistSpacingShuffle":
+            if not live and "artist_group" not in row:
+                raise ToolError("unsupported_order")
+            track["artists"] = [selections.artist_group(track.get("artists")) if live else row["artist_group"]]
+        tracks.append(track)
     locks = {pos - 1: rows[pos - 1]["uri"] for pos in body["pins"]}
     try:
         result = ShuffleService.execute_occurrences(request.algorithm_name, tracks, validated.normalized_params(),
@@ -355,10 +361,13 @@ def stage_pending(context, arguments):
     )
     if revision != request.inbox_revision:
         raise ToolError("review_changed")
-    available = {make_ref("pending", context.workspace_id, r.id): _row("inbox", i, r.track_uri, pending_id=r.id,
-                                                            created_at=utc_text(r.created_at),
-                                                            album_group=selections.album_group(r.track_album))
-                 for i, r in enumerate(pending, 1)}
+    available = {}
+    for i, r in enumerate(pending, 1):
+        artists = [name for name in (r.track_artists or "").split(", ") if name]
+        available[make_ref("pending", context.workspace_id, r.id)] = _row(
+            "inbox", i, r.track_uri, pending_id=r.id, created_at=utc_text(r.created_at),
+            album_group=selections.album_group(r.track_album), artist_group=selections.artist_group(artists),
+        )
     selected = request.pending_refs or list(available)
     if not selected or len(set(selected)) != len(selected) or not set(selected) <= available.keys():
         raise ToolError("invalid_input")

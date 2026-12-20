@@ -168,6 +168,7 @@ def test_album_sequence_joins_imports_to_matching_live_groups_privately(choices,
     with choices.app.app_context():
         pending = _pending(choices.workspace, 52)
         pending.track_album = SECRET
+        pending.track_artists = SECRET
         db.session.add(pending)
         db.session.commit()
     item = _read(choices, "search_tracks", query=QUERY)["items"][4]
@@ -187,6 +188,57 @@ def test_album_sequence_joins_imports_to_matching_live_groups_privately(choices,
         ("live", 2), ("external", 1),
     ]
     assert "album" not in json.dumps(grouped)
+
+    # Every addition shares the live primary artist in this fixture, across all four selection paths.
+    from raccoon.shuffle_algorithms.artist_spacing import ArtistSpacingShuffle
+
+    original = ArtistSpacingShuffle.shuffle
+    checked = []
+
+    def observe(self, tracks, **kwargs):
+        checked.append([self._get_artist_name(t) for t in tracks])
+        return original(self, tracks, **kwargs)
+
+    monkeypatch.setattr(ArtistSpacingShuffle, "shuffle", observe)
+    spaced = _read(choices, "shuffle_draft", **_which(grouped), algorithm_name="ArtistSpacingShuffle")
+    assert len(checked) == 1 and len(checked[0]) == 7 and len(set(checked[0])) == 1
+    assert SECRET not in checked[0] and "Unknown" not in checked[0]
+    assert SECRET not in json.dumps(spaced) and "artist_group" not in json.dumps(spaced)
+
+
+@pytest.mark.parametrize("algorithm", ["NewestFirstShuffle", "ArtistSpacingShuffle", "AlbumSequenceShuffle"])
+def test_order_only_saved_additions_require_fresh_details_for_sorting(choices, algorithm):
+    _grant(choices)
+    choice = _read(choices, "search_tracks", query=QUERY)["items"][5]
+    draft = _stage(choices, [{"op": "add", "catalog": {"query": QUERY}, "occurrence_refs": [choice["occurrence_ref"]]}])
+    saved = _apply(choices, _write(choices, "preview_saved_draft", **_which(draft), name="Private"))
+    edit = {"op": "load", "session_ref": saved["session_ref"], "expected_revision": saved["revision"]}
+    loaded = _stage(choices, [edit])
+    _read(choices, "shuffle_draft", **_which(loaded), algorithm_name=algorithm, error="unsupported_order")
+    _read(choices, "shuffle_draft", **_which(loaded), algorithm_name="BasicShuffle")
+
+
+def test_saved_addition_with_exact_primary_artist_can_be_spaced_after_reload(choices):
+    from raccoon.models.db import db
+    from raccoon.services.workshop_draft_identity import valid_map
+
+    _grant(choices)
+    choice = _read(choices, "search_tracks", query=QUERY)["items"][5]
+    draft = _stage(choices, [{"op": "add", "catalog": {"query": QUERY}, "occurrence_refs": [choice["occurrence_ref"]]}])
+    saved = _apply(choices, _write(choices, "preview_saved_draft", **_which(draft), name="Private"))
+    session = WorkshopSession.query.one()
+    label = {"name": "Private track", "artists": ["Private artist"], "primary_exact": True}
+    mapping = {**session.occurrence_map, "additions": {"3": label}}
+    uris = json.loads(session.track_uris_json)
+    assert valid_map(mapping, uris)
+    assert not valid_map({**mapping, "additions": {"3": {**label, "artists": []}}}, uris)
+    session.occurrence_map = mapping
+    db.session.commit()
+    ref = saved["session_ref"]
+    revision = _read(choices, "get_saved_draft", session_ref=ref)["revision"]
+    loaded = _stage(choices, [{"op": "load", "session_ref": ref, "expected_revision": revision}])
+    spaced = _read(choices, "shuffle_draft", **_which(loaded), algorithm_name="ArtistSpacingShuffle")
+    assert len(spaced["items"]) == 4 and "Private" not in json.dumps(spaced)
 
 
 def test_shuffle_uses_original_positions_and_rejects_live_drift(choices):

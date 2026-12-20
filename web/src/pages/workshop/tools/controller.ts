@@ -401,7 +401,7 @@ export function createToolsController(
     if (!a) return false;
     const needsDetails = core.getSnapshot().working.some(row => row.restoredAddition && (
       a.class_name === "NewestFirstShuffle" || a.class_name === "AlbumSequenceShuffle" ||
-      (a.class_name === "ArtistSpacingShuffle" && !row.track.artists[0]?.trim())
+      (a.class_name === "ArtistSpacingShuffle" && !row.exactPrimary)
     ));
     if (needsDetails) {
       update("algorithm", {

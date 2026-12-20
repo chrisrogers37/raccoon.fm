@@ -145,11 +145,17 @@ class _Pick(NamedTuple):
     uri: str
     added_at: str | None
     album_group: str
+    artist_group: str
 
 
 def album_group(name):
     # Match Album Sequence's fallback without retaining provider labels in the draft.
     return fingerprint(name or "Unknown Album")
+
+
+def artist_group(artists):
+    # Artist Spacing uses only the first artist. Keep labels out of delegated drafts.
+    return fingerprint(str(artists[0]) if artists else "Unknown")
 
 
 def _pick(entry):
@@ -159,7 +165,7 @@ def _pick(entry):
     row = WorkshopCommitService._represent_track(entry)
     if row["id"] != row["uri"].rsplit(":", 1)[-1]:
         raise UnsupportedPlaylistItems()
-    return _Pick(row["uri"], row["added_at"], album_group(row["album_name"]))
+    return _Pick(row["uri"], row["added_at"], album_group(row["album_name"]), artist_group(row["artists"]))
 
 
 def search_tracks(context, arguments, *, selected=None, guarded_api=None):
