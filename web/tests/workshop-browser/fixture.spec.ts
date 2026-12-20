@@ -97,3 +97,13 @@ test("Playlist overview opens from the real chooser and returns focus on Escape"
   await expect(tools).toBeFocused();
   await expect(page.getByText(/Saving it removes every track/)).toBeVisible();
 });
+
+test("dated copies in the composition fixture remain distinguishable in Compare", async ({ page }) => {
+  await page.goto("/workshop/target?scenario=workshop-overview");
+  await expect(page.locator("[data-occurrence]")).toHaveCount(555);
+  await page.getByRole("button", { name: "Playlist tools", exact: true }).click();
+  await page.getByRole("button", { name: "Compare draft with Spotify", exact: true }).click();
+  const comparison = page.getByRole("region", { name: "Compare draft with Spotify" });
+  await expect(comparison).toContainText("No differences in song order or added dates since this draft started.");
+  await expect(comparison).not.toContainText("Spotify cannot distinguish identical copies.");
+});

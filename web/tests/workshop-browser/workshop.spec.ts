@@ -1864,15 +1864,29 @@ test("Playlist overview finds exact copies, preserves Find and selection, and ma
   const tools = page.getByRole("button", { name: "Playlist tools" });
   const panel = page.getByRole("region", { name: "Playlist overview" });
   await expect(panel).toHaveCount(0);
+  const width = () => rows.first().evaluate((row) => row.clientWidth);
+  const editorWidth = await width();
   await tools.click();
+  const chooserWidth = await width();
   await page.getByRole("button", { name: "Playlist overview", exact: true }).click();
   await expect(panel).toContainText("First artist on 553 of 555 tracks · 2 unknown");
   await expect(panel).toContainText("Availability wasn’t checked");
-  await panel.getByRole("button", { name: /^First artist names/ }).click();
-  await expect(panel.getByRole("region", { name: "First artist names" }).getByRole("button", { name: /· \d+ tracks?$/ })).toHaveCount(3);
+  expect(await width()).toBe(chooserWidth);
+  const artists = panel.getByRole("button", { name: "First-listed artists · 16" });
+  const repeated = panel.getByRole("button", { name: "Repeated songs · 1" });
+  const runs = panel.getByRole("button", { name: "Consecutive tracks · 1" });
+  await expect(artists).toHaveAttribute("aria-expanded", "false");
+  await expect(artists).toHaveAccessibleDescription("Mica Lane 43 tracks");
+  await expect(repeated).toHaveAccessibleDescription("First Light 2 copies · #41, #418");
+  await expect(runs).toHaveAccessibleDescription("Lumen 3 in a row · #248–250");
+  await artists.click();
+  await expect(panel.getByRole("region", { name: "First-listed artists" }).getByRole("button", { name: /· \d+ tracks?$/ })).toHaveCount(3);
   await panel.getByRole("button", { name: "Next groups" }).click();
   await expect(panel).toContainText("4–6 of");
-  await panel.getByRole("button", { name: "Artist runs · 1" }).click();
+  await runs.click();
+  await panel.getByRole("combobox", { name: "Minimum tracks in a row" }).selectOption("4");
+  await expect(panel.getByText("No runs at this minimum length.")).toBeVisible();
+  await panel.getByRole("combobox", { name: "Minimum tracks in a row" }).selectOption("3");
   await panel.getByRole("button", { name: "Lumen · Tracks 248–250" }).click();
   await expect(panel).toContainText("#248 ·");
   await panel.getByRole("button", { name: "Repeated songs · 1" }).click();
@@ -1887,13 +1901,14 @@ test("Playlist overview finds exact copies, preserves Find and selection, and ma
     await expect(search).toHaveValue("#312");
     await expect(rows.nth(311)).toHaveAttribute("aria-current", "true");
     await expect(check).toBeChecked();
+    expect(await width()).toBe(editorWidth);
     await page.getByRole("button", { name: "Back to overview" }).click();
     await expect(jump).toBeFocused();
     if (position === 41) await panel.getByRole("button", { name: "Next track" }).click();
   }
   await panel.getByRole("button", { name: "Close", exact: true }).click();
   expect(await keys()).toEqual(before);
-  await expect(page.getByText("No unsaved changes")).toBeVisible();
+  await expect(page.locator(".sh-workshop-draft-footer")).toContainText("No unsaved changes");
   expect(calls).toEqual(initialCalls);
 });
 
@@ -1905,7 +1920,7 @@ test("Playlist overview follows a run through a local move and Undo", async ({ p
   const initialCalls = [...calls];
   await tools.click();
   await page.getByRole("button", { name: "Playlist overview", exact: true }).click();
-  await panel.getByRole("button", { name: "Artist runs · 1" }).click();
+  await panel.getByRole("button", { name: "Consecutive tracks · 1" }).click();
   await panel.getByRole("button", { name: "Lumen · Tracks 248–250" }).click();
   await panel.getByRole("button", { name: "Next track" }).click();
   await panel.getByRole("button", { name: "Show track #249 in draft" }).click();
@@ -1913,7 +1928,7 @@ test("Playlist overview follows a run through a local move and Undo", async ({ p
   await page.getByRole("spinbutton", { name: "Move to position" }).fill("260");
   await page.getByRole("button", { name: "Move", exact: true }).click();
   await page.getByRole("button", { name: "Back to overview" }).click();
-  await expect(panel.getByRole("button", { name: "Artist runs · 0" })).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Consecutive tracks · 0" })).toBeVisible();
   await panel.getByRole("button", { name: "Close", exact: true }).click();
   await page.getByRole("button", { name: "Undo move", exact: true }).click();
   await page.getByRole("button", { name: "Back to overview" }).click();

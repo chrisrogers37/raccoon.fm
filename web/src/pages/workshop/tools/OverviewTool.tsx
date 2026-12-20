@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "../../../components/ui/controls";
 import { summarizeDraft } from "../core/composition";
 import { artistLine } from "../core/occurrences";
@@ -15,9 +15,9 @@ const initialView: OverviewView = {
   minimumRun: 3,
 };
 const sections = [
-  { id: "artists", label: "First artist names", empty: "No first artist names are known." },
+  { id: "artists", label: "First-listed artists", empty: "No first artist names are known." },
   { id: "repeats", label: "Repeated songs", empty: "No repeated songs in this draft." },
-  { id: "runs", label: "Artist runs", empty: "No runs at this minimum length." },
+  { id: "runs", label: "Consecutive tracks", empty: "No runs at this minimum length." },
 ] as const;
 
 function positionLabel(count: number) {
@@ -28,6 +28,7 @@ export function OverviewTool({ controller, overview }: WorkshopToolContext) {
   const { working, locks } = useWorkshop(controller);
   const summary = useMemo(() => summarizeDraft(working), [working]);
   const [view, setView] = useState(overview?.resume ?? initialView);
+  const previewId = useId();
   const resumeButton = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -46,12 +47,14 @@ export function OverviewTool({ controller, overview }: WorkshopToolContext) {
     artists: summary.artists.map(({ id, name, positions }) => ({
       id, name, positions, count: positions.length,
       label: positionLabel(positions.length),
+      preview: positionLabel(positions.length),
     })),
     repeats: summary.repeats.map((positions) => {
       const { uri, track } = working[positions[0]! - 1]!;
       return {
         id: uri, name: track.name, positions, count: positions.length,
         label: `${positions.length} copies · First at #${positions[0]}`,
+        preview: `${positions.length} copies · #${positions[0]}, #${positions[1]}${positions.length > 2 ? "…" : ""}`,
       };
     }),
     runs: summary.runs.flatMap(({ artist, start, end }) => {
@@ -59,6 +62,7 @@ export function OverviewTool({ controller, overview }: WorkshopToolContext) {
       return count < view.minimumRun ? [] : [{
         id: working[start - 1]!.key, name: artist, start, count,
         label: `Tracks ${start}–${end}`,
+        preview: `${count} in a row · #${start}–${end}`,
       }];
     }),
   }), [summary, working, view.minimumRun]);
@@ -86,6 +90,9 @@ export function OverviewTool({ controller, overview }: WorkshopToolContext) {
       </div>
       {sections.map(({ id, label, empty }) => {
         const entries = groups[id];
+        const first = entries[0];
+        const expanded = view.section === id;
+        const description = `${previewId}-${id}`;
         const openIndex = entries.findIndex((group) => group.id === view.group);
         const page = openIndex < 0
           ? Math.min(view.groupPage, Math.max(0, Math.ceil(entries.length / pageSize) - 1))
@@ -95,14 +102,26 @@ export function OverviewTool({ controller, overview }: WorkshopToolContext) {
             <h3>
               <Button
                 variant="secondary"
-                className="sh-overview-toggle"
-                aria-expanded={view.section === id}
+                className="sh-overview-section-toggle"
+                aria-expanded={expanded}
+                aria-label={`${label} · ${entries.length}`}
+                aria-describedby={description}
                 onClick={() => openSection(id)}
               >
-                {label} · {entries.length}
+                <span>{label}</span>
+                <span className="sh-overview-count">{entries.length}</span>
+                <span className="sh-overview-chevron" aria-hidden="true" />
+                <span className="sh-overview-preview" id={description}>
+                  {first ? (
+                    <>
+                      <span className="sh-overview-name" title={first.name}>{first.name}</span>
+                      <span>{first.preview}</span>
+                    </>
+                  ) : empty}
+                </span>
               </Button>
             </h3>
-            {view.section === id && (
+            {expanded && (
               <div className="sh-overview-section">
                 {id === "artists" && (
                   <p className="sh-text-muted">Counts use the first listed artist name. Different artists can share a name.</p>
@@ -126,7 +145,6 @@ export function OverviewTool({ controller, overview }: WorkshopToolContext) {
                     </select>
                   </label>
                 )}
-                {!entries.length && <p>{empty}</p>}
                 {entries.slice(page * pageSize, (page + 1) * pageSize).map((group) => {
                   const expanded = view.group === group.id;
                   const positionAt = (index: number) => "positions" in group
