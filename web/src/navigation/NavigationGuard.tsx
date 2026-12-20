@@ -10,7 +10,9 @@ import {
 import type { ReactNode } from "react";
 import { useBlocker } from "react-router";
 import { useConfirm } from "../components/tasks/ConfirmDialog";
+import { useServices } from "../auth/SessionProvider";
 import { clearRoutineContinuation } from "../auth/browser-storage";
+import { checkpointStore } from "../pages/workshop/core/checkpoint-store";
 import { decideNavigation } from "./decisions";
 import type { NavigationDecision } from "./decisions";
 const Context = createContext<
@@ -23,6 +25,7 @@ export function NavigationGuard({ children }: { children: ReactNode }) {
     approvedDocumentNavigation = useRef(false),
     routerDecision = useRef(false);
   const { confirm } = useConfirm();
+  const { session } = useServices();
   const register = useCallback(
     (id: string, message: string | null, decide?: () => Promise<boolean>) => {
       if (message)
@@ -122,17 +125,32 @@ export function NavigationGuard({ children }: { children: ReactNode }) {
       const destination = new URL(form.action, location.href);
       const logout = form.method.toLowerCase() === "post" &&
         destination.origin === location.origin && destination.pathname === "/logout";
-      if (!dirty) {
+      const snapshot = session.getSnapshot();
+      const signedIn = snapshot.status === "ready" && snapshot.session.signed_in ? snapshot.session : null;
+      const grant = signedIn?.setup.spotify_grant_scope;
+      if (!dirty && !(logout && grant)) {
         if (logout) clearRoutineContinuation();
         return;
       }
       event.preventDefault();
-      void ask().then((leave) => {
-        if (leave) {
-          approvedDocumentNavigation.current = true;
-          if (logout) clearRoutineContinuation();
-          HTMLFormElement.prototype.submit.call(form);
+      void (dirty ? ask() : Promise.resolve(true)).then(async (leave) => {
+        if (!leave) return;
+        if (logout) {
+          clearRoutineContinuation();
+          if (signedIn && grant) {
+            const proof = {
+              actor: signedIn.user.id, workspaceId: signedIn.workspace.id, grantScope: grant, consentEpoch: 1,
+            };
+            const purge = checkpointStore(proof, () => null).signOut();
+            // Local browser storage must not delay native sign-out indefinitely.
+            let deadline: ReturnType<typeof setTimeout> | undefined;
+            const timeout = new Promise<void>(resolve => { deadline = setTimeout(resolve, 750); });
+            try { await Promise.race([purge, timeout]); } catch { /* The login still ends. */ }
+            finally { clearTimeout(deadline); }
+          }
         }
+        approvedDocumentNavigation.current = true;
+        HTMLFormElement.prototype.submit.call(form);
       });
     };
     if (dirty) {
@@ -147,7 +165,7 @@ export function NavigationGuard({ children }: { children: ReactNode }) {
       document.removeEventListener("click", click);
       document.removeEventListener("submit", submit);
     };
-  }, [dirty, ask]);
+  }, [dirty, ask, session]);
   return <Context value={register}>{children}</Context>;
 }
 export function useNavigationBlocker(

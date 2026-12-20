@@ -586,16 +586,18 @@ export function createWorkshopSourcesFixtures(scenario: string) {
               }
             : null,
       });
-    if (path === "/api/workshop/target/current-state")
+    if (path === "/api/workshop/target/current-state") {
+      const original = workshopContext("target", "workshop-happy").tracks;
+      const initialOrder = original.length === current.length && original.every((row, i) => row.uri === current[i]);
       return json({
         success: true,
         representable: true,
         current_track_uris: current,
-        current_tracks: current.map((x) =>
-          workshopTrack(Number(x.split(":")[2])),
-        ),
+        recovery_blocked: false,
+        current_tracks: initialOrder ? original : current.map((x) => workshopTrack(Number(x.split(":")[2]))),
         loaded_at: "2026-01-01T12:00:00Z",
       });
+    }
     if (url.pathname === "/api/playlist/target/routines/context")
       return json(routines.guided);
     if (url.pathname === "/api/schedules/latest-results")

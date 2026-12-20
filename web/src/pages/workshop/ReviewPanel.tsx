@@ -6,6 +6,7 @@ import { Button, Select } from "../../components/ui/controls";
 import { State } from "../../components/ui/States";
 import { useConfirm } from "../../components/tasks/ConfirmDialog";
 import { useWorkshop } from "./workspace";
+import { useCheckpointView } from "./CheckpointRecovery";
 import type { WorkshopController } from "./core/controller";
 import type { Occurrence } from "./core/types";
 import { useTasks } from "../../components/tasks/TaskPanel";
@@ -470,6 +471,7 @@ export function ReviewPanel({
     transitioned = useRef(false),
     { confirm } = useConfirm(),
     [error, setError] = useState("");
+  const recovery = useCheckpointView(c);
   const now = useClock(Math.max(s.retryUntil, s.receipt?.retryUntil ?? 0));
   const r =
     intent.mode === "review" && intent.reviewId === s.review?.id
@@ -652,6 +654,11 @@ export function ReviewPanel({
                     even if the save fails.
                   </p>
                 )}
+                {r.kind === "commit" && recovery.storageUnavailable && (
+                  <p role="status">
+                    Browser storage is unavailable. Workshop can’t check for earlier browser saves.
+                  </p>
+                )}
                 <Button
                   disabled={
                     !c.permission(r.kind === "privacy" ? "metadata" : "save")
@@ -666,7 +673,8 @@ export function ReviewPanel({
                         confirmLabel: "Restore and replace draft",
                         danger: true,
                       }))) return;
-                      await c.submitReviewed(r.id);
+                      if (!await c.submitReviewed(r.id) && c.accessConfirmed())
+                        setError(c.getSnapshot().notice || "Review this draft again before saving.");
                     } catch (e) {
                       setError(
                         e instanceof Error
