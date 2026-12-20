@@ -85,16 +85,16 @@ CACHE_TTL = 3600  # 1 hour
 # Pattern to locate the __NEXT_DATA__ script tag on Spotify pages.
 # This contains a JSON blob with full playlist/track metadata.
 NEXT_DATA_PATTERN = re.compile(
-    r'<script\s+id="__NEXT_DATA__"\s+type="application/json"'
+    r'<script\s+id="(?-i:__NEXT_DATA__)"\s+type="application/json"'
     r"[^>]*>(.*?)</script>",
-    re.DOTALL,
+    re.DOTALL | re.IGNORECASE,
 )
 
 # Pattern to locate any <script> tag containing a "trackList" key.
 # The embed player stores a simplified track list in these blocks.
 TRACK_LIST_SCRIPT_PATTERN = re.compile(
     r"<script[^>]*>(.*?)</script>",
-    re.DOTALL,
+    re.DOTALL | re.IGNORECASE,
 )
 
 # Fallback regex patterns for raw URI/URL extraction (last resort).

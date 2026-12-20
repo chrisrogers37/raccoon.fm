@@ -261,9 +261,11 @@ NEXT_DATA_NO_TRACKS_HTML = """
 class TestExtractFromNextData:
     """Tests for __NEXT_DATA__ JSON extraction."""
 
-    def test_tracks_items_nested_format(self):
+    @pytest.mark.parametrize("tag", ["script", "ScRiPt"])
+    def test_tracks_items_nested_format(self, tag):
         """tracks.items[].track.uri pattern (most common)."""
-        result = _extract_from_next_data(NEXT_DATA_TRACKS_ITEMS_HTML)
+        html = NEXT_DATA_TRACKS_ITEMS_HTML.replace("<script ", f"<{tag} ").replace("</script>", f"</{tag}>")
+        result = _extract_from_next_data(html)
         assert len(result) == 3
         assert "spotify:track:aaaaaaaaaaaaaaaaaaaaaa" in result
         assert "spotify:track:bbbbbbbbbbbbbbbbbbbbbb" in result
@@ -292,6 +294,10 @@ class TestExtractFromNextData:
     def test_no_next_data_tag(self):
         """Returns empty when __NEXT_DATA__ tag is absent."""
         assert _extract_from_next_data("<html></html>") == []
+
+    def test_next_data_id_is_case_sensitive(self):
+        html = NEXT_DATA_TRACKS_ITEMS_HTML.replace("__NEXT_DATA__", "__next_data__")
+        assert _extract_from_next_data(html) == []
 
     def test_malformed_json(self):
         """Returns empty when __NEXT_DATA__ contains invalid JSON."""
@@ -338,8 +344,10 @@ class TestExtractFromNextData:
 class TestExtractFromTrackList:
     """Tests for trackList extraction from script blocks."""
 
-    def test_basic_track_list(self):
-        result = _extract_from_track_list(SCRIPT_TRACK_LIST_HTML)
+    @pytest.mark.parametrize("tag", ["script", "ScRiPt"])
+    def test_basic_track_list(self, tag):
+        html = SCRIPT_TRACK_LIST_HTML.replace("<script>", f"<{tag}>").replace("</script>", f"</{tag}>")
+        result = _extract_from_track_list(html)
         assert len(result) == 2
         assert "spotify:track:dddddddddddddddddddddd" in result
         assert "spotify:track:eeeeeeeeeeeeeeeeeeeeee" in result

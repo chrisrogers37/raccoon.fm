@@ -9,6 +9,7 @@ test after it.
 """
 
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -112,7 +113,9 @@ def test_resolving_spotify_is_refused(tmp_path, resolver):
         tmp_path,
     )
     assert result.stdout.split() == ["NetguardViolation", "True"], result.stderr
-    assert "api.spotify.com" in violations(tmp_path)[0]
+    lines = violations(tmp_path)
+    assert len(lines) == 1
+    assert re.fullmatch(r"netguard blocked resolve 'api\.spotify\.com' \(pid [0-9]+\)", lines[0])
 
 
 def test_request_through_loopback_proxy_is_refused(tmp_path, listener):
