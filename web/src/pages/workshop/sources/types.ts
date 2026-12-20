@@ -133,10 +133,27 @@ export type StagedPendingRow = Extract<
   { kind: "raid_promotion" }
 >["pending_rows"][number];
 
+export type PendingIdentity = Pick<PendingTrack, "id" | "track_uri">;
+export interface SelectionReview {
+  readonly rows: readonly PendingTrack[];
+  readonly additions: readonly PendingTrack[];
+  readonly collection: SourceState["pendingSource"];
+  readonly destination: { id: string; name: string };
+  readonly linkId: number | null;
+  readonly selectionRevision: number;
+  readonly revision: number;
+  readonly lockRevision: number;
+  readonly configRevision: number;
+  readonly sourceRevision: number;
+}
+
 export interface SourceState {
   pair: ReadState<ArchivePair | null>;
   status: ReadState<RaidStatus | null>;
   pending: ReadState<PendingTrack[]>;
+  pendingSelection: readonly PendingIdentity[] | null;
+  selectionRevision: number;
+  missingPending: readonly number[];
   archive: ReadState<{
     tracks: ArchivedTrack[];
     total: number;

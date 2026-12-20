@@ -14,6 +14,7 @@ import type {
   StagedPendingRow,
   Staging,
   PendingTrack,
+  PendingIdentity,
 } from "./types.ts";
 export function createSourceAction(
   key: () => string,
@@ -257,8 +258,6 @@ export function sourceResult(
     facts: facts as JsonRecord,
   };
 }
-type PendingIdentity = Pick<PendingTrack, "id" | "track_uri">;
-
 export function matchPendingRows<T extends PendingIdentity>(
   visible: readonly T[],
   reviewed: readonly PendingIdentity[],

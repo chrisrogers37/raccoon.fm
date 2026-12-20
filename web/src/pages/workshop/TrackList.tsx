@@ -8,7 +8,9 @@ import { Button, Input } from "../../components/ui/controls";
 import { useAnnouncer } from "../../a11y/Announcer";
 import { useWorkshop } from "./workspace";
 import type { WorkshopController } from "./core/controller";
+import type { RemovalAnswer, RemovalChoice } from "./core/source-types";
 import type { Occurrence } from "./core/types";
+
 function reveal(target: HTMLElement) {
   if (
     !target.isConnected ||
@@ -181,6 +183,42 @@ export function TrackList({
     [jumped, setJumped] = useState<string | null>(null),
     announce = useAnnouncer(),
     events = useRef(0);
+  const [removal, setRemoval] = useState<{
+    choice: RemovalChoice;
+    name: string;
+    position: number;
+    last: boolean;
+    held: boolean;
+  } | null>(null);
+  const removalDialog = useRef<HTMLDialogElement>(null);
+  const cancelRemoval = useRef<HTMLButtonElement>(null);
+  const resolveRemoval = useRef<((answer: RemovalAnswer) => void) | null>(null);
+  const removalRequest = useRef<AbortController | null>(null);
+  const [removalError, setRemovalError] = useState("");
+
+  useLayoutEffect(() => {
+    if (removal) {
+      removalDialog.current?.showModal();
+      cancelRemoval.current?.focus();
+    }
+  }, [removal]);
+  useLayoutEffect(() => () => {
+    removalRequest.current?.abort();
+    removalRequest.current = null;
+    resolveRemoval.current?.(null);
+    resolveRemoval.current = null;
+  }, [c]);
+  useEffect(() => setRemovalError(""), [active]);
+
+  function finishRemoval(answer: RemovalAnswer) {
+    const resolve = resolveRemoval.current;
+    if (!resolve) return;
+    resolveRemoval.current = null;
+    removalDialog.current?.close();
+    if (!answer) focusControl(dock.current?.querySelector<HTMLElement>("[data-remove]"));
+    setRemoval(null);
+    resolve(answer);
+  }
   // Collapsing on blur can move a footer button between pointerdown and click.
   useEffect(() => {
     if (!active) return;
@@ -274,18 +312,41 @@ export function TrackList({
     }
     return false;
   }
-  function remove(key: string) {
-    const rows = c.getSnapshot().working,
-      index = rows.findIndex((r) => r.key === key),
-      next = rows[index + 1]?.key ?? rows[index - 1]?.key ?? null,
-      name = rows[index]?.track.name;
-    if (c.removeOccurrence(key)) {
+  async function remove(key: string) {
+    if (removalRequest.current) return;
+    const { working: rows, locks } = c.getSnapshot();
+    const index = rows.findIndex((row) => row.key === key);
+    const row = rows[index];
+    if (!row) return;
+    const next = rows[index + 1]?.key ?? rows[index - 1]?.key ?? null;
+    const request = new AbortController();
+    removalRequest.current = request;
+    setRemovalError("");
+    try {
+      const removed = await c.requestRemoval(key, (choice) => {
+        return new Promise<RemovalAnswer>((resolve) => {
+          resolveRemoval.current = resolve;
+          setRemoval({
+            choice,
+            name: row.track.name,
+            position: index + 1,
+            last: rows.length === 1,
+            held: locks[key] === true,
+          });
+        });
+      }, request.signal);
+      if (!removed || request.signal.aborted) return;
       setActive(null);
       focus(next);
       announce(
-        `${name} removed from the local draft.`,
+        `${row.track.name} removed from the local draft. ${rows.length - 1} remaining.`,
         `workshop-remove-${++events.current}`,
       );
+    } catch (error) {
+      if (!request.signal.aborted)
+        setRemovalError(error instanceof Error ? error.message : "The song could not be removed.");
+    } finally {
+      if (removalRequest.current === request) removalRequest.current = null;
     }
   }
   useEffect(() => {
@@ -382,10 +443,68 @@ export function TrackList({
                 : ""
             }
           >
+            {removalError && <p role="alert">{removalError}</p>}
             {renderActions?.(selected)}
           </TrackActions>
         )}
         {children}
+        <dialog
+          ref={removalDialog}
+          className="sh-task-panel sh-panel-modal sh-confirm-dialog sh-archive-removal"
+          aria-labelledby="workshop-remove-title"
+          aria-describedby="workshop-remove-effects"
+          onKeyDown={(event) => {
+            if (event.key !== "Tab") return;
+            const buttons = event.currentTarget.querySelectorAll("button");
+            const first = buttons[0], last = buttons[buttons.length - 1];
+            if (event.shiftKey && event.target === first) {
+              event.preventDefault();
+              last?.focus();
+            } else if (!event.shiftKey && event.target === last) {
+              event.preventDefault();
+              first?.focus();
+            }
+          }}
+          onCancel={(event) => {
+            event.preventDefault();
+            finishRemoval(null);
+          }}
+        >
+          {removal && (
+            <>
+              <div className="sh-panel-header">
+                <h2 id="workshop-remove-title">Remove #{removal.position} · {removal.name}?</h2>
+              </div>
+              <div className="sh-panel-body" id="workshop-remove-effects">
+                <p>
+                  {removal.choice.eligible && removal.choice.automatic
+                    ? "Saving will add 1 song to "
+                    : removal.choice.eligible ? "1 song is eligible for " : "0 songs are eligible for "}
+                  <strong>{removal.choice.archiveName}</strong>.
+                  Changes stay in this draft until you save.
+                </p>
+                {removal.choice.detail && <p>{removal.choice.detail}</p>}
+                {removal.held && <p>Removing this song leaves its hold setting unchanged.</p>}
+                {removal.last && <p>Saving the empty draft removes every track from this playlist.</p>}
+              </div>
+              <div className="sh-panel-footer">
+                <Button ref={cancelRemoval} variant="secondary" onClick={() => finishRemoval(null)}>
+                  Cancel
+                </Button>
+                {(!removal.choice.automatic || !removal.choice.eligible) && (
+                  <Button variant="secondary" onClick={() => finishRemoval("remove")}>
+                    Remove only
+                  </Button>
+                )}
+                {removal.choice.eligible && (
+                  <Button variant="danger" onClick={() => finishRemoval("archive")}>
+                    Remove and archive
+                  </Button>
+                )}
+              </div>
+            </>
+          )}
+        </dialog>
       </footer>
     </>
   );

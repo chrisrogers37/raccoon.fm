@@ -5,6 +5,9 @@ import type {
   SourceTargetConfirmation,
   SourceRetainedWork,
   ManualDraftMutation,
+  RemovalPrompt,
+  InboxEdit,
+  PreparedInbox,
 } from "./source-types.ts";
 import type {
   JsonRecord,
@@ -55,7 +58,17 @@ export interface SourceCoordinator {
   targetConfirmed?(proof: SourceTargetConfirmation): void;
   retainedWork?(): readonly SourceRetainedWork[];
   manualDraftMutation?(event: ManualDraftMutation): void;
-  captureRemovalUndo?(): () => void;
+  requestRemoval?(
+    key: string,
+    ask: RemovalPrompt,
+    apply: (archive: boolean) => boolean,
+  ): Promise<boolean>;
+  captureRemovalUndo?(): RemovalUndo;
+  prepareInbox?(edit: InboxEdit, undo: boolean): PreparedInbox | null;
+}
+export interface RemovalUndo {
+  check(): string | null;
+  restore(): void;
 }
 export type PermissionGroup =
   | "draft"
@@ -273,8 +286,8 @@ export type ToolId =
   | "archive"
   | "routines";
 export interface WorkshopState {
-  readonly orderUndo: { readonly kind: "move" | "shuffle" | "remove" } | null;
-  readonly orderRedo: { readonly kind: "move" | "shuffle" } | null;
+  readonly orderUndo: { readonly kind: "move" | "shuffle" | "remove" | InboxEdit["kind"] } | null;
+  readonly orderRedo: { readonly kind: "move" | "shuffle" | InboxEdit["kind"] } | null;
   readonly phase: "idle" | "loading" | "ready" | "error";
   readonly context: WorkshopContext | null;
   readonly error: Error | null;

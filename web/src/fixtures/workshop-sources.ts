@@ -14,6 +14,7 @@ import type {
 } from "../pages/workshop/sources/types";
 export const workshopSourcesScenarios = [
   "workshop-sources",
+  "workshop-sources-selection",
   "workshop-sources-pair-error",
   "workshop-sources-dismiss-lost",
   "workshop-sources-dismiss-cleanup-failed",
@@ -96,21 +97,47 @@ export function createWorkshopSourcesFixtures(scenario: string) {
       last_resolve_status: "success",
     },
   ];
-  let pending: PendingTrack[] = Array.from({ length: 3 }, (_, i) => ({
-    id: i + 11,
-    target_playlist_id: "target",
-    track_uri: uri(i + 3),
-    track_name: `Discovery ${i + 3}`,
-    track_artists: "Night Artist",
-    track_album: "Quiet places",
-    track_image_url: null,
-    track_duration_ms: 187000,
-    source_playlist_id: "watched",
-    source_name: "Night discoveries",
-    status: "pending",
-    created_at: "2026-01-01T12:00:00Z",
-    resolved_at: null,
-  }));
+  const selection = scenario === "workshop-sources-selection";
+  const firstLight = workshopTrack(1);
+  const selectionDetails: Record<number, Partial<PendingTrack> | undefined> = {
+    1: {
+      track_uri: firstLight.uri,
+      track_name: firstLight.name,
+      track_artists: firstLight.artists.join(", "),
+      track_album: firstLight.album_name,
+      track_duration_ms: firstLight.duration_ms,
+    },
+    3: { track_name: "Parallel Signals" },
+    4: { track_name: "Parallel Signals" },
+    7: {
+      track_name:
+        "The Last Train Across the City Before the First Light of Morning",
+      track_artists:
+        "Night Artist and the Orchestra for Late Arrivals and Early Departures",
+      source_name:
+        "Night discoveries from late stations and listening rooms around the city",
+    },
+    9: { source_name: "   " },
+  };
+  let pending: PendingTrack[] = Array.from(
+    { length: selection ? 50 : 3 },
+    (_, i) => ({
+      id: i + (selection ? 1 : 11),
+      target_playlist_id: "target",
+      track_uri: uri(i + (selection ? 101 : 3)),
+      track_name: `Discovery ${i + (selection ? 1 : 3)}`,
+      track_artists: "Night Artist",
+      track_album: "Quiet places",
+      track_image_url: null,
+      track_duration_ms: 187000,
+      source_playlist_id: "watched",
+      source_name: "Night discoveries",
+      status: "pending",
+      created_at: "2026-01-01T12:00:00Z",
+      resolved_at: null,
+      ...(selection ? selectionDetails[i + 1] : {}),
+    }),
+  );
   let returned: string[] = [];
   let archive = [uri(6), uri(7), uri(scenario === "workshop-sources-duplicate-archive" ? 6 : 8)],
     archiveRevision = 1,

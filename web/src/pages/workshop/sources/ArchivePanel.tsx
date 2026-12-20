@@ -63,8 +63,8 @@ export function ArchivePanel(context: WorkshopToolContext) {
           </p>
           <p>
             {pair.auto_archive_on_remove
-              ? "Removed saved occurrences are staged for archiving when you save."
-              : "Removed tracks are not archived automatically."}
+              ? "Automatic archiving is on. Confirm removal and archiving together for eligible songs."
+              : "Automatic archiving is off. Choose whether to archive each eligible song when removing it."}
           </p>
         </>
       ) : (
@@ -80,8 +80,8 @@ export function ArchivePanel(context: WorkshopToolContext) {
       </Button>
       {state.archiveQueue.length > 0 && (
         <p>
-          {state.archiveQueue.length} removed occurrences queued for the next
-          save.
+          {state.archiveQueue.length} removed{" "}
+          {state.archiveQueue.length === 1 ? "copy" : "copies"} queued for the next save.
         </p>
       )}
       {state.stagedRestore.length > 0 && (

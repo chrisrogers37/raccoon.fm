@@ -14,6 +14,30 @@ export type SourceContext = DeepReadonly<{
   raid: ObservedSource | null;
   archive: ObservedSource | null;
 }>;
+// Only unsent decisions affected by adding or releasing Inbox finds. Never
+// capture a live listing, setting, retained operation or receipt in history.
+export interface InboxStage {
+  readonly stagedPending: Extract<SourceStagingSnapshot, { kind: "raid_promotion" }>["pending_rows"];
+  readonly pendingSource: DeepReadonly<PlaylistRef> | null;
+  readonly archiveQueue: readonly string[];
+  readonly archiveSource: DeepReadonly<PlaylistRef> | null;
+}
+export interface InboxEdit {
+  readonly kind: "Inbox group" | "Inbox release";
+  readonly before: readonly Occurrence[];
+  readonly after: readonly Occurrence[];
+  readonly previous: InboxStage;
+  readonly next: InboxStage;
+  readonly linkId: number | null;
+  readonly collectionId: string | null;
+  readonly archiveId: string | null;
+}
+export interface PreparedInbox {
+  readonly staging: readonly SourceStagingSnapshot[];
+  /** All validation and allocation is complete. Install is one assignment. */
+  install(): void;
+  notify(): void;
+}
 export interface SourceRemovalReview {
   readonly snapshot_id: string;
   readonly track_uris: readonly string[];
@@ -109,6 +133,15 @@ export interface SourceRetainedWork {
     | "failed"
     | "complete";
 }
+export interface RemovalChoice {
+  readonly archiveName: string;
+  readonly automatic: boolean;
+  readonly eligible: boolean;
+  readonly detail: string;
+}
+export type RemovalAnswer = "archive" | "remove" | null;
+export type RemovalPrompt = (choice: RemovalChoice) => Promise<RemovalAnswer>;
+
 /** Only successful manual removal/append emits these events. Named draft loads,
  * reorder/preview, reset and adopting a current observation never imply archival.
  */
@@ -119,6 +152,7 @@ export type ManualDraftMutation = DeepReadonly<
   } & (
     | {
         kind: "remove";
+        archive: boolean;
         occurrence: Occurrence;
         beforeCount: number;
         afterCount: number;

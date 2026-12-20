@@ -24,7 +24,8 @@ export function SourceActor({
   const session = useSession();
   return session.status === "ready" &&
     session.session.signed_in &&
-    session.session.user.id === c.actor ? (
+    session.session.user.id === c.actor &&
+    session.session.workspace.id === c.workspaceId ? (
     <>{children}</>
   ) : (
     <p>

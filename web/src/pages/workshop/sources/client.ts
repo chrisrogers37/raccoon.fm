@@ -86,9 +86,10 @@ export function createSourcesClient(api: ApiClient, target: string) {
     },
     async pair() {
       const v = await completed(base + "/pair");
-      if (typeof v.paired !== "boolean")
-        return invalid("The archive pairing response is incomplete.");
-      return v.paired ? pair(v.pair) : null;
+      if (v.paired === true && record(v.pair)) return pair(v.pair);
+      if (v.paired === false && (v.pair === undefined || v.pair === null))
+        return null;
+      return invalid("The archive pairing response is incomplete or contradictory.");
     },
     async status(): Promise<RaidStatus> {
       const v = (await completed(base + "/raid-status")).raid_status;

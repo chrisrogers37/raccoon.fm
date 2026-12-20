@@ -1,4 +1,5 @@
 import type { WorkshopTrack } from "../../../api/contracts.ts";
+import { trackURI } from "../../../api/guards.ts";
 import type { DeepReadonly, Occurrence, OrderSummary } from "./types.ts";
 let issued = 0;
 export const sameOrder = (a: readonly string[], b: readonly string[]) =>
@@ -73,6 +74,20 @@ function occurrence(track: DeepReadonly<WorkshopTrack>): Occurrence {
 }
 export const occurrences = (tracks: readonly DeepReadonly<WorkshopTrack>[]) =>
   tracks.map(occurrence);
+export function appendedRows(
+  rows: readonly Occurrence[],
+  tracks: readonly DeepReadonly<WorkshopTrack>[],
+  mode: "append" | "append-missing",
+) {
+  const next = [...rows], seen = new Set(uris(rows));
+  for (const track of tracks) {
+    if (!trackURI(track.uri) || track.is_local) continue;
+    if (mode === "append-missing" && seen.has(track.uri)) continue;
+    next.push(occurrence(track));
+    seen.add(track.uri);
+  }
+  return next;
+}
 /** Reuse distinct occurrences FIFO; never collapse duplicate metadata into a URI map. */
 export function remap(
   previous: readonly Occurrence[],
