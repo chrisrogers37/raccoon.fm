@@ -105,11 +105,9 @@ def workshop_target(context, binding, playlist_ref):
 def workshop_baseline(api, playlist, owner, owned):
     if owned:
         return read_preview_baseline(api, playlist, owner)
-    from raccoon.services.owner.library import _inventory
+    from raccoon.services.owner.library import require_collaboration
 
-    row = _inventory(api, owner).get(playlist)
-    if not row or row["owned"] or not row["collaborative"]:
-        raise ToolError("not_found")
+    require_collaboration(api, owner, playlist)
     return read_preview_baseline(api, playlist, owner, require_owner=False)
 
 
@@ -135,7 +133,7 @@ def get_workshop(context, arguments):
 
 def list_snapshot_tracks(context, arguments):
     request = parse(SnapshotTracks, arguments)
-    row, revision = snapshots.resolve_snapshot(context, snapshots._locked_binding(context), request.snapshot_ref)
+    row, revision, _ = snapshots.resolve_snapshot(context, snapshots._locked_binding(context), request.snapshot_ref)
     uris = row.track_uris
     if (not isinstance(uris, list) or len(uris) != row.track_count or len(uris) > MAX_PLAYLIST_TRACKS
             or any(not isinstance(uri, str) or not TRACK_URI_RE.fullmatch(uri) for uri in uris)):

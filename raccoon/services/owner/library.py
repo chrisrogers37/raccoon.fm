@@ -174,6 +174,13 @@ def _owned_metadata(api, owner, playlist_id):
     return row
 
 
+def require_collaboration(api, owner, playlist_id):
+    """A collaborative flag alone is insufficient. Require current Library membership too."""
+    row = _inventory(api, owner).get(playlist_id)
+    if not row or row["owned"] or not row["collaborative"]:
+        raise agent_read.ToolError("not_found")
+
+
 def _local_target(context, binding, ref):
     """Local Library preferences apply to editable rows, with owner-only setup kept separate."""
     try:

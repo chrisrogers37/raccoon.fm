@@ -6,6 +6,7 @@ import pytest
 
 from raccoon.models.agent_preview import AgentPreview
 from raccoon.models.db import WorkshopSession
+from tests.routes.test_mcp_writes import worker as worker
 from tests.routes.test_owner_selections import ARCHIVE, EXTERNAL, QUERY, _pair, _read
 from tests.routes.test_owner_selections import choices as choices
 
@@ -270,6 +271,40 @@ def test_editable_picker_rechecks_collaboration_for_live_workshop_and_each_edit(
     visible.clear()
     _read(choices, "get_workshop", playlist_ref=playlist, error="not_found")
     _read(choices, "stage_draft", playlist_ref=playlist, **_which(draft), edits=[], error="not_found")
+
+
+@pytest.mark.parametrize("draft_source", [False, True])
+def test_snapshot_of_editable_collaboration_rechecks_membership_before_provider_access(choices, draft_source, worker):
+    _grant(choices)
+    api = choices.api
+    visible = [api.get_playlist_summary(EXTERNAL)]
+    api.get_current_user_playlists = lambda: visible
+    api.get_playlist = lambda target, **kwargs: api.get_playlist_summary(target, include_revision=True)
+    playlist = _read(choices, "list_playlists")["items"][0]["playlist_ref"]
+    args = {"playlist_ref": playlist}
+    assert _read(choices, "list_snapshots", **args)["items"] == []
+    if draft_source:
+        current = _read(choices, "get_workshop", **args)
+        draft = _read(choices, "stage_draft", **args, expected_revision=current["revision"],
+                      edits=[{"op": "remove", "position": 3}])
+        args.update(_which(draft))
+    create = _write(choices, "preview_snapshot_create", **args)
+    visible.clear()
+    _read(choices, "apply_preview", preview_ref=create["preview_ref"], confirmed=True, error="not_found")
+    visible.append(api.get_playlist_summary(EXTERNAL))
+    saved = _apply(choices, create)
+    assert saved["track_count"] == (2 if draft_source else 3)
+    assert len(_read(choices, "list_snapshots", playlist_ref=playlist)["items"]) == 1
+    selection = {"snapshot_ref": saved["snapshot_ref"], "expected_revision": saved["revision"]}
+    assert _read(choices, "list_snapshot_tracks", snapshot_ref=saved["snapshot_ref"])["total"] == saved["track_count"]
+    api.rows[EXTERNAL] = api.rows[EXTERNAL][:1]
+    restore = _write(choices, "preview_snapshot_restore", **selection)
+    assert restore["changes_spotify"]
+    visible.clear()
+    _read(choices, "apply_preview", preview_ref=restore["preview_ref"], confirmed=True, error="not_found")
+    _read(choices, "preview_snapshot_restore", **selection, error="not_found")
+    # The saved copy belongs to the workspace even after losing editor access.
+    assert _apply(choices, _write(choices, "preview_snapshot_delete", **selection))["deleted_count"] == 1
 
 
 def test_late_picker_draft_has_its_own_expiry(choices, monkeypatch):
