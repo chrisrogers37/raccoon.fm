@@ -496,6 +496,103 @@ test("opening an Archive step with a lost reply cannot resend it or invent a chi
   expect(calls.filter(call => call.method === "POST")).toHaveLength(1);
 });
 
+for (const mode of ["unrelated feedback", "inspection cooldown"] as const) {
+  test(`focused Archive inspection isolates ${mode}`, async ({ page }) => {
+    const calls = await start(page, "workshop-sources-append-unknown");
+    const now = Date.parse("2026-01-03T12:00:00Z");
+    const archivePath = "**/api/playlist/target/pair/archive";
+    const error = (message: string) => ({
+      success: false, category: "error", error_code: "source_unavailable", message, retryable: false,
+    });
+    let releaseInspection = () => {};
+    const inspectionGate = new Promise<void>(resolve => { releaseInspection = resolve; });
+    let inspections = 0;
+    let archiveWrites = 0;
+    await page.route(archivePath, async route => {
+      if (!route.request().postDataJSON()?.inspect_only) {
+        archiveWrites++;
+        return route.fallback();
+      }
+      expect(route.request().headers()["idempotency-key"]).toBeUndefined();
+      inspections++;
+      if (inspections !== 1) return route.fallback();
+      await inspectionGate;
+      return mode === "inspection cooldown"
+        ? route.fulfill({ status: 429, headers: { "Retry-After": "3" }, json: error("Archive inspection is rate limited.") })
+        : route.fulfill({ status: 502, body: "Archive inspection response was unreadable." });
+    });
+    await page.locator("[data-occurrence]").first().locator("[data-row-actions]").click();
+    await page.getByRole("button", { name: "Remove from draft", exact: true }).click();
+    await confirmArchive(page);
+    await page.getByRole("button", { name: "Review changes", exact: true }).click();
+    await panel(page).getByRole("button", { name: "Save to Spotify", exact: true }).click();
+    await expect(panel(page).getByRole("button", { name: "Review Archive update" })).toBeVisible();
+
+    let releaseEarlier = () => {};
+    if (mode === "unrelated feedback") {
+      const earlierPath = "**/api/schedules/latest-results";
+      const earlierGate = new Promise<void>(resolve => { releaseEarlier = resolve; });
+      let reads = 0;
+      await page.route(earlierPath, async route => {
+        reads++;
+        if (reads === 1)
+          return route.fulfill({ status: 502, json: error("Earlier routine error.") });
+        await earlierGate;
+        return route.fulfill({ status: 502, json: error("Late routine error.") });
+      });
+      await close(page);
+      await open(page, "Routines");
+      await expect(panel(page).getByText("Earlier routine error.", { exact: true })).toBeVisible();
+      const started = page.waitForRequest(earlierPath);
+      await panel(page).getByRole("button", { name: "Refresh routines", exact: true }).click();
+      await started;
+      await close(page);
+      await page.getByRole("button", { name: "Review save results", exact: true }).click();
+    } else {
+      await page.clock.setFixedTime(now);
+    }
+
+    await panel(page).getByRole("button", { name: "Review Archive update", exact: true }).click();
+    const focused = panel(page), inspect = focused.getByRole("button", { name: "Inspect captured source" });
+    const inspecting = page.waitForRequest(request =>
+      request.url().endsWith("/pair/archive") && request.postDataJSON()?.inspect_only === true,
+    );
+    await inspect.click();
+    await inspecting;
+    try {
+      if (mode === "unrelated feedback") {
+        await expect(focused.getByText("Earlier routine error.", { exact: true })).toHaveCount(0);
+        releaseEarlier();
+        await expect(page.getByText("Late routine error.", { exact: true })).toBeAttached();
+        await expect(focused.getByText("Late routine error.", { exact: true })).toHaveCount(0);
+      }
+    } finally {
+      releaseEarlier();
+      releaseInspection();
+    }
+    if (mode === "inspection cooldown") {
+      await expect(focused.getByText("Wait 3 seconds before another request.", { exact: true })).toBeVisible();
+      await expect(inspect).toBeDisabled();
+      await expect(focused.getByRole("heading", { name: "Current inspection" })).toHaveCount(0);
+      expect(inspections).toBe(1);
+      await page.clock.setSystemTime(now + 3200);
+      await expect(inspect).toBeEnabled();
+      expect(inspections).toBe(1);
+      await inspect.click();
+      await expect(focused.getByRole("heading", { name: "Current inspection" })).toBeVisible();
+      expect(inspections).toBe(2);
+    } else {
+      await expect(focused.locator(".sh-sources-error")).toContainText(/response|JSON/i);
+    }
+    await expect(focused.getByRole("link", { name: /View save #6001 in Activity/ })).toBeVisible();
+    await expect(focused.getByRole("link", { name: /Open source operation #6002/ }))
+      .toHaveAttribute("href", "/activity#run-6002");
+    await expect(focused.getByRole("button", { name: /Finish|Check the same|Review failed/ })).toHaveCount(0);
+    expect(archiveWrites).toBe(1);
+    expect(calls.filter(call => call.path.endsWith("/commit"))).toHaveLength(1);
+  });
+}
+
 test("unknown archive append keeps its saved target and separate inspection never invents settlement", async ({
   page,
 }) => {

@@ -71,6 +71,7 @@ const initial = <T>(value: T): ReadState<T> => ({
 });
 const message = (e: unknown) =>
   e instanceof Error ? e.message : "This action could not be confirmed.";
+type ReportStepError = (error: string) => void;
 export function createSourcesController(
   c: WorkshopController,
   options: {
@@ -1460,7 +1461,31 @@ export function createSourcesController(
           admission.conclusiveRefusal !== undefined))
     );
   }
-  async function reviewRetry(id: string) {
+  function currentStep(retained: RetainedTask, epoch: number) {
+    return (
+      epoch === accessEpoch && active() &&
+      state.retained.some((item) =>
+        item.targetOperationId === retained.targetOperationId &&
+        item.task.id === retained.task.id && item.task.key === retained.task.key,
+      )
+    );
+  }
+  function reportStepFailure(
+    retained: RetainedTask,
+    epoch: number,
+    e: unknown,
+    reportError?: ReportStepError,
+  ) {
+    if (epoch !== accessEpoch || !active()) return;
+    const current = currentStep(retained, epoch);
+    const { error, retryUntil } = errorPatch(e);
+    update({
+      retryUntil: Math.max(retryUntil, state.retryUntil),
+      ...(current && !reportError ? { error } : {}),
+    });
+    if (current) reportError?.(error);
+  }
+  async function reviewRetry(id: string, reportError?: ReportStepError) {
     const retained = state.retained.find((x) => x.task.id === id);
     if (
       !retained ||
@@ -1470,13 +1495,14 @@ export function createSourcesController(
       cooling()
     )
       return false;
-    update({ busy: true, error: "" });
+    const epoch = accessEpoch;
+    update({ busy: true, ...(!reportError ? { error: "" } : {}) });
     try {
       const context = await client.sourceContext(
         retained.task.kind === "raid_promotion",
         retained.task.kind !== "raid_promotion",
       );
-      assertActor();
+      if (!currentStep(retained, epoch)) return false;
       const bound =
         retained.task.kind === "raid_promotion"
           ? context.raid
@@ -1492,7 +1518,7 @@ export function createSourcesController(
       )
         throw Error("The original source changed. Inspect its current tracks before making new changes.");
       const current = await c.client.current();
-      assertActor();
+      if (!currentStep(retained, epoch)) return false;
       if (
         current.track_uris.length !==
           retained.task.body.target_track_uris.length ||
@@ -1548,7 +1574,7 @@ export function createSourcesController(
       stagingListeners.forEach((fn) => fn());
       return true;
     } catch (e) {
-      update(errorPatch(e));
+      reportStepFailure(retained, epoch, e, reportError);
       return false;
     } finally {
       update({ busy: false });
@@ -1857,16 +1883,21 @@ export function createSourcesController(
     );
     return submit(a.id);
   }
-  async function inspect(id: string) {
-    const t = state.retained.find((x) => x.task.id === id);
-    if (!t || !active() || cooling()) return;
+  const inspecting = new Set<string>();
+  async function inspect(id: string, reportError?: ReportStepError) {
+    const retained = state.retained.find((x) => x.task.id === id);
+    if (!retained || !active() || cooling() || inspecting.has(id)) return;
+    const epoch = accessEpoch;
+    inspecting.add(id);
     try {
-      const result = await client.inspect(t.task);
-      assertActor();
+      const result = await client.inspect(retained.task);
+      if (!currentStep(retained, epoch)) return;
       patchTask(id, { inspection: result });
-      update({ message: result.message, error: "" });
+      if (!reportError) update({ message: result.message, error: "" });
     } catch (e) {
-      update(errorPatch(e));
+      reportStepFailure(retained, epoch, e, reportError);
+    } finally {
+      inspecting.delete(id);
     }
   }
   async function loadRoutines() {

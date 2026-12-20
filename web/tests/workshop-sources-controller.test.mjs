@@ -554,6 +554,40 @@ test("an authorized source chain dispatches once, and unrelated operation observ
   assert.equal(h.calls.filter((x) => x.path.endsWith("/finalize")).length, 1);
 });
 
+test("a retained source inspection applies Retry-After and guards direct repeat calls", async () => {
+  let inspections = 0;
+  const h = await harness((path, init) => {
+    if (!path.endsWith("/finalize")) return null;
+    assert.equal(JSON.parse(init.body).inspect_only, true);
+    assert.equal(new Headers(init.headers).get("idempotency-key"), null);
+    inspections++;
+    return json({
+      success: false,
+      category: "error",
+      message: "Wait before inspecting this source.",
+      error_code: "rate_limited",
+    }, 429, { "Retry-After": "3" });
+  });
+  await h.t.initialize();
+  await h.t.stagePending([7]);
+  const staging = h.t.snapshot(), desired = h.c.getSnapshot().working.map((x) => x.uri);
+  const sourceReview = await h.t.prepareReview({
+    staging, desired,
+    sourceContext: { target: { id: "target", name: "Target" }, raid: null, archive: null },
+  });
+  h.t.targetConfirmed({
+    operationId: 2001, sourceReview, staging, savedTrackUris: desired, recovered: true,
+  });
+  const before = h.t.getSnapshot().retained[0], began = Date.now();
+  const inspecting = h.t.inspect(before.task.id);
+  await h.t.inspect(before.task.id);
+  await inspecting;
+  assert.ok(h.t.getSnapshot().retryUntil >= began + 3000);
+  await h.t.inspect(before.task.id);
+  assert.equal(inspections, 1);
+  assert.deepEqual(h.t.getSnapshot().retained[0], before);
+});
+
 test("a blocking operation is observed separately and can never become the original dismissal receipt", async () => {
   const h = await harness((path) =>
     path.endsWith("/dismiss")

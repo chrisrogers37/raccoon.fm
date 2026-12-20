@@ -340,8 +340,26 @@ export function Continuations({
   selection?: StepSelection;
 }) {
   const { t, state } = useSources(c);
-  const [acted, setActed] = useState(false);
+  const [feedback, setFeedback] = useState<{
+    taskId: string; pending: boolean; error: string;
+  } | null>(null);
+  const focusedFeedback = selection && feedback?.taskId === selection.id ? feedback : null;
+  async function readStep(id: string, read: typeof t.inspect | typeof t.reviewRetry) {
+    if (!selection) {
+      await read(id);
+      return;
+    }
+    const request = { taskId: id, pending: true, error: "" };
+    setFeedback(request);
+    let error = "";
+    try {
+      await read(id, (message) => { error = message; });
+    } finally {
+      setFeedback((current) => current === request ? { ...request, pending: false, error } : current);
+    }
+  }
   const wait = useRetry(selection ? state.retryUntil : 0);
+  const controlsDisabled = wait > 0 || focusedFeedback?.pending === true;
   const selected = selection && selectedStep(state, selection);
   if (selection && !selected) {
     return (
@@ -381,9 +399,9 @@ export function Continuations({
       {wait > 0 && (
         <p role="status">Wait {wait} {wait === 1 ? "second" : "seconds"} before another request.</p>
       )}
-      {selection && acted && state.error && (
+      {focusedFeedback?.error && (
         <p role="status" className="sh-sources-error">
-          {state.error}
+          {focusedFeedback.error}
         </p>
       )}
       {items.map((item) => (
@@ -420,7 +438,7 @@ export function Continuations({
           )}
           {item.phase === "ready" && !blocked && (
             <Button
-              disabled={wait > 0}
+              disabled={controlsDisabled}
               onClick={(event) => {
                 // A second click on Review can land on the newly opened action.
                 if (selection && event.detail > 1) return;
@@ -432,12 +450,11 @@ export function Continuations({
           )}
           {t.canReviewRetry(item.task.id) && (!selection || item.phase !== "unknown") && (
             <Button
-              disabled={wait > 0}
+              disabled={controlsDisabled}
               variant="secondary"
               busy={state.busy}
               onClick={() => {
-                if (selection) setActed(true);
-                void t.reviewRetry(item.task.id);
+                void readStep(item.task.id, t.reviewRetry);
               }}
             >
               Review failed cleanup again
@@ -445,11 +462,10 @@ export function Continuations({
           )}
           {!["ready", "complete"].includes(item.phase) && (
             <Button
-              disabled={wait > 0}
+              disabled={controlsDisabled}
               variant="secondary"
               onClick={() => {
-                if (selection) setActed(true);
-                void t.inspect(item.task.id);
+                void readStep(item.task.id, t.inspect);
               }}
             >
               Inspect captured source
