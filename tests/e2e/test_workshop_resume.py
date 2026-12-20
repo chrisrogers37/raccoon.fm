@@ -29,9 +29,17 @@ def _move_last_to_front(page):
     _move(page, draft_rows(page).last, 1)
 
 
+def _open_preferences(page):
+    page.get_by_role("button", name="Playlist tools", exact=True).click()
+    return _panel(page)
+
+
 def _enable_recovery(page):
-    page.get_by_role("button", name="Keep drafts here", exact=True).click()
-    expect(page.get_by_text("Browser recovery is on for this sign-in.", exact=True)).to_be_visible()
+    panel = _open_preferences(page)
+    expect(panel.get_by_text("Keep unfinished orders on this trusted browser", exact=False)).to_be_visible()
+    panel.get_by_role("button", name="Keep drafts here", exact=True).click()
+    expect(panel.get_by_text("Browser recovery is on for this sign-in.", exact=True)).to_be_visible()
+    close_tool(page)
 
 
 def _review_and_send(page):
@@ -116,7 +124,9 @@ def test_workshop_save_still_works_when_browser_storage_is_denied_before_opt_in(
         visit.log_in()
         page = visit.page
         page.goto(WORKSHOP)
-        expect(page.get_by_text("Browser storage is unavailable.", exact=False)).to_be_visible()
+        panel = _open_preferences(page)
+        expect(panel.get_by_text("Browser storage is unavailable.", exact=False)).to_be_visible()
+        close_tool(page)
         _move_last_to_front(page)
         desired = _uris(page)
         assert desired != fake.uris(TARGET)
@@ -126,10 +136,11 @@ def test_workshop_save_still_works_when_browser_storage_is_denied_before_opt_in(
         visit.close()
 
 
-@pytest.mark.parametrize("accepted", [True, False], ids=["accepted", "uncertain"])
+@pytest.mark.parametrize("outcome", ["accepted", "accepted-same-tab", "uncertain"])
 def test_workshop_browser_save_fence_survives_lost_admission_reply(
-    alice, fake, recovery_browser, accepted, record_property,
+    alice, fake, recovery_browser, outcome, record_property,
 ):
+    accepted = outcome != "uncertain"
     visit = Visit(recovery_browser, "desktop")
     try:
         visit.log_in()
@@ -156,16 +167,20 @@ def test_workshop_browser_save_fence_survives_lost_admission_reply(
         with page.expect_response(lambda response: response.url == COMMIT, timeout=60000) as reply:
             _review_and_send(page)
         assert reply.value.status == 502
-        page.close()
-
-        page = visit.context.new_page()
-        page.goto(WORKSHOP)
+        if outcome == "accepted-same-tab":
+            close_tool(page)
+        else:
+            page.close()
+            page = visit.context.new_page()
+            page.goto(WORKSHOP)
         check = page.get_by_role("button", name="Check save status", exact=True)
         expect(check).to_be_visible()
         expect(page.get_by_role("button", name="Resume draft", exact=True)).to_have_count(0)
         check.click()
         if accepted:
-            expect(page.get_by_text("Browser recovery is on for this sign-in.", exact=True)).to_be_visible()
+            panel = _open_preferences(page)
+            expect(panel.get_by_text("Browser recovery is on for this sign-in.", exact=True)).to_be_visible()
+            close_tool(page)
             assert len(admissions) == 1
             assert fake.uris(TARGET) == desired
             observed = len(_writes(fake, cursor))

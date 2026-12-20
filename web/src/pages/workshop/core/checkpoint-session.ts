@@ -6,12 +6,18 @@ import type { WorkshopState } from "./types.ts";
 
 type Store = ReturnType<typeof checkpointStore>;
 type Entry = Extract<CheckpointRead, { version: CheckpointVersion }>;
-type LocalSubmission = { key: string; version: CheckpointVersion; previous: View };
+type LocalSubmission = { key: string; version: CheckpointVersion; previous: View; live: boolean };
 type View = {
   mode: "checking" | "off" | "ready" | "kept" | "offer" | "review" | "warning";
   message?: string;
   entry?: Entry;
   covered?: number;
+  preferenceOnly?: boolean;
+};
+type CompletedEdit = Pick<WorkshopState, "baseline" | "working" | "baselineSnapshotId" | "staging" | "revision"> & {
+  clean: boolean;
+  mixed: boolean;
+  focusSlot: number;
 };
 const checking: View = { mode: "checking" };
 
@@ -28,6 +34,7 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
   let view = checking;
   let store: Store | null = null;
   let proofNow: (() => BrowserProof | null) | null = null;
+  let consentProbe: Store | null = null;
   let version: CheckpointVersion | null = null;
   let ownsVersion = false;
   let enabled = false;
@@ -38,15 +45,16 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
   let replaceEarlier = false;
   let queue = Promise.resolve();
   let editTicket = 0;
+  let pendingEdits: CompletedEdit[] = [];
   let submission: LocalSubmission | null = null;
-  let advancedSubmission: LocalSubmission | null = null;
+  const holdsDraft = () => retained || submission?.live === true;
 
   const set = (next: View) => {
     view = next;
     listeners.forEach(fn => fn());
   };
-  function warn(message: string) {
-    set({ mode: "warning", message, ...(view.entry && { entry: view.entry }) });
+  function warn(message: string, preferenceOnly = false) {
+    set({ mode: "warning", message, preferenceOnly, ...(view.entry && { entry: view.entry }) });
   }
   function afterWrites<T>(run: () => Promise<T>) {
     const result = queue.then(run);
@@ -72,10 +80,7 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
   function observe(entry: Entry) {
     // The conditional revision is authoritative even if another tab settles
     // the request before this editor receives its original operation receipt.
-    if (submission && !sameCheckpoint(submission.version, entry.version)) {
-      advancedSubmission = submission;
-      submission = null;
-    }
+    if (submission?.live && !sameCheckpoint(submission.version, entry.version)) submission.live = false;
     if (version && !sameCheckpoint(version, entry.version) && dirty()) {
       ownsVersion = false;
       retained = entry.kind !== "empty";
@@ -86,7 +91,7 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
     }
     if (entry.kind === "empty" && !ownsVersion && dirty() && version) return;
     if (ownsVersion && version && sameCheckpoint(version, entry.version)) {
-      if (submission || entry.kind === "submission") set({ mode: "review", entry });
+      if (submission?.live || entry.kind === "submission") set({ mode: "review", entry });
       else if (incomplete) warn("Only the earlier order is kept. Source changes stay in this tab.");
       else if (retained) set({ mode: "kept", entry, ...(view.covered !== undefined && { covered: view.covered }) });
       else set({ mode: "ready" });
@@ -101,7 +106,8 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
       if (store !== active || !current()) return;
       authorityPending = false;
       if (consent.kind === "off") {
-        enabled = retained || !!submission;
+        pendingEdits = [];
+        enabled = holdsDraft();
         if (enabled) {
           warn("Browser recovery could not verify the previously kept draft.");
           return;
@@ -112,7 +118,8 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
         return;
       }
       if (consent.kind !== "enabled") {
-        warn("Browser storage is unavailable. Keep this tab open to retain your edits.");
+        pendingEdits = [];
+        warn("Browser storage is unavailable. Keep this tab open to retain your edits.", !holdsDraft());
         return;
       }
       enabled = true;
@@ -123,12 +130,16 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
         return;
       }
       observe(entry);
+      const waiting = pendingEdits;
+      pendingEdits = [];
+      if (!enable && entry.kind === "empty" && ownsVersion) {
+        for (const edit of waiting) recordEdit(active, edit);
+      }
     });
   }
   function connect(proof: BrowserProof, current: () => BrowserProof | null) {
     const active = checkpointStore(proof, current);
-    authorityTicket++;
-    authorityPending = true;
+    suspendAuthority();
     store = active;
     proofNow = current;
     void open(active, current);
@@ -144,13 +155,19 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
   function suspendAuthority() {
     authorityTicket++;
     authorityPending = true;
+    consentProbe = null;
   }
   async function inspectUnverifiedAuthority(proof: BrowserProof, current: () => BrowserProof | null) {
-    const ticket = ++authorityTicket;
-    const consent = await checkpointStore(proof, current).visit();
+    suspendAuthority();
+    const ticket = authorityTicket;
+    const active = checkpointStore(proof, current);
+    const consent = await active.visit();
     if (ticket !== authorityTicket || !current()) return;
-    enabled = consent.kind === "enabled" || retained || !!submission;
+    consentProbe = active;
+    pendingEdits = [];
+    enabled = consent.kind === "enabled" || holdsDraft();
     authorityPending = false;
+    warn("Browser recovery could not confirm your access. Reopen Workshop to try again.", true);
   }
   function enable() {
     if (store && proofNow) return open(store, proofNow, true);
@@ -159,12 +176,25 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
     if (store && proofNow) return open(store, proofNow);
   }
   function capture(clean: boolean, key?: string, unsupported = false) {
-    const active = store;
-    if (!active || !version || !ownsVersion || view.mode === "review") return;
     const { baseline, working, baselineSnapshotId, staging, revision, sourceError } = state();
-    const ticket = ++editTicket;
     const mixed = unsupported || !!sourceError || staging.length > 0;
     const focusSlot = key === undefined ? -1 : working.findIndex(row => row.key === key);
+    const edit = { baseline, working, baselineSnapshotId, staging, revision, clean, mixed, focusSlot };
+    if (authorityPending || (store && enabled && !version)) {
+      // Keep at most the latest safe edit and the first unsupported successor.
+      // They may only enter an empty slot belonging to previously opted-in storage.
+      if (pendingEdits.at(-1)?.mixed) return;
+      if (mixed) {
+        pendingEdits.push(edit);
+        warn("Inbox and Archive changes stay in this tab.");
+      } else pendingEdits = [edit];
+      return;
+    }
+    if (store && version && ownsVersion && view.mode !== "review") recordEdit(store, edit);
+  }
+  function recordEdit(active: Store, edit: CompletedEdit) {
+    const { baseline, working, baselineSnapshotId, staging, revision, clean, mixed, focusSlot } = edit;
+    const ticket = ++editTicket;
     if (mixed) warn("Inbox and Archive changes stay in this tab.");
     else if (!incomplete || replaceEarlier) set({ mode: "checking" });
     void afterWrites(async () => {
@@ -229,7 +259,7 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
   function retire() {
     const active = store;
     void afterWrites(async () => {
-      if (!active || store !== active || !ownsVersion || !version || !retained || submission) return;
+      if (!active || store !== active || !ownsVersion || !version || !retained || submission?.live) return;
       const result = await active.deleteNow(playlist, version);
       if (result.kind === "committed") install({ kind: "empty", version: result.version });
       else warn("The earlier browser order could not be removed.");
@@ -254,13 +284,20 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
   ) {
     return afterWrites(async () => {
       if (!valid()) return false;
-      // Recovery is optional until this editor has observed browser consent.
       if (authorityPending) return false;
-      if (!enabled) return true;
       const active = store;
-      if (!version || submission) return false;
-      if (!active) return !retained;
-      if (!ownsVersion || !retained) {
+      // Another tab may have enabled recovery since this editor checked.
+      // Broadcast is only a view notification, never proof that a slot is empty.
+      if (!enabled) {
+        const probe = active ?? consentProbe;
+        if (!probe) return false;
+        const consent = await probe.visit();
+        if (!valid() || authorityPending || probe !== (store ?? consentProbe)) return false;
+        if (consent.kind !== "enabled") return !holdsDraft();
+        enabled = true;
+      }
+      if (!active || submission?.live) return false;
+      if (!ownsVersion || !retained || !version) {
         const latest = await read(active);
         if (!valid() || active !== store) return false;
         if (latest.kind === "submission") {
@@ -274,7 +311,7 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
         // A separate editor may save its own reviewed draft. It cannot change
         // another tab's order record or adopt its compare-and-swap version.
         if ("version" in latest) return true;
-        if (latest.kind === "unavailable" && !retained) return true;
+        if (latest.kind === "unavailable" && version && !holdsDraft()) return true;
         warn("Browser storage could not verify the kept draft. Restore storage access and check it again.");
         return false;
       }
@@ -287,7 +324,7 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
         return false;
       }
       version = result.version;
-      submission = { key: request.key, version, previous: view };
+      submission = { key: request.key, version, previous: view, live: true };
       set({ mode: "review", entry: { kind: "submission", version, submission: request } });
       return true;
     });
@@ -296,8 +333,7 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
     const active = store;
     void afterWrites(async () => {
       if (!active || active !== store) return;
-      const local = submission ?? advancedSubmission;
-      const original = local?.key === key ? local : null;
+      const original = submission?.key === key ? submission : null;
       const pending = original ?? (view.entry?.kind === "submission"
         ? { key: view.entry.submission.key, version: view.entry.version } : null);
       if (pending?.key !== key) return;
@@ -305,7 +341,7 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
       if (result.kind === "conflict") {
         const latest = await read(active);
         if (store !== active || !("version" in latest)) return;
-        const successor = original?.version && {
+        const successor = original && {
           ...original.version,
           revision: original.version.revision + 1,
         };
@@ -313,7 +349,7 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
             (saved ? latest.kind === "empty" : latest.kind !== "empty" && latest.kind !== "submission")) {
           // A different tab resolved the same marker. The original editor's
           // receipt authorizes using that resolved slot, never a newer one.
-          submission = advancedSubmission = null;
+          submission = null;
           install(latest);
           if (!saved && original) {
             ownsVersion = true;
@@ -325,7 +361,7 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
         return;
       }
       if (result.kind !== "committed") return;
-      submission = advancedSubmission = null;
+      submission = null;
       version = result.version;
       if (saved) install({ kind: "empty", version });
       else if (original && ownsVersion) {

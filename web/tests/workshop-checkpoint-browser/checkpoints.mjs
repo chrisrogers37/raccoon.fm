@@ -656,3 +656,46 @@ test("an editor waits for initial recovery authority and saves normally after ve
   assert.equal(await page.evaluate(() => fenceEditor("consent-is-off")), true);
   assert.equal(empty.revision, 0);
 });
+
+test("a tab with cached consent off checks another tab's fence before a save", async t => {
+  const context = await isolated(t);
+  const a = await tab(context, {}, 3);
+  await a.evaluate(async () => {
+    Object.defineProperty(window, "BroadcastChannel", { value: undefined });
+    await connectEditor();
+  });
+  await a.waitForFunction(() => editor.getSnapshot().mode === "off");
+  const b = await tab(context, {}, 3);
+  await optIn(b);
+  await b.evaluate(() => connectEditor());
+  await b.waitForFunction(() => editor.getSnapshot().mode === "ready");
+  await b.evaluate(() => edit());
+  await b.waitForFunction(() => editor.getSnapshot().mode === "kept");
+  assert.equal(await b.evaluate(() => fenceEditor("original-in-other-tab")), true);
+
+  assert.equal(await a.evaluate(async () => {
+    edit();
+    return fenceEditor("duplicate", async () => { throw new Error("The order must match before preflight"); });
+  }), false);
+  assert.equal((await b.evaluate(() => read())).submission.key, "original-in-other-tab");
+});
+
+test("an early edit enters a previously opted-in empty slot only", async t => {
+  for (const optedIn of [true, false]) {
+    const context = await isolated(t);
+    const page = await tab(context, {}, 3);
+    if (optedIn) await optIn(page);
+    await page.evaluate(async () => {
+      await connectEditor(false);
+      edit();
+      openEditor();
+    });
+    await page.waitForFunction(mode => editor.getSnapshot().mode === mode, optedIn ? "kept" : "off");
+    if (optedIn) {
+      assert.deepEqual((await page.evaluate(() => inspect())).sources, [2, 0, 1]);
+    } else {
+      await page.evaluate(() => editor.enable());
+      assert.equal((await page.evaluate(() => inspect())).kind, "empty");
+    }
+  }
+});

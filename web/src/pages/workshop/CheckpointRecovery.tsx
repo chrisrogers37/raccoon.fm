@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Link } from "react-router";
 import { useServices } from "../../auth/SessionProvider";
 import { useProofReadAuthority } from "../../auth/useProofReadAuthority";
@@ -11,6 +11,37 @@ import "./checkpoint-recovery.css";
 function useCheckpointView(c: WorkshopController) {
   const store = c.checkpoints;
   return useSyncExternalStore(store.subscribe, store.getSnapshot);
+}
+
+export function CheckpointPreference({ c }: { c: WorkshopController }) {
+  const view = useCheckpointView(c);
+  const [busy, setBusy] = useState(false);
+  const status = useRef<HTMLParagraphElement>(null);
+  if (!c.grant) return null;
+  if (view.mode === "off") return (
+    <>
+      <p className="sh-caption sh-text-muted">
+        Keep unfinished orders on this trusted browser for 7 days during this sign-in.
+      </p>
+      <Button variant="secondary" busy={busy} onClick={event => {
+        const trigger = event.currentTarget;
+        setBusy(true);
+        void Promise.resolve(c.checkpoints.enable()).finally(() => {
+          setBusy(false);
+          requestAnimationFrame(() => {
+            if (!trigger.isConnected && document.activeElement === document.body)
+              status.current?.focus({ preventScroll: true });
+          });
+        });
+      }}>Keep drafts here</Button>
+    </>
+  );
+  if (view.mode === "ready" || view.preferenceOnly) return (
+    <p role="status" className="sh-caption sh-text-muted" ref={status} tabIndex={-1}>
+      {view.mode === "ready" ? "Browser recovery is on for this sign-in." : view.message}
+    </p>
+  );
+  return null;
 }
 
 export function CheckpointRecovery({ c, ready }: { c: WorkshopController; ready: boolean }) {
@@ -49,9 +80,7 @@ export function CheckpointRecovery({ c, ready }: { c: WorkshopController; ready:
     return c.checkpoints.connect(proof, current);
   }, [failed, signal, workspace, c, store]);
 
-  if (authority.failed)
-    return <Button variant="secondary" onClick={() => authority.recheck()}>Check browser order access</Button>;
-  if (!signal || workspace === null || !ready || signal.aborted) return null;
+  if (!signal || workspace === null || !ready || signal.aborted || view.preferenceOnly) return null;
   const entry = view.entry;
   const order = view.mode === "offer" && entry?.kind === "order" ? entry : null;
   const operation = entry?.kind === "submission" ? entry.submission : null;
@@ -105,18 +134,16 @@ export function CheckpointRecovery({ c, ready }: { c: WorkshopController; ready:
   });
 
   let status = view.message;
-  if (view.mode === "ready") status = "Browser recovery is on for this sign-in.";
   if (view.mode === "kept") status = "Draft kept on this browser for 7 days.";
   if (entry?.kind === "unverified") status = "The browser order could not be matched to this Spotify version.";
   if (entry?.kind === "staged-only") status = "No earlier order was kept. Check Inbox and Archive separately.";
   if (operation) status = "An earlier save still needs verification. You can review a different order while this draft stays protected.";
   const edits = order ? describeEdits(c.getSnapshot().baseline, order.rows) : null;
 
-  if (view.mode === "checking" && !expected && !message) return null;
+  if (!(status || order || expected || operation || message)) return null;
   return (
     <aside className="sh-checkpoint" aria-label="Browser draft recovery">
       <div className="sh-checkpoint-copy">
-        {view.mode === "off" && <p>Keep drafts here for 7 days during this sign-in.</p>}
         {status && <p role="status">{status}</p>}
         {order && edits && (
           <>
@@ -138,11 +165,8 @@ export function CheckpointRecovery({ c, ready }: { c: WorkshopController; ready:
         )}
         {message && <p role="status">{message}</p>}
       </div>
-      {(view.mode === "off" || order || expected || operation || view.mode === "warning") && (
+      {(order || expected || operation || view.mode === "warning") && (
         <div className="sh-checkpoint-actions">
-          {view.mode === "off" && <Button variant="secondary" busy={busy} onClick={() => void perform(async () => {
-            await c.checkpoints.enable();
-          })}>Keep drafts here</Button>}
           {order && <Button disabled={busy || c.hasRetainedWork()}
             onClick={event => void resume(event.currentTarget)}>
             {order.coverage === "incomplete" ? "Resume earlier draft" : "Resume draft"}

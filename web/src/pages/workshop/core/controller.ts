@@ -1591,6 +1591,19 @@ export function createWorkshopController(
       const operation = await api.getOperation(id);
       if (signal.aborted || !accessConfirmed() || operation.kind !== "workshop_commit" ||
           !operation.targets.includes(playlistId)) return null;
+      const original = state.receipt;
+      if (original?.status === "unknown" && original.review.kind === "commit" &&
+          original.review.key === submission.key &&
+          admissions.getSnapshot().get(submission.key)?.status === "unknown") {
+        // This read proves the original admission. Reattach its result without
+        // dispatching another target request or starting new source writes.
+        recovered.set(operation.id, { watchingBaseline: true });
+        atomic(() => {
+          update({ receipt: { ...original, status: "accepted", operationId: operation.id, operation } });
+          admissions.accept(submission.key, operation);
+          reconcileReceipt();
+        });
+      }
       if (verifiedNoWrite(operation)) {
         checkpoints.resolve(submission.key, false);
       } else if (operation.state === "succeeded" && operation.result?.success === true) {

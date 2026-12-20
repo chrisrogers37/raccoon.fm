@@ -37,7 +37,7 @@ import {
 import { NamedDrafts } from "./NamedDrafts";
 import { HoldReviewLink, PlaylistHold } from "./PlaylistHold";
 import { PlaylistPicker } from "./PlaylistPicker";
-import { CheckpointRecovery } from "./CheckpointRecovery";
+import { CheckpointPreference, CheckpointRecovery } from "./CheckpointRecovery";
 import { useDraftDecision } from "./DraftDecision";
 import "./workshop.css";
 const noTools: readonly WorkshopTool[] = [];
@@ -463,6 +463,7 @@ export function WorkshopPage({
               >
                 Saved drafts
               </Button>
+              <CheckpointPreference c={c} />
               <Button
                 variant="secondary"
                 onClick={() => {
