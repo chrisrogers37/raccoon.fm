@@ -7,7 +7,9 @@ import {
 import { isDraftMap } from "./draft-identity.ts";
 import type { Occurrence } from "./types.ts";
 
-export type CheckpointEdit = Omit<Parameters<typeof encodeCheckpoint>[0], "scope" | "generation">;
+export type CheckpointEdit = Omit<Parameters<typeof encodeCheckpoint>[0], "scope" | "generation"> & {
+  readonly focusSlot?: number | undefined;
+};
 
 export type StoredOrder = {
   readonly version: 1;
@@ -17,6 +19,7 @@ export type StoredOrder = {
   readonly baselineCount: number;
   readonly fingerprint: string;
   readonly requiresSnapshot: boolean;
+  readonly focusSlot?: number | undefined;
 };
 
 const fields = ["version", "generation", "order", "sources", "baselineCount", "fingerprint", "requiresSnapshot"];
@@ -30,12 +33,14 @@ function boundedArray(value: unknown): value is unknown[] {
 
 /** Checks the stored shape. Restore separately verifies the proof against current data. */
 export function isStoredOrder(value: unknown): value is StoredOrder {
-  if (!record(value) || Reflect.ownKeys(value).length !== fields.length ||
+  if (!record(value) || Reflect.ownKeys(value).length !== fields.length + Number(Object.hasOwn(value, "focusSlot")) ||
       !fields.every(field => Object.hasOwn(value, field)) || value.version !== 1 ||
       !count(value.generation) || typeof value.requiresSnapshot !== "boolean" ||
       !boundedArray(value.order) || !boundedArray(value.sources))
     return false;
 
+  if (Object.hasOwn(value, "focusSlot") &&
+      (!count(value.focusSlot) || value.focusSlot >= value.order.length)) return false;
   for (const uri of value.order) if (!trackURI(uri)) return false;
   return isDraftMap({
     version: 1,
@@ -62,6 +67,7 @@ export async function encodeStoredOrder(
     baselineCount: checkpoint.map.baseline_count,
     fingerprint: checkpoint.map.fingerprint,
     requiresSnapshot: checkpoint.map.snapshot_id !== null,
+    ...(edit.focusSlot !== undefined && { focusSlot: edit.focusSlot }),
   };
 }
 

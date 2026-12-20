@@ -443,6 +443,15 @@ class OperationRepository:
             return "check_playlist"
         return None
 
+    def workshop_recovery_blocked(self, workspace_id, playlist_id):
+        """Check whether a local order must stay in inspection."""
+        targets = [playlist_id]
+        with Session(self.engine) as storage:
+            return (
+                self._admission_blocker(storage, self._target_overlap(targets), targets, workspace_id)
+                is not None or self._unresolved_attention(storage, workspace_id, targets) is not None
+            )
+
     def _target_overlap(self, targets):
         if self._postgres:
             return cast(JobExecution.targets, JSONB).has_any(cast(list(targets), ARRAY(Text)))
