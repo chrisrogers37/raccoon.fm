@@ -1,0 +1,261 @@
+import { count, digest, id, record } from "../../../api/guards.ts";
+import { checkpointTransaction, readRequest } from "./checkpoint-db.ts";
+import {
+  encodeStoredOrder,
+  isStoredOrder,
+  restoreStoredOrder,
+  storageKey,
+  type CheckpointEdit,
+  type StoredOrder,
+} from "./checkpoint-record.ts";
+import type { CheckpointScope } from "./checkpoint.ts";
+import type { Occurrence } from "./types.ts";
+
+const lifetime = 7 * 24 * 60 * 60 * 1000;
+
+// The caller supplies fresh, verified login and independent consent evidence.
+// Local opt-in cannot supply this authority. No production caller is connected.
+export type BrowserProof = Omit<CheckpointScope, "playlistId"> & {
+  readonly consentEpoch: number;
+};
+
+type Consent = { epoch: number; activation: string | null };
+type Version = { readonly activation: string; readonly playlist: string; readonly revision: number };
+type Slot = {
+  revision: number;
+  order: StoredOrder | null;
+  incomplete: boolean;
+  editedAt?: number;
+};
+type Failure = { kind: "off" | "conflict" | "invalid" | "unavailable" | "incomplete" };
+type WriteResult = Failure | { kind: "committed"; version: Version };
+type ReadResult = Failure | { kind: "empty" | "staged-only" | "unverified"; version: Version } | {
+  kind: "order";
+  version: Version;
+  rows: Occurrence[];
+  editedAt: number;
+  coverage: "incomplete" | "complete";
+};
+
+function login(value: BrowserProof | null) {
+  return value && typeof value.actor === "string" && value.actor.trim() &&
+    id(value.workspaceId) && digest(value.grantScope) && id(value.consentEpoch)
+    ? { actor: value.actor, workspaceId: value.workspaceId, grantScope: value.grantScope }
+    : null;
+}
+
+function consent(value: unknown): Consent | null {
+  if (value === undefined) return null;
+  if (!record(value) || !id(value.epoch) ||
+      !(value.activation === null || (typeof value.activation === "string" && value.activation)))
+    throw new Error("Invalid local consent");
+  return { epoch: value.epoch, activation: value.activation };
+}
+
+const empty = (revision: number): Slot => ({ revision, order: null, incomplete: false });
+
+function readSlot(value: unknown): Slot {
+  if (value === undefined) return empty(0);
+  if (!record(value) || !id(value.revision) || typeof value.incomplete !== "boolean" ||
+      (value.order === null
+        ? (value.incomplete ? !count(value.editedAt) : value.editedAt !== undefined)
+        : !isStoredOrder(value.order) || !count(value.editedAt) ||
+          value.order.generation !== value.revision - Number(value.incomplete)))
+    throw new Error("Invalid local order");
+  return value as Slot;
+}
+
+function nextRevision(slot: Slot) {
+  if (!id(slot.revision + 1)) throw new Error("Checkpoint revision exhausted");
+  return slot.revision + 1;
+}
+
+// Remove the content but keep the version fence. A tab that once saw an empty
+// playlist must not be able to put a delayed first edit after deletion.
+async function sweep(orders: IDBObjectStore, now: number) {
+  const expired = orders.index("editedAt").openCursor(IDBKeyRange.upperBound(now - lifetime));
+  for (let cursor = await readRequest(expired); cursor; cursor = await readRequest(expired)) {
+    // Even an unreadable payload must age out. Only the revision survives.
+    const revision = cursor.value.revision;
+    if (id(revision) && id(revision + 1)) cursor.update(empty(revision + 1));
+    else cursor.update({ revision: null });
+    cursor.continue();
+  }
+}
+
+type Change =
+  | { kind: "delete"; version: Version }
+  | { kind: "stage"; version: Version }
+  | { kind: "write"; version: Version; order: StoredOrder; editedAt: number };
+
+export function checkpointStore(
+  proof: BrowserProof | null,
+  currentProof: () => BrowserProof | null,
+  now = Date.now,
+) {
+  const owner = login(proof);
+  const epoch = proof?.consentEpoch;
+  let suspended = false;
+  const current = () => {
+    if (suspended || !owner) return false;
+    const fresh = currentProof();
+    return !!fresh && fresh.actor === owner.actor &&
+      fresh.workspaceId === owner.workspaceId && fresh.grantScope === owner.grantScope &&
+      fresh.consentEpoch === epoch;
+  };
+  const ownerKey = () => storageKey(["owner", owner!.actor, owner!.workspaceId, owner!.grantScope]);
+
+  async function visit(enable = false): Promise<Failure | { kind: "enabled" }> {
+    try {
+      const key = current() ? await ownerKey() : null;
+      const result = await checkpointTransaction(async (settings, orders) => {
+        await sweep(orders, now());
+        if (!key || !epoch || !current()) return false;
+        const prior = consent(await readRequest(settings.get(key)));
+        if (!current()) return false;
+        if (prior && prior.epoch >= epoch) return prior.epoch === epoch && !!prior.activation;
+        if (!enable) return false;
+        orders.delete(IDBKeyRange.bound([key], [key, []]));
+        settings.put({ epoch, activation: crypto.randomUUID() }, key);
+        return true;
+      });
+      return { kind: result && current() ? "enabled" : "off" };
+    } catch {
+      return { kind: "unavailable" };
+    }
+  }
+
+  // Local suspension is immediate, including if the purge fails. A new opt-in
+  // requires a higher independently verified epoch. This never revokes remotely.
+  async function signOut(): Promise<Failure | { kind: "cleared" | "purge-failed" }> {
+    suspended = true;
+    if (!owner || !epoch) return { kind: "off" };
+    let fenced = false;
+    try {
+      const key = await ownerKey();
+      // Commit suspension first so a failed or interrupted purge cannot revive access.
+      fenced = await checkpointTransaction(async settings => {
+        const prior = consent(await readRequest(settings.get(key)));
+        if (prior && prior.epoch > epoch) return false;
+        settings.put({ epoch, activation: null }, key);
+        return true;
+      });
+      if (!fenced) return { kind: "conflict" };
+      const cleared = await checkpointTransaction(async (settings, orders) => {
+        const prior = consent(await readRequest(settings.get(key)));
+        if (prior?.epoch !== epoch || prior.activation !== null) return false;
+        orders.delete(IDBKeyRange.bound([key], [key, []]));
+        return true;
+      });
+      return { kind: cleared ? "cleared" : "conflict" };
+    } catch {
+      return { kind: fenced ? "purge-failed" : "unavailable" };
+    }
+  }
+
+  async function access(playlistId: string, change?: Change): Promise<
+    Failure | { kind: "slot"; slot: Slot; version: Version }
+  > {
+    if (!current()) return { kind: "off" };
+    if (!playlistId.trim() || playlistId.length > 255) return { kind: "invalid" };
+    const key = await ownerKey();
+    const playlist = await storageKey(["playlist", key, playlistId]);
+    const result = await checkpointTransaction(async (settings, orders) => {
+      const local = consent(await readRequest(settings.get(key)));
+      if (!local?.activation || local.epoch !== epoch || !current()) return "off";
+      const address = [key, playlist];
+      let slot = readSlot(await readRequest(orders.get(address)));
+      if (!current()) return "off";
+      const time = now();
+      if (slot.editedAt !== undefined) {
+        if (time < slot.editedAt) return "invalid";
+        if (time - slot.editedAt >= lifetime) {
+          slot = empty(nextRevision(slot));
+          orders.put(slot, address);
+        }
+      }
+      const activation = local.activation;
+      if (change) {
+        const expected = change.version;
+        if (expected.activation !== activation || expected.playlist !== playlist ||
+            expected.revision !== slot.revision) return "conflict";
+        const revision = nextRevision(slot);
+        if (change.kind === "delete") slot = empty(revision);
+        else if (slot.incomplete) return "incomplete";
+        else if (change.kind === "stage") {
+          slot = { revision, order: slot.order, incomplete: true, editedAt: slot.editedAt ?? time };
+        } else {
+          if (change.order.generation !== revision || !count(change.editedAt) ||
+              time < change.editedAt || time - change.editedAt >= lifetime ||
+              (slot.editedAt !== undefined && change.editedAt < slot.editedAt)) return "invalid";
+          slot = { revision, order: change.order, editedAt: change.editedAt, incomplete: false };
+        }
+        orders.put(slot, address);
+      }
+      return { slot, version: { activation, playlist, revision: slot.revision } };
+    });
+    if (!current()) return { kind: "off" };
+    return typeof result === "string" ? { kind: result } : { kind: "slot", ...result };
+  }
+
+  async function read(
+    playlistId: string,
+    baseline: readonly Occurrence[],
+    snapshot?: string,
+  ): Promise<ReadResult> {
+    try {
+      const entry = await access(playlistId);
+      if (entry.kind !== "slot") return entry;
+      const { slot, version } = entry;
+      if (!slot.order) return { kind: slot.incomplete ? "staged-only" : "empty", version };
+      const rows = await restoreStoredOrder(slot.order, {
+        scope: { ...owner!, playlistId }, baseline, snapshot, generation: slot.order.generation,
+      });
+      // The asynchronous proof ran outside the lock. Recheck before disclosure.
+      const latest = await access(playlistId);
+      if (latest.kind !== "slot") return latest;
+      if (latest.version.activation !== version.activation || latest.version.revision !== version.revision)
+        return { kind: "conflict" };
+      // Retain the conditional deletion handle even when the baseline has changed.
+      if (!rows) return { kind: "unverified", version };
+      return {
+        kind: "order", rows, version, editedAt: slot.editedAt!,
+        coverage: slot.incomplete ? "incomplete" : "complete",
+      };
+    } catch {
+      return { kind: "unavailable" };
+    }
+  }
+
+  async function update(playlistId: string, change: Change): Promise<WriteResult> {
+    try {
+      const result = await access(playlistId, { ...change, version: { ...change.version } });
+      return result.kind === "slot" ? { kind: "committed", version: result.version } : result;
+    } catch {
+      return { kind: "unavailable" };
+    }
+  }
+
+  async function write(playlistId: string, version: Version, edit: CheckpointEdit): Promise<WriteResult> {
+    try {
+      if (!owner || !current()) return { kind: "off" };
+      const editedAt = now();
+      const expected = { ...version };
+      const order = await encodeStoredOrder({ ...owner, playlistId }, expected.revision + 1, edit);
+      if (!order) return { kind: "invalid" };
+      return update(playlistId, { kind: "write", version: expected, order, editedAt });
+    } catch {
+      return { kind: "unavailable" };
+    }
+  }
+
+  return {
+    visit: () => visit(),
+    optIn: () => visit(true),
+    signOut,
+    read,
+    write,
+    markIncomplete: (playlistId: string, version: Version) => update(playlistId, { kind: "stage", version }),
+    deleteNow: (playlistId: string, version: Version) => update(playlistId, { kind: "delete", version }),
+  };
+}
