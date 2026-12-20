@@ -45,6 +45,9 @@ class AlbumSequenceShuffle(ShuffleAlgorithm):
         tracks: List[Dict[str, Any]],
         **kwargs,
     ) -> List[str]:
+        return [tracks[i]["uri"] for i in self.shuffle_indices(tracks, **kwargs)]
+
+    def shuffle_indices(self, tracks: List[Dict[str, Any]], **kwargs) -> List[int]:
         """
         Shuffle album order while keeping album tracks together.
 
@@ -54,25 +57,20 @@ class AlbumSequenceShuffle(ShuffleAlgorithm):
                 - shuffle_within_albums: "yes" or "no" (default "no").
 
         Returns:
-            List of shuffled track URIs.
+            Input positions, preserving each occurrence even when URIs repeat.
         """
         shuffle_within = kwargs.get("shuffle_within_albums", "no") == "yes"
-
-        uris = [t["uri"] for t in tracks if t.get("uri")]
-        if len(uris) <= 1:
-            return uris
 
         # Group tracks by album, preserving insertion order
         album_groups = defaultdict(list)
         album_order = []
-        for t in tracks:
-            uri = t.get("uri")
-            if not uri:
+        for index, t in enumerate(tracks):
+            if not t.get("uri"):
                 continue
             album = self._get_album_name(t)
             if album not in album_groups:
                 album_order.append(album)
-            album_groups[album].append(uri)
+            album_groups[album].append(index)
 
         # Shuffle album order
         random.shuffle(album_order)

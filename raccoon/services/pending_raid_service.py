@@ -84,7 +84,7 @@ class PendingRaidService:
         row = PendingRaidTrack
         columns = [row.id, row.track_uri, row.created_at]
         if for_draft:
-            columns.extend([row.track_album, row.track_artists])
+            columns.extend([row.track_album, row.track_artists, row.track_artist_names])
         statement = _pending_query(workspace_id, *columns).where(
             row.target_playlist_id == target_playlist_id,
         ).order_by(*_NEWEST_FIRST)

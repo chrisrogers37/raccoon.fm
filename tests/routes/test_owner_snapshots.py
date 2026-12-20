@@ -138,7 +138,28 @@ def test_create_binds_the_current_order_and_rotation_on_cli(db_app):
         private(receipt)
 
 
-@pytest.mark.parametrize("withdrawn", ["active", "before_worker", "after_prepare", "after_write"])
+def test_web_cannot_read_collaborative_restore_order_after_membership_loss(db_app, monkeypatch):
+    from raccoon.spotify.api import SpotifyAPI
+
+    with connected(db_app) as (owner, workspace, _, world, _):
+        snapshot = save(workspace)
+        target = world.playlists["target"]
+        target["metadata"].update(owner={"id": "someone-else"}, collaborative=True)
+        api = api_for(world)
+        visible = [{"id": "target", **target["metadata"]}]
+        monkeypatch.setattr(SpotifyAPI, "get_current_user_playlists", lambda api: visible)
+        path = f"/api/snapshots/{snapshot}/restore-context"
+        from tests.routes.live_review_helpers import serving
+        with serving(api):
+            assert owner.get(path).status_code == 200
+            visible.clear()
+            api.get_playlist_items_raw = lambda *args, **kwargs: pytest.fail("read after membership loss")
+            response = owner.get(path)
+            assert response.status_code in (403, 404) and "context" not in response.json
+        assert not world.writes
+
+
+@pytest.mark.parametrize("withdrawn", ["active", "before_worker", "after_prepare", "after_write", "between_batches"])
 def test_collaborative_restore_worker_rechecks_library_before_any_effect(db_app, worker, monkeypatch, withdrawn):
     from raccoon.services.operations.runtime import OperationRuntime
     from raccoon.spotify.api import SpotifyAPI
@@ -146,7 +167,8 @@ def test_collaborative_restore_worker_rechecks_library_before_any_effect(db_app,
     from tests.services.operations.test_direct_worker_integration import expire
 
     with connected(db_app) as (_, workspace, token, world, _):
-        save(workspace)
+        desired = [uri(i) for i in range(1, 102)] if withdrawn == "between_batches" else DESIRED
+        save(workspace, desired)
         target = world.playlists["target"]
         target["metadata"].update(owner={"id": "someone-else"}, collaborative=True)
         visible = [{"id": "target", **target["metadata"]}]
@@ -178,10 +200,38 @@ def test_collaborative_restore_worker_rechecks_library_before_any_effect(db_app,
                     runner.run_once(job_id)
             assert len(world.writes) == int(withdrawn == "after_write")
             expire(job_id)
+        if withdrawn == "between_batches":
+            from raccoon.services.operations.journal import DurableJournal
+
+            ack = DurableJournal._ack
+
+            def crash_after_first(journal, *args, **kwargs):
+                ack(journal, *args, **kwargs)
+                raise Crash()
+
+            with monkeypatch.context() as patch:
+                patch.setattr(DurableJournal, "_ack", crash_after_first)
+                with pytest.raises(Crash):
+                    runner.run_once(job_id)
+            assert len(world.writes) == 1 and target["track_uris"] == desired[:100]
+            expire(job_id)
+        if withdrawn == "before_worker":
+            def forbid_orders(*args, **kwargs):
+                pytest.fail("worker paged after membership loss")
+
+            def guarded_api(world):
+                api = api_for(world)
+                api.get_playlist_items_raw = forbid_orders
+                return api
+
+            monkeypatch.setattr("tests.services.operations.test_direct_worker_integration.api_for", guarded_api)
         if withdrawn != "active":
             visible.clear()  # The playlist still has readable collaborative metadata.
         assert runner.run_once(job_id)
-        if withdrawn in ("before_worker", "after_prepare"):
+        if withdrawn == "between_batches":
+            assert len(world.writes) == 1 and target["track_uris"] == desired[:100]
+            assert repository.get(job_id).state == "needs_attention"
+        elif withdrawn in ("before_worker", "after_prepare"):
             assert not world.writes and target["track_uris"] == CURRENT
             assert repository.get(job_id).state == "failed"
             assert PlaylistSnapshot.query.count() == 1

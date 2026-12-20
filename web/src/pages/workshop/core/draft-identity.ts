@@ -92,7 +92,8 @@ function addedLabels(working: Rows, sources: readonly (number | null)[]) {
     // A display label may be truncated or have lost a blank primary. Never give
     // a legacy display string more authority merely because it was saved again.
     const label: DraftTrackLabel = { name, artists };
-    if ((!row.restoredAddition || row.exactPrimary) && artists.length && artists[0] === row.track.artists[0])
+    if (!row.track.ambiguousPrimary && (!row.restoredAddition || row.exactPrimary) &&
+        artists.length && artists[0] === row.track.artists[0])
       label.primary_exact = true;
     size += JSON.stringify(label).length + 8;
     if (size > 250_000) break;

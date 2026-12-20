@@ -487,6 +487,8 @@ export interface WorkshopPlaylist {
   public: boolean | null;
 }
 export interface WorkshopTrack {
+  /** Older Inbox labels may contain several artists or one name with a comma. */
+  ambiguousPrimary?: true;
   id: string;
   name: string;
   uri: string;

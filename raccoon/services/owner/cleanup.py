@@ -186,6 +186,9 @@ def build(context, body, observed, *, archive_removed, guarded_api):
                 row.status != "pending" or pending[row.id]["uri"] != row.track_uri for row in command.pending_rows):
             raise ToolError("review_changed")
         matches = _matching(command, before)
+        # Check the full source again at save, even for a previously local-only promotion.
+        if task.kind == "promote" and matches and returning and source == archive:
+            raise ToolError("unsupported_change")
         if task.kind != "append" and _ambiguous(command, matches):
             raise ToolError("unsupported_change")
         tasks.append(task.model_copy(update={"identity": _identity(command)}))

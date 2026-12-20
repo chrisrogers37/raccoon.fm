@@ -1381,6 +1381,35 @@ test("resuming an order cannot silently re-sort an imported copy as undated", as
   assert.match(tools.getSnapshot().algorithm.error, /add.*again/i);
   assert.equal(requests, 1);
 });
+test("Inbox primary artist boundaries survive staging and only proven names can be saved as exact", async () => {
+  const { pendingTrack } = await import("../src/pages/workshop/sources/model.ts");
+  const { encodeDraft } = await import("../src/pages/workshop/core/draft-identity.ts");
+  const { createToolsController } = await import("../src/pages/workshop/tools/controller.ts");
+  const h = await harness();
+  await h.t.initialize();
+  const names = ["Private, Artist", "Guest"];
+  const inbox = { track_name: "Track", track_uri: uri(3), track_artists: names.join(", ") };
+  for (const current of [true, false]) {
+    const track = pendingTrack({ ...inbox, track_artist_names: current ? names : null });
+    const { baseline, working } = h.c.getSnapshot();
+    const rows = [...working, { key: "pending", uri: track.uri, track }];
+    const map = await encodeDraft("target", baseline, rows, "s1");
+    assert.equal(map.additions[rows.length - 1].primary_exact, current ? true : undefined);
+    let calls = 0;
+    const tools = createToolsController({
+      ...h.c, getSnapshot: () => ({ ...h.c.getSnapshot(), working: rows }), applyPreview: () => true,
+    }, {
+      preview: async body => {
+        calls++;
+        assert.deepEqual(body.tracks.at(-1).artists, names);
+        return { uris: rows.map(r => r.uri), sources: rows.map((_, i) => i) };
+      },
+    });
+    tools.selectAlgorithm("ArtistSpacingShuffle");
+    assert.equal(await tools.preview(), current);
+    assert.equal(calls, Number(current));
+  }
+});
 test("Artist Spacing can use a named draft addition with a primary artist", async () => {
   const { encodeDraft, restoreMappedDraft } = await import("../src/pages/workshop/core/draft-identity.ts");
   const { createToolsController } = await import("../src/pages/workshop/tools/controller.ts");

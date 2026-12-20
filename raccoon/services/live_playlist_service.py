@@ -108,23 +108,13 @@ class LivePlaylistService:
         propagate_control(error)
 
     def _check_restore_access(self, runtime, playlist_id, metadata, owner):
-        if (metadata.get("owner") or {}).get("id") == owner:
-            return
-        # A fresh or resumed, unsent restore must still have Library access.
-        # Once a batch might have reached Spotify the journal must reconcile it.
-        if any(batch.get("state") in ("dispatched", "acknowledged")
-               for step in runtime.journal.doc.get("plans", []) for batch in step.get("batches", [])):
-            return
-        from raccoon.services.agent_read import ToolError
-        from raccoon.services.owner.library import require_collaboration
-        from raccoon.services.workshop_commit_service import IncompletePlaylistRead
+        from raccoon.services.workshop_commit_service import require_library_access
 
-        try:
-            require_collaboration(self.api, owner, playlist_id)
-        except ToolError as error:
-            if error.code == "not_found":
-                raise PlaylistAccessError("This playlist is no longer editable.") from None
-            raise IncompletePlaylistRead("Could not verify Library access.") from None
+        # Preserve the journal's ability to reconcile earlier sends. The runtime
+        # separately authorizes each outstanding batch before marking it dispatched.
+        if not any(batch.get("state") in ("dispatched", "acknowledged")
+                   for step in runtime.journal.doc.get("plans", []) for batch in step.get("batches", [])):
+            require_library_access(self.api, playlist_id, metadata, owner)
 
     def _execute(self, kind, playlist_id, workspace, session, select, runtime, *, algorithm=None):
         """Freeze original observations once; replay only the journaled target effect."""

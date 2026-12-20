@@ -399,6 +399,13 @@ export function createToolsController(
         (a) => a.class_name === state.algorithm.selected,
       );
     if (!a) return false;
+    if (a.class_name === "ArtistSpacingShuffle" && core.getSnapshot().working.some(row => row.track.ambiguousPrimary)) {
+      update("algorithm", {
+        error: "An older Inbox find has no verified primary artist. Add it from search to use Artist Spacing.",
+        message: "",
+      });
+      return false;
+    }
     const needsDetails = core.getSnapshot().working.some(row => row.restoredAddition && (
       a.class_name === "NewestFirstShuffle" || a.class_name === "AlbumSequenceShuffle" ||
       (a.class_name === "ArtistSpacingShuffle" && !row.exactPrimary)

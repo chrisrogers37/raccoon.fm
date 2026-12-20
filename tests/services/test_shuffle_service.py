@@ -144,3 +144,18 @@ class TestShuffleServiceExecute:
             call_kwargs = mock_algo.shuffle.call_args[1]
             assert 'sp' in call_kwargs
             assert call_kwargs['sp'] == mock_spotify_api
+
+
+def test_group_samplers_preserve_distinct_occurrences_of_the_same_uri(monkeypatch):
+    from raccoon.services.shuffle_service import ShuffleService
+
+    tracks = [
+        {"uri": "X", "artists": ["A"]},
+        {"uri": "X", "album_name": "album", "artists": ["B"]},
+        {"uri": "Y", "album_name": "album", "artists": ["A"]},
+    ]
+    monkeypatch.setattr("random.shuffle", lambda rows: rows.reverse())
+    album = ShuffleService.execute_occurrences("AlbumSequenceShuffle", tracks)
+    assert list(album.sources) == [1, 2, 0]
+    artist = ShuffleService.execute_occurrences("ArtistSpacingShuffle", tracks)
+    assert list(artist.sources) == [0, 1, 2]
