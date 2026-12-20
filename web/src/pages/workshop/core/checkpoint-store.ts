@@ -12,6 +12,8 @@ import type { CheckpointScope } from "./checkpoint.ts";
 import type { Occurrence } from "./types.ts";
 
 const lifetime = 7 * 24 * 60 * 60 * 1000;
+// A failed durable fence still suspends this document, including rebuilt adapters.
+const suspendedEpochs = new Map<string, number>();
 
 // The caller supplies fresh, verified login and independent consent evidence.
 // Local opt-in cannot supply this authority. No production caller is connected.
@@ -96,16 +98,17 @@ export function checkpointStore(
   now = Date.now,
 ) {
   const owner = login(proof);
-  const epoch = proof?.consentEpoch;
-  let suspended = false;
+  const epoch = proof?.consentEpoch ?? 0;
+  const scope = owner ? [owner.actor, owner.workspaceId, owner.grantScope] as const : null;
+  const documentKey = scope ? JSON.stringify(scope) : null;
   const current = () => {
-    if (suspended || !owner) return false;
+    if (!documentKey || !owner || (suspendedEpochs.get(documentKey) ?? 0) >= epoch) return false;
     const fresh = currentProof();
     return !!fresh && fresh.actor === owner.actor &&
       fresh.workspaceId === owner.workspaceId && fresh.grantScope === owner.grantScope &&
       fresh.consentEpoch === epoch;
   };
-  const ownerKey = () => storageKey(["owner", owner!.actor, owner!.workspaceId, owner!.grantScope]);
+  const ownerKey = () => storageKey(["owner", ...scope!]);
 
   async function visit(enable = false): Promise<Failure | { kind: "enabled" }> {
     try {
@@ -130,8 +133,8 @@ export function checkpointStore(
   // Local suspension is immediate, including if the purge fails. A new opt-in
   // requires a higher independently verified epoch. This never revokes remotely.
   async function signOut(): Promise<Failure | { kind: "cleared" | "purge-failed" }> {
-    suspended = true;
-    if (!owner || !epoch) return { kind: "off" };
+    if (!documentKey) return { kind: "off" };
+    suspendedEpochs.set(documentKey, Math.max(epoch, suspendedEpochs.get(documentKey) ?? 0));
     let fenced = false;
     try {
       const key = await ownerKey();
@@ -223,8 +226,12 @@ export function checkpointStore(
         return { kind: "conflict" };
       // Retain the conditional deletion handle even when the baseline has changed.
       if (!rows || "unverified" in latest.slot) return { kind: "unverified", version };
+      const editedAt = slot.editedAt!;
+      const time = now();
+      if (time < editedAt) return { kind: "unverified", version };
+      if (time - editedAt >= lifetime) return { kind: "conflict" };
       return {
-        kind: "order", rows, version, editedAt: slot.editedAt!,
+        kind: "order", rows, version, editedAt,
         coverage: slot.incomplete ? "incomplete" : "complete",
       };
     } catch {

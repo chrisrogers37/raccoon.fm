@@ -57,9 +57,10 @@ async function tab(context, changes = {}, size = 555) {
     };
     window.active = proof;
     window.time = start;
-    window.store = checkpointStore(proof, () => active, () => time);
-    window.read = (id = "fixture-target", snapshot = "fixture-snapshot") =>
-      store.read(id, baseline, snapshot);
+    window.createStore = () => checkpointStore(active, () => active, () => time);
+    window.store = createStore();
+    window.read = (id = "fixture-target", snapshot = "fixture-snapshot", adapter = store) =>
+      adapter.read(id, baseline, snapshot);
     window.write = (version, id = "fixture-target", moves = 14) => {
       let working = baseline;
       for (let i = 1; i < moves; i++) working = moveOccurrence(working, working.at(-1).key, 3);
@@ -226,12 +227,13 @@ test("sign-out suspends immediately, fences outstanding work and requires a new 
   assert.deepEqual(await next.evaluate(() => inspect()), { kind: "off" });
 });
 
-test("a failed initial sign-out fence suspends the current tab and reports incomplete withdrawal", async t => {
+test("a failed sign-out fence suspends existing and rebuilt adapters in its document", async t => {
   const context = await isolated(t);
   const a = await tab(context);
   const version = await optIn(a);
   await a.evaluate(v => write(v), version);
   const failed = await a.evaluate(async () => {
+    window.sibling = createStore();
     const put = IDBObjectStore.prototype.put;
     IDBObjectStore.prototype.put = () => { throw new Error("Simulated fence failure"); };
     try { return await store.signOut(); }
@@ -239,9 +241,16 @@ test("a failed initial sign-out fence suspends the current tab and reports incom
   });
   assert.equal(failed.kind, "unavailable");
   assert.deepEqual(await a.evaluate(() => inspect()), { kind: "off" });
+  assert.deepEqual(await a.evaluate(() => read(undefined, undefined, sibling)), { kind: "off" });
+  assert.deepEqual(await a.evaluate(() => read(undefined, undefined, createStore())), { kind: "off" });
+  assert.deepEqual(await a.evaluate(() => createStore().optIn()), { kind: "off" });
   assert.equal((await a.evaluate(() => dump())).orders.length, 1);
   assert.deepEqual(await a.evaluate(() => store.signOut()), { kind: "cleared" });
   assert.deepEqual((await a.evaluate(() => dump())).orders, []);
+  assert.deepEqual(await a.evaluate(() => {
+    active = { ...active, consentEpoch: 2 };
+    return createStore().optIn();
+  }), { kind: "enabled" });
 });
 
 test("a failed sign-out purge leaves other tabs fenced, and retry clears the bytes", async t => {
@@ -351,6 +360,30 @@ test("clock rollback blocks recovery and writes while allowing conditional delet
   assert.equal((await a.evaluate(v => write(v), reply.version)).kind, "invalid");
   assert.equal((await a.evaluate(v => store.deleteNow("fixture-target", v), reply.version)).kind, "committed");
   assert.equal((await a.evaluate(v => write(v), reply.version)).kind, "conflict");
+  assert.equal((await a.evaluate(() => read())).kind, "empty");
+});
+
+test("a clock change at the final transaction prevents disclosure", async t => {
+  const a = await tab(await isolated(t));
+  const initial = await optIn(a);
+  const saved = await a.evaluate(version => write(version), initial);
+  for (const [offset, expected] of [
+    [-1000, { kind: "unverified", version: saved.version }],
+    [week, { kind: "conflict" }],
+  ]) {
+    const reply = await a.evaluate(({ offset, start }) => {
+      time = start;
+      const original = IDBDatabase.prototype.transaction;
+      let transactions = 0;
+      IDBDatabase.prototype.transaction = function (...args) {
+        const tx = original.apply(this, args);
+        if (++transactions === 2) tx.addEventListener("complete", () => { time += offset; });
+        return tx;
+      };
+      return read().finally(() => { IDBDatabase.prototype.transaction = original; });
+    }, { offset, start });
+    assert.deepEqual(reply, expected);
+  }
   assert.equal((await a.evaluate(() => read())).kind, "empty");
 });
 
