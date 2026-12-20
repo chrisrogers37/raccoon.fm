@@ -258,15 +258,25 @@ NEXT_DATA_NO_TRACKS_HTML = """
 # ======================================================================
 
 
+SCRIPT_CLOSING_SUFFIXES = [
+    pytest.param("", id="adjacent"),
+    pytest.param(" ", id="space"),
+    pytest.param("\t\n", id="tab-and-newline"),
+    pytest.param(" extra=value", id="attribute"),
+    pytest.param(' extra="a>b" other=\'c>d\'', id="quoted-attributes"),
+    pytest.param("/", id="slash"),
+]
+
+
 class TestExtractFromNextData:
     """Tests for __NEXT_DATA__ JSON extraction."""
 
     @pytest.mark.parametrize("tag", ["script", "ScRiPt"])
-    @pytest.mark.parametrize("closing_space", ["", " ", "\t\n"], ids=["adjacent", "space", "tab-and-newline"])
-    def test_tracks_items_nested_format(self, tag, closing_space):
+    @pytest.mark.parametrize("closing_suffix", SCRIPT_CLOSING_SUFFIXES)
+    def test_tracks_items_nested_format(self, tag, closing_suffix):
         """tracks.items[].track.uri pattern (most common)."""
         html = NEXT_DATA_TRACKS_ITEMS_HTML.replace("<script ", f"<{tag} ").replace(
-            "</script>", f"</{tag}{closing_space}>"
+            "</script>", f"</{tag}{closing_suffix}>"
         )
         result = _extract_from_next_data(html)
         assert len(result) == 3
@@ -348,10 +358,10 @@ class TestExtractFromTrackList:
     """Tests for trackList extraction from script blocks."""
 
     @pytest.mark.parametrize("tag", ["script", "ScRiPt"])
-    @pytest.mark.parametrize("closing_space", ["", " ", "\t\n"], ids=["adjacent", "space", "tab-and-newline"])
-    def test_basic_track_list(self, tag, closing_space):
+    @pytest.mark.parametrize("closing_suffix", SCRIPT_CLOSING_SUFFIXES)
+    def test_basic_track_list(self, tag, closing_suffix):
         html = SCRIPT_TRACK_LIST_HTML.replace("<script>", f"<{tag}>").replace(
-            "</script>", f"</{tag}{closing_space}>"
+            "</script>", f"</{tag}{closing_suffix}>"
         )
         result = _extract_from_track_list(html)
         assert len(result) == 2
@@ -403,6 +413,19 @@ class TestExtractFromTrackList:
         """
         result = _extract_from_track_list(html)
         assert len(result) == 1
+
+
+@pytest.mark.parametrize(("extract", "html"), [
+    pytest.param(_extract_from_next_data, NEXT_DATA_TRACKS_ITEMS_HTML, id="next-data"),
+    pytest.param(_extract_from_track_list, SCRIPT_TRACK_LIST_HTML, id="track-list"),
+])
+@pytest.mark.parametrize(("old_tag", "new_tag"), [
+    ("<script", "<scripture"),
+    ("<script", "<\u017fcript"),
+    ("</script>", "</scripted extra=value>"),
+])
+def test_structured_extractors_reject_similar_tag_names(extract, html, old_tag, new_tag):
+    assert extract(html.replace(old_tag, new_tag)) == []
 
 
 # ======================================================================

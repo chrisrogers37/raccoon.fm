@@ -82,19 +82,24 @@ CACHE_TTL = 3600  # 1 hour
 # Extraction patterns (ordered by reliability)
 # ---------------------------------------------------------------------------
 
+_TAG_NAME_END = r"(?=[\t\n\f\r />])"
+_TAG_TAIL = r"""(?:[^"'>]|"[^"]*"|'[^']*')*>"""
+# HTML parsers recognize script end tags even with stray attributes or a slash.
+_SCRIPT_END_TAG = rf"</script{_TAG_NAME_END}{_TAG_TAIL}"
+
 # Pattern to locate the __NEXT_DATA__ script tag on Spotify pages.
 # This contains a JSON blob with full playlist/track metadata.
 NEXT_DATA_PATTERN = re.compile(
     r'<script\s+id="(?-i:__NEXT_DATA__)"\s+type="application/json"'
-    r"[^>]*>(.*?)</script\s*>",
-    re.DOTALL | re.IGNORECASE,
+    rf"{_TAG_TAIL}(.*?){_SCRIPT_END_TAG}",
+    re.DOTALL | re.IGNORECASE | re.ASCII,
 )
 
 # Pattern to locate any <script> tag containing a "trackList" key.
 # The embed player stores a simplified track list in these blocks.
 TRACK_LIST_SCRIPT_PATTERN = re.compile(
-    r"<script[^>]*>(.*?)</script\s*>",
-    re.DOTALL | re.IGNORECASE,
+    rf"<script{_TAG_NAME_END}{_TAG_TAIL}(.*?){_SCRIPT_END_TAG}",
+    re.DOTALL | re.IGNORECASE | re.ASCII,
 )
 
 # Fallback regex patterns for raw URI/URL extraction (last resort).
