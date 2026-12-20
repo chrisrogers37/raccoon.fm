@@ -67,6 +67,37 @@ def test_catalog_external_and_archive_picks_are_resolved_by_the_server(choices):
           edits=[{"op": "add", "catalog": catalog, "occurrence_refs": selected}], error="not_found")
 
 
+@pytest.mark.parametrize("source", ["archive", "inbox"])
+@pytest.mark.parametrize("remove_source", [True, False])
+def test_catalog_copy_does_not_inherit_a_removed_source_task(choices, source, remove_source):
+    from raccoon.models.db import db
+    from tests.routes.test_owner_inbox import _pending
+    from tests.routes.test_owner_selections import _entry
+
+    draft = _stage(choices)
+    if source == "archive":
+        _pair(choices)
+        choices.api.rows[ARCHIVE] = [_entry(6)]
+        page = _read(choices, "list_archived_tracks", playlist_ref=choices.target)
+        draft = _read(choices, "stage_archived", **_which(draft), archive_revision=page["revision"],
+                      occurrence_refs=[page["items"][0]["occurrence_ref"]])
+    else:
+        with choices.app.app_context():
+            db.session.add(_pending(choices.workspace, 6))
+            db.session.commit()
+        page = _read(choices, "get_inbox", playlist_ref=choices.target)
+        draft = _read(choices, "stage_pending", **_which(draft), inbox_revision=page["revision"], all=True)
+    pick = _read(choices, "search_tracks", query=QUERY)["items"][6]
+    with_copy = _read(choices, "stage_draft", **_which(draft), playlist_ref=choices.target,
+                      edits=[{"op": "add", "catalog": {"query": QUERY}, "occurrence_refs": [pick["occurrence_ref"]]}])
+    assert with_copy["items"][-1]["duplicate_of"] == 4
+    edited = _read(choices, "stage_draft", **_which(with_copy), playlist_ref=choices.target,
+                   edits=[{"op": "remove", "position": 4 if remove_source else 5}])
+    assert edited["items"][-1]["source"] == ("catalog" if remove_source else source)
+    assert edited["archive_count"] == 0  # Workshop cancels a restore on manual removal of that URI.
+    assert edited["pending_count"] == int(source == "inbox" and not remove_source)
+
+
 def test_archive_staging_refuses_ambiguous_or_already_present_individual_picks(choices):
     _pair(choices)
     draft = _stage(choices)

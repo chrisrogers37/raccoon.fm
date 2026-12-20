@@ -126,6 +126,24 @@ def _stage_missing(body, choices):
     body["staged_sources"] = staged
 
 
+def _removed_source(body, removed):
+    """Mirror Workshop's manual removal and pendingAfterRemoval rules."""
+    uri = removed["uri"]
+    staged = staged_sources(body)
+    if not staged:
+        return
+    remaining = [row for row in body["rows"] if row["uri"] == uri]
+    # An Inbox addition owns its occurrence. Repeated finds that were staged
+    # without adding another copy use membership as long as one copy remains.
+    bound = {r["pending_id"] for r in [removed, *remaining] if r["source"] == "inbox"}
+    overlap = any(r["source"] == "inbox" and r["uri"] == uri and r["pending_id"] not in bound for r in staged)
+    body["staged_sources"] = [
+        row for row in staged if row["uri"] != uri or (
+            row["source"] == "inbox" and remaining and (overlap or row["pending_id"] != removed.get("pending_id"))
+        )
+    ]
+
+
 def _page(row, body, request):
     key = body["revision"].encode()
     start, total = _page_bounds(request, key, len(body["rows"]))
@@ -224,8 +242,8 @@ def _edit(context, body, edit, observed, pages, api):
         removed = rows.pop(edit.position - 1)
         if edit.op == "move":
             rows.insert(edit.to - 1, removed)
-        elif "staged_sources" in body and not any(r["uri"] == removed["uri"] for r in rows):
-            body["staged_sources"] = [r for r in body["staged_sources"] if r["uri"] != removed["uri"]]
+        else:
+            _removed_source(body, removed)
     elif edit.op == "load":
         from raccoon.services.owner import saved_drafts
 
