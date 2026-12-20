@@ -33,6 +33,7 @@ from raccoon.services import agent_playlist_targets as targets
 from raccoon.services import agent_read, signed_digest
 from raccoon.services.execution_result_service import operation_available, scheduled_skip
 from raccoon.services.live_review_bindings import fingerprint
+from raccoon.services.owner import history_access
 from raccoon.services.routine_activation_service import schedule_payloads
 from raccoon.services.routine_policy import check_timing
 from raccoon.services.scheduler_service import (
@@ -194,30 +195,30 @@ def _history_item(workspace_id, row, origin, skip_code):
 
 def list_routine_latest(context, arguments):
     query = parse(LatestRequest, arguments)
-    workspace = agent_read._workspace(context.workspace_id)
-    if not agent_read._spotify_visible(workspace):
+    access = history_access.snapshot(context)
+    if not access.history_visible:
         raise agent_read.ToolError("unavailable")
     target = _playlist_filter(context, query)
 
     def project(row):
-        return _history_item(workspace.id, row, *routine_history_facts(row)).model_dump()
+        return _history_item(access.id, row, *routine_history_facts(row)).model_dump()
 
-    rows = SchedulerService.get_latest_executions(workspace.id, target, project=project)
-    return LatestResults(items=[
-        LatestItem(routine_ref=agent_read.make_ref("routine", workspace.id, key), latest=value)
+    rows = SchedulerService.get_latest_executions(access.id, target, project=project)
+    return history_access.checked(context, access, LatestResults(items=[
+        LatestItem(routine_ref=agent_read.make_ref("routine", access.id, key), latest=value)
         for key, value in sorted(rows.items())
-    ]).model_dump(mode="json")
+    ]))
 
 
 def list_routine_history(context, arguments):
     query = parse(RoutineHistory, arguments)
+    access = history_access.snapshot(context)
     item = get_routine(context, {"routine_ref": query.routine_ref})
-    workspace = agent_read._workspace(context.workspace_id)
     control = read_control(db.session, context.workspace_id)
     legacy_key = _page_key(context, query, control)
     key = legacy_key + b":execution-time"
     filters = [JobExecution.workspace_id == context.workspace_id, JobExecution.schedule_id == item["schedule_id"]]
-    if not agent_read._spotify_visible(workspace):
+    if not access.history_visible:
         filters.append(agent_read._reduced_visible())
     statement = select(
         JobExecution.id, JobExecution.kind, JobExecution.status, JobExecution.state, JobExecution.started_at,
@@ -244,14 +245,14 @@ def list_routine_history(context, arguments):
     order = (JobExecution.id.desc(),) if legacy else EXECUTION_ORDER
     rows = db.session.execute(statement.where(JobExecution.id <= maximum)
                               .order_by(*order).limit(query.limit + 1)).all()
-    items = [_history_item(workspace.id, row, routine_origin(row, row.origin, row.recorded_origin), row.skip_code)
+    items = [_history_item(access.id, row, routine_origin(row, row.origin, row.recorded_origin), row.skip_code)
              for row in rows[:query.limit]]
     cursor = None
     if len(rows) > query.limit:
         last = rows[query.limit - 1]
         cursor = (_next_cursor(legacy_key, last.id, maximum) if legacy else
                   _next_cursor(key, last.id, maximum, at=last.admitted_at or last.started_at))
-    return HistoryPage(items=items, next_cursor=cursor).model_dump(mode="json")
+    return history_access.checked(context, access, HistoryPage(items=items, next_cursor=cursor))
 
 
 def _settled_detail(operation_id, state, journal):

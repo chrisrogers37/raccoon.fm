@@ -24,6 +24,8 @@ from tests.routes.test_agent_routine_run import worker as worker
 from tests.routes.test_cli_oauth import issue, renew
 from tests.routes.test_mcp_read_tools import call, rpc
 from tests.routes.test_mcp_writes import _token
+from tests.routes.test_spotify_app import postgres_app as postgres_app
+from tests.services.operations.test_repository import postgres_repository as postgres_repository
 from tests.services.test_agent_reorder import STAMPS, X
 from tests.services.test_agent_reorder import agent as agent
 from tests.services.test_agent_reorder import queued as queued
@@ -111,6 +113,68 @@ def test_generated_artifacts_and_closed_requests_match_the_server():
         jsonschema.Draft202012Validator.check_schema(spec["request"])
         jsonschema.Draft202012Validator.check_schema(spec["result"])
         assert not spec["request"]["additionalProperties"]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("latest", [False, True], ids=["history", "latest"])
+@pytest.mark.parametrize("surface", ["web", "cli", "mcp"])
+def test_withdrawal_committed_during_history_read_hides_skips(postgres_app, surface, latest, monkeypatch):
+    from sqlalchemy import event
+    from sqlalchemy.orm import Session
+
+    from raccoon.models.db import Workspace
+    from raccoon.services.workspace_control import disconnect_workspace
+    from tests.playlist_setup_fixtures import TARGET, SetupSpotify
+    from tests.routes.test_mcp_playlist_targets import connected
+    from tests.services.test_routine_graph_activation import saved
+
+    browser, wid, token, _ = connected(postgres_app)
+    if surface == "cli":
+        monkeypatch.setitem(postgres_app.config, "PUBLIC_ORIGIN", ORIGIN)
+        auth = issue(postgres_app, browser)
+    with postgres_app.app_context():
+        engine = db.engine
+        routine = saved(db.session.get(Workspace, wid), TARGET)
+        sid, ref = routine.id, _args(routine)["routine_ref"]
+        db.session.add(JobExecution(workspace_id=wid, schedule_id=sid, status="skipped",
+                                    result_json={"schedule_skip_code": "misfire"}))
+        db.session.commit()
+
+    def read():
+        if surface == "web":
+            with serving(SetupSpotify(owner="owner-a")):
+                path = "latest-results" if latest else f"{sid}/history"
+                return browser.get(f"/api/schedules/{path}").json
+        name = "latest" if latest else "history"
+        args = {} if latest else {"routine_ref": ref}
+        if surface == "cli":
+            return postgres_app.test_client().post(
+                f"/api/owner/v1/routines/{name}", json=args,
+                headers={"Authorization": f"Bearer {auth['access_token']}"},
+            ).json
+        return call(postgres_app, token, f"list_routine_{name}", args)
+
+    assert "scheduled_skip" in json.dumps(read())
+    withdrawn = False
+
+    def withdraw(conn, cursor, statement, *args):
+        nonlocal withdrawn
+        if not withdrawn and "job_executions" in statement and "result_json" in statement:
+            withdrawn = True
+            with Session(engine) as other, other.begin():
+                other.connection().exec_driver_sql("SET LOCAL lock_timeout = '3s'")
+                disconnect_workspace(other, wid)
+
+    event.listen(engine, "before_cursor_execute", withdraw)
+    try:
+        result = read()
+    finally:
+        event.remove(engine, "before_cursor_execute", withdraw)
+    assert withdrawn and "scheduled_skip" not in json.dumps(result)
+    if surface == "web":
+        assert result["error_code"] == "session_changed"
+    else:
+        assert result["error"] == {"code": "unavailable", "retryable": True}
 
 
 def test_late_skip_preserves_due_order_and_safe_reason_across_clients(agent, browser, cli):

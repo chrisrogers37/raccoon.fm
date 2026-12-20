@@ -4,6 +4,7 @@ Routine management: exact deletion, execution and history JSON endpoints.
 
 import logging
 from datetime import datetime, timezone
+from functools import wraps
 
 from flask import (
     jsonify,
@@ -11,6 +12,7 @@ from flask import (
 )
 
 from raccoon.error_handlers import json_error_response
+from raccoon.models.db import db
 from raccoon.routes import (
     api_bp,
     context_preflight,
@@ -20,8 +22,9 @@ from raccoon.routes import (
     require_auth_and_db,
     require_session_and_db,
 )
-from raccoon.routes.proof_scope import proof_read_scope_changed, proof_read_scope_error
+from raccoon.routes.proof_scope import history_scope_changed, proof_read_scope_changed, proof_read_scope_error
 from raccoon.routes.routine_queue import admit_schedule, remember_review
+from raccoon.services.activity_feed import access_snapshot
 from raccoon.services.api_response import busy_error
 from raccoon.services.live_executor_context_service import (
     LiveExecutorContextService,
@@ -49,13 +52,26 @@ from raccoon.services.scheduler_service import (
 logger = logging.getLogger(__name__)
 
 
+def _history_reader(view):
+    @wraps(view)
+    def read(*, workspace, **kwargs):
+        access = access_snapshot(db.session, workspace.id)
+        if access is None or not access.history_visible or history_scope_changed(access):
+            return proof_read_scope_error()
+        response = view(workspace=workspace, **kwargs)
+        if access_snapshot(db.session, workspace.id) != access:
+            return proof_read_scope_error()
+        return response
+
+    return read
+
+
 @api_bp.route("/schedules/latest-results", methods=["GET"])
 @no_store
 @require_auth_and_db
+@_history_reader
 def latest_schedule_results(api=None, workspace=None):
     """Read each owned routine's latest execution in one bounded batch."""
-    if proof_read_scope_changed(workspace):
-        return proof_read_scope_error()
     return json_success(
         "Latest routine results loaded",
         results=SchedulerService.get_latest_executions(workspace.id, request.args.get("playlist_id")),
@@ -185,12 +201,11 @@ def _review_schedule(schedule_id, started_at, api=None, workspace=None):
 @api_bp.route("/schedules/<int:schedule_id>/history")
 @no_store
 @require_auth_and_db
+@_history_reader
 def schedule_history(
     schedule_id, api=None, workspace=None
 ):
     """Get execution history for a schedule."""
-    if proof_read_scope_changed(workspace):
-        return proof_read_scope_error()
     history = SchedulerService.get_execution_history(
         schedule_id, workspace.id, limit=10
     )

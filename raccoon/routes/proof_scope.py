@@ -21,6 +21,16 @@ def proof_read_scope_changed(workspace):
     return "X-Spotify-Grant-Scope" in request.headers and proof_scope_mismatch(spotify_grant_scope(workspace))
 
 
+def history_scope_changed(access):
+    """Check the browser's proof against the same scalar snapshot as the history read."""
+    if "X-Spotify-Grant-Scope" not in request.headers:
+        return False
+    grant = (access.connection_id, access.credential_generation, access.control_generation)
+    sid = getattr(session, "sid", None)
+    expected = starter_browser_scope(access, grant, sid) if access.history_visible and sid else None
+    return proof_scope_mismatch(expected)
+
+
 def proof_scope_mismatch(current):
     scope = request.headers["X-Spotify-Grant-Scope"]
     return current is None or not DIGEST.fullmatch(scope) or not compare_digest(scope, current)

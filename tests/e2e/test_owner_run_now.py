@@ -97,7 +97,8 @@ def test_saved_friday_run_keeps_registration(alice, fake, owner, surface, friday
             assert latest == browser_history[0] and latest["id"] == operation_id
             assert latest["operation_available"] and latest["triggered_by"] == "manual"
             _check_activity(alice, owner.run, owner.call, run, operation_id, len(history))
-            _rendered_result(friday_page, surface, sid, operation_id, len(history))
+            changed = sum(left != right for left, right in zip(before, expected, strict=True))
+            _rendered_result(friday_page, surface, sid, operation_id, len(history), changed)
             assert _registration(sid) == timer
             assert owner.mcp("routine get", routine_ref=saved["routine_ref"]) == saved
         for key in ("R07", "R04", "R05", "A01", "A02", "A03", "A04", "A05"):
@@ -150,19 +151,25 @@ def _open_review(page, sid, path, mapping):
     return review.value.json()["context"]
 
 
-def _rendered_result(page, surface, sid, operation_id, count):
+def _rendered_result(page, surface, sid, operation_id, count, changed):
+    effect = f"{changed} positions changed" if changed else "Order unchanged"
     if surface == "web":
         heading = page.get_by_role("heading", name=f"Operation #{operation_id} · succeeded", exact=True)
         expect(heading.first).to_be_visible(timeout=15000)
     page.goto(APP + "/routines")
     card = page.locator(f"#routine-{sid}")
+    expect(card).to_contain_text("Last run: success")
     card.get_by_role("button", name="History", exact=True).click()
     rows = card.locator(".sh-routine-history-row")
     expect(rows).to_have_count(count)
     expect(rows.first).to_contain_text(f"Run #{operation_id} · success")
     expect(rows.first).to_contain_text("Manual action")
+    expect(rows.first.get_by_text(effect, exact=True)).to_be_visible()
     action = f"View operation #{operation_id}"
     expect(rows.first.get_by_role("button", name=action, exact=True)).to_be_visible()
+    page.get_by_role("navigation", name="Main navigation").get_by_role("link", name="Activity", exact=True).click()
+    page.get_by_role("link", name=f"Link to run #{operation_id}", exact=True).click()
+    expect(page.locator(f"#run-{operation_id}").get_by_text(effect, exact=True)).to_be_visible()
     page.goto(f"{APP}/activity?execution_id={operation_id}")
     result = page.locator(f"#selected-run-{operation_id}")
     expect(result).to_contain_text("Manual action")

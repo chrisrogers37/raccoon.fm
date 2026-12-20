@@ -514,7 +514,7 @@ export function createWorkshopToolsFixtures(
             success: true,
             mode: "tracks",
             playlist,
-            tracks: [workshopTrack(1), workshopTrack(8), workshopTrack(8)],
+            tracks: [workshopTrack(1), workshopTrack(8), workshopTrack(8, "2026-02-01T12:00:00Z")],
           });
     }
     if (url.pathname === "/api/playlist/target/snapshots") {

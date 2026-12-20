@@ -4,8 +4,15 @@ import { Button, Field, Input } from "../../../components/ui/controls";
 import type { DeepReadonly } from "../core/types";
 import type { WorkshopTrack } from "../../../api/contracts";
 import type { WorkshopToolContext } from "../workspace";
-import { duration } from "./model";
+import { duration, snapshotDate } from "./model";
 import { ToolFeedback, useRetry, useTools } from "./hooks";
+
+const sourceDate = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium",
+  timeStyle: "medium",
+  hourCycle: "h23",
+  timeZone: "UTC",
+});
 
 function draftCounts(rows: readonly { uri: string }[]) {
   const counts = new Map<string, number>();
@@ -15,18 +22,26 @@ function draftCounts(rows: readonly { uri: string }[]) {
 
 function ResultTrack({
   track,
+  sourcePosition,
   copies,
   allowed,
   reason,
   onAdd,
 }: {
   track: DeepReadonly<WorkshopTrack>;
+  sourcePosition?: number;
   copies: number;
   allowed: boolean;
   reason: string;
   onAdd: (expectedCopies: number) => void;
 }) {
   const rightsId = useId();
+  const sourceId = useId();
+  const added = sourcePosition ? snapshotDate(track.added_at) : null;
+  const description = [
+    sourcePosition && sourceId,
+    !allowed && rightsId,
+  ].filter(Boolean).join(" ") || undefined;
   return (
     <li className="sh-tools-track">
       <Artwork
@@ -43,16 +58,31 @@ function ResultTrack({
           {track.album_name ?? "Album unavailable"} ·{" "}
           {duration(track.duration_ms)}
         </p>
+        {sourcePosition && (
+          <p id={sourceId} className="sh-tools-muted">
+            Source position {sourcePosition}
+            <br />
+            {added ? (
+              <time dateTime={added.toISOString()}>
+                Added {sourceDate.format(added)} UTC
+              </time>
+            ) : "Date added unavailable"}
+          </p>
+        )}
         <Button
           variant="secondary"
           aria-disabled={copies > 0 || !allowed}
-          aria-describedby={!allowed ? rightsId : undefined}
+          aria-describedby={description}
           onClick={() => onAdd(0)}
         >
           {copies > 0 ? "Already in draft" : "Add to draft"}
         </Button>
         {copies > 0 && allowed && (
-          <Button variant="secondary" onClick={() => onAdd(copies)}>
+          <Button
+            variant="secondary"
+            aria-describedby={description}
+            onClick={() => onAdd(copies)}
+          >
             Add another copy
           </Button>
         )}
@@ -307,6 +337,7 @@ export function ExternalTool(context: WorkshopToolContext) {
                   <ResultTrack
                     key={`${track.uri}-${index}`}
                     track={track}
+                    sourcePosition={index + 1}
                     copies={counts.get(track.uri) ?? 0}
                     allowed={p.allowed}
                     reason={p.reason}

@@ -692,6 +692,18 @@ test("duplicate playlist names select exact source; restricted null count offers
   await expect(
     panel(page).locator('[data-loaded-source="sourceB"]'),
   ).toBeVisible();
+  const imported = panel(page).locator(".sh-tools-track");
+  for (const [i, date] of ["2026-01-01", "2026-02-01"].entries()) {
+    const position = `Source position ${i + 2}`;
+    const copy = imported.filter({ hasText: position });
+    const time = copy.locator("time");
+    await expect(time).toBeVisible();
+    await expect(time).toHaveAttribute("datetime", `${date}T12:00:00.000Z`);
+    await expect(copy.getByRole("button", { name: "Add to draft" }))
+      .toHaveAccessibleDescription(`${position} ${await time.innerText()}`);
+  }
+  await expect(imported.first().getByRole("button", { name: "Add another copy" }))
+    .toHaveAccessibleDescription(/^Source position 1 Added .+ UTC$/);
   await page
     .getByRole("button", { name: "Add missing tracks to draft", exact: true })
     .click();
