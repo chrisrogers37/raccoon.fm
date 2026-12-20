@@ -197,9 +197,9 @@ def _history_item(workspace_id, row, origin, skip_code):
 class LatestPage(dict):
     """Track the exact increase in existing fields without adding private facts to the wire."""
 
-    def __init__(self, data, trigger_growth):
+    def __init__(self, data, projection_growth):
         super().__init__(data)
-        self.trigger_growth = trigger_growth
+        self.projection_growth = projection_growth
 
 
 def list_routine_latest(context, arguments):
@@ -213,13 +213,15 @@ def list_routine_latest(context, arguments):
 
     def project(row):
         nonlocal growth
-        origin, skip_code = routine_history_facts(row)
-        if origin == "scheduler" and not row.kind and row.scheduled_for is None:
-            command = (row.payload or {}).get("command") if isinstance(row.payload, dict) else None
-            previous = command.get("triggered_by") if isinstance(command, dict) else None
-            # Older clients received only the origin known at admission, before history-only metadata.
-            growth += len(origin) - len(routine_origin(row, previous) or "unknown")
-        return _history_item(access.id, row, origin, skip_code).model_dump()
+        current = _history_item(access.id, row, *routine_history_facts(row)).model_dump()
+        # Before the new history projection, origin came solely from admission.
+        # A history-only rollback had no known state. Other fields retain their wire sizes.
+        command = row.payload.get("command") if isinstance(row.payload, dict) else None
+        admitted = command.get("triggered_by") if isinstance(command, dict) else None
+        previous_trigger = routine_origin(row, admitted) or "unknown"
+        previous_state = ("unknown" if not row.state and row.status == "failed_rolled_back" else current["state"])
+        growth += len(current["trigger"]) - len(previous_trigger) + len(current["state"]) - len(previous_state)
+        return current
 
     rows = SchedulerService.get_latest_executions(access.id, target, project=project)
     page = history_access.checked(context, access, LatestResults(items=[

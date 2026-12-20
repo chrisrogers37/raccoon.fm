@@ -30,7 +30,7 @@ def _response_limit(name, envelope):
         # bounded individually and together, including explicit nulls.
         from raccoon.services.owner.routines import LatestPage
 
-        extra = review.trigger_growth if isinstance(review, LatestPage) else 0
+        extra = review.projection_growth if isinstance(review, LatestPage) else 0
         for row in review["items"]:
             latest = row["latest"]
             for key, cap in (("scheduled_skip", 192), ("outcome", 32)):

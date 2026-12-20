@@ -1381,6 +1381,33 @@ test("resuming an order cannot silently re-sort an imported copy as undated", as
   assert.match(tools.getSnapshot().algorithm.error, /add.*again/i);
   assert.equal(requests, 1);
 });
+test("Artist Spacing can use a named draft addition with a primary artist", async () => {
+  const { encodeDraft, restoreMappedDraft } = await import("../src/pages/workshop/core/draft-identity.ts");
+  const { createToolsController } = await import("../src/pages/workshop/tools/controller.ts");
+  const h = await harness();
+  await h.t.initialize();
+  h.c.appendTracks([track(3)], { mode: "append", origin: "catalog" });
+  const { working, baseline } = h.c.getSnapshot();
+  const order = working.map(row => row.uri);
+  const map = await encodeDraft("target", baseline, working, "s1");
+  let requests = 0;
+  for (const withArtist of [true, false]) {
+    if (!withArtist) delete map.additions;
+    const restored = await restoreMappedDraft("target", order, map, baseline, "s1");
+    const tools = createToolsController({
+      ...h.c, getSnapshot: () => ({ ...h.c.getSnapshot(), working: restored }), applyPreview: () => true,
+    }, {
+      preview: async body => {
+        requests++;
+        assert.equal(body.tracks.at(-1).artists[0], "Example Artist");
+        return { uris: order, sources: order.map((_, index) => index) };
+      },
+    });
+    tools.selectAlgorithm("ArtistSpacingShuffle");
+    assert.equal(await tools.preview(), withArtist);
+  }
+  assert.equal(requests, 1);
+});
 test("single adds recheck only the original raw slot, bulk adds still recheck the full source", async () => {
   const selected = { ...track(3, "2026-02-02T00:00:00Z"), source_position: 4 };
   const revision = "e".repeat(64);
