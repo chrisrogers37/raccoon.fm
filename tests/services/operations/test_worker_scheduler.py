@@ -11,6 +11,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from sqlalchemy import event
 
 from raccoon.models.db import JobExecution, db
+from tests.services.operations.test_routine_graph_scheduler import scheduler_database as scheduler_database
 from tests.services.operations.test_scheduled_admission import NOW
 from tests.services.operations.test_scheduled_admission import schedule as schedule
 from tests.services.operations.test_scheduler_recovery import scheduler_clock as scheduler_clock
