@@ -216,7 +216,7 @@ export function confirmedDismissal(
 // request phases separate so displaying that fact never enables a replay.
 export function retainedOutcome(item: RetainedTask) {
   if (item.phase === "failed" && item.result?.status === "unknown") return "unknown";
-  return item.phase === "refused" ? "failed" : item.phase;
+  return item.phase;
 }
 
 export function sourceResult(
