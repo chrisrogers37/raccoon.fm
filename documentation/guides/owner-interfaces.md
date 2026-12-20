@@ -1,4 +1,4 @@
-# Use Raccoon from the web, a terminal or an assistant
+# Use raccoon.fm from the web, a terminal or an assistant
 
 These instructions apply to builds with the owner API. Check your server supports these commands before upgrading a client. The [standalone CLI](../../cli/README.md) installs from a checkout. The Flask commands are for operators.
 
@@ -10,7 +10,7 @@ Connections start with read access. In Settings, select the intended connection 
 
 ### Codex Desktop sign-in
 
-If Codex CLI works but Desktop shows no tools or asks you to sign in, the apps may share a server entry but store sign-ins separately. In Desktop, open **Settings → MCP servers**. Check that the URL for `raccoon-web` matches the endpoint in Raccoon’s Agent connections before signing in. If Desktop offers **Authenticate**, try it first. Confirm the workspace in the browser, choose **Add as a new connection** if offered and allow read access only. At the connection limit, select **Decline**. Replacing a connection ends its access. Wait for a free slot or review unused connections in Settings.
+If Codex CLI works but Desktop shows no tools or asks you to sign in, the apps may share a server entry but store sign-ins separately. In Desktop, open **Settings → MCP servers**. Check that the URL for `raccoon-web` matches the endpoint in raccoon.fm’s Agent connections before signing in. If Desktop offers **Authenticate**, try it first. Confirm the workspace in the browser, choose **Add as a new connection** if offered and allow read access only. At the connection limit, select **Decline**. Replacing a connection ends its access. Wait for a free slot or review unused connections in Settings.
 
 Wait for the enabled server to finish starting in `/mcp`. Try the setup prompt from Agent connections. If the tools are still missing or Desktop still asks you to sign in, check for separate sign-ins. This check was tested with Codex CLI `0.178.0-alpha.5` on the same Mac as Desktop. Compare the `raccoon-web` rows locally. Keep the output private.
 
@@ -19,13 +19,13 @@ codex mcp list
 codex --enable secret_auth_storage -c 'mcp_oauth_credentials_store="keyring"' mcp list
 ```
 
-Both rows must show an enabled server at the exact URL from Raccoon. Continue only if the first shows **OAuth**, the second shows **Not logged in** and you want a separate 30-day read-only connection. For any other result, including an unsupported option, stop here. The next command selects the alternate store for this login only and opens your browser for approval.
+Both rows must show an enabled server at the exact URL from raccoon.fm. Continue only if the first shows **OAuth**, the second shows **Not logged in** and you want a separate 30-day read-only connection. For any other result, including an unsupported option, stop here. The next command selects the alternate store for this login only and opens your browser for approval.
 
 ```sh
 codex --enable secret_auth_storage -c 'mcp_oauth_credentials_store="keyring"' mcp login raccoon-web --scopes workspace:read --oauth-client-registration cimd
 ```
 
-Confirm the workspace and add the new connection only if you can keep the existing ones. In Desktop, ask `Use [$raccoon-web](mcp://raccoon-web) to call get_setup_status.` Check that the call succeeded there and a new setup read appeared in Raccoon’s connection History at the same time. A prior CLI read can also show as Connected.
+Confirm the workspace and add the new connection only if you can keep the existing ones. In Desktop, ask `Use [$raccoon-web](mcp://raccoon-web) to call get_setup_status.` Check that the call succeeded there and a new setup read appeared in raccoon.fm’s connection History at the same time. A prior CLI read can also show as Connected.
 
 ## Run a saved Friday routine once
 

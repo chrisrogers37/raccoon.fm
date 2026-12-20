@@ -10,8 +10,8 @@ import pytest
 from sqlalchemy import event, text
 
 from config import TestConfig
-from shuffify import create_app
-from shuffify.models.db import PlaylistSnapshot, WorkshopSession, db
+from raccoon import create_app
+from raccoon.models.db import PlaylistSnapshot, WorkshopSession, db
 from tests.mutable_spotify import MutableSpotify, uri
 from tests.queued_operations import run_operation
 from tests.routes.test_routine_policy import sign_in
@@ -34,7 +34,7 @@ def test_two_different_playlists_compete_for_last_slot(
         "execution_options": engine.get_execution_options(), "connect_args": {"application_name": application},
     })
     spotify = MutableSpotify(SimpleNamespace(spotify_id="alice"), target=[uri(1)])
-    monkeypatch.setattr("shuffify.routes.require_auth", lambda: spotify)
+    monkeypatch.setattr("raccoon.routes.require_auth", lambda: spotify)
     app = create_app("testing")
     with app.app_context():
         workspace = new_workspace(spotify_id="alice")

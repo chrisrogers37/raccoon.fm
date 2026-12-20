@@ -9,13 +9,13 @@ import pytest
 import requests
 from sqlalchemy import update
 
-from shuffify.models.db import JobExecution, db
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.operations.runtime import OperationRuntime
-from shuffify.spotify.api import SpotifyAPI
-from shuffify.spotify.auth import TokenInfo
-from shuffify.spotify.exceptions import SpotifyWriteRejectedError
-from shuffify.worker import OperationWorker
+from raccoon.models.db import JobExecution, db
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.operations.runtime import OperationRuntime
+from raccoon.spotify.api import SpotifyAPI
+from raccoon.spotify.auth import TokenInfo
+from raccoon.spotify.exceptions import SpotifyWriteRejectedError
+from raccoon.worker import OperationWorker
 from tests.workspaces import new_workspace
 
 PLAYLIST = "A" * 22
@@ -495,12 +495,12 @@ def test_worker_withdrawal_at_the_wire_boundary(setup_worker, monkeypatch, bound
     from urllib3.connection import HTTPSConnection
     from urllib3.connectionpool import HTTPSConnectionPool
 
-    from shuffify.models.db import SpotifyGrantErasure
-    from shuffify.services.account_closure import maintain_page
-    from shuffify.services.blocking_incidents import BlockingIncident
-    from shuffify.services.withdrawal_status import read_withdrawal_status
-    from shuffify.services.workspace_control import reserve_operation_dispatch, withdraw_workspace
-    from shuffify.spotify.dispatch_guard import SpotifyDispatchBlocked
+    from raccoon.models.db import SpotifyGrantErasure
+    from raccoon.services.account_closure import maintain_page
+    from raccoon.services.blocking_incidents import BlockingIncident
+    from raccoon.services.withdrawal_status import read_withdrawal_status
+    from raccoon.services.workspace_control import reserve_operation_dispatch, withdraw_workspace
+    from raccoon.spotify.dispatch_guard import SpotifyDispatchBlocked
 
     repository, build, accept, expire = setup_worker
     baseline = ["spotify:track:baseline"]
@@ -532,8 +532,8 @@ def test_worker_withdrawal_at_the_wire_boundary(setup_worker, monkeypatch, bound
         wire_writes.append((method, url, json_module.loads(body)))
         world.uris = desired
 
-    monkeypatch.setattr("shuffify.worker.reserve_operation_dispatch", reserve)
-    monkeypatch.setattr("shuffify.worker.report_blocking_incident", incidents.append)
+    monkeypatch.setattr("raccoon.worker.reserve_operation_dispatch", reserve)
+    monkeypatch.setattr("raccoon.worker.report_blocking_incident", incidents.append)
     monkeypatch.setattr(HTTPSConnectionPool, "_validate_conn", lambda *_: None)
     monkeypatch.setattr(HTTPSConnection, "request", fake_write)
     monkeypatch.setattr(HTTPSConnection, "getresponse", lambda *_: pytest.fail("No response is available"))
@@ -579,7 +579,7 @@ def test_worker_withdrawal_at_the_wire_boundary(setup_worker, monkeypatch, bound
     expected_status = "outcome_unknown" if outcome_unknown else "none"
     cache = Mock()
     cache.purge_account_page.return_value = (0, True)
-    monkeypatch.setattr("shuffify.get_spotify_cache", lambda: cache)
+    monkeypatch.setattr("raccoon.get_spotify_cache", lambda: cache)
     with Session(repository.engine) as storage:
         assert read_withdrawal_status(storage, accepted.workspace_id) == expected_status
         maintain_page(storage)
@@ -593,7 +593,7 @@ def test_worker_withdrawal_at_the_wire_boundary(setup_worker, monkeypatch, bound
 def test_worker_restores_dispatch_when_preflight_is_denied(setup_worker, monkeypatch, attempts_before_denial):
     from sqlalchemy.orm import Session
 
-    from shuffify.services.workspace_control import withdraw_workspace
+    from raccoon.services.workspace_control import withdraw_workspace
 
     repository, build, accept, _expire = setup_worker
     world = SpotifyWorld(["spotify:track:baseline"])
@@ -627,8 +627,8 @@ def test_worker_pre_wire_denial_restores_only_the_blocked_http_retry(setup_worke
 
     from sqlalchemy.orm import Session
 
-    from shuffify.services.workspace_control import reserve_operation_dispatch, withdraw_workspace
-    from shuffify.spotify.dispatch_guard import authorize_spotify_wire
+    from raccoon.services.workspace_control import reserve_operation_dispatch, withdraw_workspace
+    from raccoon.spotify.dispatch_guard import authorize_spotify_wire
 
     repository, build, accept, _expire = setup_worker
     world = SpotifyWorld(["spotify:track:baseline"])
@@ -657,7 +657,7 @@ def test_worker_pre_wire_denial_restores_only_the_blocked_http_retry(setup_worke
             yield
 
     monkeypatch.setattr(world, "send", send)
-    monkeypatch.setattr("shuffify.worker.reserve_operation_dispatch", reserve)
+    monkeypatch.setattr("raccoon.worker.reserve_operation_dispatch", reserve)
     auth_manager = Mock()
     auth_manager.refresh_token.side_effect = refresh_token
 
@@ -676,8 +676,8 @@ def test_worker_pre_wire_denial_restores_only_the_blocked_http_retry(setup_worke
 def test_worker_defers_a_write_whose_workspace_stays_locked_before_the_wire(setup_worker, monkeypatch):
     from contextlib import contextmanager
 
-    from shuffify.services.workspace_control import reserve_operation_dispatch
-    from shuffify.spotify.dispatch_guard import SpotifyDispatchBusy, authorize_spotify_wire
+    from raccoon.services.workspace_control import reserve_operation_dispatch
+    from raccoon.spotify.dispatch_guard import SpotifyDispatchBusy, authorize_spotify_wire
 
     repository, build, accept, expire = setup_worker
     world = SpotifyWorld(["spotify:track:baseline"])
@@ -697,7 +697,7 @@ def test_worker_defers_a_write_whose_workspace_stays_locked_before_the_wire(setu
             yield
 
     monkeypatch.setattr(world, "send", send_through_the_wire)
-    monkeypatch.setattr("shuffify.worker.reserve_operation_dispatch", reserve)
+    monkeypatch.setattr("raccoon.worker.reserve_operation_dispatch", reserve)
 
     def handler(runtime):
         return {"success": runtime.api.update_playlist_tracks(PLAYLIST, ["spotify:track:desired"])}
@@ -723,8 +723,8 @@ def test_worker_defers_a_write_whose_reservation_meets_a_database_error(setup_wo
 
     from sqlalchemy.exc import OperationalError
 
-    from shuffify.services.workspace_control import reserve_operation_dispatch
-    from shuffify.spotify.dispatch_guard import authorize_spotify_wire
+    from raccoon.services.workspace_control import reserve_operation_dispatch
+    from raccoon.spotify.dispatch_guard import authorize_spotify_wire
     from tests.services.operations.test_read_deferral_budget import make_due
 
     repository, build, accept, _expire = setup_worker
@@ -745,7 +745,7 @@ def test_worker_defers_a_write_whose_reservation_meets_a_database_error(setup_wo
             yield
 
     monkeypatch.setattr(world, "send", send_through_the_wire)
-    monkeypatch.setattr("shuffify.worker.reserve_operation_dispatch", reserve)
+    monkeypatch.setattr("raccoon.worker.reserve_operation_dispatch", reserve)
 
     def handler(runtime):
         return {"success": runtime.api.update_playlist_tracks(PLAYLIST, ["spotify:track:desired"])}
@@ -767,8 +767,8 @@ def test_worker_defers_a_write_whose_reservation_meets_a_database_error(setup_wo
 
 
 def test_worker_waits_out_a_busy_workspace_at_a_read_without_spending_its_read_budget(setup_worker, monkeypatch):
-    from shuffify.services.operations.journal import READ_DEFERRAL_LIMIT
-    from shuffify.spotify.dispatch_guard import SpotifyDispatchBusy
+    from raccoon.services.operations.journal import READ_DEFERRAL_LIMIT
+    from raccoon.spotify.dispatch_guard import SpotifyDispatchBusy
 
     repository, build, accept, expire = setup_worker
     world = SpotifyWorld(["spotify:track:baseline"])
@@ -802,8 +802,8 @@ def test_worker_waits_out_a_busy_workspace_at_a_read_without_spending_its_read_b
 def test_withdrawal_during_sent_write_preserves_response_and_stops_next_batch(setup_worker, track_count):
     from sqlalchemy.orm import Session
 
-    from shuffify.services.workspace_control import withdraw_workspace, withdrawal_is_settled
-    from shuffify.spotify.dispatch_guard import check_spotify_dispatch
+    from raccoon.services.workspace_control import withdraw_workspace, withdrawal_is_settled
+    from raccoon.spotify.dispatch_guard import check_spotify_dispatch
 
     repository, build, accept, _expire = setup_worker
     baseline = [f"spotify:track:{index:022d}" for index in range(track_count)]
@@ -841,14 +841,14 @@ def test_withdrawal_during_sent_write_preserves_response_and_stops_next_batch(se
 def test_restart_after_withdrawal_settles_unknown_without_provider_io(setup_worker, monkeypatch):
     from sqlalchemy.orm import Session
 
-    from shuffify.services.workspace_control import withdraw_workspace, withdrawal_is_settled
+    from raccoon.services.workspace_control import withdraw_workspace, withdrawal_is_settled
 
     repository, build, accept, expire = setup_worker
     world = SpotifyWorld(["spotify:track:baseline"])
     world.cut = 1
     accepted = accept()
     incidents = []
-    monkeypatch.setattr("shuffify.worker.report_blocking_incident", incidents.append)
+    monkeypatch.setattr("raccoon.worker.report_blocking_incident", incidents.append)
 
     def handler(runtime):
         return {"success": runtime.api.update_playlist_tracks(PLAYLIST, ["spotify:track:desired"])}
@@ -870,7 +870,7 @@ def test_restart_after_withdrawal_settles_unknown_without_provider_io(setup_work
     assert row.journal["result"]["target_status"] == "unknown"
     assert row.journal["result"]["confirmed_batches"] == 0
     assert row.journal["result"]["message"].startswith("Outcome unknown")
-    from shuffify.services.blocking_incidents import BlockingIncident
+    from raccoon.services.blocking_incidents import BlockingIncident
 
     assert incidents == [BlockingIncident.OPERATION_OUTCOME_UNKNOWN]
     with Session(repository.engine) as storage:

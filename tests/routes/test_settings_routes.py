@@ -5,8 +5,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from shuffify.models.db import WorkspaceSettings, db
-from shuffify.spotify.api import SpotifyAPI
+from raccoon.models.db import WorkspaceSettings, db
+from raccoon.spotify.api import SpotifyAPI
 from tests.paths import api_path
 from tests.workspaces import new_workspace, session_values, workspace_of
 
@@ -36,7 +36,7 @@ def auth_client(db_app, workspace):
 class TestSettingsGetRoute:
     """Tests for GET /settings."""
 
-    @patch("shuffify.routes.AuthService")
+    @patch("raccoon.routes.AuthService")
     def test_returns_json_for_ajax_request(
         self, mock_auth, auth_client, workspace
     ):
@@ -65,7 +65,7 @@ class TestSettingsGetRoute:
 class TestSettingsPostRoute:
     """Tests for POST /settings."""
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_update_settings_via_form(
         self, mock_auth, auth_client, db_app, workspace
     ):
@@ -115,7 +115,7 @@ class TestSettingsHiddenInputRegression:
     unchecked.
     """
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_route_honors_checkbox_over_hidden_default(
         self, mock_auth, auth_client, db_app, workspace
     ):
@@ -146,7 +146,7 @@ class TestSettingsHiddenInputRegression:
             assert settings is not None
             assert settings.auto_snapshot_enabled is True
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_route_treats_hidden_only_as_unchecked(
         self, mock_auth, auth_client, db_app, workspace
     ):
@@ -181,7 +181,7 @@ class TestSettingsHiddenInputRegression:
             ).first()
             assert settings.auto_snapshot_enabled is False
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_route_treats_missing_field_as_unchecked(
         self, mock_auth, auth_client, db_app, workspace
     ):
@@ -228,7 +228,7 @@ class TestDedicatedSettings:
             dashboard_show_recent_activity=not checked,
         ))
         db.session.commit()
-        with patch("shuffify.routes.require_auth", autospec=True, return_value=object()):
+        with patch("raccoon.routes.require_auth", autospec=True, return_value=object()):
             response = auth_client.post("/api/settings", json={
                 "auto_snapshot_enabled": checked, "dashboard_show_recent_activity": checked,
                 "max_snapshots_per_playlist": 17, "default_algorithm": None,
@@ -240,7 +240,7 @@ class TestDedicatedSettings:
         assert settings.auto_snapshot_enabled is settings.dashboard_show_recent_activity is checked
         assert settings.default_algorithm is None and settings.max_snapshots_per_playlist == 17
 
-    @patch("shuffify.routes.require_auth", return_value=MagicMock(spec=SpotifyAPI))
+    @patch("raccoon.routes.require_auth", return_value=MagicMock(spec=SpotifyAPI))
     @pytest.mark.parametrize("payload,expected", [
         ({"default_algorithm": ""}, None),
         ({"default_algorithm": None}, None),
@@ -268,11 +268,11 @@ def test_settings_bound_counts_compact_utf8_bytes_before_writing(auth_client, fi
     compact = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
     assert len(compact) < 16_384 == len(compact.encode("utf-8"))
     path = api_path("/settings")
-    with patch("shuffify.routes.require_auth", autospec=True, return_value=object()) as spotify:
+    with patch("raccoon.routes.require_auth", autospec=True, return_value=object()) as spotify:
         accepted = auth_client.post(path, json={field: value})
         assert accepted.status_code == 200 and accepted.json["settings"][field] == value
         spotify.reset_mock()
-        with patch("shuffify.routes.settings.UserSettingsService.update", autospec=True) as update:
+        with patch("raccoon.routes.settings.UserSettingsService.update", autospec=True) as update:
             refused = auth_client.post(path, json={field: {"k": value["k"] + "x"}})
         assert refused.status_code == 400
         assert not refused.json["success"] and refused.json["error_code"] == "invalid_request"
@@ -285,7 +285,7 @@ def test_settings_bound_counts_compact_utf8_bytes_before_writing(auth_client, fi
 @pytest.mark.parametrize("field", ["extra", "default_algorithm_params"])
 def test_settings_omission_and_null_preserve_an_object_and_empty_clears_it(auth_client, field):
     path = api_path("/settings")
-    with patch("shuffify.routes.require_auth", autospec=True, return_value=object()):
+    with patch("raccoon.routes.require_auth", autospec=True, return_value=object()):
         for payload, expected in [
             ({field: {"saved": True}}, {"saved": True}),
             ({}, {"saved": True}),

@@ -13,13 +13,13 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from shuffify.models.db import TrackLock, db
-from shuffify.services.operations.commands.registry import COMMAND_HANDLERS
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.playlist_lock import playlist_lock
-from shuffify.services.track_lock_service import TrackLockService, occurrence_date_from_spotify
-from shuffify.spotify.api import SpotifyAPI
-from shuffify.worker import OperationWorker
+from raccoon.models.db import TrackLock, db
+from raccoon.services.operations.commands.registry import COMMAND_HANDLERS
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.playlist_lock import playlist_lock
+from raccoon.services.track_lock_service import TrackLockService, occurrence_date_from_spotify
+from raccoon.spotify.api import SpotifyAPI
+from raccoon.worker import OperationWorker
 from tests.mutable_spotify import MutableSpotify, uri
 from tests.paths import api_path
 from tests.playlist_setup_fixtures import add_link, add_source
@@ -39,14 +39,14 @@ from tests.workspaces import make_workspace, session_values
 class TestAuthRequired:
     """All lock endpoints require authentication."""
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_get_locks_unauth(self, mock_auth, db_app):
         mock_auth.return_value = None
         with db_app.test_client() as c:
             resp = c.get(api_path("/workshop/pl1/locks"))
             assert resp.status_code == 401
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_toggle_lock_unauth(
         self, mock_auth, db_app
     ):
@@ -61,7 +61,7 @@ class TestAuthRequired:
             )
             assert resp.status_code == 401
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_unlock_all_unauth(
         self, mock_auth, db_app
     ):
@@ -82,7 +82,7 @@ class TestAuthRequired:
 class TestGetLocks:
     """Tests for GET /workshop/<id>/locks."""
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_get_locks_empty(
         self, mock_auth, auth_client
     ):
@@ -93,7 +93,7 @@ class TestGetLocks:
         assert data["success"] is True
         assert data["locks"] == []
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_get_locks_with_data(
         self, mock_auth, auth_client
     ):
@@ -126,7 +126,7 @@ class TestGetLocks:
 class TestToggleLock:
     """Tests for POST /workshop/<id>/locks/toggle."""
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_toggle_creates_standard(
         self, mock_auth, auth_client
     ):
@@ -143,7 +143,7 @@ class TestToggleLock:
         assert data["success"] is True
         assert data["lock"]["lock_tier"] == "standard"
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_toggle_with_stale_lock_id_is_a_409(
         self, mock_auth, auth_client
     ):
@@ -161,7 +161,7 @@ class TestToggleLock:
         listing = auth_client.get(api_path("/workshop/pl1/locks"))
         assert listing.get_json()["locks"] == []
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_toggle_upgrades_to_super(
         self, mock_auth, auth_client
     ):
@@ -187,7 +187,7 @@ class TestToggleLock:
         data = resp.get_json()
         assert data["lock"]["lock_tier"] == "super"
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_toggle_unlocks(
         self, mock_auth, auth_client
     ):
@@ -206,7 +206,7 @@ class TestToggleLock:
         assert data["success"] is True
         assert data["lock"] is None
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_toggle_invalid_uri(
         self, mock_auth, auth_client
     ):
@@ -220,7 +220,7 @@ class TestToggleLock:
         )
         assert resp.status_code == 400
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_toggle_missing_body(
         self, mock_auth, auth_client
     ):
@@ -239,7 +239,7 @@ class TestToggleLock:
 class TestUnlockAll:
     """Tests for POST /workshop/<id>/locks/unlock-all."""
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_unlock_all_success(
         self, mock_auth, auth_client
     ):
@@ -283,7 +283,7 @@ class TestUnlockAll:
         data = resp.get_json()
         assert data["locks"] == []
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_unlock_specific_uris(
         self, mock_auth, auth_client
     ):
@@ -324,8 +324,8 @@ class TestUnlockAll:
 
 class TestUnlockAllListBound:
     def test_over_spotify_playlist_limit_rejected(self, auth_client):
-        with patch("shuffify.routes.require_auth") as auth, patch(
-            "shuffify.routes.track_locks.TrackLockService.bulk_unlock", autospec=True
+        with patch("raccoon.routes.require_auth") as auth, patch(
+            "raccoon.routes.track_locks.TrackLockService.bulk_unlock", autospec=True
         ) as unlock:
             response = auth_client.post(
                 api_path("/workshop/pl1/locks/unlock-all"),
@@ -348,7 +348,7 @@ class TestUnlockAllListBound:
         ({}, 2, []),
     ])
     def test_only_requested_locks_are_removed(self, auth_client, body, removed, remaining):
-        with patch("shuffify.routes.require_auth", return_value=MagicMock(spec=SpotifyAPI)):
+        with patch("raccoon.routes.require_auth", return_value=MagicMock(spec=SpotifyAPI)):
             for position, track_uri in enumerate([uri(9_999), uri(10_000)]):
                 response = auth_client.post(
                     api_path("/workshop/pl1/locks/toggle"),
@@ -369,7 +369,7 @@ class TestToggleRowIdentity:
     def test_lock_id_is_optional_and_positive(self):
         from pydantic import ValidationError
 
-        from shuffify.schemas.track_lock_requests import TrackLockToggleRequest
+        from raccoon.schemas.track_lock_requests import TrackLockToggleRequest
 
         base = {"track_uri": "spotify:track:t1", "position": 1}
         assert TrackLockToggleRequest(**base).lock_id is None
@@ -406,7 +406,7 @@ def test_pin_newer_copy_after_authorized_observation(auth_client, old_row):
         "items": [{"item": {"uri": duplicate}, "added_at": date} for date in dates],
     }
 
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         first_pin = _seed_pin(auth_client, duplicate, 0, old)
         second = auth_client.post(f"{endpoint}/toggle", json={**body, "added_at": newer})
         locks = auth_client.get(endpoint).get_json()["locks"]
@@ -445,7 +445,7 @@ def test_mismatched_or_unauthorized_observation_cannot_replace_a_pin(auth_client
         "items": [{"item": {"uri": duplicate}, "added_at": old}],
     }
 
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         first = _seed_pin(auth_client, duplicate, 0, old)
         reply = auth_client.post(f"{endpoint}/toggle", json={**body, "added_at": new})
         locks = auth_client.get(endpoint).get_json()["locks"]
@@ -464,7 +464,7 @@ def test_pin_newer_copy_when_a_legacy_pin_still_claims_its_slot(auth_client):
     api.get_playlist.return_value = {
         "owner": {"id": "user123"}, "snapshot_id": "fresh", "items": {"total": 2},
     }
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         first = auth_client.post(f"{endpoint}/toggle", json=body)
         assert first.status_code == 200
         legacy = first.get_json()["lock"]
@@ -509,7 +509,7 @@ def _observed_copies(track_uri, dates):
 
 @pytest.mark.parametrize("action", ["collect_preparing", "collect", "save", "drip"])
 def test_pin_configuration_during_same_target_operation(backend_app, monkeypatch, action):
-    monkeypatch.setattr("shuffify.services.track_lock_service.MUTATION_TIMEOUT_S", 0.01)
+    monkeypatch.setattr("raccoon.services.track_lock_service.MUTATION_TIMEOUT_S", 0.01)
     collect = action in {"collect_preparing", "collect"}
     original = [uri(1), uri(2), uri(3)]
     if collect:
@@ -577,7 +577,7 @@ def test_pin_configuration_during_same_target_operation(backend_app, monkeypatch
     runner = OperationWorker(backend_app, handlers=COMMAND_HANDLERS,
                              api_factory=lambda _: worker_api(provider, values["spotify_token"]), heartbeat_interval=0)
     with (
-        patch("shuffify.routes.require_auth", return_value=web_api),
+        patch("raccoon.routes.require_auth", return_value=web_api),
         ThreadPoolExecutor(max_workers=1) as pool,
     ):
         worker = pool.submit(runner.run_once, accepted.json["operation_id"])
@@ -625,7 +625,7 @@ def test_pin_configuration_during_same_target_operation(backend_app, monkeypatch
                 assert locks == []
                 if backend_app.config["SQLALCHEMY_DATABASE_URI"].startswith("sqlite"):
                     # The worker's process-local mutex is invisible to another web process.
-                    with patch("shuffify.services.track_lock_service.playlist_lock", return_value=nullcontext(True)):
+                    with patch("raccoon.services.track_lock_service.playlist_lock", return_value=nullcontext(True)):
                         other_process = client.post(f"{endpoint}/toggle", json=pin)
                     assert (other_process.status_code, other_process.json["error_code"]) == (409, "playlist_busy")
             if action == "collect_preparing":
@@ -679,7 +679,7 @@ def test_deferred_started_operation_reserves_pin_configuration(backend_app, acti
         with playlist_lock("target", timeout_s=0) as acquired:
             assert acquired
 
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         reply = client.post(f"{endpoint}/toggle", json=pin)
         assert (reply.status_code, reply.json["error_code"]) == (409, "playlist_busy")
         assert client.get(endpoint).json["locks"] == []
@@ -722,7 +722,7 @@ def test_pin_live_read_cannot_outlast_the_collect_reservation(backend_app, chang
             return read_page(*args, **kwargs)
 
         api.get_playlist_items_raw.side_effect = change_during_read
-        with patch("shuffify.routes.require_auth", return_value=api):
+        with patch("raccoon.routes.require_auth", return_value=api):
             reply = client.post(f"{endpoint}/toggle", json={"track_uri": uri(1), "position": 0, "added_at": stamp})
             assert (reply.status_code, reply.json["error_code"]) == (409, "playlist_busy")
             assert client.get(endpoint).json["locks"] == []
@@ -730,7 +730,7 @@ def test_pin_live_read_cannot_outlast_the_collect_reservation(backend_app, chang
 
 
 def test_pin_requiring_observation_waits_for_target_writer(auth_client, db_app, monkeypatch):
-    monkeypatch.setattr("shuffify.services.track_lock_service.MUTATION_TIMEOUT_S", 0.01)
+    monkeypatch.setattr("raccoon.services.track_lock_service.MUTATION_TIMEOUT_S", 0.01)
     track_uri = uri(1)
     old, new = "2026-10-16T00:00:00Z", "2026-10-17T00:00:00Z"
     endpoint = api_path("/workshop/pl1/locks")
@@ -738,7 +738,7 @@ def test_pin_requiring_observation_waits_for_target_writer(auth_client, db_app, 
     body = {"track_uri": track_uri, "position": 0}
     api = _observed_copies(track_uri, [new, old])
 
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         pin = _seed_pin(auth_client, track_uri, 0, old)
         with held_target(db_app, "pl1", playlist_lock):
             refused = auth_client.post(url, json={**body, "added_at": new})
@@ -763,7 +763,7 @@ def test_sqlite_discards_observation_if_a_writer_finishes_during_the_read(auth_c
     body = {"track_uri": track_uri, "position": 0}
     api = _observed_copies(track_uri, [new, old])
 
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         first = _seed_pin(auth_client, track_uri, 0, old)
         accepted = auth_client.post(api_path("/workshop/pl1/commit"), json={
             "baseline_track_uris": [track_uri], "track_uris": [uri(2)],
@@ -794,7 +794,7 @@ def test_pin_at_empty_slot_checks_for_a_pin_on_the_observed_copy(auth_client, ex
     current_date = original_date if existing_pin == "same_date_copy" else (now + timedelta(days=1)).isoformat()
     api = _observed_copies(track_uri, [current_date, original_date])
 
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         first_pin = _seed_pin(auth_client, track_uri, 0, None if existing_pin == "legacy" else original_date)
         if existing_pin == "same_date_copy":
             missing_baseline = auth_client.post(f"{endpoint}/toggle", json={
@@ -821,7 +821,7 @@ def test_dated_request_does_not_cycle_a_legacy_pin_with_an_undated_sibling(auth_
     api = _observed_copies(track_uri, [added_at, None])
     body = {"track_uri": track_uri, "position": 0}
 
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         first = auth_client.post(f"{endpoint}/toggle", json=body)
         assert first.status_code == 200
         reply = auth_client.post(f"{endpoint}/toggle", json={**body, "added_at": added_at})
@@ -840,7 +840,7 @@ def test_expired_stale_slot_does_not_block_a_verified_new_pin(auth_client):
     api = _observed_copies(track_uri, [new, old, sibling])
     url = f"{endpoint}/toggle"
 
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         first = _seed_pin(auth_client, track_uri, 0, old)
         second = _seed_pin(auth_client, track_uri, 1, sibling)
         expired_id = first["id"]
@@ -873,7 +873,7 @@ def test_explicit_create_cannot_cycle_an_active_pin(auth_client, case, permanent
     dates = [added_at, None] if case == "relocated" else [added_at]
     api = _observed_copies(track_uri, dates)
 
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         pin = auth_client.post(url, json={**original, "expected_snapshot_id": "fresh"}).get_json()["lock"]
         if permanent:
             pin = auth_client.post(url, json={**original, "lock_id": pin["id"]}).get_json()["lock"]
@@ -894,7 +894,7 @@ def test_create_conflicts_when_a_same_date_pin_has_lost_its_slot(auth_client):
     body = {"track_uri": track_uri, "position": 2, "added_at": added_at}
     api = _observed_copies(track_uri, ["2026-10-17T00:00:00Z", added_at, added_at])
 
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         pin = auth_client.post(f"{endpoint}/toggle", json={**body, "expected_snapshot_id": "fresh"}).get_json()["lock"]
         api.get_playlist_items_raw.return_value["items"].reverse()
         api.get_playlist.return_value["snapshot_id"] = "after"
@@ -913,7 +913,7 @@ def test_relocation_only_clears_an_expired_destination_pin(auth_client, expired)
     second = {"track_uri": track_uri, "position": 1, "added_at": second_date}
     api = _observed_copies(track_uri, [first_date, second_date])
 
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         first_pin = auth_client.post(url, json=first).get_json()["lock"]
         second_pin = auth_client.post(url, json=second).get_json()["lock"]
         if expired:

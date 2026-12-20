@@ -35,14 +35,14 @@ def test_direct_csrf_precedes_authorization_and_has_no_execution_receipt(
         "public": True,
         "operation": {"aggregate_status": "complete"},
     }, csrf_headers(token_state), (
-        "shuffify.routes.require_auth",
-        "shuffify.routes.get_db_workspace",
-        "shuffify.services.live_playlist_service.LivePlaylistService.shuffle",
-        "shuffify.services.live_playlist_service.LivePlaylistService.undo",
-        "shuffify.services.live_playlist_service.LivePlaylistService.restore_snapshot",
-        "shuffify.services.live_metadata_service.LiveMetadataService.set_visibility",
-        "shuffify.services.playlist_snapshot_service.PlaylistSnapshotService.get_snapshot",
-        "shuffify.services.activity_log_service.ActivityLogService.log",
+        "raccoon.routes.require_auth",
+        "raccoon.routes.get_db_workspace",
+        "raccoon.services.live_playlist_service.LivePlaylistService.shuffle",
+        "raccoon.services.live_playlist_service.LivePlaylistService.undo",
+        "raccoon.services.live_playlist_service.LivePlaylistService.restore_snapshot",
+        "raccoon.services.live_metadata_service.LiveMetadataService.set_visibility",
+        "raccoon.services.playlist_snapshot_service.PlaylistSnapshotService.get_snapshot",
+        "raccoon.services.activity_log_service.ActivityLogService.log",
     ))
     assert response.status_code == 400
     body = response.get_json()
@@ -67,9 +67,9 @@ def test_direct_csrf_precedes_authorization_and_has_no_execution_receipt(
 def test_review_csrf_failure_changes_and_claims_nothing(csrf_client, csrf_headers, token_state):
     response = _csrf_post(
         csrf_client, api_path("/playlist/untrusted-target/live-context"), {"kind": "undo"}, csrf_headers(token_state), (
-            "shuffify.routes.require_auth",
-            "shuffify.routes.get_db_workspace",
-            "shuffify.services.live_action_context_service.LiveActionContextService.resolve_parsed",
+            "raccoon.routes.require_auth",
+            "raccoon.routes.get_db_workspace",
+            "raccoon.services.live_action_context_service.LiveActionContextService.resolve_parsed",
         ),
     )
     assert response.status_code == 400
@@ -93,10 +93,10 @@ def test_review_csrf_failure_changes_and_claims_nothing(csrf_client, csrf_header
 def test_check_csrf_failure_is_unknown_never_a_known_no_effect(csrf_client, csrf_headers, body, kind, token_state):
     response = _csrf_post(
         csrf_client, api_path("/playlist/untrusted-target/inspect-live"), body, csrf_headers(token_state), (
-        "shuffify.routes.require_auth",
-        "shuffify.routes.get_db_workspace",
-        "shuffify.services.live_playlist_service.LivePlaylistService.inspect_tracks",
-        "shuffify.services.live_metadata_service.LiveMetadataService.inspect_visibility",
+        "raccoon.routes.require_auth",
+        "raccoon.routes.get_db_workspace",
+        "raccoon.services.live_playlist_service.LivePlaylistService.inspect_tracks",
+        "raccoon.services.live_metadata_service.LiveMetadataService.inspect_visibility",
         ),
     )
     assert response.status_code == 400
@@ -122,7 +122,7 @@ def test_oversized_review_and_check_bodies_keep_their_contract(auth_client, db_a
 
     api = MutableSpotify(SimpleNamespace(spotify_id="user123"), target=[uri(1)])
     db_app.config["MAX_CONTENT_LENGTH"] = 64
-    with patch("shuffify.routes.require_auth", return_value=api):
+    with patch("raccoon.routes.require_auth", return_value=api):
         response = auth_client.post(api_path(f"/playlist/target/{path}"), json={
             "kind": "tracks", "desired_track_uris": [uri(1)] * 10,
         })

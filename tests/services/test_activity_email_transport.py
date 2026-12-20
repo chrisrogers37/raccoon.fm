@@ -6,9 +6,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from shuffify.services import email_delivery
-from shuffify.services.activity_email_message import render_activity_message
-from shuffify.services.email_delivery import (
+from raccoon.services import email_delivery
+from raccoon.services.activity_email_message import render_activity_message
+from raccoon.services.email_delivery import (
     EmailAcceptance,
     EmailTransportError,
     PermanentEmailRefusal,

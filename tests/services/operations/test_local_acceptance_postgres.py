@@ -4,8 +4,8 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import ActivityLog, JobExecution
-from shuffify.services.operations.bookkeeping import OperationBookkeeping
+from raccoon.models.db import ActivityLog, JobExecution
+from raccoon.services.operations.bookkeeping import OperationBookkeeping
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
 from tests.workspaces import new_workspace
 

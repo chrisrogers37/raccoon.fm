@@ -4982,7 +4982,7 @@
     "tests/test_react_design_boundary_contract.py::test_only_named_generated_react_outputs_use_generator_boundary[web/src/design/generated/recipes.css]": 0.0032,
     "tests/test_react_design_boundary_contract.py::test_only_named_generated_react_outputs_use_generator_boundary[web/src/design/generated/theme.css]": 0.0031,
     "tests/test_react_design_boundary_contract.py::test_other_css_does_not_acquire_react_recipe_permission[new-theme.css]": 0.0028,
-    "tests/test_react_design_boundary_contract.py::test_other_css_does_not_acquire_react_recipe_permission[shuffify/static/css/new-theme.css]": 0.0026,
+    "tests/test_react_design_boundary_contract.py::test_other_css_does_not_acquire_react_recipe_permission[raccoon/static/css/new-theme.css]": 0.0026,
     "tests/test_react_design_boundary_contract.py::test_other_css_does_not_acquire_react_recipe_permission[web/public/new-theme.css]": 0.0031,
     "tests/test_react_design_boundary_contract.py::test_other_css_does_not_acquire_react_recipe_permission[web/src/design/generated/extra.css]": 0.0035,
     "tests/test_react_design_boundary_contract.py::test_other_css_does_not_acquire_react_recipe_permission[web/src/design/rogue.css]": 0.0034,

@@ -9,20 +9,20 @@ import jsonschema
 import pytest
 from sqlalchemy.orm import Session
 
-from shuffify.enums import JobType
-from shuffify.models.db import ActivityLog, RaidPlaylistLink, Schedule, TrackLock, UpstreamSource, db
-from shuffify.models.routine_graph import RoutineGraph
-from shuffify.services import agent_grants, agent_setup_apply
-from shuffify.services.agent_playlist_targets import get_playlist_setup, resolve_playlist
-from shuffify.services.agent_read import MAX_RESPONSE_BYTES, ToolError, parse_ref
-from shuffify.services.agent_setup_draft import INPUT_SCHEMA, draft
-from shuffify.services.executors.base_executor import JobExecutorService
-from shuffify.services.playlist_lock import lock_configuration_targets, playlist_lock
-from shuffify.services.routine_activation_service import RoutineActivationService
-from shuffify.services.routine_graph_activation import validate_members
-from shuffify.services.routine_policy import MAX_PER_WORKSPACE
-from shuffify.services.scheduled_admission import build_cadence
-from shuffify.spotify.dispatch_guard import check_spotify_under_lock
+from raccoon.enums import JobType
+from raccoon.models.db import ActivityLog, RaidPlaylistLink, Schedule, TrackLock, UpstreamSource, db
+from raccoon.models.routine_graph import RoutineGraph
+from raccoon.services import agent_grants, agent_setup_apply
+from raccoon.services.agent_playlist_targets import get_playlist_setup, resolve_playlist
+from raccoon.services.agent_read import MAX_RESPONSE_BYTES, ToolError, parse_ref
+from raccoon.services.agent_setup_draft import INPUT_SCHEMA, draft
+from raccoon.services.executors.base_executor import JobExecutorService
+from raccoon.services.playlist_lock import lock_configuration_targets, playlist_lock
+from raccoon.services.routine_activation_service import RoutineActivationService
+from raccoon.services.routine_graph_activation import validate_members
+from raccoon.services.routine_policy import MAX_PER_WORKSPACE
+from raccoon.services.scheduled_admission import build_cadence
+from raccoon.spotify.dispatch_guard import check_spotify_under_lock
 from tests.playlist_setup_fixtures import SetupSpotify, add_link, add_routine, add_source
 from tests.routes.test_spotify_app import postgres_app as postgres_app
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
@@ -46,7 +46,7 @@ class FakeSpotify(SetupSpotify):
         # Simulate the provider authorization boundary. It uses its own session
         # and must be able to acquire the workspace lock before any admission.
         if db.engine.dialect.name == "postgresql":
-            from shuffify.services.workspace_control import lock_control
+            from raccoon.services.workspace_control import lock_control
 
             with Session(db.engine) as provider, provider.begin():
                 lock_control(provider, self.workspace_id, nowait=True)

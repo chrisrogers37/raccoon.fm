@@ -9,8 +9,8 @@ import pytest
 from sqlalchemy import event, text
 
 from config import TestConfig
-from shuffify import create_app
-from shuffify.models.db import RoutineActivationReceipt, Schedule, UpstreamSource, db
+from raccoon import create_app
+from raccoon.models.db import RoutineActivationReceipt, Schedule, UpstreamSource, db
 from tests.routes.test_routine_policy import activate, raid_watch, review, sign_in
 from tests.routes.test_routine_policy import provider as provider
 from tests.services.operations.test_repository import postgres_repository as postgres_repository

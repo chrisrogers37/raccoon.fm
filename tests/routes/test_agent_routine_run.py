@@ -9,15 +9,15 @@ from unittest.mock import MagicMock, patch
 import pytest
 from sqlalchemy import select
 
-from shuffify.models.agent_preview import AgentPreview
-from shuffify.models.db import JobExecution, Schedule, Workspace, db
-from shuffify.services import agent_grants, agent_writes
-from shuffify.services.agent_read import make_ref, parse_ref
-from shuffify.services.operations.commands.registry import COMMAND_HANDLERS
-from shuffify.services.owner import routine_run
-from shuffify.services.schedule_utils import schedule_revision
-from shuffify.services.workspace_control import set_workspace_paused
-from shuffify.worker import OperationWorker
+from raccoon.models.agent_preview import AgentPreview
+from raccoon.models.db import JobExecution, Schedule, Workspace, db
+from raccoon.services import agent_grants, agent_writes
+from raccoon.services.agent_read import make_ref, parse_ref
+from raccoon.services.operations.commands.registry import COMMAND_HANDLERS
+from raccoon.services.owner import routine_run
+from raccoon.services.schedule_utils import schedule_revision
+from raccoon.services.workspace_control import set_workspace_paused
+from raccoon.worker import OperationWorker
 from tests.playlist_setup_fixtures import TARGET, SetupSpotify
 from tests.routes.live_review_helpers import serving
 from tests.routes.test_agent_confirmed_changes import set_write
@@ -324,7 +324,7 @@ def test_browser_review_clock_starts_before_provider_authentication(agent):
         auth_times.append(agent_grants.utcnow())
         return agent.queued.api
 
-    with serving(agent.queued.api), patch("shuffify.routes.require_auth", side_effect=authenticate):
+    with serving(agent.queued.api), patch("raccoon.routes.require_auth", side_effect=authenticate):
         review = client.get(f"/api/schedules/{row.id}/run-context").json["context"]["run_once"]
     assert datetime.fromisoformat(review["request_started_at"]) <= auth_times[0] < datetime.fromisoformat(
         review["expires_at"]
@@ -405,7 +405,7 @@ def test_legacy_accepted_key_recovers_but_fresh_unreviewed_posts_are_refused(age
 
 
 def test_browser_scope_expires_after_capture_and_before_reservation(agent, monkeypatch):
-    from shuffify.routes import routine_queue
+    from raccoon.routes import routine_queue
 
     client, row = _browser(agent), _friday(agent)
     path = f"/api/schedules/{row.id}/run"

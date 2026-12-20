@@ -20,11 +20,11 @@ def test_live_csrf_is_known_not_started_without_resource_disclosure(
     csrf_client, csrf_headers, path, kind, token_state,
 ):
     with (
-        patch("shuffify.routes.require_auth") as auth,
-        patch("shuffify.routes.get_db_workspace") as workspace,
-        patch("shuffify.routes.raid_panel.admit_direct") as direct,
-        patch("shuffify.routes.schedules.admit_schedule") as saved,
-        patch("shuffify.services.activity_log_service.ActivityLogService.log") as activity,
+        patch("raccoon.routes.require_auth") as auth,
+        patch("raccoon.routes.get_db_workspace") as workspace,
+        patch("raccoon.routes.raid_panel.admit_direct") as direct,
+        patch("raccoon.routes.schedules.admit_schedule") as saved,
+        patch("raccoon.services.activity_log_service.ActivityLogService.log") as activity,
     ):
         response = csrf_client.post(path, json={
             "resource": "untrusted-resource",

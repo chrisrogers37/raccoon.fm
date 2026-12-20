@@ -12,9 +12,9 @@ import pytest
 import requests
 from flask import Flask
 
-from shuffify.error_handlers import register_error_handlers
-from shuffify.routes import api_bp
-from shuffify.spotify import (
+from raccoon.error_handlers import register_error_handlers
+from raccoon.routes import api_bp
+from raccoon.spotify import (
     SpotifyAPI,
     SpotifyAPIError,
     SpotifyCache,
@@ -161,9 +161,9 @@ def test_private_playlist_route_honors_upstream_denial(private_playlist, monkeyp
     app.config.update(TESTING=True, SECRET_KEY="dummy")
     app.register_blueprint(api_bp)
     register_error_handlers(app)
-    monkeypatch.setattr("shuffify.routes.require_auth", lambda: other)
-    monkeypatch.setattr("shuffify.is_db_available", lambda: True)
-    monkeypatch.setattr("shuffify.routes.get_db_workspace", lambda: SimpleNamespace(id=2))
+    monkeypatch.setattr("raccoon.routes.require_auth", lambda: other)
+    monkeypatch.setattr("raccoon.is_db_available", lambda: True)
+    monkeypatch.setattr("raccoon.routes.get_db_workspace", lambda: SimpleNamespace(id=2))
 
     response = app.test_client().get(api_path(f"/playlist/{fixture.playlist_id}"))
 

@@ -5,18 +5,18 @@ from copy import deepcopy
 import pytest
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import ActivityLog, JobExecution, db
-from shuffify.services.operations.history import HistoryStore
-from shuffify.services.operations.restoration import capture_restore
-from shuffify.services.operations.restore_review import build_context, read_metadata, read_tracks
-from shuffify.worker import OperationWorker
+from raccoon.models.db import ActivityLog, JobExecution, db
+from raccoon.services.operations.history import HistoryStore
+from raccoon.services.operations.restoration import capture_restore
+from raccoon.services.operations.restore_review import build_context, read_metadata, read_tracks
+from raccoon.worker import OperationWorker
 from tests.services.operations.test_crash_recovery import Crash, expire_lease, uri
 from tests.services.operations.test_routine_commands import routine as routine
 
 
 @pytest.fixture
 def restoration(routine):
-    from shuffify.services.operations.commands.restore import capture_command, operation_restore
+    from raccoon.services.operations.commands.restore import capture_command, operation_restore
 
     journal = routine.world.journal()
     journal.begin_step("original")
@@ -159,8 +159,8 @@ def test_crash_after_ack_recovers_same_plan_and_one_required_receipt(restoration
 def test_database_control_outage_after_fresh_apply_verification_preserves_provider_facts(restoration, monkeypatch):
     from sqlalchemy.exc import OperationalError
 
-    from shuffify.services.operations.commands import restore
-    from shuffify.services.operations.runtime import OperationRuntime
+    from raccoon.services.operations.commands import restore
+    from raccoon.services.operations.runtime import OperationRuntime
 
     original_apply, original_control = restore._apply, OperationRuntime.check_pending_control
     ready, failed = [], []
@@ -187,7 +187,7 @@ def test_database_control_outage_after_fresh_apply_verification_preserves_provid
 
 
 def replace_parent(case, setup, targets=("target",), *, metadata=False):
-    from shuffify.services.operations.journal import DurableJournal
+    from raccoon.services.operations.journal import DurableJournal
 
     case.world.saved = None
     case.world.playlists["target"].update(track_uris=[uri(1), uri(2), uri(3)], snapshot_id="initial")
@@ -302,9 +302,9 @@ def test_local_publication_failures_preserve_provider_facts_and_do_not_resolve_p
         raise RuntimeError("private local failure")
 
     path = {
-        "history": "shuffify.services.state_service.StateService.record_verified_change",
-        "locks": "shuffify.services.operations.bookkeeping.OperationBookkeeping.reconcile_locks",
-        "activity": "shuffify.services.operations.bookkeeping.OperationBookkeeping.activity",
+        "history": "raccoon.services.state_service.StateService.record_verified_change",
+        "locks": "raccoon.services.operations.bookkeeping.OperationBookkeeping.reconcile_locks",
+        "activity": "raccoon.services.operations.bookkeeping.OperationBookkeeping.activity",
     }[failure]
     monkeypatch.setattr(path, fail)
     finished, completed = restoration.run_restore(restoration.enqueue_restore())
@@ -333,9 +333,9 @@ def test_conclusive_zero_dispatch_refusal_allows_a_new_reviewed_child(restoratio
 def test_history_error_then_marker_outage_keeps_verified_restore_and_blocks_a_second_attempt(restoration, monkeypatch):
     from sqlalchemy.exc import OperationalError
 
-    from shuffify.services.operations.restoration import RestoreUnavailable
-    from shuffify.services.operations.runtime import OperationRuntime
-    from shuffify.services.state_service import StateService
+    from raccoon.services.operations.restoration import RestoreUnavailable
+    from raccoon.services.operations.runtime import OperationRuntime
+    from raccoon.services.state_service import StateService
 
     row, failed = restoration.enqueue_restore(), []
     checkpoint = OperationRuntime.checkpoint
@@ -409,9 +409,9 @@ def test_typed_control_during_history_publication_never_compensates_or_repeats_r
 ):
     from datetime import UTC, datetime, timedelta
 
-    from shuffify.services.operations.journal import OperationDeferred
-    from shuffify.services.operations.repository import LeaseLost
-    from shuffify.services.state_service import StateService
+    from raccoon.services.operations.journal import OperationDeferred
+    from raccoon.services.operations.repository import LeaseLost
+    from raccoon.services.state_service import StateService
 
     row = restoration.enqueue_restore()
 

@@ -10,13 +10,13 @@ import pytest
 import requests
 from sqlalchemy.exc import OperationalError
 
-from shuffify.spotify.dispatch_guard import (
+from raccoon.spotify.dispatch_guard import (
     authorize_spotify_wire,
     check_spotify_dispatch,
     guard_spotify_dispatch,
     raised_by_dispatch_guard,
 )
-from shuffify.spotify.exceptions import (
+from raccoon.spotify.exceptions import (
     SpotifyAPIError,
     SpotifyForbiddenError,
     SpotifyNotFoundError,
@@ -28,7 +28,7 @@ from shuffify.spotify.exceptions import (
     SpotifyWriteRejectedError,
     SpotifyWriteUnverifiedError,
 )
-from shuffify.spotify.http_client import (
+from raccoon.spotify.http_client import (
     BASE_URL,
     MAX_RETRIES,
     MAX_RETRY_AFTER,
@@ -36,7 +36,7 @@ from shuffify.spotify.http_client import (
     _calculate_backoff_delay,
     get_shared_adapter,
 )
-from shuffify.spotify.observation import observe_mutations
+from raccoon.spotify.observation import observe_mutations
 from tests.netrc_server import netrc_named_server
 
 # =========================================================================
@@ -108,7 +108,7 @@ class TestHTTPClientInit:
 class TestSuccessfulRequests:
     """Tests for successful HTTP requests."""
 
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_get_request(self, mock_session_cls):
         session = mock_session_cls.return_value
         session.headers = {}
@@ -125,7 +125,7 @@ class TestSuccessfulRequests:
         )
         assert result == {"id": "abc"}
 
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_post_request(self, mock_session_cls):
         session = mock_session_cls.return_value
         session.headers = {}
@@ -143,7 +143,7 @@ class TestSuccessfulRequests:
         )
         assert result == {"snapshot_id": "xyz"}
 
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_put_request(self, mock_session_cls):
         session = mock_session_cls.return_value
         session.headers = {}
@@ -161,7 +161,7 @@ class TestSuccessfulRequests:
         )
         assert result == {"snapshot_id": "xyz"}
 
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_delete_request(self, mock_session_cls):
         session = mock_session_cls.return_value
         session.headers = {}
@@ -182,7 +182,7 @@ class TestSuccessfulRequests:
         )
         assert result == {"snapshot_id": "xyz"}
 
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_204_returns_none(self, mock_session_cls):
         session = mock_session_cls.return_value
         session.headers = {}
@@ -194,7 +194,7 @@ class TestSuccessfulRequests:
 
         assert result is None
 
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_get_with_params(self, mock_session_cls):
         session = mock_session_cls.return_value
         session.headers = {}
@@ -220,7 +220,7 @@ class TestSuccessfulRequests:
 class TestErrorHandling:
     """Tests for HTTP error responses."""
 
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_404_raises_not_found(self, mock_session_cls):
         session = mock_session_cls.return_value
         session.headers = {}
@@ -232,7 +232,7 @@ class TestErrorHandling:
         with pytest.raises(SpotifyNotFoundError, match="not found"):
             client.get("/playlists/nonexistent")
 
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_401_without_refresh_raises_expired(self, mock_session_cls):
         session = mock_session_cls.return_value
         session.headers = {}
@@ -244,7 +244,7 @@ class TestErrorHandling:
         with pytest.raises(SpotifyTokenExpiredError):
             client.get("/me")
 
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_401_with_refresh_retries(self, mock_session_cls):
         session = mock_session_cls.return_value
         session.headers = {}
@@ -263,7 +263,7 @@ class TestErrorHandling:
         assert result == {"id": "user123"}
         assert client._access_token == "new-token"
 
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_401_refresh_fails_raises_expired(self, mock_session_cls):
         session = mock_session_cls.return_value
         session.headers = {}
@@ -276,7 +276,7 @@ class TestErrorHandling:
         with pytest.raises(SpotifyTokenExpiredError):
             client.get("/me")
 
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_401_refresh_preserves_database_failure_from_dispatch_guard(self, mock_session_cls):
         mock_session_cls.return_value.headers = {}
         mock_session_cls.return_value.request.return_value = _mock_response(401)
@@ -294,7 +294,7 @@ class TestErrorHandling:
             client.get("/me")
         assert raised.value is failure
 
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_401_only_refreshes_once(self, mock_session_cls):
         session = mock_session_cls.return_value
         session.headers = {}
@@ -310,7 +310,7 @@ class TestErrorHandling:
 
         refresh.assert_called_once()
 
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_400_read_raises_read_rejected_error(self, mock_session_cls):
         """A 400 read raises SpotifyReadRejectedError, which callers catching SpotifyAPIError also catch."""
         session = mock_session_cls.return_value
@@ -327,7 +327,7 @@ class TestErrorHandling:
             client.get("/search")
         assert issubclass(SpotifyReadRejectedError, SpotifyAPIError)
 
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_403_raises_forbidden_error(self, mock_session_cls):
         """A 403 raises SpotifyForbiddenError, which callers catching SpotifyAPIError also catch."""
         session = mock_session_cls.return_value
@@ -353,8 +353,8 @@ class TestErrorHandling:
 class TestRetryLogic:
     """Tests for retry behavior on transient errors."""
 
-    @patch("shuffify.spotify.http_client.time.sleep")
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.time.sleep")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_429_retries_with_retry_after(
         self, mock_session_cls, mock_sleep,
     ):
@@ -374,8 +374,8 @@ class TestRetryLogic:
         # Should use max(retry_after, backoff)
         assert mock_sleep.call_args[0][0] >= 3
 
-    @patch("shuffify.spotify.http_client.time.sleep")
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.time.sleep")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_429_exhausted_raises_rate_limit(
         self, mock_session_cls, mock_sleep,
     ):
@@ -394,8 +394,8 @@ class TestRetryLogic:
         assert exc_info.value.retry_after == 5
         assert session.request.call_count == MAX_RETRIES + 1
 
-    @patch("shuffify.spotify.http_client.time.sleep")
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.time.sleep")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_quota_exceeded_429_is_not_retried(
         self, mock_session_cls, mock_sleep,
     ):
@@ -416,8 +416,8 @@ class TestRetryLogic:
         assert session.request.call_count == 1
         mock_sleep.assert_not_called()
 
-    @patch("shuffify.spotify.http_client.time.sleep")
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.time.sleep")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_a_wait_longer_than_a_rate_limit_window_is_not_slept_out(
         self, mock_session_cls, mock_sleep,
     ):
@@ -440,8 +440,8 @@ class TestRetryLogic:
         assert session.request.call_count == 1
         mock_sleep.assert_not_called()
 
-    @patch("shuffify.spotify.http_client.time.sleep")
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.time.sleep")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_a_wait_of_one_window_is_slept_out(
         self, mock_session_cls, mock_sleep,
     ):
@@ -458,8 +458,8 @@ class TestRetryLogic:
         assert client.get("/me") == {"ok": True}
         mock_sleep.assert_called_once_with(MAX_RETRY_AFTER)
 
-    @patch("shuffify.spotify.http_client.time.sleep")
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.time.sleep")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_an_unreadable_retry_after_falls_back_to_backoff(
         self, mock_session_cls, mock_sleep,
     ):
@@ -478,8 +478,8 @@ class TestRetryLogic:
         assert client.get("/me") == {"ok": True}
         mock_sleep.assert_called_once_with(_calculate_backoff_delay(0))
 
-    @patch("shuffify.spotify.http_client.time.sleep")
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.time.sleep")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_500_retries_then_succeeds(
         self, mock_session_cls, mock_sleep,
     ):
@@ -497,8 +497,8 @@ class TestRetryLogic:
         assert result == {"ok": True}
         mock_sleep.assert_called_once()
 
-    @patch("shuffify.spotify.http_client.time.sleep")
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.time.sleep")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_500_exhausted_raises_api_error(
         self, mock_session_cls, mock_sleep,
     ):
@@ -514,8 +514,8 @@ class TestRetryLogic:
 
         assert session.request.call_count == MAX_RETRIES + 1
 
-    @patch("shuffify.spotify.http_client.time.sleep")
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.time.sleep")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_network_error_retries(
         self, mock_session_cls, mock_sleep,
     ):
@@ -534,8 +534,8 @@ class TestRetryLogic:
 
         assert result == {"ok": True}
 
-    @patch("shuffify.spotify.http_client.time.sleep")
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.time.sleep")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_network_error_exhausted_raises(
         self, mock_session_cls, mock_sleep,
     ):
@@ -560,8 +560,8 @@ class TestWriteOutcomeCertainty:
 
     @pytest.mark.parametrize("method", ["post", "put", "delete"])
     @pytest.mark.parametrize("status", [500, 502, 503])
-    @patch("shuffify.spotify.http_client.time.sleep")
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.time.sleep")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_server_error_never_replays_write(self, mock_session_cls, sleep, method, status):
         session = mock_session_cls.return_value
         session.request.side_effect = [_mock_response(status), _mock_response(200)]
@@ -580,8 +580,8 @@ class TestWriteOutcomeCertainty:
         requests.exceptions.ConnectionError("connection closed"),
         requests.exceptions.ChunkedEncodingError("truncated response"),
     ])
-    @patch("shuffify.spotify.http_client.time.sleep")
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.time.sleep")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_network_failure_never_replays_write(self, mock_session_cls, sleep, method, failure):
         session = mock_session_cls.return_value
         session.request.side_effect = [failure, _mock_response(200)]
@@ -601,8 +601,8 @@ class TestWriteOutcomeCertainty:
         (401, SpotifyTokenExpiredError),
         (429, SpotifyRateLimitError),
     ])
-    @patch("shuffify.spotify.http_client.time.sleep")
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.time.sleep")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_definite_rejections_preserve_types(self, mock_session_cls, sleep, status, error):
         session = mock_session_cls.return_value
         session.request.return_value = _mock_response(status, headers={"Retry-After": "60"})
@@ -616,8 +616,8 @@ class TestWriteOutcomeCertainty:
         sleep.assert_not_called()
 
     @pytest.mark.parametrize("status", [401, 429])
-    @patch("shuffify.spotify.http_client.time.sleep")
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.time.sleep")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_rejected_write_can_retry_after_refresh_or_backoff(self, mock_session_cls, sleep, status):
         session = mock_session_cls.return_value
         session.request.side_effect = [
@@ -731,7 +731,7 @@ class TestWritesTheGuardStopped:
 class TestPagination:
     """Tests for get_all_pages."""
 
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_single_page(self, mock_session_cls):
         session = mock_session_cls.return_value
         session.headers = {}
@@ -747,7 +747,7 @@ class TestPagination:
         assert len(items) == 2
         assert items[0]["id"] == "1"
 
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_multiple_pages(self, mock_session_cls):
         session = mock_session_cls.return_value
         session.headers = {}
@@ -770,7 +770,7 @@ class TestPagination:
         assert items[1]["id"] == "2"
         assert session.request.call_count == 2
 
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_empty_response(self, mock_session_cls):
         session = mock_session_cls.return_value
         session.headers = {}
@@ -785,7 +785,7 @@ class TestPagination:
 
         assert items == []
 
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_with_params(self, mock_session_cls):
         session = mock_session_cls.return_value
         session.headers = {}
@@ -826,7 +826,7 @@ class TestRequireCompletePagination:
         client._session = session
         return client
 
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_complete_pages_are_merged(self, mock_session_cls):
         client = self._client(mock_session_cls, [
             _strict_page(["a"], 0, 2, f"{BASE_URL}/me/playlists?offset=1"),
@@ -837,7 +837,7 @@ class TestRequireCompletePagination:
 
         assert [i["id"] for i in items] == ["a", "b"]
 
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_next_is_never_followed_as_destination(self, mock_session_cls):
         client = self._client(mock_session_cls, [
             _strict_page(["a"], 0, 2, f"{BASE_URL}/users/other/playlists?offset=1"),
@@ -851,7 +851,7 @@ class TestRequireCompletePagination:
         assert second[0][1] == f"{BASE_URL}/me/playlists"
         assert second[1]["params"] == {"limit": 1, "offset": 1}
 
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_sparse_pages_follow_the_offset_window_and_keep_repeated_ids(self, mock_session_cls):
         first = [f"p{i}" for i in range(49)]
         second = [first[-1], "q1", "q2", "q3", "q4"]
@@ -908,7 +908,7 @@ class TestRequireCompletePagination:
         # next claimed with total already reached
         ([_strict_page(["a"], 0, 1, f"{BASE_URL}/me/playlists?offset=1")], SpotifyReadTransientError),
     ])
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_bad_page_lists_fail_closed(self, mock_session_cls, pages, error):
         client = self._client(mock_session_cls, pages)
 
@@ -917,7 +917,7 @@ class TestRequireCompletePagination:
 
         assert "items" not in str(raised.value)
 
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_other_paths_are_refused(self, mock_session_cls):
         client = self._client(mock_session_cls, [_strict_page([], 0, 0)])
 
@@ -925,7 +925,7 @@ class TestRequireCompletePagination:
             client.get_all_pages("/playlists/p1/items", require_complete=True)
         client._session.request.assert_not_called()
 
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_nonzero_start_offset_is_refused_before_any_request(self, mock_session_cls):
         client = self._client(mock_session_cls, [_strict_page([], 5, 5)])
 
@@ -995,7 +995,7 @@ def counting_server(monkeypatch):
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     monkeypatch.setattr(
-        "shuffify.spotify.http_client.BASE_URL",
+        "raccoon.spotify.http_client.BASE_URL",
         f"http://127.0.0.1:{server.server_address[1]}",
     )
     try:
@@ -1012,8 +1012,8 @@ def _fresh_shared_adapter(monkeypatch):
     The adapter is process-global by design, so without this a pool warmed by
     one test would satisfy the next test's requests and hide a regression.
     """
-    monkeypatch.setattr("shuffify.spotify.http_client._shared_adapter", None)
-    monkeypatch.setattr("shuffify.spotify.http_client._shared_adapter_pid", None)
+    monkeypatch.setattr("raccoon.spotify.http_client._shared_adapter", None)
+    monkeypatch.setattr("raccoon.spotify.http_client._shared_adapter_pid", None)
 
 
 class TestConnectionPooling:
@@ -1070,7 +1070,7 @@ class TestSharedAdapterForkSafety:
 
         # Stand in for the post-fork child: same module state, different PID.
         child_pid = os.getpid() + 1
-        monkeypatch.setattr("shuffify.spotify.http_client.os.getpid", lambda: child_pid)
+        monkeypatch.setattr("raccoon.spotify.http_client.os.getpid", lambda: child_pid)
         child = get_shared_adapter()
 
         assert child is not parent
@@ -1102,8 +1102,8 @@ class TestUnparseableSuccessBody:
     "no data": that would end paging early.
     """
 
-    @patch("shuffify.spotify.http_client.time.sleep")
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.time.sleep")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_empty_200_is_success_without_retrying(self, mock_session_cls, sleep):
         session = mock_session_cls.return_value
         session.headers = {}
@@ -1116,8 +1116,8 @@ class TestUnparseableSuccessBody:
         assert session.request.call_count == 1
         sleep.assert_not_called()
 
-    @patch("shuffify.spotify.http_client.time.sleep")
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.time.sleep")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_non_json_2xx_raises_once_without_resending(self, mock_session_cls, sleep):
         session = mock_session_cls.return_value
         session.headers = {}
@@ -1131,8 +1131,8 @@ class TestUnparseableSuccessBody:
         assert session.request.call_count == 1
         sleep.assert_not_called()
 
-    @patch("shuffify.spotify.http_client.time.sleep")
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.time.sleep")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_empty_read_is_retried_then_raises_never_none(self, mock_session_cls, sleep):
         """A read that comes back empty is a glitch to retry, never "no data"."""
         session = mock_session_cls.return_value
@@ -1146,8 +1146,8 @@ class TestUnparseableSuccessBody:
             client.get("/playlists/p1/items")
         assert session.request.call_count == MAX_RETRIES + 1
 
-    @patch("shuffify.spotify.http_client.time.sleep")
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.time.sleep")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_an_empty_page_cannot_truncate_paging(self, mock_session_cls, sleep):
         """Page 2 empty: raise, rather than return page 1 as the whole playlist.
 
@@ -1165,8 +1165,8 @@ class TestUnparseableSuccessBody:
         with pytest.raises(SpotifyAPIError):
             client.get_all_pages("/playlists/p1/items")
 
-    @patch("shuffify.spotify.http_client.time.sleep")
-    @patch("shuffify.spotify.http_client.requests.Session")
+    @patch("raccoon.spotify.http_client.time.sleep")
+    @patch("raccoon.spotify.http_client.requests.Session")
     def test_empty_error_response_still_raises(self, mock_session_cls, sleep):
         """Only a success may be bodiless; a bodiless 403 is still a 403."""
         session = mock_session_cls.return_value
@@ -1182,7 +1182,7 @@ class TestUnparseableSuccessBody:
 
 def test_a_web_api_call_keeps_its_bearer_header_whatever_a_netrc_file_holds(monkeypatch, tmp_path):
     with netrc_named_server(monkeypatch, tmp_path, b'{"id": "user123"}') as (origin, received):
-        monkeypatch.setattr("shuffify.spotify.http_client.BASE_URL", origin)
+        monkeypatch.setattr("raccoon.spotify.http_client.BASE_URL", origin)
         client = SpotifyHTTPClient("invented-access-token")
         try:
             assert client.get("/me") == {"id": "user123"}

@@ -1,5 +1,5 @@
 """
-Tests for the validate_json() helper in shuffify.routes.
+Tests for the validate_json() helper in raccoon.routes.
 """
 
 import pytest
@@ -28,7 +28,7 @@ def app():
 
     os.environ["SECRET_KEY"] = "test-secret-key"
     os.environ.pop("DATABASE_URL", None)
-    from shuffify import create_app
+    from raccoon import create_app
 
     app = create_app("development")
     app.config["TESTING"] = True
@@ -44,7 +44,7 @@ class TestValidateJson:
 
     def test_valid_input_returns_parsed_model(self, app):
         """Valid JSON body returns (model, None)."""
-        from shuffify.routes import validate_json
+        from raccoon.routes import validate_json
 
         with app.test_request_context(
             "/test",
@@ -59,7 +59,7 @@ class TestValidateJson:
 
     def test_missing_json_body_returns_400(self, app):
         """No JSON body returns (None, 400 response)."""
-        from shuffify.routes import validate_json
+        from raccoon.routes import validate_json
 
         with app.test_request_context(
             "/test",
@@ -80,7 +80,7 @@ class TestValidateJson:
 
     def test_validation_error_returns_400(self, app):
         """Invalid data returns (None, 400) with message."""
-        from shuffify.routes import validate_json
+        from raccoon.routes import validate_json
 
         # Missing required 'name' field
         with app.test_request_context(
@@ -102,7 +102,7 @@ class TestValidateJson:
     ):
         """Custom field validator error message is
         included."""
-        from shuffify.routes import validate_json
+        from raccoon.routes import validate_json
 
         with app.test_request_context(
             "/test",
@@ -120,7 +120,7 @@ class TestValidateJson:
     def test_extra_fields_ignored(self, app):
         """Extra fields in input are silently ignored
         (Pydantic default)."""
-        from shuffify.routes import validate_json
+        from raccoon.routes import validate_json
 
         with app.test_request_context(
             "/test",
@@ -139,7 +139,7 @@ class TestValidateJson:
 
     def test_defaults_applied(self, app):
         """Optional fields use defaults when omitted."""
-        from shuffify.routes import validate_json
+        from raccoon.routes import validate_json
 
         with app.test_request_context(
             "/test",
@@ -153,7 +153,7 @@ class TestValidateJson:
     def test_empty_json_body_returns_400(self, app):
         """Empty request body (no Content-Type) returns
         400."""
-        from shuffify.routes import validate_json
+        from raccoon.routes import validate_json
 
         with app.test_request_context(
             "/test",

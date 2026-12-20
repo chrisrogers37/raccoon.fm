@@ -8,7 +8,7 @@ from . import Answer, ScenarioFailure
 
 USER = "alice"
 FOREIGN = "bob-finds"  # Bob's public playlist: alice follows it and cannot edit it
-# What shuffify asks for (shuffify/spotify/auth.py, DEFAULT_SCOPES).
+# What raccoon.fm asks for (raccoon/spotify/auth.py, DEFAULT_SCOPES).
 SCOPES = ("playlist-read-private playlist-read-collaborative playlist-modify-private playlist-modify-public "
           "user-read-private")
 # The Spotify app the replay's token is issued to, registered with each fresh fake.

@@ -1,7 +1,7 @@
 """Network guard for every Python process the test harness starts.
 
 scripts/harness.sh puts this directory on PYTHONPATH and sets
-SHUFFIFY_NETGUARD=1, so Python's ``site`` module imports this file at startup
+RACCOON_NETGUARD=1, so Python's ``site`` module imports this file at startup
 in the processes it runs as harness processes: the app, the migration step
 and the fake Spotify. The rest of what the script runs -- installing
 dependencies, generating secrets, the build checks and the unit suite (on
@@ -9,7 +9,7 @@ mocks) -- runs outside it. From then on a harness process may open a socket
 only to:
 
   * a Unix-domain socket, or
-  * a loopback address on one of the ports in SHUFFIFY_NETGUARD_ALLOW_PORTS
+  * a loopback address on one of the ports in RACCOON_NETGUARD_ALLOW_PORTS
     (the harness's own Postgres, Redis, app and fake Spotify).
 
 Everything else -- api.spotify.com, accounts.spotify.com, a production
@@ -26,7 +26,7 @@ let a request to Spotify through that proxy.
 A refusal raises NetguardViolation. It deliberately does not subclass OSError,
 so HTTP clients treat it as a bug rather than a transient network error to
 retry. Because application code may still catch and log it, every refusal is
-also appended to SHUFFIFY_NETGUARD_LOG when set; harness.sh fails the run if
+also appended to RACCOON_NETGUARD_LOG when set; harness.sh fails the run if
 that file is non-empty.
 
 Scope: this sees sockets opened from Python (requests, urllib3, redis-py --
@@ -49,7 +49,7 @@ class NetguardViolation(RuntimeError):
 
 
 def _allowed_ports():
-    raw = os.environ.get("SHUFFIFY_NETGUARD_ALLOW_PORTS", "")
+    raw = os.environ.get("RACCOON_NETGUARD_ALLOW_PORTS", "")
     return {int(p) for p in raw.replace(" ", "").split(",") if p}
 
 
@@ -65,7 +65,7 @@ def _is_loopback_ip(host):
 def _refuse(what):
     message = f"netguard blocked {what} (pid {os.getpid()})"
     sys.stderr.write(f"[netguard] {message}\n")
-    log_path = os.environ.get("SHUFFIFY_NETGUARD_LOG")
+    log_path = os.environ.get("RACCOON_NETGUARD_LOG")
     if log_path:
         try:
             with open(log_path, "a") as fh:
@@ -146,10 +146,10 @@ def _install():
     socket.gethostbyname_ex = gethostbyname_ex
     # Lets a process (and the tests) confirm the guard is live rather than
     # assume it from the environment.
-    socket.SHUFFIFY_NETGUARD_ACTIVE = True
+    socket.RACCOON_NETGUARD_ACTIVE = True
 
 
-if os.environ.get("SHUFFIFY_NETGUARD") == "1":
+if os.environ.get("RACCOON_NETGUARD") == "1":
     try:
         _install()
     except Exception as exc:

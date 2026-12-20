@@ -7,9 +7,9 @@ import pytest
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import JobExecution, Schedule
-from shuffify.services.scheduled_admission import admit_scheduled, build_cadence
-from shuffify.services.worker_scheduler import WorkerScheduler
+from raccoon.models.db import JobExecution, Schedule
+from raccoon.services.scheduled_admission import admit_scheduled, build_cadence
+from raccoon.services.worker_scheduler import WorkerScheduler
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
 from tests.services.operations.test_repository import race
 from tests.services.operations.test_scheduled_admission import NOW

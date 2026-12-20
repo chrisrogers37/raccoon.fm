@@ -5,8 +5,8 @@ from copy import deepcopy
 import pytest
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import JobExecution, Workspace, db
-from shuffify.services.workshop_recovery import capture_source_plan, pending_source_save
+from raccoon.models.db import JobExecution, Workspace, db
+from raccoon.services.workshop_recovery import capture_source_plan, pending_source_save
 from tests.mutable_spotify import uri
 from tests.paths import api_path
 from tests.routes.test_mcp_writes import worker as worker

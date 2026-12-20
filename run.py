@@ -2,7 +2,7 @@ import os
 
 from werkzeug.serving import WSGIRequestHandler
 
-from shuffify import create_app
+from raccoon import create_app
 
 # This file exists solely for gunicorn to have a WSGI entry point
 # Defaults to development so `python run.py` is a working local server.

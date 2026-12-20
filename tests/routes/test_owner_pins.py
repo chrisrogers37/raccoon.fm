@@ -8,12 +8,12 @@ from unittest.mock import patch
 import jsonschema
 import pytest
 
-from shuffify.models.db import ActivityLog, TrackLock, db
-from shuffify.services import agent_read
-from shuffify.services.agent_read import ToolError
-from shuffify.services.playlist_lock import PlaylistBusyError
-from shuffify.services.track_lock_service import TrackLockService
-from shuffify.services.workshop_commit_service import UnsupportedPlaylistItems, WorkshopCommitService
+from raccoon.models.db import ActivityLog, TrackLock, db
+from raccoon.services import agent_read
+from raccoon.services.agent_read import ToolError
+from raccoon.services.playlist_lock import PlaylistBusyError
+from raccoon.services.track_lock_service import TrackLockService
+from raccoon.services.workshop_commit_service import UnsupportedPlaylistItems, WorkshopCommitService
 from tests.routes.test_agent_connections import BASE
 from tests.routes.test_agent_oauth import ORIGIN
 from tests.routes.test_cli_oauth import issue
@@ -135,9 +135,9 @@ def test_pin_refusal_busy_and_atomic_rollback(pins):
     for args in ({"position": True}, {"position": 0}, {"position": 5}, {"position": 1, "pin_ref": "A" * 32}):
         assert call(app, token, "get_pin", {"playlist_ref": ref, **args})["error"]["code"] == "invalid_input"
     preview = _preview(pins, "pin", position=2)
-    with patch("shuffify.services.owner.pins.mutate_pins", side_effect=PlaylistBusyError):
+    with patch("raccoon.services.owner.pins.mutate_pins", side_effect=PlaylistBusyError):
         assert _apply(pins, preview)["error"]["code"] == "playlist_busy"
-    with patch("shuffify.services.agent_writes._finish", side_effect=ToolError("review_changed")):
+    with patch("raccoon.services.agent_writes._finish", side_effect=ToolError("review_changed")):
         assert _apply(pins, preview)["error"]["code"] == "review_changed"
     assert _page(pins)["active_pin_count"] == 0
     with app.app_context():
@@ -249,7 +249,7 @@ def test_mcp_subset_atomic_on_incomplete_delete_or_lost_receipt_and_all_remains_
 
     with patch.object(TrackLockService, "bulk_unlock", side_effect=short_delete):
         assert _apply(pins, review)["error"]["code"] == "review_changed"
-    with patch("shuffify.services.agent_writes._finish", side_effect=ToolError("review_expired")):
+    with patch("raccoon.services.agent_writes._finish", side_effect=ToolError("review_expired")):
         assert _apply(pins, review)["error"]["code"] == "review_expired"
     assert [pin["pin_ref"] for pin in _page(pins)["items"]] == [first, keep, last]
     with app.app_context():

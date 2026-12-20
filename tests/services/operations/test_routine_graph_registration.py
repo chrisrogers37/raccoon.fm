@@ -2,11 +2,11 @@
 
 import pytest
 
-from shuffify import scheduler as scheduler_module
-from shuffify.models import Schedule, db
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.routine_activation_service import schedule_payloads
-from shuffify.services.workspace_control import set_workspace_paused
+from raccoon import scheduler as scheduler_module
+from raccoon.models import Schedule, db
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.routine_activation_service import schedule_payloads
+from raccoon.services.workspace_control import set_workspace_paused
 from tests.services.operations.test_routine_graph_runtime import world as world  # noqa: F401
 from tests.services.operations.test_routine_graph_scheduler import (
     approve,

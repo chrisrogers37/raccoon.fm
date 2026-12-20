@@ -10,12 +10,12 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from shuffify.enums import SnapshotType
-from shuffify.models.db import PlaylistSnapshot
-from shuffify.services.playlist_snapshot_service import (
+from raccoon.enums import SnapshotType
+from raccoon.models.db import PlaylistSnapshot
+from raccoon.services.playlist_snapshot_service import (
     PlaylistSnapshotService,
 )
-from shuffify.spotify.api import SpotifyAPI
+from raccoon.spotify.api import SpotifyAPI
 from tests.mutable_spotify import MutableSpotify, uri
 from tests.paths import api_path
 from tests.queued_operations import post_and_run, scoped_history
@@ -25,7 +25,7 @@ from tests.workspaces import saved_workspace, workspace_of
 class TestListSnapshots:
     """Tests for GET /playlist/<id>/snapshots."""
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_unauthenticated_returns_401(
         self, mock_auth, db_app
     ):
@@ -36,8 +36,8 @@ class TestListSnapshots:
             )
             assert resp.status_code == 401
 
-    @patch("shuffify.routes.require_auth")
-    @patch("shuffify.is_db_available")
+    @patch("raccoon.routes.require_auth")
+    @patch("raccoon.is_db_available")
     def test_db_unavailable_returns_503(
         self, mock_db, mock_auth, db_app
     ):
@@ -54,7 +54,7 @@ class TestListSnapshots:
             )
             assert resp.status_code == 503
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_list_empty(
         self, mock_auth, auth_client
     ):
@@ -67,7 +67,7 @@ class TestListSnapshots:
         assert data["success"] is True
         assert data["snapshots"] == []
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_list_with_snapshots(
         self, mock_auth, auth_client, db_app
     ):
@@ -93,7 +93,7 @@ class TestListSnapshots:
         data = resp.get_json()
         assert len(data["snapshots"]) == 1
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_list_respects_limit_param(
         self, mock_auth, auth_client, db_app
     ):
@@ -122,7 +122,7 @@ class TestListSnapshots:
 class TestCreateManualSnapshot:
     """Tests for POST /playlist/<id>/snapshots."""
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_unauthenticated_returns_401(
         self, mock_auth, db_app
     ):
@@ -134,7 +134,7 @@ class TestCreateManualSnapshot:
             )
             assert resp.status_code == 401
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_missing_json_body(
         self, mock_auth, auth_client
     ):
@@ -145,7 +145,7 @@ class TestCreateManualSnapshot:
         )
         assert resp.status_code == 400
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_invalid_request_body(
         self, mock_auth, auth_client
     ):
@@ -156,7 +156,7 @@ class TestCreateManualSnapshot:
         )
         assert resp.status_code == 400
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_create_success(
         self, mock_auth, auth_client
     ):
@@ -181,9 +181,9 @@ class TestCreateManualSnapshot:
             == SnapshotType.MANUAL
         )
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_create_logs_the_user_by_internal_id(
-        self, mock_auth, auth_client, shuffify_logs
+        self, mock_auth, auth_client, raccoon_logs
     ):
         mock_auth.return_value = MagicMock()
         resp = auth_client.post(
@@ -192,10 +192,10 @@ class TestCreateManualSnapshot:
         )
         assert resp.status_code == 200
         workspace_id = workspace_of("user123").id
-        assert f"Workspace {workspace_id} created manual snapshot for playlist p1" in shuffify_logs.text
-        assert "user123" not in shuffify_logs.text
+        assert f"Workspace {workspace_id} created manual snapshot for playlist p1" in raccoon_logs.text
+        assert "user123" not in raccoon_logs.text
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_create_empty_track_list(
         self, mock_auth, auth_client
     ):
@@ -215,7 +215,7 @@ class TestCreateManualSnapshot:
 class TestViewSnapshot:
     """Tests for GET /snapshots/<id>."""
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_unauthenticated_returns_401(
         self, mock_auth, db_app
     ):
@@ -224,7 +224,7 @@ class TestViewSnapshot:
             resp = client.get(api_path("/snapshots/1"))
             assert resp.status_code == 401
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_not_found(
         self, mock_auth, auth_client
     ):
@@ -232,7 +232,7 @@ class TestViewSnapshot:
         resp = auth_client.get(api_path("/snapshots/99999"))
         assert resp.status_code == 404
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_view_success(
         self, mock_auth, auth_client, db_app
     ):
@@ -263,7 +263,7 @@ class TestViewSnapshot:
 class TestDeleteSnapshot:
     """Tests for DELETE /snapshots/<id>."""
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_unauthenticated_returns_401(
         self, mock_auth, db_app
     ):
@@ -272,7 +272,7 @@ class TestDeleteSnapshot:
             resp = client.delete(api_path("/snapshots/1"))
             assert resp.status_code == 401
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_not_found(
         self, mock_auth, auth_client
     ):
@@ -280,7 +280,7 @@ class TestDeleteSnapshot:
         resp = auth_client.delete(api_path("/snapshots/99999"))
         assert resp.status_code == 404
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_delete_success(
         self, mock_auth, auth_client, db_app
     ):
@@ -318,7 +318,7 @@ class TestDeleteSnapshot:
 class TestRestoreSnapshot:
     """Tests for POST /snapshots/<id>/restore."""
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_unauthenticated_returns_401(
         self, mock_auth, db_app
     ):
@@ -329,7 +329,7 @@ class TestRestoreSnapshot:
             )
             assert resp.status_code == 401
 
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.routes.require_auth")
     def test_not_found(
         self, mock_auth, auth_client
     ):
@@ -354,7 +354,7 @@ class TestRestoreSnapshot:
         before, desired = [uri(3), uri(4)], [uri(1), uri(2), uri(1)]
         snap_id = self.create_snapshot(desired)
         api = self.spotify(before)
-        with patch("shuffify.routes.require_auth", return_value=api):
+        with patch("raccoon.routes.require_auth", return_value=api):
             resp = post_and_run(auth_client, api, api_path(f"/snapshots/{snap_id}/restore"))
         data = resp.get_json()
         assert resp.status_code == 200
@@ -382,7 +382,7 @@ class TestRestoreSnapshot:
         snap_id = self.create_snapshot(desired)
         api = self.spotify([uri(2)])
         api.playlists["other"] = [uri(9)]
-        with patch("shuffify.routes.require_auth", return_value=api):
+        with patch("raccoon.routes.require_auth", return_value=api):
             resp = post_and_run(auth_client, api,
                 api_path(f"/snapshots/{snap_id}/restore"),
                 json={"playlist_id": "other", "track_uris": [uri(8)]},
@@ -395,7 +395,7 @@ class TestRestoreSnapshot:
         desired = [uri(1), uri(1)]
         snap_id = self.create_snapshot(desired)
         api = self.spotify(desired)
-        with patch("shuffify.routes.require_auth", return_value=api):
+        with patch("raccoon.routes.require_auth", return_value=api):
             resp = post_and_run(auth_client, api, api_path(f"/snapshots/{snap_id}/restore"))
         data = resp.get_json()
         assert resp.status_code == 200
@@ -412,7 +412,7 @@ class TestRestoreSnapshot:
         other = saved_workspace("other", "Other")
         snap_id = self.create_snapshot([uri(1)], workspace=other)
         api = self.spotify([uri(2)])
-        with patch("shuffify.routes.require_auth", return_value=api):
+        with patch("raccoon.routes.require_auth", return_value=api):
             resp = post_and_run(auth_client, api, api_path(f"/snapshots/{snap_id}/restore"))
         data = resp.get_json()
         assert resp.status_code == 404
@@ -423,7 +423,7 @@ class TestRestoreSnapshot:
     def test_empty_snapshot_is_400_without_spotify_reads(self, auth_client):
         snap_id = self.create_snapshot([])
         api = MagicMock(spec=SpotifyAPI)
-        with patch("shuffify.routes.require_auth", return_value=api):
+        with patch("raccoon.routes.require_auth", return_value=api):
             resp = post_and_run(auth_client, api, api_path(f"/snapshots/{snap_id}/restore"))
         assert resp.status_code == 400
         assert resp.get_json()["operation"]["error_code"] == "empty_snapshot"
@@ -441,7 +441,7 @@ class TestRestoreSnapshot:
             raise TimeoutError("private Spotify detail")
 
         api.faults[("update", "p1")] = apply_then_lose
-        with patch("shuffify.routes.require_auth", return_value=api):
+        with patch("raccoon.routes.require_auth", return_value=api):
             resp = post_and_run(auth_client, api, api_path(f"/snapshots/{snap_id}/restore"))
         data = resp.get_json()
         assert resp.status_code == 200
@@ -466,8 +466,8 @@ class TestRestoreSnapshot:
         desired = [uri(1)]
         snap_id = self.create_snapshot(desired)
         api = self.spotify([uri(2)])
-        with patch("shuffify.routes.require_auth", return_value=api), patch(
-            "shuffify.services.state_service.StateService.record_verified_change",
+        with patch("raccoon.routes.require_auth", return_value=api), patch(
+            "raccoon.services.state_service.StateService.record_verified_change",
             side_effect=RuntimeError("private session detail"),
         ):
             resp = post_and_run(auth_client, api, api_path(f"/snapshots/{snap_id}/restore"))
@@ -487,11 +487,11 @@ class TestRestoreSnapshot:
     def test_preflight_failure_has_direct_dto(self, auth_client, status, missing_user):
         api = MagicMock(spec=SpotifyAPI)
         with patch(
-            "shuffify.routes.require_auth", return_value=None if status == 401 and not missing_user else api
-        ), patch("shuffify.is_db_available", return_value=status != 503), patch(
-            "shuffify.routes.get_db_workspace", return_value=None
-        ), patch("shuffify.routes.snapshots.PlaylistSnapshotService.get_snapshot") as lookup, patch(
-            "shuffify.services.live_playlist_service.LivePlaylistService"
+            "raccoon.routes.require_auth", return_value=None if status == 401 and not missing_user else api
+        ), patch("raccoon.is_db_available", return_value=status != 503), patch(
+            "raccoon.routes.get_db_workspace", return_value=None
+        ), patch("raccoon.routes.snapshots.PlaylistSnapshotService.get_snapshot") as lookup, patch(
+            "raccoon.services.live_playlist_service.LivePlaylistService"
         ) as service:
             resp = post_and_run(auth_client, api, api_path("/snapshots/123/restore"))
         lookup.assert_not_called()
@@ -519,7 +519,7 @@ class TestSnapshotTrackListBound:
     def test_invalid_list_rejected_before_auth_and_persistence(
         self, auth_client, fields, message_fragment
     ):
-        with patch("shuffify.routes.require_auth") as auth, patch.object(
+        with patch("raccoon.routes.require_auth") as auth, patch.object(
             PlaylistSnapshotService, "create_snapshot", autospec=True
         ) as create:
             response = auth_client.post(
@@ -540,7 +540,7 @@ class TestSnapshotTrackListBound:
 
     def test_at_spotify_playlist_limit_is_persisted(self, auth_client):
         track_uris = [uri(i) for i in range(10_000)]
-        with patch("shuffify.routes.require_auth", return_value=MagicMock(spec=SpotifyAPI)):
+        with patch("raccoon.routes.require_auth", return_value=MagicMock(spec=SpotifyAPI)):
             response = auth_client.post(
                 api_path("/playlist/p1/snapshots"),
                 json={"playlist_name": "At limit", "track_uris": track_uris},

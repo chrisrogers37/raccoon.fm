@@ -100,7 +100,7 @@ Dockerfile's `FROM`, the `python-version` of each `actions/setup-python` step,
 Such a fix opens no Dependabot pull request, so the weekly review of
 Dependabot's pull requests also reads the repository's open Dependabot alerts.
 Wait for the fix to turn 7 days old, unless its advisory is high or critical
-and shuffify reaches the affected code. Then exempt that one package from the
+and raccoon.fm reaches the affected code. Then exempt that one package from the
 cutoff for the rest of the week, in `pyproject.toml`:
 
 ```toml

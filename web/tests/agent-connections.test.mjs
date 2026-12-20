@@ -193,7 +193,7 @@ test("run detail: references are checked before a request and the server's verif
   const baseHist = describeRun({ ...operation, result: { target_status: "partial" } }, false, "baseline_verified");
   assert.equal(baseHist.title, "Needs your attention");  // rolled back to the original order; only history is unconfirmed
   assert.equal(baseHist.uncertain, false);
-  assert.match(baseHist.notes.join(" "), /back at its original order, but Raccoon couldn't confirm its saved history/);
+  assert.match(baseHist.notes.join(" "), /back at its original order, but raccoon\.fm couldn't confirm its saved history/);
   assert.doesNotMatch(baseHist.notes.join(" "), /could not be verified|verified the playlist change/);
   assert.equal(describeRun(operation, false, "partial_known").uncertain, true);  // retained steps stay uncertain
   for (const state of ["queued", "running"]) {
@@ -258,9 +258,9 @@ test("terminal setup preserves both browser sign-in commands without including a
   assert.equal(refPrefix(grant()), "AAAAAA");
 });
 
-test("Claude custom connector setup only sends the fixed public Raccoon endpoint", () => {
+test("Claude custom connector setup only sends the fixed public raccoon.fm endpoint", () => {
   assert.deepEqual(claudeConnectorSetup("https://raccoon.fm/mcp"), {
-    href: "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Raccoon&connectorUrl=https%3A%2F%2Fraccoon.fm%2Fmcp",
+    href: "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=raccoon.fm&connectorUrl=https%3A%2F%2Fraccoon.fm%2Fmcp",
     endpoint: "https://raccoon.fm/mcp",
   });
   for (const other of [
@@ -344,9 +344,13 @@ test("the session list accepts active OAuth grants only and CLI consent has no r
     return readCliSessions(api, new AbortController().signal);
   };
   assert.deepEqual(await read([session]), [parseGrant(session)]);
+  assert.equal((await read([{ ...session, label: "Raccoon CLI" }]))[0].label, "raccoon.fm CLI");
   for (const list of [[session, session], [grant()], [{ ...session, state: "revoked" }], [{ ...session, state: "expired" }]]) {
     await assert.rejects(read(list), /CLI sessions/);
   }
-  assert.throws(() => parseConsent({ client_name: "Raccoon CLI", scope: session.scope, expires_at: session.expires_at,
-    replaceable: [{ ref: session.ref, label: session.label }] }), /CLI consent/);
+  for (const client_name of ["Raccoon CLI", "raccoon.fm CLI"]) {
+    const consent = { client_name, scope: session.scope, expires_at: session.expires_at };
+    assert.equal(parseConsent({ ...consent, replaceable: [] }).client_name, "raccoon.fm CLI");
+    assert.throws(() => parseConsent({ ...consent, replaceable: [{ ref: session.ref, label: session.label }] }), /CLI consent/);
+  }
 });

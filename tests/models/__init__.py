@@ -1,1 +1,1 @@
-"""Tests for Shuffify database models."""
+"""Tests for raccoon.fm database models."""

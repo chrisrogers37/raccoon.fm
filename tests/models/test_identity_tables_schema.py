@@ -10,7 +10,7 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from alembic.script import ScriptDirectory
 
-from shuffify.models.db import SpotifyConnection, User, Workspace, db
+from raccoon.models.db import SpotifyConnection, User, Workspace, db
 from tests.postgres_server import LOCAL_HOSTS
 
 SCRIPT = ScriptDirectory(str(Path(__file__).resolve().parents[2] / "migrations"))

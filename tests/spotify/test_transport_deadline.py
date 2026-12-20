@@ -6,11 +6,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from shuffify.services.source_resolver.public_scraper_pathway import PublicScraperPathway
-from shuffify.spotify.auth import SpotifyAuthManager
-from shuffify.spotify.credentials import SpotifyCredentials
-from shuffify.spotify.deadline import SpotifyDeadlineError, spotify_deadline
-from shuffify.spotify.http_client import SpotifyHTTPClient
+from raccoon.services.source_resolver.public_scraper_pathway import PublicScraperPathway
+from raccoon.spotify.auth import SpotifyAuthManager
+from raccoon.spotify.credentials import SpotifyCredentials
+from raccoon.spotify.deadline import SpotifyDeadlineError, spotify_deadline
+from raccoon.spotify.http_client import SpotifyHTTPClient
 
 REDIRECT = "http://127.0.0.1:8000/spotify/callback"
 

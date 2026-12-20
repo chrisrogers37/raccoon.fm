@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 
-from shuffify.services.execution_result_service import (
+from raccoon.services.execution_result_service import (
     build_execution_detail,
     build_live_execution_detail,
     serialize_execution_detail,

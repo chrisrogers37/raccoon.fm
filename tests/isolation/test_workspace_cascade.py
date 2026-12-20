@@ -7,12 +7,12 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
-from shuffify.enums import ConnectionStatus
-from shuffify.models.activity_email import ActivityEmailDelivery, ActivityEmailPreference, ActivityEmailRecipient
-from shuffify.models.agent_grant import AgentCredential, AgentGrant, AgentHistory, AgentWorkspaceAccess
-from shuffify.models.agent_oauth import AgentOAuthArtifact
-from shuffify.models.agent_preview import AgentPreview
-from shuffify.models.db import (
+from raccoon.enums import ConnectionStatus
+from raccoon.models.activity_email import ActivityEmailDelivery, ActivityEmailPreference, ActivityEmailRecipient
+from raccoon.models.agent_grant import AgentCredential, AgentGrant, AgentHistory, AgentWorkspaceAccess
+from raccoon.models.agent_oauth import AgentOAuthArtifact
+from raccoon.models.agent_preview import AgentPreview
+from raccoon.models.db import (
     ActivityLog,
     JobExecution,
     LoginHistory,
@@ -35,8 +35,8 @@ from shuffify.models.db import (
     WorkspaceSettings,
     db,
 )
-from shuffify.models.routine_graph import RoutineGraph, RoutineGraphMember, RoutineGraphNodeRun, RoutineGraphRun
-from shuffify.models.workspace_control import WorkspaceControl
+from raccoon.models.routine_graph import RoutineGraph, RoutineGraphMember, RoutineGraphNodeRun, RoutineGraphRun
+from raccoon.models.workspace_control import WorkspaceControl
 from tests.isolation.test_scoping_columns import WORKSPACE_TABLES
 from tests.postgres_server import LOCAL_HOSTS
 

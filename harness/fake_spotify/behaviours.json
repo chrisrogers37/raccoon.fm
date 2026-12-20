@@ -11,7 +11,7 @@
     {
       "id": "paging.limit-zero-refused",
       "summary": "A limit of 0 is refused, though the schema allows it.",
-      "source": "shuffify/routes/playlist_pairs.py (\"Spotify API rejects limit=0\")",
+      "source": "raccoon/routes/playlist_pairs.py (\"Spotify API rejects limit=0\")",
       "label": "checked-live",
       "checked": "Observed in real Spotify responses; the archive view records the refusal.",
       "scenario": "items-paging"
@@ -93,7 +93,7 @@
       "source": "https://developer.spotify.com/documentation/web-api/concepts/scopes",
       "label": "docs-only",
       "scenario": null,
-      "why": "Needs a token granted fewer scopes than shuffify asks for; a replay has the one token."
+      "why": "Needs a token granted fewer scopes than raccoon.fm asks for; a replay has the one token."
     },
     {
       "id": "scopes.read-private",
@@ -101,7 +101,7 @@
       "source": "https://developer.spotify.com/documentation/web-api/reference/get-a-list-of-current-users-playlists",
       "label": "docs-only",
       "scenario": null,
-      "why": "Needs a token granted fewer scopes than shuffify asks for; a replay has the one token."
+      "why": "Needs a token granted fewer scopes than raccoon.fm asks for; a replay has the one token."
     },
     {
       "id": "oauth.redirect-uris",

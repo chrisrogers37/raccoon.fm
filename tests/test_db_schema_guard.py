@@ -16,7 +16,7 @@ import sqlalchemy as sa
 from flask import Flask
 from sqlalchemy import text
 
-from shuffify import (
+from raccoon import (
     MIGRATION_STEP_VAR,
     SCHEMA_DRIFT_OVERRIDE_VAR,
     SchemaOutOfDateError,
@@ -25,7 +25,7 @@ from shuffify import (
     _schema_revision_state,
     _verify_schema_at_head,
 )
-from shuffify.cli import PREDEPLOY_CREATE_SCHEMA_VAR
+from raccoon.cli import PREDEPLOY_CREATE_SCHEMA_VAR
 from tests.postgres_server import LOCAL_HOSTS
 
 MIGRATIONS_DIR = os.path.join(
@@ -50,7 +50,7 @@ def schema_app(tmp_path):
     TestConfig sets TESTING=True, which routes _init_database to create_all()
     and never reaches the guard. The guard needs a real engine it can stamp.
     """
-    from shuffify.models.db import db
+    from raccoon.models.db import db
 
     app = _bare_app(tmp_path)
     db.init_app(app)
@@ -76,9 +76,9 @@ def _bare_app(tmp_path, name="schema.db", migrate_on_startup=False):
 def routing_calls(monkeypatch):
     """Spy on which schema strategy _init_database dispatches to."""
     calls = []
-    monkeypatch.setattr("shuffify._upgrade_schema", lambda: calls.append("upgrade"))
+    monkeypatch.setattr("raccoon._upgrade_schema", lambda: calls.append("upgrade"))
     monkeypatch.setattr(
-        "shuffify._verify_schema_at_head", lambda _dir: calls.append("verify")
+        "raccoon._verify_schema_at_head", lambda _dir: calls.append("verify")
     )
     return calls
 
@@ -106,6 +106,9 @@ CLEARED_VARS = (
     SCHEMA_DRIFT_OVERRIDE_VAR,
     MIGRATION_STEP_VAR,
     PREDEPLOY_CREATE_SCHEMA_VAR,
+    "SHUFFIFY_ALLOW_SCHEMA_DRIFT",
+    "SHUFFIFY_MIGRATION_STEP",
+    "SHUFFIFY_PREDEPLOY_CREATE_SCHEMA",
 )
 
 
@@ -121,7 +124,7 @@ def _clear_override():
 
 def _stamp(app, revision):
     """Write ``revision`` into alembic_version, as a real upgrade would."""
-    from shuffify.models.db import db
+    from raccoon.models.db import db
 
     with db.engine.begin() as conn:
         conn.execute(
@@ -181,7 +184,7 @@ class TestVerifySchemaAtHead:
     def test_message_includes_the_production_migration_marker(self, schema_app):
         with pytest.raises(SchemaOutOfDateError) as exc:
             _verify_schema_at_head(MIGRATIONS_DIR)
-        assert "SCHEDULER_ENABLED=false SHUFFIFY_MIGRATION_STEP=1 flask db upgrade" in str(exc.value)
+        assert "SCHEDULER_ENABLED=false RACCOON_MIGRATION_STEP=1 flask db upgrade" in str(exc.value)
 
 
 class TestBreakGlassOverride:
@@ -240,7 +243,7 @@ class TestInitDatabaseRouting:
         """The step's own commands build, upgrade and stamp; the factory touches nothing."""
         from sqlalchemy import inspect
 
-        from shuffify.models.db import db
+        from raccoon.models.db import db
 
         monkeypatch.setenv(MIGRATION_STEP_VAR, "1")
         app = _bare_app(tmp_path, name="step.db")
@@ -263,7 +266,7 @@ class TestSchemaErrorIsNotSwallowed:
         def _boom(_dir):
             raise SchemaOutOfDateError("schema is behind head")
 
-        monkeypatch.setattr("shuffify._verify_schema_at_head", _boom)
+        monkeypatch.setattr("raccoon._verify_schema_at_head", _boom)
 
         with pytest.raises(SchemaOutOfDateError):
             _init_database(_bare_app(tmp_path))
@@ -272,7 +275,7 @@ class TestSchemaErrorIsNotSwallowed:
         """End to end: a stale schema stops the app factory in production."""
         production_env("prod.db")
 
-        from shuffify import create_app
+        from raccoon import create_app
 
         with pytest.raises(SchemaOutOfDateError):
             create_app("production")
@@ -283,7 +286,7 @@ class TestSchemaErrorIsNotSwallowed:
         def _boom(_dir):
             raise RuntimeError("connection reset")
 
-        monkeypatch.setattr("shuffify._verify_schema_at_head", _boom)
+        monkeypatch.setattr("raccoon._verify_schema_at_head", _boom)
 
         _init_database(_bare_app(tmp_path))  # must not raise
 
@@ -375,10 +378,11 @@ class TestPredeploy:
         assert result.returncode == 0
         assert result.stdout.splitlines() == ["stub flask: db upgrade"]
 
-    def test_a_failed_create_schema_blocks_the_deploy(self, tmp_path):
+    @pytest.mark.parametrize("flag", [PREDEPLOY_CREATE_SCHEMA_VAR, "SHUFFIFY_PREDEPLOY_CREATE_SCHEMA"])
+    def test_a_failed_create_schema_blocks_the_deploy(self, tmp_path, flag):
         result = run_entrypoint(
             tmp_path, 'if [ "$1" = create-schema ]; then exit 23; fi; echo "stub flask: $*"',
-            env={PREDEPLOY_CREATE_SCHEMA_VAR: "ep-made-up-123456"},
+            env={flag: "ep-made-up-123456"},
             script=PREDEPLOY, command=[]
         )
         assert result.returncode == 23
@@ -401,8 +405,9 @@ class TestMigrationStepIsExempt:
     redeploying.
     """
 
-    def test_migration_step_bypasses_the_guard(self, schema_app):
-        os.environ[MIGRATION_STEP_VAR] = "1"
+    @pytest.mark.parametrize("flag", [MIGRATION_STEP_VAR, "SHUFFIFY_MIGRATION_STEP"])
+    def test_migration_step_bypasses_the_guard(self, schema_app, flag):
+        os.environ[flag] = "1"
         _verify_schema_at_head(MIGRATIONS_DIR)  # stale schema, must not raise
 
     @pytest.mark.parametrize("value", ["", "false", "0", "no"])
@@ -418,7 +423,7 @@ class TestMigrationStepIsExempt:
         production_env("unmigrated.db")
         monkeypatch.setenv(MIGRATION_STEP_VAR, "1")
 
-        from shuffify import create_app
+        from raccoon import create_app
 
         assert create_app("production") is not None
 
@@ -483,7 +488,7 @@ def _build_migration_step_app(monkeypatch):
     monkeypatch.chdir(os.path.dirname(MIGRATIONS_DIR))
     monkeypatch.setattr(logging.config, "fileConfig", lambda *args, **kwargs: None)
 
-    from shuffify import create_app
+    from raccoon import create_app
 
     return create_app("production")
 
@@ -500,7 +505,7 @@ def new_database_app(monkeypatch, production_env, tmp_path):
 def _tables(app):
     from sqlalchemy import inspect
 
-    from shuffify.models.db import db
+    from raccoon.models.db import db
 
     with app.app_context():
         return set(inspect(db.engine).get_table_names())
@@ -518,14 +523,14 @@ OTHER_NEON_URL = "postgresql://ep-other-654321.us-east-2.aws.neon.tech/shuffify"
 
 def _put_on_neon(monkeypatch, app, url):
     """Make the app's engine report ``url`` while it keeps its real connections."""
-    from shuffify.models.db import db
+    from raccoon.models.db import db
 
     with app.app_context():
         monkeypatch.setattr(db.engine, "url", sa.make_url(url))
 
 
 def _assert_nothing_built(app):
-    from shuffify.models.db import db
+    from raccoon.models.db import db
 
     assert _revision(app) is None
     assert not set(db.metadata.tables) & _tables(app)
@@ -535,7 +540,7 @@ class TestCreateSchema:
     """`flask create-schema` is how a database gets its schema."""
 
     def test_builds_a_new_database_and_stamps_it_at_head(self, new_database_app, real_head):
-        from shuffify.models.db import db
+        from raccoon.models.db import db
 
         result = new_database_app.test_cli_runner().invoke(args=["create-schema"])
 
@@ -544,7 +549,7 @@ class TestCreateSchema:
         assert _revision(new_database_app) == real_head
 
     def test_leaves_a_database_with_a_revision_as_it_is(self, new_database_app, real_head):
-        from shuffify.models.db import db
+        from raccoon.models.db import db
 
         with new_database_app.app_context():
             _stamp(new_database_app, real_head)
@@ -556,7 +561,7 @@ class TestCreateSchema:
         assert not set(db.metadata.tables) & _tables(new_database_app)
 
     def test_refuses_model_tables_without_a_revision(self, new_database_app):
-        from shuffify.models.db import db
+        from raccoon.models.db import db
 
         with new_database_app.app_context():
             db.metadata.tables["activity_log"].create(db.engine)
@@ -568,7 +573,7 @@ class TestCreateSchema:
         assert _revision(new_database_app) is None
 
     def test_refuses_unrelated_tables_without_a_revision(self, new_database_app):
-        from shuffify.models.db import db
+        from raccoon.models.db import db
 
         with new_database_app.app_context(), db.engine.begin() as conn:
             conn.execute(text("CREATE TABLE unrelated_notes (id INTEGER PRIMARY KEY)"))
@@ -581,7 +586,7 @@ class TestCreateSchema:
         _assert_nothing_built(new_database_app)
 
     def test_refuses_tables_beside_an_empty_version_table(self, new_database_app):
-        from shuffify.models.db import db
+        from raccoon.models.db import db
 
         with new_database_app.app_context(), db.engine.begin() as conn:
             conn.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)"))
@@ -596,7 +601,7 @@ class TestCreateSchema:
     def test_with_the_variable_set_builds_the_endpoint_it_names(
         self, new_database_app, real_head, monkeypatch
     ):
-        from shuffify.models.db import db
+        from raccoon.models.db import db
 
         monkeypatch.setenv(PREDEPLOY_CREATE_SCHEMA_VAR, "ep-made-up-123456")
         _put_on_neon(monkeypatch, new_database_app, POOLED_NEON_URL)
@@ -670,7 +675,7 @@ def postgres_database_app(monkeypatch, production_env, postgres_url):
     with admin.connect() as conn:
         conn.execute(text(f'CREATE DATABASE "{name}"'))
     try:
-        from shuffify.models.db import db
+        from raccoon.models.db import db
 
         url = sa.make_url(postgres_url).set(database=name)
         production_env("new.db", url=url.render_as_string(hide_password=False))
@@ -689,7 +694,7 @@ class TestCreateSchemaOnPostgreSQL:
     """The same command on PostgreSQL, where schemas other than the default exist."""
 
     def test_builds_a_new_database_and_stamps_it_at_head(self, postgres_database_app, real_head):
-        from shuffify.models.db import db
+        from raccoon.models.db import db
 
         result = postgres_database_app.test_cli_runner().invoke(args=["create-schema"])
 
@@ -698,7 +703,7 @@ class TestCreateSchemaOnPostgreSQL:
         assert set(db.metadata.tables) <= _tables(postgres_database_app)
 
     def test_refuses_a_table_in_another_schema(self, postgres_database_app):
-        from shuffify.models.db import db
+        from raccoon.models.db import db
 
         with postgres_database_app.app_context(), db.engine.begin() as conn:
             conn.execute(text("CREATE SCHEMA other_app"))
@@ -713,7 +718,7 @@ class TestCreateSchemaOnPostgreSQL:
     def test_a_refused_upgrade_leaves_the_database_buildable(
         self, postgres_database_app, real_head
     ):
-        from shuffify.models.db import db
+        from raccoon.models.db import db
 
         runner = postgres_database_app.test_cli_runner()
         upgrade = runner.invoke(args=["db", "upgrade"])
@@ -731,7 +736,7 @@ class TestUpgradeOverRowsOnPostgreSQL:
     """The chain upgraded from the schema before the identity revision, over a database that holds rows."""
 
     def test_the_upgrade_is_refused_and_rolled_back_whole(self, postgres_database_app, caplog):
-        from shuffify.models.db import db
+        from raccoon.models.db import db
         from tests.models.test_rekey_to_workspace_schema import SNAPSHOT_REVISION, describe, snapshot_statements
 
         with postgres_database_app.app_context():
@@ -773,8 +778,8 @@ def configure_development_database(monkeypatch, database_app):
 def test_postgres_development_refuses_legacy_bindings_before_serving(
     postgres_database_app, monkeypatch, stamped_revision,
 ):
-    from shuffify import create_app
-    from shuffify.models.db import db
+    from raccoon import create_app
+    from raccoon.models.db import db
     from tests.models.test_one_workspace_per_spotify_app_schema import REVISION, connection_row, seeded
     from tests.models.test_rekey_to_workspace_schema import upgrade
 
@@ -814,8 +819,8 @@ class TestSQLiteIdentityUpgrades:
     def test_orphan_blocks_development_startup_and_upgrade_before_writes(
         self, new_database_app, monkeypatch, caplog, revision
     ):
-        from shuffify import create_app
-        from shuffify.models.db import db
+        from raccoon import create_app
+        from raccoon.models.db import db
         from tests.models.test_one_workspace_per_spotify_app_schema import connection_row
         from tests.models.test_require_google_sub_schema import DELETED, seeded, sqlite_data, upgrade
 
@@ -871,7 +876,7 @@ class TestUpgradeNeverBuildsADatabase:
     """The base revision creates nothing, so a database joins the chain by stamp."""
 
     def test_upgrade_refuses_a_database_with_no_revision(self, new_database_app, caplog):
-        from shuffify.models.db import db
+        from raccoon.models.db import db
 
         result = new_database_app.test_cli_runner().invoke(args=["db", "upgrade"])
 
@@ -903,8 +908,8 @@ class TestUpgradeNeverBuildsADatabase:
 
 @pytest.mark.parametrize("stamped", [True, False])
 def test_development_preserves_legacy_run_ids_until_explicit_upgrade(new_database_app, monkeypatch, stamped):
-    from shuffify import create_app
-    from shuffify.models.db import JobExecution, db
+    from raccoon import create_app
+    from raccoon.models.db import JobExecution, db
     from tests.workspaces import make_workspace
 
     runner = new_database_app.test_cli_runner()
@@ -941,8 +946,8 @@ def test_development_preserves_legacy_run_ids_until_explicit_upgrade(new_databas
 
 
 def test_fresh_unstamped_development_database_supports_stable_run_ids(new_database_app, monkeypatch):
-    from shuffify import create_app
-    from shuffify.models.db import db
+    from raccoon import create_app
+    from raccoon.models.db import db
 
     configure_development_database(monkeypatch, new_database_app)
     create_app("development")
@@ -959,10 +964,10 @@ def consent_database_app(request):
 
 @pytest.mark.parametrize("stamped", [True, False])
 def test_development_refuses_prior_consent_schema_before_creating_tables(consent_database_app, monkeypatch, stamped):
-    from shuffify import create_app
-    from shuffify.models.db import db
-    from shuffify.services.activity_email import verified_sign_in
-    from shuffify.services.user_service import UserService
+    from raccoon import create_app
+    from raccoon.models.db import db
+    from raccoon.services.activity_email import verified_sign_in
+    from raccoon.services.user_service import UserService
     from tests.services.test_user_service import identity
     from tests.workspaces import make_workspace
 
@@ -1005,9 +1010,9 @@ def test_development_refuses_prior_consent_schema_before_creating_tables(consent
 
 
 def test_fresh_development_database_accepts_first_verified_sign_in(consent_database_app, monkeypatch):
-    from shuffify import create_app
-    from shuffify.services.activity_email import verified_sign_in
-    from shuffify.services.user_service import UserService
+    from raccoon import create_app
+    from raccoon.services.activity_email import verified_sign_in
+    from raccoon.services.user_service import UserService
     from tests.services.test_user_service import identity
 
     configure_development_database(monkeypatch, consent_database_app)

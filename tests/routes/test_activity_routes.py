@@ -7,12 +7,12 @@ import pytest
 from sqlalchemy.orm import Session
 
 from config import TestConfig
-from shuffify import create_app
-from shuffify.models.db import JobExecution, Schedule, Workspace, db
-from shuffify.services.operations.retention import cleanup_page
-from shuffify.services.scheduler_service import SchedulerService
-from shuffify.services.starter_provenance import starter_incarnation
-from shuffify.spotify.dispatch_guard import SpotifyDispatchBlocked
+from raccoon import create_app
+from raccoon.models.db import JobExecution, Schedule, Workspace, db
+from raccoon.services.operations.retention import cleanup_page
+from raccoon.services.scheduler_service import SchedulerService
+from raccoon.services.starter_provenance import starter_incarnation
+from raccoon.spotify.dispatch_guard import SpotifyDispatchBlocked
 from tests.contracts.test_page_contracts import check_response
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
 from tests.workspaces import make_workspace, session_values, workspace_of
@@ -30,12 +30,12 @@ def test_activity_context_preserves_stats_records_and_owned_read_limits(auth_cli
     stats = {"total_shuffles": 42, "total_raids": 7}
     activities = [{"activity_type": "shuffle", "description": "Shuffled playlist", "metadata": {}}] if populated else []
     executions = [{"id": 1, "status": "success", "result_detail": {"version": 1}}] if populated else []
-    with patch("shuffify.routes.require_auth", autospec=True, return_value=object()), patch(
-        "shuffify.routes.contexts.DashboardService.get_quick_stats", autospec=True, return_value=stats
+    with patch("raccoon.routes.require_auth", autospec=True, return_value=object()), patch(
+        "raccoon.routes.contexts.DashboardService.get_quick_stats", autospec=True, return_value=stats
     ) as read_stats, patch(
-        "shuffify.routes.contexts.ActivityLogService.get_recent", autospec=True, return_value=activities
+        "raccoon.routes.contexts.ActivityLogService.get_recent", autospec=True, return_value=activities
     ) as read_activity, patch(
-        "shuffify.routes.contexts.DashboardService.get_recent_executions", autospec=True, return_value=executions
+        "raccoon.routes.contexts.DashboardService.get_recent_executions", autospec=True, return_value=executions
     ) as read_executions:
         response = auth_client.get("/api/activity")
     assert response.status_code == 200
@@ -51,7 +51,7 @@ def test_activity_context_preserves_stats_records_and_owned_read_limits(auth_cli
 
 
 def test_exact_run_survives_the_feed_limit_compaction_and_routine_deletion(auth_client, monkeypatch):
-    monkeypatch.setattr("shuffify.routes.require_auth", lambda: pytest.fail("Activity must stay local"))
+    monkeypatch.setattr("raccoon.routes.require_auth", lambda: pytest.fail("Activity must stay local"))
     workspace_id = workspace_of("user123").id
     other = make_workspace("other-owner")
     start = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -122,7 +122,7 @@ def test_exact_run_survives_the_feed_limit_compaction_and_routine_deletion(auth_
     assert linked["schedule_id"] is None and "private-command-field" not in str(linked)
 
     assert auth_client.post("/api/account/disconnect", json={}).status_code == 200
-    with patch("shuffify.routes.contexts.DashboardService.get_owned_execution") as lookup:
+    with patch("raccoon.routes.contexts.DashboardService.get_owned_execution") as lookup:
         assert exact(run_id) == unavailable
     lookup.assert_not_called()
 
@@ -131,9 +131,9 @@ def test_exact_run_survives_the_feed_limit_compaction_and_routine_deletion(auth_
 def test_exact_run_requires_current_grant_under_workspace_lock(auth_client, contended):
     unavailable = auth_client.get("/api/activity?execution_id=2147483647").json
     workspace_id = workspace_of("user123").id
-    with patch("shuffify.routes.contexts.lock_claim_control", autospec=True) as lock, patch(
-        "shuffify.routes.contexts.require_current_grant", side_effect=SpotifyDispatchBlocked,
-    ) as check, patch("shuffify.routes.contexts.DashboardService.get_owned_execution") as lookup:
+    with patch("raccoon.routes.contexts.lock_claim_control", autospec=True) as lock, patch(
+        "raccoon.routes.contexts.require_current_grant", side_effect=SpotifyDispatchBlocked,
+    ) as check, patch("raccoon.routes.contexts.DashboardService.get_owned_execution") as lookup:
         if contended:
             lock.return_value = None
         else:
@@ -153,7 +153,7 @@ def test_exact_run_is_unavailable_while_postgres_workspace_is_write_locked(postg
     monkeypatch.setattr(TestConfig, "REDIS_URL", None)
     monkeypatch.setattr(TestConfig, "SQLALCHEMY_DATABASE_URI", engine.url.render_as_string(hide_password=False))
     monkeypatch.setattr(TestConfig, "SQLALCHEMY_ENGINE_OPTIONS", {"execution_options": engine.get_execution_options()})
-    monkeypatch.setattr("shuffify.routes.require_auth", lambda: pytest.fail("Activity must stay local"))
+    monkeypatch.setattr("raccoon.routes.require_auth", lambda: pytest.fail("Activity must stay local"))
     app = create_app("testing")
     with app.app_context():
         owner = make_workspace("activity-owner")

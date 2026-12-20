@@ -11,18 +11,18 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from harness.fake_spotify import spotify_id
-from shuffify.models.db import db
-from shuffify.services import credential_refresher, workspace_control
-from shuffify.services.operations import journal as journal_module
-from shuffify.services.operations import repository as repository_module
-from shuffify.services.operations.commands.asset_capture import capture_asset
-from shuffify.services.operations.commands.assets import HANDLERS
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.operations.runtime import OperationRuntime
-from shuffify.spotify.auth import SpotifyAuthManager
-from shuffify.spotify.deadline import SpotifyDeadlineError, remaining_seconds, spotify_deadline
-from shuffify.spotify.observation import current_observer
-from shuffify.worker import OperationWorker
+from raccoon.models.db import db
+from raccoon.services import credential_refresher, workspace_control
+from raccoon.services.operations import journal as journal_module
+from raccoon.services.operations import repository as repository_module
+from raccoon.services.operations.commands.asset_capture import capture_asset
+from raccoon.services.operations.commands.assets import HANDLERS
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.operations.runtime import OperationRuntime
+from raccoon.spotify.auth import SpotifyAuthManager
+from raccoon.spotify.deadline import SpotifyDeadlineError, remaining_seconds, spotify_deadline
+from raccoon.spotify.observation import current_observer
+from raccoon.worker import OperationWorker
 from tests.services.operations.test_read_deferral_budget import make_due
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
 from tests.services.test_credential_refresher import EXPIRED_SESSION_TOKEN, add_workspace, wait_for

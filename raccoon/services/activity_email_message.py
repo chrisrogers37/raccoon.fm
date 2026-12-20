@@ -1,0 +1,56 @@
+"""Plain-text email for authorized Activity entries, with first-party destinations only."""
+
+import re
+import unicodedata
+from datetime import datetime, timezone
+
+from raccoon.services.activity_feed import FEED_TYPES
+from raccoon.services.email_delivery import EmailMessage
+from raccoon.services.waitlist import normalize_email
+
+# Mail clients linkify even plain text. Only include a display name when it
+# cannot introduce another link, address, markup or invisible direction change.
+_LINK = re.compile(r"[:/@<>\\]|(?:[\w-]+\.)+[\w-]+", re.UNICODE)
+
+
+def _display_name(value):
+    if not isinstance(value, str) or not 0 < len(value) <= 160:
+        return None
+    value = unicodedata.normalize("NFKC", value)
+    if _LINK.search(value) or any(unicodedata.category(char).startswith("C") for char in value):
+        return None
+    return " ".join(value.split()) or None
+
+
+def render_activity_message(entry, recipient, delivery_id):
+    """Render the permitted subset of the same owner DTO used on the Activity page."""
+    title = FEED_TYPES[entry["type"]]
+    entry_id = entry["id"]
+    if type(entry_id) is not int or entry_id <= 0 or normalize_email(recipient) != recipient:
+        raise ValueError("Invalid Activity email destination")
+    occurred = datetime.fromisoformat(entry["occurred_at"])
+    if occurred.tzinfo is None:
+        raise ValueError("Missing Activity event timezone")
+    stamp = occurred.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    lines = [title, stamp]
+    if entry["type"] == "connection_paused":
+        # The current repair reason may change after enrollment.
+        lines.append("Check your workspace’s Spotify connection in Activity.")
+    elif entry.get("activity"):
+        # Legacy ActivityLog descriptions are free text. Use its structured
+        # playlist name instead of forwarding an old error or a pasted URL.
+        name = _display_name(entry["activity"].get("playlist_name"))
+        if name:
+            lines.append(f"Playlist: {name}")
+    else:
+        # Run, withdrawal and incident descriptions are authored by the feed renderer.
+        description = _display_name(entry.get("description"))
+        if description and description != title:
+            lines.append(description)
+        if entry.get("run"):
+            name = _display_name(entry["run"].get("schedule_name"))
+            if name:
+                lines.append(f"Routine: {name}")
+    lines.extend(("", f"Open Activity: https://raccoon.fm/activity#entry-{entry_id}",
+                  "Change email preferences: https://raccoon.fm/settings"))
+    return EmailMessage(recipient, title, "\n".join(lines), delivery_id)

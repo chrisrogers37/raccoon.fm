@@ -11,13 +11,13 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy.orm import Session
 
-from shuffify.models.agent_preview import AgentPreview
-from shuffify.models.db import JobExecution, PendingRaidTrack, RaidPlaylistLink, Schedule, UpstreamSource, Workspace, db
-from shuffify.services import agent_grants, agent_writes
-from shuffify.services.agent_read import parse_ref
-from shuffify.services.owner import immediate
-from shuffify.services.playlist_setup_service import configuration_revision, read_state
-from shuffify.services.source_resolver.base import ResolveResult
+from raccoon.models.agent_preview import AgentPreview
+from raccoon.models.db import JobExecution, PendingRaidTrack, RaidPlaylistLink, Schedule, UpstreamSource, Workspace, db
+from raccoon.services import agent_grants, agent_writes
+from raccoon.services.agent_read import parse_ref
+from raccoon.services.owner import immediate
+from raccoon.services.playlist_setup_service import configuration_revision, read_state
+from raccoon.services.source_resolver.base import ResolveResult
 from tests.playlist_setup_fixtures import SetupSpotify, add_link, add_source
 from tests.routes.live_review_helpers import post_context, serving
 from tests.routes.test_agent_confirmed_changes import set_write
@@ -37,7 +37,7 @@ from tests.workspaces import session_values
 def owner(routine, monkeypatch):
     app, workspace = routine.app, routine.workspace
     monkeypatch.setattr(
-        "shuffify.services.source_resolver.public_scraper_pathway.request_with_deadline",
+        "raccoon.services.source_resolver.public_scraper_pathway.request_with_deadline",
         lambda *a, **kw: pytest.fail("The fixture should resolve every requested source offline"),
     )
     monkeypatch.setitem(app.config, "PUBLIC_ORIGIN", ORIGIN)
@@ -319,7 +319,7 @@ def test_busy_reservation_and_drift_after_acceptance(owner):
 
 def test_partial_source_resolution_retains_collect_and_does_not_start_add(owner, monkeypatch):
     monkeypatch.setattr(
-        "shuffify.services.operations.executors.raid.SourceResolver.resolve",
+        "raccoon.services.operations.executors.raid.SourceResolver.resolve",
         lambda *a, **kw: ResolveResult([uri(5)], "fixture", False, partial=True),
     )
     completed, result = _run(owner, "collect_and_add")

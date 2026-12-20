@@ -16,20 +16,20 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
 from config import HarnessConfig
-from shuffify import create_app
-from shuffify.models.activity_email import ActivityEmailDelivery
-from shuffify.models.activity_feed import WorkspaceFeedEvent
-from shuffify.models.db import JobExecution, RoutineActivationReceipt, Schedule
-from shuffify.models.workspace_control import WorkspaceControl
-from shuffify.services.activity_deliveries import drain_activity_deliveries, reconcile_activity_email
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.schedule_fire_outcomes import process_scheduled_fire
-from shuffify.services.scheduled_admission import GRACE_SECONDS, build_cadence, recoverable_fire, recovery_evidence
-from shuffify.services.worker_control import WorkerControlClient
+from raccoon import create_app
+from raccoon.models.activity_email import ActivityEmailDelivery
+from raccoon.models.activity_feed import WorkspaceFeedEvent
+from raccoon.models.db import JobExecution, RoutineActivationReceipt, Schedule
+from raccoon.models.workspace_control import WorkspaceControl
+from raccoon.services.activity_deliveries import drain_activity_deliveries, reconcile_activity_email
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.schedule_fire_outcomes import process_scheduled_fire
+from raccoon.services.scheduled_admission import GRACE_SECONDS, build_cadence, recoverable_fire, recovery_evidence
+from raccoon.services.worker_control import WorkerControlClient
 from tests.e2e.conftest import APP, App, pid
 from tests.e2e.test_pages import Visit
 from tests.e2e.test_pages import browser as browser
-from tests.e2e.test_reviewed_operation_restore import edit_outside_shuffify
+from tests.e2e.test_reviewed_operation_restore import edit_outside_raccoon
 from tests.paths import api_path
 from tests.routine_flow import add_playlist_source, create_routine, save_setup, set_routine_enabled
 
@@ -52,7 +52,7 @@ def eventually(read, *, timeout=45):
 @pytest.fixture
 def database(record_property):
     HarnessConfig.assert_safe()
-    assert getattr(socket, "SHUFFIFY_NETGUARD_ACTIVE", False)
+    assert getattr(socket, "RACCOON_NETGUARD_ACTIVE", False)
     assert HarnessConfig.EMAIL_TRANSPORT_BACKEND == "disabled"
     engine = create_engine(HarnessConfig.SQLALCHEMY_DATABASE_URI, poolclass=NullPool)
     try:
@@ -164,11 +164,11 @@ def restart_worker(ids):
     pidfile = state / "worker.pid"
     previous = int(pidfile.read_text())
     command = subprocess.check_output(["ps", "-p", str(previous), "-o", "command="], text=True)
-    assert "-m shuffify.worker" in command
+    assert "-m raccoon.worker" in command
     os.kill(previous, signal.SIGTERM)
     eventually(lambda: ctl.health() is None)
     with (state / "worker.log").open("ab") as log:
-        worker = subprocess.Popen([sys.executable, "-m", "shuffify.worker"], cwd=state.parent,
+        worker = subprocess.Popen([sys.executable, "-m", "raccoon.worker"], cwd=state.parent,
                                   stdout=log, stderr=log, stdin=subprocess.DEVNULL, start_new_session=True)
     pidfile.write_text(str(worker.pid) + "\n")
 
@@ -324,7 +324,7 @@ def test_verified_partial_without_hold_leaves_tuesday_eligible(alice, fake, data
     collected = set(fake.uris(collection))
     previous = fake.uris(SOURCE)
     new_track = next(uri for uri in fake.uris(LONG) if uri not in collected | set(previous) | set(fake.uris(MIX)))
-    edit_outside_shuffify("bob", SOURCE, [new_track, *previous])
+    edit_outside_raccoon("bob", SOURCE, [new_track, *previous])
     before_tuesday = writes(fake)
     release()
     tuesday = run(alice, database, routine, tue)

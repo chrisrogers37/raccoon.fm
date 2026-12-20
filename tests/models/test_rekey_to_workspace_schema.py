@@ -24,7 +24,7 @@ from alembic.operations import Operations
 from alembic.script import ScriptDirectory
 from alembic.util import CommandError
 
-from shuffify.models.db import db
+from raccoon.models.db import db
 from tests.postgres_server import LOCAL_HOSTS
 
 HERE = Path(__file__).resolve().parent

@@ -13,14 +13,14 @@ import pytest
 import requests
 from sqlalchemy.exc import OperationalError
 
-from shuffify.models.db import PendingRaidTrack
-from shuffify.services import credential_refresher
-from shuffify.services.credential_refresher import CredentialRefresher
-from shuffify.services.operations.commands.assets import HANDLERS as ASSET_HANDLERS
-from shuffify.services.operations.commands.dismissal import pending_dismiss
-from shuffify.spotify.auth import SpotifyAuthManager
-from shuffify.spotify.exceptions import SpotifyRefreshUnavailable
-from shuffify.worker import OperationWorker
+from raccoon.models.db import PendingRaidTrack
+from raccoon.services import credential_refresher
+from raccoon.services.credential_refresher import CredentialRefresher
+from raccoon.services.operations.commands.assets import HANDLERS as ASSET_HANDLERS
+from raccoon.services.operations.commands.dismissal import pending_dismiss
+from raccoon.spotify.auth import SpotifyAuthManager
+from raccoon.spotify.exceptions import SpotifyRefreshUnavailable
+from raccoon.worker import OperationWorker
 from tests.services.operations.test_asset_commands import asset_operation as asset_operation
 from tests.services.operations.test_dismiss_commands import inbox as inbox
 from tests.services.operations.test_read_deferral_budget import make_due

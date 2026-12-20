@@ -17,7 +17,7 @@ const actionLabels = {
 };
 
 // What a Spotify withdrawal erases once its outstanding work settles: the
-// histories and routine fields that shuffify/services/account_closure.py clears.
+// histories and routine fields that raccoon/services/account_closure.py clears.
 const erasure = "Once raccoon.fm records the outcome of outstanding work, it deletes what it keeps about your playlists: snapshots, activity, favorites, hidden playlists, custom order, workshop sessions, track locks, sources, collected tracks, raid and archive playlist links, and the playlists, options and run history of your routines.";
 
 const confirmations: Partial<Record<AccountAction, ConfirmOptions>> = {

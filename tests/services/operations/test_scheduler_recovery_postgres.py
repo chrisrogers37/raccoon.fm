@@ -7,8 +7,8 @@ from threading import Event
 import pytest
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import Schedule
-from shuffify.services.worker_scheduler import WorkerScheduler
+from raccoon.models.db import Schedule
+from raccoon.services.worker_scheduler import WorkerScheduler
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
 from tests.services.operations.test_scheduled_admission import NOW
 from tests.services.operations.test_scheduler_recovery import executions, wait_for_fire

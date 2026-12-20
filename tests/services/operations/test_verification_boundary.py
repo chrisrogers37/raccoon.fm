@@ -4,8 +4,8 @@ from copy import deepcopy
 
 import pytest
 
-from shuffify.services.operations.executors.resources import recover_verification_boundary
-from shuffify.services.operations.journal import DurableJournal
+from raccoon.services.operations.executors.resources import recover_verification_boundary
+from raccoon.services.operations.journal import DurableJournal
 from tests.services.operations.recovery_faults import after_batches, crash_after_checkpoint
 from tests.services.operations.test_dismiss_commands import inbox  # noqa: F401
 from tests.services.operations.test_finalizer_commands import cleanup  # noqa: F401

@@ -3,8 +3,8 @@
 import threading
 import time
 
-from shuffify.services.worker_control import WorkerControlClient
-from shuffify.worker import OperationWorker
+from raccoon.services.worker_control import WorkerControlClient
+from raccoon.worker import OperationWorker
 from tests.services.operations.test_scheduled_admission import schedule as schedule
 
 
@@ -41,6 +41,6 @@ def test_drain_once_never_starts_scheduler_or_private_server(schedule, db_app, m
     def forbidden(*args, **kwargs):
         raise AssertionError("One-shot drain must not schedule new work")
 
-    monkeypatch.setattr("shuffify.services.worker_scheduler.WorkerScheduler.start", forbidden)
-    monkeypatch.setattr("shuffify.services.worker_control.WorkerControlServer.start", forbidden)
+    monkeypatch.setattr("raccoon.services.worker_scheduler.WorkerScheduler.start", forbidden)
+    monkeypatch.setattr("raccoon.services.worker_control.WorkerControlServer.start", forbidden)
     assert OperationWorker(db_app).drain() == 0

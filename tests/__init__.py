@@ -1,1 +1,1 @@
-"""Shuffify test suite."""
+"""raccoon.fm test suite."""

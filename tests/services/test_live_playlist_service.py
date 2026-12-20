@@ -5,8 +5,8 @@ from unittest.mock import patch
 
 import pytest
 
-from shuffify.models.db import ActivityLog, JobExecution
-from shuffify.services.live_playlist_service import LivePlaylistService
+from raccoon.models.db import ActivityLog, JobExecution
+from raccoon.services.live_playlist_service import LivePlaylistService
 from tests.mutable_spotify import MutableSpotify, uri
 from tests.workspaces import saved_workspace
 
@@ -27,9 +27,9 @@ def seed_history(session, states, index=None):
 def test_inspection_reads_only_and_cannot_infer_lost_random_intent(owner, intent):
     api = MutableSpotify(owner.spotify_connection, target=[uri(1)])
     with (
-        patch("shuffify.services.playlist_lock._target_lock") as lock,
-        patch("shuffify.services.live_playlist_service.ShuffleService.execute") as shuffle,
-        patch("shuffify.services.playlist_snapshot_service.PlaylistSnapshotService.create_snapshot") as snapshot,
+        patch("raccoon.services.playlist_lock._target_lock") as lock,
+        patch("raccoon.services.live_playlist_service.ShuffleService.execute") as shuffle,
+        patch("raccoon.services.playlist_snapshot_service.PlaylistSnapshotService.create_snapshot") as snapshot,
     ):
         result = LivePlaylistService(api).inspect_tracks("target", owner, desired_track_uris=intent)
     assert result["inspection_only"] is True

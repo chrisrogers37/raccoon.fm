@@ -5,13 +5,13 @@ from unittest.mock import patch
 
 import pytest
 
-from shuffify.enums import BrokenReason, ConnectionStatus
-from shuffify.models.db import db
-from shuffify.services import grant_probe
-from shuffify.services.blocking_incidents import BlockingIncident
-from shuffify.services.spotify_connection_health import SpotifyConnectionHealth
-from shuffify.spotify.dispatch_guard import SpotifyDispatchBlocked
-from shuffify.spotify.exceptions import SpotifyAppRejected, SpotifyGrantRevoked
+from raccoon.enums import BrokenReason, ConnectionStatus
+from raccoon.models.db import db
+from raccoon.services import grant_probe
+from raccoon.services.blocking_incidents import BlockingIncident
+from raccoon.services.spotify_connection_health import SpotifyConnectionHealth
+from raccoon.spotify.dispatch_guard import SpotifyDispatchBlocked
+from raccoon.spotify.exceptions import SpotifyAppRejected, SpotifyGrantRevoked
 from tests.workspaces import new_workspace
 
 

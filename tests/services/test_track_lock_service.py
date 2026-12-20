@@ -11,9 +11,9 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from shuffify.enums import LockTier
-from shuffify.models.db import TrackLock, db
-from shuffify.services.track_lock_service import (
+from raccoon.enums import LockTier
+from raccoon.models.db import TrackLock, db
+from raccoon.services.track_lock_service import (
     TrackLockService,
 )
 from tests.workspaces import new_workspace
