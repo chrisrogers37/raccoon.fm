@@ -2,13 +2,15 @@ import { useEffect, useState, useRef } from "react";
 import { Link } from "react-router";
 import { Button } from "../../../components/ui/controls";
 import { useConfirm } from "../../../components/tasks/ConfirmDialog";
+import { useSession } from "../../../auth/SessionProvider";
 import { ExecutionDetails } from "../../../components/results/ExecutionDetails";
 import type { JobExecution } from "../../../api/contracts";
 import type { WorkshopToolContext } from "../workspace";
-import { deletionMessage, graphEditMessage, graphRunMessage, labels, safeAvailableDetail } from "../../routines/model";
+import { deletionMessage, graphEditMessage, graphRunMessage, graphTiming, labels, safeAvailableDetail } from "../../routines/model";
 import {
-  formatNextRun,
+  NextRunTime,
   legacyTimingNote,
+  scheduledShufflesPaused,
   timingLine,
 } from "../../routines/timingDisplay";
 import { SourceFeedback, readMessage, useRowReturn, useSources } from "./hooks";
@@ -47,6 +49,9 @@ export function RoutinesPanel(context: WorkshopToolContext) {
     [open, setOpen] = useState<Set<number>>(new Set()),
     rowReturn = useRowReturn(),
     pending = useRef(new Set<number>());
+  const session = useSession();
+  const starterPaused = session.status === "ready" && session.session.signed_in &&
+    session.session.setup.routine_starter_enabled === false;
   useEffect(() => {
     if (t.getSnapshot().routines.phase === "idle") void t.loadRoutines();
   }, [t]);
@@ -101,7 +106,9 @@ export function RoutinesPanel(context: WorkshopToolContext) {
           latest = state.latest[row.schedule_id],
           history = state.histories[row.schedule_id],
           graphRestrictions = `source-routine-${row.schedule_id}-graph-restrictions`,
-          graphRunBlocked = row.graph?.role === "linked";
+          graphRunBlocked = row.graph?.role === "linked",
+          starterSchedulePaused = starterPaused && row.registration.starter_timing &&
+            row.schedule.is_enabled && row.state !== "workspace_paused" && row.state !== "paused";
         return (
           <article
             className="sh-sources-card"
@@ -115,16 +122,23 @@ export function RoutinesPanel(context: WorkshopToolContext) {
               {row.schedule.target_playlist_name ?? "Playlist"} ·{" "}
               {row.state_label}
             </p>
-            <p>Planned: {timingLine(row.timing, "Timezone unavailable")}</p>
-            {row.timing.legacy && <p>{legacyTimingNote(row.timing)}</p>}
-            {row.timing.explanation && <p>{row.timing.explanation}</p>}
-            <p>
-              Next run:{" "}
-              {row.registration.status === "registered" &&
-              row.registration.next_run_at
-                ? formatNextRun(row.registration.next_run_at)
-                : "Unavailable"}
-            </p>
+            {row.graph?.role !== "linked" && (
+              <>
+                <p>Planned: {timingLine(row.timing, "Timezone unavailable")}</p>
+                {row.timing.legacy && <p>{legacyTimingNote(row.timing)}</p>}
+                {row.timing.explanation && <p>{row.timing.explanation}</p>}
+                {!row.graph?.reason && (starterSchedulePaused ? (
+                  <p>{scheduledShufflesPaused}</p>
+                ) : (
+                  <NextRunTime row={row} stale={state.routines.phase !== "ready"} />
+                ))}
+              </>
+            )}
+            {row.graph?.reason ? (
+              <p>{row.graph.reason_label ?? "This routine graph is unavailable."}</p>
+            ) : row.graph?.role === "linked" ? (
+              <p>{graphTiming(row.graph)}</p>
+            ) : null}
             {latest ? (
               <Execution execution={latest} />
             ) : (
