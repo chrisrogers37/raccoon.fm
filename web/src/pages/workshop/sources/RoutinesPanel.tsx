@@ -5,9 +5,9 @@ import { useConfirm } from "../../../components/tasks/ConfirmDialog";
 import { ExecutionDetails } from "../../../components/results/ExecutionDetails";
 import type { JobExecution } from "../../../api/contracts";
 import type { WorkshopToolContext } from "../workspace";
-import { deletionMessage, graphEditMessage, graphRunMessage, labels, safeAvailableDetail } from "../../routines/model";
+import { deletionMessage, graphEditMessage, graphRunMessage, graphTiming, labels, safeAvailableDetail } from "../../routines/model";
 import {
-  formatNextRun,
+  NextRunTime,
   legacyTimingNote,
   timingLine,
 } from "../../routines/timingDisplay";
@@ -115,16 +115,18 @@ export function RoutinesPanel(context: WorkshopToolContext) {
               {row.schedule.target_playlist_name ?? "Playlist"} ·{" "}
               {row.state_label}
             </p>
-            <p>Planned: {timingLine(row.timing, "Timezone unavailable")}</p>
-            {row.timing.legacy && <p>{legacyTimingNote(row.timing)}</p>}
-            {row.timing.explanation && <p>{row.timing.explanation}</p>}
-            <p>
-              Next run:{" "}
-              {row.registration.status === "registered" &&
-              row.registration.next_run_at
-                ? formatNextRun(row.registration.next_run_at)
-                : "Unavailable"}
-            </p>
+            {row.graph?.role === "linked" ? (
+              <p>{graphTiming(row.graph)}</p>
+            ) : (
+              <>
+                <p>Planned: {timingLine(row.timing, "Timezone unavailable")}</p>
+                {row.timing.legacy && <p>{legacyTimingNote(row.timing)}</p>}
+                {row.timing.explanation && <p>{row.timing.explanation}</p>}
+                <p className="whitespace-pre-line">
+                  <NextRunTime row={row} stale={state.routines.phase !== "ready"} />
+                </p>
+              </>
+            )}
             {latest ? (
               <Execution execution={latest} />
             ) : (

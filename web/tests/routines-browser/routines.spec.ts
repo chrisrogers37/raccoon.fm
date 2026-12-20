@@ -50,7 +50,7 @@ async function setup(
         return route.abort();
       }
       let text = await response.text();
-      if (mutateList && url.pathname === "/api/routines") {
+      if (mutateList && (url.pathname === "/api/routines" || url.pathname.endsWith("/routines/context"))) {
         const parsed = JSON.parse(text);
         mutateList(parsed);
         text = JSON.stringify(parsed);
@@ -319,6 +319,20 @@ test("exact cards, local filters, deep links and desired state retain identity",
     desired_enabled: false,
     expected_revision: "1".repeat(64),
   });
+  await expect(card(page, 1)).toContainText("Next run: Paused");
+  await card(page, 1).getByRole("button", { name: "Run now", exact: true }).click();
+  const once = page.getByRole("region", { name: "One-time run" });
+  await expect(once).toContainText("Schedule stays paused");
+  await expect(once).not.toContainText("Next scheduled run");
+  await page.keyboard.press("Escape");
+  await expect(once).toHaveCount(0);
+  await card(page, 1).getByRole("button", { name: "Resume", exact: true }).click();
+  await expect(card(page, 1).locator(".sh-badge")).toHaveText("Active");
+  expect(state.calls.filter((call) => call.method !== "GET")).toEqual([
+    change,
+    { method: "PUT", path: "/api/routines/1/state", key: null,
+      body: { desired_enabled: true, expected_revision: "e".repeat(64) } },
+  ]);
   await card(page, 2)
     .getByRole("button", { name: "History", exact: true })
     .click();
@@ -328,14 +342,13 @@ test("exact cards, local filters, deep links and desired state retain identity",
     state.calls.filter((value) => value.path.startsWith("/api/routines?")),
   ).toEqual([{ path: "/api/routines?routine_id=2", method: "GET", body: null, key: null }]);
 });
-test("card timing names the zone once, explains legacy timing plainly and labels the next run's zone", async ({
+test("card timing names the zone once and explains legacy timing plainly", async ({
   page,
 }) => {
   await setup(page, "/routines", "routines-happy", false, (body) => {
     const rows = body.routines ?? body.data?.routines ?? body;
     rows[1].timing.text = "Every day at 09:30 UTC";
     rows[2].timing.legacy = true;
-    rows[0].registration.next_run_at = "2026-01-01T12:00:00+00:00";
   });
   const timing = card(page, 2).locator("p.sh-text-muted");
   await expect(timing).toHaveText("Every day at 09:30 UTC");
@@ -347,17 +360,73 @@ test("card timing names the zone once, explains legacy timing plainly and labels
     "This routine runs on the scheduler's clock (UTC). Change its timing to pick a timezone.",
   );
   await expect(card(page, 3)).not.toContainText("Legacy timing");
-  const next = card(page, 1).getByText(/^Next run:/);
-  await expect(next).toBeVisible();
-  const zone = await page.evaluate(
-    (iso) =>
-      new Intl.DateTimeFormat(undefined, { timeZoneName: "short" })
-        .formatToParts(new Date(iso))
-        .find((part) => part.type === "timeZoneName")!.value,
-    "2026-01-01T12:00:00+00:00",
-  );
-  expect((await next.textContent())!.endsWith(` ${zone}`)).toBe(true);
   await expect(card(page, 1)).not.toContainText("Registered next run");
+});
+
+test.describe("weekly Basic shuffle", () => {
+  test.use({ timezoneId: "America/Los_Angeles" });
+  const friday = { schedule_type: "cron", schedule_value: "0 9 * * fri", timezone: "America/New_York" };
+  function weekly(page: Page, slot = () => "2026-12-18T14:00:00Z") {
+    return setup(page, "/routines", "routines-happy", false, ({ routines: [row] }) => {
+      Object.assign(row.schedule, friday);
+      Object.assign(row.definition, friday);
+      row.timing = {
+        ...friday, kind: "weekly", weekday: "fri", time: "09:00", effective_timezone: friday.timezone,
+        text: "Every Friday at 09:00 America/New_York", legacy: false, explanation: null,
+      };
+      row.registration = { status: "registered", next_run_at: slot(), effective_timezone: friday.timezone };
+    });
+  }
+
+  test("reviewing a future edit and leaving keeps the saved time without activation", async ({ page }) => {
+    await page.clock.setFixedTime(new Date("2026-12-15T12:00:00Z"));
+    const { calls, unexpected } = await weekly(page);
+    const row = card(page, 1);
+    const next = row.getByText(/^Next run:/);
+    await expect(next).toHaveText(/Dec 18, 2026, 9:00 AM EST\nYour time: Dec 18, 2026, 6:00 AM PST/);
+    await row.getByRole("link", { name: "Edit this routine" }).click();
+    await expect(page.getByLabel("Local time")).toHaveValue("09:00");
+    await expect(page.getByLabel("IANA timezone")).toHaveValue(friday.timezone);
+    await page.getByLabel("Local time").fill("10:00");
+    await page.getByLabel("keep first").fill("3");
+    await page.getByRole("button", { name: "Review routine" }).click();
+    await expect(page.getByText(/Update exact routine #1/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Save routine" })).toBeEnabled();
+    await page.getByRole("link", { name: "Back to routines" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Leave page" }).click();
+    await expect(next).toContainText("9:00 AM EST");
+    const requests = calls.filter((call) => call.method !== "GET");
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      method: "POST", path: "/api/playlist/target1/routines/review",
+      body: { schedule_id: 1, definition: {
+        algorithm_name: "BasicShuffle", algorithm_params: { keep_first: 3 },
+        timing: { kind: "weekly", weekday: "fri", time: "10:00", timezone: friday.timezone },
+      } },
+    });
+    expect(unexpected).toEqual([]);
+  });
+
+  test("a passed slot expires in place and only a scoped reload supplies the next date", async ({ page }) => {
+    await page.clock.install({ time: new Date("2026-12-18T13:59:00Z") });
+    let slot = "2026-12-18T14:00:00Z";
+    const { calls } = await weekly(page, () => slot);
+    const row = card(page, 1);
+    await expect(row).toContainText("9:00 AM EST");
+    const reload = page.getByRole("button", { name: "Reload routines" });
+    await page.route("**/api/routines", (route) => route.abort(), { times: 1 });
+    await reload.click();
+    await expect(row).toContainText("Last known next run:");
+    await page.clock.fastForward(61_000);
+    await expect(row).toContainText("Time passed.");
+    await expect(row).not.toContainText("9:00 AM EST");
+    expect(calls.filter((call) => call.path === "/api/routines")).toHaveLength(1);
+    slot = "2026-12-25T14:00:00Z";
+    await reload.click();
+    await expect(row).toContainText("Next run: Dec 25, 2026, 9:00 AM EST");
+    expect(calls.filter((call) => call.path === "/api/routines")).toHaveLength(2);
+    expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
+  });
 });
 test("graph timing shows one timer and updates dependent rows when the anchor pauses", async ({ page }) => {
   const reason = "A routine in this graph is paused or no longer eligible.";

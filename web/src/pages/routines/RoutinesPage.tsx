@@ -21,7 +21,7 @@ import type {
 } from "../../api/contracts";
 import { ApiRequestError } from "../../api/errors";
 import { weekdays } from "./starter-state";
-import { formatNextRun, legacyTimingNote, timingLine } from "./timingDisplay";
+import { formatNextRun, legacyTimingNote, NextRunTime, timingLine } from "./timingDisplay";
 import { useServices, useSession } from "../../auth/SessionProvider";
 import type { useProofReadAuthority } from "../../auth/useProofReadAuthority";
 import { useAnnouncer } from "../../a11y/Announcer";
@@ -374,7 +374,7 @@ export function RoutinesPage({ authority, owner }: {
       return null;
     }
   }, [location.search, location.hash]);
-  const [read, setRead] = useState<{ scope: AbortSignal; context: RoutinesContext }>(),
+  const [read, setRead] = useState<{ scope: AbortSignal; context: RoutinesContext; stale?: boolean }>(),
     [problem, setProblem] = useState<{ scope: AbortSignal; message: string }>(),
     [playlist, setPlaylist] = useState(""),
     [kind, setKind] = useState(""),
@@ -434,7 +434,10 @@ export function RoutinesPage({ authority, owner }: {
       (problem) => {
         if (!isCurrent()) return;
         if (isSessionChanged(problem)) recheck();
-        else setProblem({ scope, message: problem.message });
+        else {
+          setRead((old) => old?.scope === scope ? { ...old, stale: true } : old);
+          setProblem({ scope, message: problem.message });
+        }
       },
     );
   }, [client, preferredRoutine, recheck]);
@@ -771,7 +774,6 @@ export function RoutinesPage({ authority, owner }: {
                 {rows.map((row) => {
                   const starterTiming = row.registration.starter_timing;
                   const starterProgress = grant ? row.starter_progress : undefined;
-                  const nextRun = row.registration.next_run_at;
                   const zone = starterTiming ? row.timing.effective_timezone ?? undefined : undefined;
                   const bound = Boolean(row.schedule.target_playlist_id),
                     current = [...entries.values()]
@@ -840,7 +842,7 @@ export function RoutinesPage({ authority, owner }: {
                       </p>
                       {row.graph?.role !== "linked" && (
                         <>
-                          <p className="sh-text-muted">{timingLine(row.timing)}</p>
+                          <p className="sh-text-muted">{timingLine(row.timing, "Timezone unavailable")}</p>
                           {row.timing.legacy && <p>{legacyTimingNote(row.timing)}</p>}
                         </>
                       )}
@@ -866,14 +868,9 @@ export function RoutinesPage({ authority, owner }: {
                       ) : bound && starterTiming && starterPaused && row.schedule.is_enabled ? (
                         <p className="sh-caption">Scheduled shuffle runs are paused for everyone.</p>
                       ) : bound && row.graph?.role !== "linked" && !row.graph?.reason &&
-                        (!starterProgress || nextRun || row.state === "paused") && (
-                        <p className="sh-caption">
-                          Next run:{" "}
-                          {row.state === "paused" ? "Paused"
-                            : nextRun ? formatNextRun(nextRun, zone)
-                            : starterTiming?.state === "due" ? "Catching up"
-                            : starterTiming?.state === "pending" ? "Waiting for scheduler registration"
-                            : "Unavailable"}
+                        (!starterProgress || row.registration.next_run_at || row.state === "paused") && (
+                        <p className="sh-caption whitespace-pre-line">
+                          <NextRunTime row={row} stale={!!read?.stale} />
                         </p>
                       )}
                       {row.state !== "paused" && row.state !== "workspace_paused" && starterTiming?.state === "missed" && (

@@ -543,15 +543,13 @@ test("routine panel uses exact IDs and revisions for state, retained history and
       .getByRole("link", { name: "Edit this routine", exact: true }),
   ).toBeFocused();
 });
-test("routine panel names the zone once, explains legacy timing plainly and labels the next run's zone", async ({
+test("routine panel names the zone once and explains legacy timing plainly", async ({
   page,
 }) => {
   await start(page, "workshop-sources", "/workshop/target", (body) => {
     const rows = body.routines ?? body.data?.routines ?? body;
     rows[0].timing.text = "Every day at 09:30 UTC";
     rows[0].timing.legacy = true;
-    rows[0].registration.status = "registered";
-    rows[0].registration.next_run_at = "2026-01-01T12:00:00+00:00";
     rows[1].timing.text = "Every day at 09:30 timezone unavailable";
     rows[1].timing.effective_timezone = null;
   });
@@ -564,20 +562,46 @@ test("routine panel names the zone once, explains legacy timing plainly and labe
   );
   await expect(first).not.toContainText("Legacy timing");
   await expect(first).not.toContainText("Registered next run");
-  const zone = await page.evaluate(
-    (iso) =>
-      new Intl.DateTimeFormat(undefined, { timeZoneName: "short" })
-        .formatToParts(new Date(iso))
-        .find((part) => part.type === "timeZoneName")!.value,
-    "2026-01-01T12:00:00+00:00",
-  );
-  await expect(first.getByText(/^Next run:/)).toBeVisible();
-  expect(
-    (await first.getByText(/^Next run:/).textContent())!.endsWith(` ${zone}`),
-  ).toBe(true);
   await expect(
     panel(page).locator('[data-routine-id="2"]'),
   ).toContainText(/Planned: Every day at 09:30 timezone unavailable(?! ·)/);
+});
+test.describe("weekly Basic shuffle in Workshop", () => {
+  test.use({ locale: "en-US", timezoneId: "America/Los_Angeles" });
+
+  test("refresh shows the registered Friday in both zones without changing adjacent songs", async ({ page }) => {
+    await page.clock.setFixedTime(new Date("2026-12-15T12:00:00Z"));
+    let slot = "2026-12-11T14:00:00Z";
+    const calls = await start(page, "workshop-sources", "/workshop/target", ({ routines: [row, child] }) => {
+      const friday = { schedule_type: "cron", schedule_value: "0 9 * * fri", timezone: "America/New_York" };
+      Object.assign(row.schedule, friday);
+      Object.assign(row.definition, friday);
+      row.timing = {
+        ...friday, kind: "weekly", weekday: "fri", time: "09:00", effective_timezone: friday.timezone,
+        text: "Every Friday at 09:00 America/New_York", legacy: false, explanation: null,
+      };
+      row.registration = { status: "registered", next_run_at: slot, effective_timezone: friday.timezone };
+      child.graph = { role: "linked", anchor_id: 3, upstream_ids: [3], reason: null, reason_label: null };
+    });
+    const songs = page.locator("[data-occurrence] h3");
+    const order = await songs.allTextContents();
+    expect(order.length).toBeGreaterThan(1);
+    await open(page, "Routines");
+    const row = panel(page).locator('[data-routine-id="1"]');
+    await expect(row).toContainText("Time passed.");
+    const child = panel(page).locator('[data-routine-id="2"]');
+    await expect(child).toContainText("Waits for Routine #3");
+    await expect(child).not.toContainText(/Planned:|Next run:/);
+    const refresh = panel(page).getByRole("button", { name: "Refresh routines" });
+    slot = "2026-12-18T14:00:00Z";
+    await refresh.click();
+    await expect(row.getByText(/^Next run:/)).toHaveText(/Dec 18, 2026, 9:00 AM EST\nYour time: Dec 18, 2026, 6:00 AM PST/);
+    await expect(refresh).toBeFocused();
+    expect(calls.filter((call) => call.path === "/api/playlist/target/routines/context?from=playlist")).toHaveLength(2);
+    expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
+    await close(page);
+    await expect(songs).toHaveText(order);
+  });
 });
 test("a proved unstarted source refusal retains its facts and needs fresh exact review before a new key", async ({
   page,

@@ -14,6 +14,7 @@ import {
   parseSetup,
   countInputs,
 } from "../src/pages/routines/model.ts";
+import { formatNextRun, nextRunDisplay } from "../src/pages/routines/timingDisplay.ts";
 import { createRoutinesFixtures } from "../src/fixtures/routines.ts";
 import { createLibraryFixtures } from "../src/fixtures/library.ts";
 import signedIn from "../fixtures/valid/session-signed-in.json" with { type: "json" };
@@ -80,6 +81,118 @@ test("row state normalization reads the state code only and checks exact identit
   ])
     assert.throws(() => normalizeRow(value));
 });
+
+const newYork = "America/New_York";
+const losAngeles = "America/Los_Angeles";
+const fridaySlot = "2026-12-18T09:00:00-05:00";
+const fridayNow = Date.parse("2026-12-18T13:59:00Z");
+
+const nextRunLabel = (...args) => nextRunDisplay(...args).label;
+
+function weeklyShuffle(slot = fridaySlot) {
+  const row = structuredClone(routinesSeed.list.routines[0]);
+  const schedule = { schedule_type: "cron", schedule_value: "0 9 * * fri", timezone: newYork };
+  Object.assign(row.schedule, schedule);
+  Object.assign(row.definition, schedule);
+  row.timing = {
+    ...schedule, kind: "weekly", weekday: "fri", time: "09:00", effective_timezone: newYork,
+    text: "Every Friday at 09:00 America/New_York", legacy: false, explanation: null,
+  };
+  row.registration.next_run_at = slot;
+  row.registration.effective_timezone = newYork;
+  return row;
+}
+
+test("a weekly shuffle shows the worker slot in New York, then 6 AM Los Angeles for a 9 AM run", () => {
+  const row = weeklyShuffle();
+  const slotUtc = "2026-12-18T14:00:00Z";
+  const routineTime = formatNextRun(slotUtc, newYork);
+  const localTime = formatNextRun(slotUtc, losAngeles);
+  assert.equal(nextRunDisplay(row, fridayNow).expiresAt, Date.parse(slotUtc));
+  assert.equal(nextRunLabel(row, fridayNow, losAngeles), `${routineTime}\nYour time: ${localTime}`);
+  assert.equal(nextRunLabel(row, fridayNow, newYork), routineTime);
+  assert.equal(nextRunLabel(row, fridayNow, "America/Toronto"), routineTime);
+  const deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  assert.equal(nextRunLabel(row, fridayNow), nextRunLabel(row, fridayNow, deviceZone));
+});
+
+test("the local equivalent uses the offset and date at the worker's slot, including DST changes", () => {
+  const midnight = "2026-12-18T00:30:00-05:00";
+  assert.equal(nextRunLabel(weeklyShuffle(midnight), Date.parse("2026-12-18T00:00:00Z"), losAngeles),
+    `${formatNextRun(midnight, newYork)}\nYour time: ${formatNextRun(midnight, losAngeles)}`);
+
+  const phoenix = "America/Phoenix";
+  const before = "2026-03-08T01:59:00-08:00";
+  const after = "2026-03-08T03:00:00.000000-07:00";
+  const row = weeklyShuffle(before);
+  row.timing.effective_timezone = row.registration.effective_timezone = losAngeles;
+  const now = Date.parse("2026-03-08T09:58:00Z");
+  assert.equal(nextRunLabel(row, now, phoenix),
+    `${formatNextRun(before, losAngeles)}\nYour time: ${formatNextRun(before, phoenix)}`);
+  row.registration.next_run_at = after;
+  assert.equal(nextRunDisplay(row, now).expiresAt, Date.parse("2026-03-08T10:00:00Z"));
+  assert.equal(nextRunLabel(row, now, phoenix), formatNextRun(after, losAngeles));
+});
+
+test("the slot expires at the scheduled instant and asks for a refresh", () => {
+  const row = weeklyShuffle();
+  const instant = Date.parse(fridaySlot);
+  assert.equal(nextRunDisplay(row, instant).expiresAt, undefined);
+  assert.equal(nextRunLabel(row, instant, losAngeles), "Time passed. Refresh for an update.");
+  assert.equal(nextRunLabel(row, instant + 1000, losAngeles), "Time passed. Refresh for an update.");
+});
+
+test("next run requires a valid offset-bearing worker slot and a known routine timezone", () => {
+  for (const slot of [null, "2026-12-18", "2026-12-18T14:00:00", "2026-02-31T14:00:00Z",
+    "2026-12-18T24:00:00Z", "2026-12-18T14:00:00+27:30", "not a timestamp"]) {
+    const row = weeklyShuffle(slot);
+    assert.equal(nextRunDisplay(row, fridayNow).expiresAt, undefined, String(slot));
+    assert.equal(nextRunLabel(row, fridayNow, losAngeles), "Unavailable", String(slot));
+  }
+  const row = weeklyShuffle();
+  for (const zone of [null, "", "Invalid/Routine"]) {
+    row.timing.effective_timezone = row.registration.effective_timezone = zone;
+    assert.equal(nextRunLabel(row, fridayNow, losAngeles), "Unavailable", String(zone));
+  }
+});
+
+test("paused or unregistered routines and linked children cannot advertise a worker slot", () => {
+  const row = weeklyShuffle();
+  const fixtures = [
+    [{ ...row, state: "paused" }, "Paused"],
+    [{ ...row, registration: { ...row.registration, status: "workspace_paused" } }, "Workspace paused"],
+    [{ ...row, registration: { ...row.registration, status: "unavailable" } }, "Unavailable"],
+    [{ ...row, state: "needs_attention" }, "Unavailable"],
+    [{ ...row, schedule: { ...row.schedule, is_enabled: false } }, "Unavailable"],
+    [{ ...row, schedule: { ...row.schedule, target_playlist_id: null } }, "Unavailable"],
+    [{ ...row, graph: { role: "linked", reason: null } }, "Unavailable"],
+    [{ ...row, graph: { role: "anchor", reason: "graph_unverified" } }, "Unavailable"],
+  ];
+  for (const [hidden, label] of fixtures) {
+    assert.equal(nextRunDisplay(hidden, fridayNow).expiresAt, undefined);
+    assert.equal(nextRunLabel(hidden, fridayNow, losAngeles), label);
+  }
+  assert.equal(nextRunDisplay({ ...row, graph: { role: "anchor", reason: null } }, fridayNow).expiresAt, Date.parse(fridaySlot));
+});
+
+test("starter pending and due states keep their own explanations when there is no slot", () => {
+  const row = weeklyShuffle(null);
+  row.state = "needs_attention";
+  row.registration.status = "unavailable";
+  row.registration.starter_timing = { state: "pending", scheduled_for: null };
+  assert.equal(nextRunLabel(row, fridayNow, losAngeles), "Waiting for scheduler registration");
+  row.state = "active";
+  row.registration.status = "registered";
+  row.registration.starter_timing = { state: "due", scheduled_for: fridaySlot };
+  assert.equal(nextRunLabel(row, fridayNow, losAngeles), "Catching up");
+  row.registration.starter_timing.state = "missed";
+  assert.equal(nextRunLabel(row, fridayNow, losAngeles), "Unavailable");
+  row.registration.next_run_at = fridaySlot;
+  assert.equal(nextRunDisplay(row, fridayNow).expiresAt, Date.parse(fridaySlot));
+  row.state = "workspace_paused";
+  assert.equal(nextRunLabel(row, fridayNow, losAngeles), "Workspace paused");
+});
+
 test("the routines client prioritizes only a requested exact card and validates its proof", async () => {
   const paths = [];
   const client = createRoutineClient(createApiClient({
