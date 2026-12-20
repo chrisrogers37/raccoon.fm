@@ -666,7 +666,8 @@ export function ReviewPanel({
                         confirmLabel: "Restore and replace draft",
                         danger: true,
                       }))) return;
-                      await c.submitReviewed(r.id);
+                      if (!await c.submitReviewed(r.id) && c.accessConfirmed())
+                        setError(c.getSnapshot().notice || "Review this draft again before saving.");
                     } catch (e) {
                       setError(
                         e instanceof Error

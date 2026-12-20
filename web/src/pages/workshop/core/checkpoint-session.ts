@@ -1,5 +1,5 @@
 import {
-  checkpointStore, type BrowserProof, type CheckpointRead, type CheckpointSubmission,
+  checkpointStore, onCheckpointChange, type BrowserProof, type CheckpointRead, type CheckpointSubmission,
   type CheckpointVersion,
 } from "./checkpoint-store.ts";
 import type { WorkshopState } from "./types.ts";
@@ -13,6 +13,11 @@ type View = {
   covered?: number;
 };
 const checking: View = { mode: "checking" };
+
+async function digest(value: unknown) {
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(value)));
+  return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
+}
 
 export const sameCheckpoint = (a: CheckpointVersion, b: CheckpointVersion) =>
   a.activation === b.activation && a.playlist === b.playlist && a.revision === b.revision;
@@ -29,7 +34,7 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
   let replaceEarlier = false;
   let queue = Promise.resolve();
   let editTicket = 0;
-  let submission: { key: string; version: CheckpointVersion } | null = null;
+  let submission: { key: string; version: CheckpointVersion; previous: View } | null = null;
 
   const set = (next: View) => {
     view = next;
@@ -104,7 +109,9 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
     const active = checkpointStore(proof, current);
     store = active;
     void open(active);
+    const unsubscribe = onCheckpointChange(() => { void open(active); });
     return () => {
+      unsubscribe();
       if (store === active) store = null;
     };
   }
@@ -199,29 +206,38 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
       return store === active && "version" in entry && sameCheckpoint(expected, entry.version) ? entry : null;
     });
   }
-  async function fence(key: string, body: unknown, valid: () => boolean) {
+  async function fence(
+    key: string, body: unknown, desired: readonly string[], valid: () => boolean,
+    independent: () => Promise<boolean>,
+  ) {
     return afterWrites(async () => {
       if (!valid()) return false;
-      // Recovery is optional. An unavailable adapter cannot block a normal
-      // save unless this editor has positively observed browser consent.
+      // Recovery is optional until this editor has observed browser consent.
       if (!enabled) return true;
       const active = store;
-      if (!active || !version || !ownsVersion || submission) return false;
-      if (!retained) {
+      if (!active || !version || submission) return false;
+      if (!ownsVersion || !retained) {
         const latest = await read(active);
-        return valid() && active === store && latest.kind === "empty" && sameCheckpoint(version, latest.version);
+        if (!valid() || active !== store) return false;
+        if (latest.kind === "submission") {
+          const { orderDigest } = latest.submission;
+          return orderDigest !== undefined && orderDigest !== await digest(desired) &&
+            await independent() && valid() && active === store;
+        }
+        // A separate editor may save its own reviewed draft. It cannot change
+        // another tab's order record or adopt its compare-and-swap version.
+        return "version" in latest;
       }
-      const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(body)));
+      const [requestDigest, orderDigest] = await Promise.all([digest(body), digest(desired)]);
       if (!valid() || active !== store) return false;
-      const digest = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
-      const request = { key, digest };
+      const request = { key, digest: requestDigest, orderDigest };
       const result = await active.fence(playlist, version, request);
       if (result.kind !== "committed") {
         warn("The browser order could not be protected. Check it before saving.");
         return false;
       }
       version = result.version;
-      submission = { key: request.key, version };
+      submission = { key: request.key, version, previous: view };
       set({ mode: "review", entry: { kind: "submission", version, submission: request } });
       return true;
     });
@@ -230,7 +246,8 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
     const active = store;
     void afterWrites(async () => {
       if (!active || active !== store) return;
-      const pending = submission ?? (view.entry?.kind === "submission"
+      const original = submission?.key === key ? submission : null;
+      const pending = original ?? (view.entry?.kind === "submission"
         ? { key: view.entry.submission.key, version: view.entry.version } : null);
       if (pending?.key !== key) return;
       const result = await active.resolveSubmission(playlist, pending.version, saved);
@@ -238,7 +255,9 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
       submission = null;
       version = result.version;
       if (saved) install({ kind: "empty", version });
-      else {
+      else if (original && ownsVersion) {
+        set(original.previous);
+      } else {
         const entry = await read(active);
         if (active === store && "version" in entry) install(entry);
       }
@@ -246,8 +265,13 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
   }
   return {
     connect, enable, recheck, capture, remove, retire, adopt, verify, fence, resolve,
-    deleteVersion: () => retained && (ownsVersion || view.mode === "offer") ? version : null,
-    current: () => store !== null,
+    deleteVersion: () => retained && view.entry?.kind !== "submission" &&
+      (ownsVersion || view.mode === "offer") ? version : null,
+    canLeave: async (revision: number) => {
+      if (view.covered !== revision || !version) return false;
+      const entry = await verify(version);
+      return state().revision === revision && view.covered === revision && entry?.kind === "order";
+    },
     getSnapshot: () => view,
     subscribe(fn: () => void) {
       listeners.add(fn);

@@ -5,9 +5,10 @@ from playwright.sync_api import expect
 
 from tests.e2e.conftest import APP, pid
 from tests.e2e.test_pages import Visit
-from tests.e2e.test_workshop_source_recovery import recovery_browser as recovery_browser
 from tests.e2e.test_playlist_workspace import _panel, _review, _uris
-from tests.e2e.workshop_actions import draft_rows
+from tests.e2e.test_workshop_source_recovery import _pair, _remove_and_archive
+from tests.e2e.test_workshop_source_recovery import recovery_browser as recovery_browser
+from tests.e2e.workshop_actions import close_tool, draft_rows
 from tests.paths import api_path
 
 TARGET = pid("alice-morning-mix")
@@ -151,7 +152,10 @@ def test_workshop_browser_save_fence_survives_lost_admission_reply(
         expect(check).to_be_visible()
         expect(page.get_by_role("button", name="Resume draft", exact=True)).to_have_count(0)
         check.click()
-        writes = lambda: [call for call in fake.calls()[cursor:] if not call["operation"].startswith("GET ")]
+
+        def writes():
+            return [call for call in fake.calls()[cursor:] if not call["operation"].startswith("GET ")]
+
         if accepted:
             expect(page.get_by_text("Browser recovery is on for this sign-in.", exact=True)).to_be_visible()
             assert len(admissions) == 1
@@ -171,6 +175,90 @@ def test_workshop_browser_save_fence_survives_lost_admission_reply(
             expect(page.get_by_role("button", name="Delete now", exact=True)).to_have_count(0)
             assert fake.uris(TARGET) == baseline
             assert not writes()
+            posts = []
+            page.on("request", lambda request: posts.append(request) if request.url == COMMIT else None)
+            _move_last_to_front(page)
+            _review_and_send(page)
+            expect(_panel(page).get_by_text("This save was not sent.", exact=False)).to_be_visible()
+            assert not posts
+            close_tool(page)
+            # A distinct target-only edit can use the ordinary provider preflight.
+            draft_rows(page).first.locator("[data-row-actions]").click()
+            page.get_by_label("Move to position", exact=True).fill("2")
+            page.get_by_role("button", name="Move", exact=True).click()
+            unrelated = _uris(page)
+            assert unrelated != desired and unrelated != baseline
+            with page.expect_response(lambda response: response.url == COMMIT) as new_reply:
+                _review_and_send(page)
+            assert new_reply.value.status == 202
+            expect(page.get_by_text("Playlist saved to Spotify!", exact=True).first).to_be_visible(timeout=45000)
+            assert fake.uris(TARGET) == unrelated and len(writes()) == 1 and len(posts) == 1
         record_property("fake_spotify_write_attempts", len(writes()))
+    finally:
+        visit.close()
+
+
+def test_workshop_confirmed_refusal_preserves_the_current_browser_draft(fake, recovery_browser):
+    visit = Visit(recovery_browser, "desktop")
+    try:
+        visit.log_in()
+        page = visit.page
+        page.goto(WORKSHOP)
+        _enable_recovery(page)
+        _move_last_to_front(page)
+        expect(page.get_by_text("Draft kept on this browser for 7 days.", exact=True)).to_be_visible()
+        desired = _uris(page)
+        unchanged = fake.uris(TARGET)
+        page.route(COMMIT, lambda route: route.fulfill(status=400, json={
+            "success": False,
+            "category": "error",
+            "error_code": "fixture_refused",
+            "message": "The harness refused this request before any write.",
+        }), times=1)
+        with page.expect_response(lambda response: response.url == COMMIT) as declined:
+            _review_and_send(page)
+        assert declined.value.status == 400
+        close_tool(page)
+        expect(page.get_by_text("Draft kept on this browser for 7 days.", exact=True)).to_be_visible()
+        assert _uris(page) == desired and fake.uris(TARGET) == unchanged
+
+        with page.expect_response(lambda response: response.url == COMMIT) as reply:
+            _review_and_send(page)
+        assert reply.value.status == 202
+        expect(page.get_by_text("Playlist saved to Spotify!", exact=True).first).to_be_visible(timeout=45000)
+        assert fake.uris(TARGET) == desired
+    finally:
+        visit.close()
+
+
+def test_workshop_browser_draft_keeps_the_earlier_order_after_archive_staging(
+    alice, fake, recovery_browser,
+):
+    _pair(alice)
+    visit = Visit(recovery_browser, "desktop")
+    try:
+        visit.log_in()
+        page = visit.page
+        page.goto(WORKSHOP)
+        _enable_recovery(page)
+        baseline, cursor = fake.uris(TARGET), len(fake.calls())
+        _move_last_to_front(page)
+        expect(page.get_by_text("Draft kept on this browser for 7 days.", exact=True)).to_be_visible()
+        earlier = _uris(page)
+        _remove_and_archive(page)
+        expect(page.get_by_text("Only the earlier order can be kept.", exact=False)).to_be_visible()
+        page.close()
+
+        page = visit.context.new_page()
+        page.goto(WORKSHOP)
+        expect(page.get_by_text("Earlier draft on this browser", exact=True)).to_be_visible()
+        page.get_by_role("button", name="Resume earlier draft", exact=True).click()
+        dialog = page.get_by_role("dialog")
+        expect(dialog.get_by_role("button", name="Cancel", exact=True)).to_be_focused()
+        dialog.get_by_role("button", name="Resume earlier draft", exact=True).click()
+        expect(draft_rows(page)).to_have_count(len(earlier))
+        expect(draft_rows(page).first.locator("[data-row-actions]")).to_be_focused()
+        assert _uris(page) == earlier and fake.uris(TARGET) == baseline
+        assert not [call for call in fake.calls()[cursor:] if not call["operation"].startswith("GET ")]
     finally:
         visit.close()

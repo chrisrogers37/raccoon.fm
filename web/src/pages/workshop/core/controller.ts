@@ -547,6 +547,14 @@ export function createWorkshopController(
         ? structuredClone(source.retainedWork())
         : [...state.retainedSourceWork],
     });
+    const receipt = state.receipt;
+    if (receipt?.status === "settled" && receipt.review.kind === "commit" &&
+        receipt.operation?.state === "succeeded" && receipt.operation.result?.success === true &&
+        receipt.result?.saved_tracks && receipt.result.saved_track_uris &&
+        sameOrder(receipt.result.saved_track_uris, uris(receipt.review.desired)) &&
+        receipt.operationId && handedOff.has(receipt.operationId) && !hasRetainedSourceWork()) {
+      checkpoints.resolve(receipt.review.key, true);
+    }
     if (changed && staging.length && !atomicDepth && accessConfirmed()) captureOrder(undefined, true);
   }
   function manualChange(
@@ -1147,7 +1155,14 @@ export function createWorkshopController(
         const valid = () => state.review === review && stillCurrent(captured) &&
           validateReview(review) && permission("save").allowed &&
           (!review.staging.some(step => step.kind === "raid_promotion") || permission("collect").allowed);
-        if (!await checkpoints.fence(review.key, request.body.value, valid) || !valid()) {
+        const independent = async () => {
+          if (review.sourceReview.tasks.length || !valid()) return false;
+          const latest = await client.current(grant);
+          return latest.recovery_blocked === false &&
+            sameObservedRows(latest.tracks, captured.baseline) &&
+            (captured.baselineSnapshotId === undefined || captured.baselineSnapshotId === latest.snapshot_id);
+        };
+        if (!await checkpoints.fence(review.key, request.body.value, review.body.track_uris, valid, independent) || !valid()) {
           // No admission call has run. Release only this exact marker.
           checkpoints.resolve(review.key, false);
           update({ notice: "This save was not sent. Check the browser order and review the draft again." });

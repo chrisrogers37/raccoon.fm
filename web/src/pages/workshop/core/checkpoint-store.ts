@@ -22,7 +22,33 @@ export type BrowserProof = Omit<CheckpointScope, "playlistId"> & {
 
 type Consent = { epoch: number; activation: string | null };
 export type CheckpointVersion = { readonly activation: string; readonly playlist: string; readonly revision: number };
-export type CheckpointSubmission = { readonly key: string; readonly digest: string };
+export type CheckpointSubmission = {
+  readonly key: string;
+  readonly digest: string;
+  readonly orderDigest?: string;
+};
+const changes = "raccoon.fm.workshop.checkpoint-changes";
+let documentTag: string | undefined;
+
+function broadcastChange() {
+  try {
+    const channel = new BroadcastChannel(changes);
+    channel.postMessage(documentTag ??= crypto.randomUUID());
+    channel.close();
+  } catch { /* Conditional transactions also protect browsers without broadcast. */ }
+}
+
+export function onCheckpointChange(listener: () => void) {
+  try {
+    const channel = new BroadcastChannel(changes);
+    channel.onmessage = event => {
+      if (typeof event.data === "string" && event.data !== documentTag) listener();
+    };
+    return () => channel.close();
+  } catch {
+    return () => {};
+  }
+}
 type Version = CheckpointVersion;
 type Slot = {
   revision: number;
@@ -61,7 +87,8 @@ function consent(value: unknown): Consent | null {
 }
 
 function isSubmission(value: unknown): value is CheckpointSubmission {
-  return record(value) && Object.keys(value).length === 2 &&
+  return record(value) && Object.keys(value).length === 2 + Number(Object.hasOwn(value, "orderDigest")) &&
+    (!Object.hasOwn(value, "orderDigest") || digest(value.orderDigest)) &&
     typeof value.key === "string" && !!value.key.trim() && value.key.length <= 128 &&
     digest(value.digest);
 }
@@ -161,6 +188,7 @@ export function checkpointStore(
         return true;
       });
       if (!fenced) return { kind: "conflict" };
+      broadcastChange();
       const cleared = await checkpointTransaction(async (settings, orders) => {
         const prior = consent(await readRequest(settings.get(key)));
         if (prior?.epoch !== epoch || prior.activation !== null) return false;
@@ -268,7 +296,9 @@ export function checkpointStore(
   async function update(playlistId: string, change: Change): Promise<WriteResult> {
     try {
       const result = await access(playlistId, { ...change, version: { ...change.version } });
-      return result.kind === "slot" ? { kind: "committed", version: result.version } : result;
+      if (result.kind !== "slot") return result;
+      broadcastChange();
+      return { kind: "committed", version: result.version };
     } catch {
       return { kind: "unavailable" };
     }

@@ -8,7 +8,7 @@ import { describeEdits } from "./core/review-diff";
 import type { WorkshopController } from "./core/controller";
 import "./checkpoint-recovery.css";
 
-export function useCheckpointView(c: WorkshopController) {
+function useCheckpointView(c: WorkshopController) {
   const store = c.checkpoints;
   return useSyncExternalStore(store.subscribe, store.getSnapshot);
 }
@@ -95,7 +95,7 @@ export function CheckpointRecovery({ c, ready }: { c: WorkshopController; ready:
   if (view.mode === "kept") status = "Draft kept on this browser for 7 days.";
   if (entry?.kind === "unverified") status = "The browser order could not be matched to this Spotify version.";
   if (entry?.kind === "staged-only") status = "No earlier order was kept. Check Inbox and Archive separately.";
-  if (operation) status = "An earlier save still needs verification. Review its result before resuming.";
+  if (operation) status = "An earlier save still needs verification. You can review a different order while this draft stays protected.";
   const edits = order ? describeEdits(c.getSnapshot().baseline, order.rows) : null;
 
   if (view.mode === "checking" && !expected && !message) return null;
