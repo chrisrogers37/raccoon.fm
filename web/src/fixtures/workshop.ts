@@ -346,7 +346,9 @@ export function createWorkshopFixtures(scenario: string) {
         representable: true,
         current_track_uris: order,
         current_tracks: observed.map(({ artist_urls: _urls, ...track }) => track),
-        loaded_at: "2026-01-01T12:02:00Z",
+        loaded_at: scenario === "workshop-overview"
+          ? "2026-02-02T12:02:00Z"
+          : "2026-01-01T12:02:00Z",
       });
     }
     if (url.endsWith("/commit") && method === "POST") {
