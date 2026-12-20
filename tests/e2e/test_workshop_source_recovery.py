@@ -887,7 +887,7 @@ def test_reload_recovers_unsent_archive_step_after_lost_target_reply(
         expect(link).to_have_attribute("href", f"/activity#run-{original_operation_id}")
         expect(link).to_have_attribute("target", "_blank")
         panel.get_by_role("button", name="Review Archive update", exact=True).click()
-        card = _ui()._panel(page).locator("article.sh-sources-card")
+        card = panel.locator("article.sh-sources-card")
         expect(card).to_have_count(1)
         expect(card).to_contain_text(ARCHIVE)
         resume = card.get_by_role("button", name="Finish updating Archive", exact=True)
