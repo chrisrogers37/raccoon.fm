@@ -6,8 +6,8 @@ connection broken nor marking it ok touches.
 
 from sqlalchemy import inspect
 
-from shuffify.models.db import Schedule, Workspace, db
-from shuffify.services.spotify_connection_health import SpotifyConnectionHealth
+from raccoon.models.db import Schedule, Workspace, db
+from raccoon.services.spotify_connection_health import SpotifyConnectionHealth
 from tests.workspaces import make_workspace
 
 

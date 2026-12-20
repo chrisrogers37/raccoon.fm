@@ -9,7 +9,7 @@ attention state after it dispatched a write.
 Call the hook from a request or worker with an app context:
 
 ```python
-from shuffify.services.blocking_incidents import BlockingIncident, report_blocking_incident
+from raccoon.services.blocking_incidents import BlockingIncident, report_blocking_incident
 
 report_blocking_incident(BlockingIncident.SIGN_IN_UNAVAILABLE)
 ```
@@ -61,9 +61,9 @@ creation time in `blocking_incident_alerts` and the adapter delivery ID
 
 Run the incident tests from the checkout with the project interpreter. Put
 PostgreSQL's `initdb` and `pg_ctl` on `PATH` so the fixture can start and stop
-a disposable cluster. Alternatively, set `SHUFFIFY_TEST_POSTGRES_URL` to an
+a disposable cluster. Alternatively, set `RACCOON_TEST_POSTGRES_URL` to an
 existing disposable database on loopback, such as
-`postgresql+psycopg2://127.0.0.1/shuffify_incident_test`, with a role that
+`postgresql+psycopg2://127.0.0.1/raccoon_incident_test`, with a role that
 can create schemas. The skip guard makes a missing fixture fail the check.
 
 ```sh

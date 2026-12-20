@@ -4,11 +4,11 @@ import json
 
 import pytest
 
-from shuffify.models.agent_preview import AgentPreview
-from shuffify.models.db import JobExecution, PlaylistPair, RaidPlaylistLink, Schedule, UpstreamSource, Workspace, db
-from shuffify.services import agent_writes
-from shuffify.services.agent_read import ToolError, make_ref
-from shuffify.services.playlist_setup_service import configuration_revision, read_state
+from raccoon.models.agent_preview import AgentPreview
+from raccoon.models.db import JobExecution, PlaylistPair, RaidPlaylistLink, Schedule, UpstreamSource, Workspace, db
+from raccoon.services import agent_writes
+from raccoon.services.agent_read import ToolError, make_ref
+from raccoon.services.playlist_setup_service import configuration_revision, read_state
 from tests.playlist_setup_fixtures import TARGET, SetupSpotify, add_link, add_pair, add_source
 from tests.routes.test_agent_confirmed_changes import set_write
 from tests.routes.test_mcp_playlist_targets import connected, provider
@@ -320,7 +320,7 @@ def test_watch_never_overwrites_existing_timer_or_loosens_input(owner):
 
 
 def test_watch_timer_and_source_commit_together_or_neither(owner, monkeypatch):
-    from shuffify.services import agent_setup_apply
+    from raccoon.services import agent_setup_apply
 
     _, api, send = owner
     worker = {"leader": True, "scheduler_running": True, "agent_command_version": 1}

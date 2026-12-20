@@ -6,7 +6,7 @@ Covers the user-playlists listing and authenticated external playlist loading.
 
 from unittest.mock import Mock, patch
 
-from shuffify.models.playlist import Playlist
+from raccoon.models.playlist import Playlist
 from tests.paths import api_path
 from tests.workspaces import connected_workspace_stub
 
@@ -60,10 +60,10 @@ class TestApiUserPlaylists:
         data = response.get_json()
         assert data["success"] is False
 
-    @patch("shuffify.is_db_available")
-    @patch("shuffify.routes.get_db_workspace")
-    @patch("shuffify.routes.require_auth")
-    @patch("shuffify.routes.playlists.PlaylistService")
+    @patch("raccoon.is_db_available")
+    @patch("raccoon.routes.get_db_workspace")
+    @patch("raccoon.routes.require_auth")
+    @patch("raccoon.routes.playlists.PlaylistService")
     def test_returns_playlist_list(
         self,
         mock_playlist_svc,
@@ -102,10 +102,10 @@ class TestApiUserPlaylists:
         )
         assert no_art["image_url"] is None
 
-    @patch("shuffify.is_db_available")
-    @patch("shuffify.routes.get_db_workspace")
-    @patch("shuffify.routes.require_auth")
-    @patch("shuffify.routes.playlists.PlaylistService")
+    @patch("raccoon.is_db_available")
+    @patch("raccoon.routes.get_db_workspace")
+    @patch("raccoon.routes.require_auth")
+    @patch("raccoon.routes.playlists.PlaylistService")
     def test_returns_correct_track_count(
         self,
         mock_playlist_svc,
@@ -133,10 +133,10 @@ class TestApiUserPlaylists:
         )
         assert source["track_count"] == 10
 
-    @patch("shuffify.is_db_available")
-    @patch("shuffify.routes.get_db_workspace")
-    @patch("shuffify.routes.require_auth")
-    @patch("shuffify.routes.playlists.PlaylistService")
+    @patch("raccoon.is_db_available")
+    @patch("raccoon.routes.get_db_workspace")
+    @patch("raccoon.routes.require_auth")
+    @patch("raccoon.routes.playlists.PlaylistService")
     def test_handles_empty_playlist_list(
         self,
         mock_playlist_svc,
@@ -161,10 +161,10 @@ class TestApiUserPlaylists:
         assert data["success"] is True
         assert data["playlists"] == []
 
-    @patch("shuffify.is_db_available")
-    @patch("shuffify.routes.get_db_workspace")
-    @patch("shuffify.routes.require_auth")
-    @patch("shuffify.routes.playlists.PlaylistService")
+    @patch("raccoon.is_db_available")
+    @patch("raccoon.routes.get_db_workspace")
+    @patch("raccoon.routes.require_auth")
+    @patch("raccoon.routes.playlists.PlaylistService")
     def test_handles_service_error(
         self,
         mock_playlist_svc,
@@ -174,7 +174,7 @@ class TestApiUserPlaylists:
         authenticated_client,
     ):
         """Should return 500 when PlaylistService raises."""
-        from shuffify.services import PlaylistError
+        from raccoon.services import PlaylistError
 
         mock_auth.return_value = Mock()
         mock_db_available.return_value = True
@@ -204,10 +204,10 @@ class TestSourcePlaylistLoading:
     Verify external loading preserves every track field and occurrence.
     """
 
-    @patch("shuffify.is_db_available")
-    @patch("shuffify.routes.get_db_workspace")
-    @patch("shuffify.routes.require_auth")
-    @patch("shuffify.routes.workshop.PlaylistService")
+    @patch("raccoon.is_db_available")
+    @patch("raccoon.routes.get_db_workspace")
+    @patch("raccoon.routes.require_auth")
+    @patch("raccoon.routes.workshop.PlaylistService")
     def test_external_playlist_load_returns_ordered_tracks_with_required_fields(
         self,
         mock_playlist_svc,

@@ -133,17 +133,40 @@ def test_exact_duplicate_pin(alice, fake, owner, surface, record_property):
 
     indices = [9, 1, 8, 7, 6, 5, 4, 3, 2, 0]
     expected = [before[i] for i in indices]
+
+    def verify_order(order, stamps, count):
+        actual = alice.ok("get", PATH + "/current-state")["current_tracks"]
+        assert fake.uris(DUP) == order and [t["added_at"] for t in actual] == stamps
+        assert len(_executions()) == count
+        lock, = alice.ok("get", locks)["locks"]
+        assert lock["position"] == 1 and lock["lock_tier"] == "super"
+
+    moved_dates = [dates[i] for i in indices]
     if surface == "web":
         alice.write(PATH + "/commit", json={"baseline_track_uris": before, "track_uris": expected,
                                             "sources": indices, "baseline_added_at": dates})
     else:
+        shuffle = owner("playlist shuffle", playlist_ref=ref, algorithm_name="NewestFirstShuffle",
+                        algorithm_params={"jitter": 1})
         preview = owner("playlist reorder", playlist_ref=ref)
+        for field in ("pinned_positions", "position_mapping", "move_count"):
+            assert shuffle[field] == preview[field]
+        assert not _executions() and fake.uris(DUP) == before
         assert preview["pinned_positions"] == [2] and preview["position_mapping"] == [i + 1 for i in indices]
         owner.execute(alice, preview)
         assert owner("playlist reorder", playlist_ref=ref)["status"] == "no_changes"
-    actual = alice.ok("get", PATH + "/current-state")["current_tracks"]
-    assert fake.uris(DUP) == expected and [t["added_at"] for t in actual] == [dates[i] for i in indices]
-    assert len(_executions()) == 1
+    verify_order(expected, moved_dates, 1)
+    if surface != "web":
+        # Recreate the same dated copies, then freshly review and confirm the shuffle too.
+        alice.write(PATH + "/commit", json={"baseline_track_uris": expected, "track_uris": before,
+                                            "sources": [indices.index(i) for i in range(len(indices))],
+                                            "baseline_added_at": moved_dates})
+        verify_order(before, dates, 2)
+        again = owner("playlist shuffle", playlist_ref=ref, algorithm_name="NewestFirstShuffle",
+                      algorithm_params={"jitter": 1})
+        assert again["position_mapping"] == preview["position_mapping"] and again["pinned_positions"] == [2]
+        owner.execute(alice, again)
+        verify_order(expected, moved_dates, 3)
     record_property("owner.W14", "verified_effect")
     if surface == "web":
         alice.ok("post", locks + "/unlock-all", json={})

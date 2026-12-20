@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from shuffify.shuffle_algorithms.registry import ShuffleRegistry
+from raccoon.shuffle_algorithms.registry import ShuffleRegistry
 from tests.paths import api_path
 
 
@@ -58,14 +58,14 @@ class TestLibraryRefreshRoute:
 
     @pytest.fixture
     def spotify(self):
-        from shuffify.spotify.api import SpotifyAPI
+        from raccoon.spotify.api import SpotifyAPI
 
-        with patch("shuffify.routes.require_auth", return_value=Mock(spec=SpotifyAPI)) as auth:
+        with patch("raccoon.routes.require_auth", return_value=Mock(spec=SpotifyAPI)) as auth:
             yield auth.return_value
 
     @pytest.fixture
     def playlists(self):
-        with patch("shuffify.services.PlaylistService.get_user_playlists", autospec=True) as read:
+        with patch("raccoon.services.PlaylistService.get_user_playlists", autospec=True) as read:
             read.return_value = [
                 {"id": "p1", "name": "Playlist 1", "images": [], "public": True, "items": {"total": 2}},
                 {"id": "p2", "name": "Playlist 2", "images": [], "public": False, "items": {"total": 3}},
@@ -93,7 +93,7 @@ class TestLibraryRefreshRoute:
         assert playlists.call_args.kwargs == {"skip_cache": skip_cache}
 
     def test_refresh_handles_playlist_error(self, auth_client, spotify, playlists):
-        from shuffify.services import PlaylistError
+        from raccoon.services import PlaylistError
 
         playlists.side_effect = PlaylistError("API unavailable")
         response = auth_client.get(api_path("/library?refresh=1"))

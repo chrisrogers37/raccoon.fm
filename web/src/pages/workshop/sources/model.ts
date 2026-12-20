@@ -1,14 +1,17 @@
 import { reviewSourceRemoval } from "../core/source-review.ts";
+import type { Occurrence } from "../core/types.ts";
 import type { JsonRecord, WorkshopTrack } from "../../../api/contracts.ts";
 import { ProtocolError } from "../../../api/errors.ts";
 import { count, id as positive, record } from "../../../api/guards.ts";
 import type {
   ArchiveReturnReview,
   QueuedAction,
+  RetainedTask,
   SourceContext,
   SourceResult,
   SourceTask,
   SourceWork,
+  StagedPendingRow,
   Staging,
   PendingTrack,
 } from "./types.ts";
@@ -209,6 +212,13 @@ export function confirmedDismissal(
     );
   return facts.dismissed_ids;
 }
+// A terminal operation can still leave the Inbox outcome unknown. Keep
+// request phases separate so displaying that fact never enables a replay.
+export function retainedOutcome(item: RetainedTask) {
+  if (item.phase === "failed" && item.result?.status === "unknown") return "unknown";
+  return item.phase;
+}
+
 export function sourceResult(
   task: Pick<SourceTask, "source">,
   facts: unknown,
@@ -270,6 +280,26 @@ export function matchPendingRows<T extends PendingIdentity>(
     matches.push(row);
   }
   return matches.length === expected.size ? matches : null;
+}
+
+export function describePendingDraft(
+  reviewed: readonly StagedPendingRow[],
+  draft: readonly Occurrence[],
+): string {
+  const byKey = new Map(draft.map((row) => [row.key, row.uri]));
+  const present = new Set(byKey.values());
+  let added = 0, alreadyPresent = 0;
+  for (const row of reviewed) {
+    const key = row.draft_occurrence_key;
+    if (key && byKey.get(key) === row.track_uri)
+      added++;
+    else if (present.has(row.track_uri)) alreadyPresent++;
+  }
+  const missing = reviewed.length - added - alreadyPresent;
+  const finds = reviewed.length === 1 ? "find" : "finds";
+  const songs = added === 1 ? "song" : "songs";
+  const summary = `${reviewed.length} ${finds} reviewed · ${added} ${songs} added to draft · ${alreadyPresent} already present`;
+  return missing ? `${summary} · ${missing} missing from draft` : summary;
 }
 
 export function pendingTrack(track: PendingTrack): WorkshopTrack {

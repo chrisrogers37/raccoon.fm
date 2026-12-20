@@ -9,8 +9,8 @@ from unittest.mock import patch
 
 import pytest
 
-from shuffify.models.db import db
-from shuffify.services.raid_link_service import (
+from raccoon.models.db import db
+from raccoon.services.raid_link_service import (
     RaidLinkExistsError,
     RaidLinkNotFoundError,
     RaidLinkService,
@@ -219,7 +219,7 @@ class TestStagedWrites:
     """commit=False flushes, lets errors propagate and leaves the transaction to the caller."""
 
     def test_staged_create_and_update_flush_without_committing(self, workspace):
-        with patch("shuffify.services.base.safe_commit") as commit:
+        with patch("raccoon.services.base.safe_commit") as commit:
             link = RaidLinkService.create_link(workspace.id, "t1", "r1", commit=False)
             RaidLinkService.update_link(workspace.id, "t1", raid_playlist_id="r2", drip_enabled=True, commit=False)
         commit.assert_not_called()
@@ -231,7 +231,7 @@ class TestStagedWrites:
 
     def test_a_staged_delete_flushes_before_a_relink_and_errors_do_not_roll_back(self, workspace):
         RaidLinkService.create_link(workspace.id, "t1", "r1")
-        with patch("shuffify.services.base.safe_commit") as commit:
+        with patch("raccoon.services.base.safe_commit") as commit:
             RaidLinkService.delete_link(workspace.id, "t1", commit=False)
             assert RaidLinkService.get_link_for_playlist(workspace.id, "t1") is None
             RaidLinkService.create_link(workspace.id, "t1", "r2", commit=False)

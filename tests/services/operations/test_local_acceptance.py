@@ -2,9 +2,9 @@
 
 import pytest
 
-from shuffify.models.db import ActivityLog, db
-from shuffify.services.operations.bookkeeping import OperationBookkeeping
-from shuffify.services.operations.repository import OperationRepository
+from raccoon.models.db import ActivityLog, db
+from raccoon.services.operations.bookkeeping import OperationBookkeeping
+from raccoon.services.operations.repository import OperationRepository
 from tests.workspaces import new_workspace
 
 

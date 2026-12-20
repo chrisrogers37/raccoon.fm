@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy.engine import make_url
 from sqlalchemy.pool import NullPool
 
-from shuffify.services.operations.wake import (
+from raccoon.services.operations.wake import (
     OPERATION_CHANNEL,
     SCHEDULE_CHANNEL,
     PostgresWakeListener,

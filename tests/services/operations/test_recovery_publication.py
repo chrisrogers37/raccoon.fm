@@ -9,9 +9,9 @@ import pytest
 from sqlalchemy import update
 from sqlalchemy.exc import OperationalError
 
-from shuffify.models.db import ActivityLog, JobExecution
-from shuffify.services.operations.runtime import OperationRuntime
-from shuffify.worker import OperationWorker
+from raccoon.models.db import ActivityLog, JobExecution
+from raccoon.services.operations.runtime import OperationRuntime
+from raccoon.worker import OperationWorker
 from tests.services.operations.test_composite_runtime import (
     BEFORE,
     COLLECTED,
@@ -47,11 +47,11 @@ def family(request, cleanup):
         row, _command = cleanup.enqueue("shuffle")
         registry, label = handlers(), "shuffle"
     elif request.param == "finalizer":
-        from shuffify.services.operations.commands.finalizers import HANDLERS
+        from raccoon.services.operations.commands.finalizers import HANDLERS
 
         row, registry, label = cleanup.enqueue_cleanup(), HANDLERS, "finalize_raids"
     else:
-        from shuffify.services.operations.commands.archive_move import unarchive
+        from raccoon.services.operations.commands.archive_move import unarchive
 
         cleanup = request.getfixturevalue("move")
         row, registry, label = cleanup.enqueue_move(), {"unarchive": unarchive}, "unarchive"
@@ -86,8 +86,8 @@ def test_completed_handler_publication_failure_stays_pending_and_recovers_same_r
 
 
 def test_local_control_read_outage_after_executor_proof_never_compensates(family, monkeypatch):
-    from shuffify.services.operations.commands import archive_move, routines
-    from shuffify.services.operations.commands.finalizers import finalize_raids
+    from raccoon.services.operations.commands import archive_move, routines
+    from raccoon.services.operations.commands.finalizers import finalize_raids
 
     proved, failed = [], []
 

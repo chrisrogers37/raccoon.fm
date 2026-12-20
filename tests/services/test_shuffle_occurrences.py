@@ -2,8 +2,8 @@
 
 import pytest
 
-from shuffify.services.shuffle_service import ShuffleService
-from shuffify.shuffle_algorithms.utils import assign_occurrence_sources
+from raccoon.services.shuffle_service import ShuffleService
+from raccoon.shuffle_algorithms.utils import assign_occurrence_sources
 
 DUP = "spotify:track:dup"
 

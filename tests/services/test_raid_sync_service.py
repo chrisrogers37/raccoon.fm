@@ -9,17 +9,17 @@ from unittest.mock import patch
 
 import pytest
 
-from shuffify.enums import JobType
-from shuffify.models.db import Schedule, UpstreamSource, db
-from shuffify.schemas.playlist_setup_requests import DRIP_COUNT_RANGE, RAID_COUNT_RANGE
-from shuffify.services.raid_sync_service import (
+from raccoon.enums import JobType
+from raccoon.models.db import Schedule, UpstreamSource, db
+from raccoon.schemas.playlist_setup_requests import DRIP_COUNT_RANGE, RAID_COUNT_RANGE
+from raccoon.services.raid_sync_service import (
     RaidSyncError,
     RaidSyncService,
 )
-from shuffify.services.scheduler_service import (
+from raccoon.services.scheduler_service import (
     SchedulerService,
 )
-from shuffify.services.upstream_source_service import (
+from raccoon.services.upstream_source_service import (
     UpstreamSourceNotFoundError,
     UpstreamSourceService,
 )
@@ -50,7 +50,7 @@ def workspace(db_app):
 class TestWatchPlaylist:
     """Tests for RaidSyncService.watch_playlist."""
 
-    @patch("shuffify.scheduler.add_job_for_schedule")
+    @patch("raccoon.scheduler.add_job_for_schedule")
     def test_watch_creates_source_and_schedule(
         self, mock_add_job, workspace
     ):
@@ -65,7 +65,7 @@ class TestWatchPlaylist:
         assert result["schedule"] is not None
         assert result["source"]["source_playlist_id"] == "source1"
 
-    @patch("shuffify.scheduler.add_job_for_schedule")
+    @patch("raccoon.scheduler.add_job_for_schedule")
     def test_watch_no_schedule(self, mock_add_job, workspace):
         result = RaidSyncService.watch_playlist(
             workspace_id=owner_id(),
@@ -77,7 +77,7 @@ class TestWatchPlaylist:
         assert result["source"] is not None
         assert result["schedule"] is None
 
-    @patch("shuffify.scheduler.add_job_for_schedule")
+    @patch("raccoon.scheduler.add_job_for_schedule")
     def test_watch_second_source_appends(
         self, mock_add_job, workspace
     ):
@@ -97,7 +97,7 @@ class TestWatchPlaylist:
         assert "source1" in schedule["source_playlist_ids"]
         assert "source2" in schedule["source_playlist_ids"]
 
-    @patch("shuffify.scheduler.add_job_for_schedule")
+    @patch("raccoon.scheduler.add_job_for_schedule")
     def test_watch_same_source_idempotent(
         self, mock_add_job, workspace
     ):
@@ -127,7 +127,7 @@ class TestWatchPlaylist:
                     source_playlist_id="s1",
                 )
 
-    @patch("shuffify.scheduler.add_job_for_schedule")
+    @patch("raccoon.scheduler.add_job_for_schedule")
     def test_watch_custom_schedule_value(
         self, mock_add_job, workspace
     ):
@@ -142,7 +142,7 @@ class TestWatchPlaylist:
             result["schedule"]["schedule_value"] == "weekly"
         )
 
-    @patch("shuffify.scheduler.add_job_for_schedule")
+    @patch("raccoon.scheduler.add_job_for_schedule")
     def test_watch_returns_expected_keys(
         self, mock_add_job, workspace
     ):
@@ -164,7 +164,7 @@ class TestWatchPlaylist:
 class TestUnwatchPlaylist:
     """Tests for RaidSyncService.unwatch_playlist."""
 
-    @patch("shuffify.scheduler.add_job_for_schedule")
+    @patch("raccoon.scheduler.add_job_for_schedule")
     def test_unwatch_removes_source(
         self, mock_add_job, workspace
     ):
@@ -187,8 +187,8 @@ class TestUnwatchPlaylist:
         )
         assert len(sources) == 0
 
-    @patch("shuffify.scheduler.add_job_for_schedule")
-    @patch("shuffify.scheduler.remove_job_for_schedule")
+    @patch("raccoon.scheduler.add_job_for_schedule")
+    @patch("raccoon.scheduler.remove_job_for_schedule")
     def test_unwatch_last_source_deletes_schedule(
         self, mock_remove, mock_add, workspace
     ):
@@ -219,7 +219,7 @@ class TestUnwatchPlaylist:
                 target_playlist_id="target1",
             )
 
-    @patch("shuffify.scheduler.add_job_for_schedule")
+    @patch("raccoon.scheduler.add_job_for_schedule")
     def test_unwatch_updates_remaining(
         self, mock_add_job, workspace
     ):
@@ -258,7 +258,7 @@ class TestUnwatchPlaylist:
 class TestGetRaidStatus:
     """Tests for RaidSyncService.get_raid_status."""
 
-    @patch("shuffify.scheduler.add_job_for_schedule")
+    @patch("raccoon.scheduler.add_job_for_schedule")
     def test_status_with_sources_and_schedule(
         self, mock_add_job, workspace
     ):
@@ -306,7 +306,7 @@ class TestGetRaidStatus:
 class TestWatchTransactions:
     """A failed schedule write must not leave a changed source set behind."""
 
-    @patch("shuffify.scheduler.add_job_for_schedule")
+    @patch("raccoon.scheduler.add_job_for_schedule")
     def test_watch_create_failure_rolls_back_source(self, _job, workspace):
         with patch.object(SchedulerService, "create_schedule", side_effect=RuntimeError("write failed")):
             with pytest.raises(RuntimeError, match="write failed"):
@@ -318,7 +318,7 @@ class TestWatchTransactions:
         assert sources.count() == 0
         assert Schedule.query.filter_by(workspace_id=workspace.id, target_playlist_id="target_atomic").count() == 0
 
-    @patch("shuffify.scheduler.add_job_for_schedule")
+    @patch("raccoon.scheduler.add_job_for_schedule")
     def test_watch_existing_schedule_failure_preserves_source_set(self, _job, workspace):
         first = RaidSyncService.watch_playlist(
             owner_id(), "target_atomic", "Target", "source_old",
@@ -335,7 +335,7 @@ class TestWatchTransactions:
         schedule = db.session.get(Schedule, first["schedule"]["id"])
         assert schedule.source_playlist_ids == ["source_old"]
 
-    @patch("shuffify.scheduler.add_job_for_schedule")
+    @patch("raccoon.scheduler.add_job_for_schedule")
     def test_unwatch_schedule_failure_preserves_source(self, _job, workspace):
         RaidSyncService.watch_playlist(owner_id(), "target_atomic", "Target", "source_old")
         second = RaidSyncService.watch_playlist(owner_id(), "target_atomic", "Target", "source_new")

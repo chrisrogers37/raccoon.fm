@@ -79,7 +79,7 @@ def test_access_log_keeps_path_and_timing_without_query_or_headers(method, path,
 def test_development_access_log_keeps_only_the_path(path):
     from unittest.mock import Mock, patch
 
-    with patch("shuffify.create_app"):
+    with patch("raccoon.create_app"):
         entry = runpy.run_path(str(ROOT / "run.py"))
     handler = object.__new__(entry["DevelopmentRequestHandler"])
     handler.command, handler.request_version = "GET", "HTTP/1.1"

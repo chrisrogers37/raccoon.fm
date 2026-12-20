@@ -8,7 +8,7 @@ import random
 
 import pytest
 
-from shuffify.shuffle_algorithms.basic import BasicShuffle
+from raccoon.shuffle_algorithms.basic import BasicShuffle
 
 
 class TestBasicShuffleProperties:

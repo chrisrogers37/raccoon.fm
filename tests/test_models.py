@@ -7,7 +7,7 @@ without requiring Spotify API access.
 
 import pytest
 
-from shuffify.models.playlist import Playlist
+from raccoon.models.playlist import Playlist
 
 
 class TestPlaylistConstruction:

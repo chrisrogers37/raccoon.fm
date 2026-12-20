@@ -7,8 +7,8 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
-from shuffify.services.operations.commands.envelope import validate_command
-from shuffify.services.operations.commands.routine_schemas import ScheduleRunCommand
+from raccoon.services.operations.commands.envelope import validate_command
+from raccoon.services.operations.commands.routine_schemas import ScheduleRunCommand
 
 
 def runtime_for(command=None):

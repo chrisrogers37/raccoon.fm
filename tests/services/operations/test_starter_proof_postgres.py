@@ -6,8 +6,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy.orm import Session
 
-from shuffify.services.routine_starter_proof_queries import _starter_executions_statement, select_starter_executions
-from shuffify.services.routine_starter_report import (
+from raccoon.services.routine_starter_proof_queries import _starter_executions_statement, select_starter_executions
+from raccoon.services.routine_starter_report import (
     _cohort_page_statement,
     _fresh_membership,
     _membership_statement,

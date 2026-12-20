@@ -9,7 +9,7 @@ from unittest.mock import patch
 import pytest
 from flask import request
 
-from shuffify.models.db import LoginHistory
+from raccoon.models.db import LoginHistory
 from tests.google_sign_in import unsigned_id_token
 
 # Fixed test values, never a deployed one. Documentation addresses (RFC 5737, RFC 3849).
@@ -113,13 +113,13 @@ class TestThroughTheSite:
         assert not any(name.lower().startswith(("x-raccoon-", "x-middleware-")) for name in response.headers.keys())
         assert EDGE_VALUE not in response.get_data(as_text=True)
 
-    def test_two_visitors_keep_separate_sign_in_buckets(self, edge_app, shuffify_logs):
+    def test_two_visitors_keep_separate_sign_in_buckets(self, edge_app, raccoon_logs):
         first, second = edge_app.test_client(), edge_app.test_client()
         statuses = [_sign_in_status(first) for _ in range(11)]
         assert statuses == [302] * 10 + [429]
         assert _sign_in_status(second, visitor=OTHER_VISITOR) == 302
-        assert EDGE_VALUE not in shuffify_logs.text
-        assert VISITOR not in shuffify_logs.text
+        assert EDGE_VALUE not in raccoon_logs.text
+        assert VISITOR not in raccoon_logs.text
 
     def test_without_the_value_a_claimed_visitor_shares_the_reported_bucket(self, edge_app):
         client = edge_app.test_client()
@@ -132,7 +132,7 @@ class TestThroughTheSite:
         with client.session_transaction() as sess:
             sess["google_state"] = "state-edge"
         token = unsigned_id_token("state-edge", sub="google-sub-edge", email="edge@example.com")
-        with patch("shuffify.services.google_oidc.exchange_code", return_value=token):
+        with patch("raccoon.services.google_oidc.exchange_code", return_value=token):
             response = client.get("/auth/google/callback?code=code-edge&state=state-edge", headers=_edge())
         assert response.status_code == 302
         with db_app.app_context():

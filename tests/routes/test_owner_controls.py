@@ -6,11 +6,11 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from shuffify.enums import BrokenReason, ConnectionStatus
-from shuffify.models.db import JobExecution, Schedule, Workspace, db
-from shuffify.services import agent_read, agent_writes, schedule_notifications
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.workspace_control import read_control
+from raccoon.enums import BrokenReason, ConnectionStatus
+from raccoon.models.db import JobExecution, Schedule, Workspace, db
+from raccoon.services import agent_read, agent_writes, schedule_notifications
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.workspace_control import read_control
 from tests.playlist_setup_fixtures import add_routine
 from tests.routes.test_agent_connections import create, sign_in
 from tests.routes.test_agent_oauth import ORIGIN

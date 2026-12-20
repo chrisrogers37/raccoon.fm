@@ -19,9 +19,9 @@ and add** routine. You choose how many tracks to add per run.
 
 ## Use your own agent
 
-Raccoon hosts the MCP endpoint at `/mcp`. You bring Claude or Codex. Your agent
-interprets your request and sends structured choices to Raccoon. Raccoon checks
-those choices against the site's playlist rules. Raccoon validates dependencies
+raccoon.fm hosts the MCP endpoint at `/mcp`. You bring Claude or Codex. Your agent
+interprets your request and sends structured choices to raccoon.fm. raccoon.fm checks
+those choices against the site's playlist rules. raccoon.fm validates dependencies
 and manages schedules, execution, verification and recovery for saved work.
 The Spotify adapter handles the underlying playlist reads and writes.
 A dependent routine waits for every upstream routine to succeed in the same run.
@@ -40,7 +40,7 @@ Your agent can ask for missing details and revise the draft. Connections
 start read-only. Turn on **Allow confirmed changes** for a trusted connection
 to save settings, activate a routine or reorder an owned playlist newest first.
 Review each preview and say yes to apply it. The agent reports your decision
-to Raccoon. You can turn writes off again without stopping saved routines.
+to raccoon.fm. You can turn writes off again without stopping saved routines.
 See [agent access and tool availability](documentation/guides/production.md#workspace-agent-access)
 for setup, privacy and release limits.
 
@@ -84,12 +84,12 @@ for setup, privacy and release limits.
 The project follows a standard Flask application structure, with a focus on modularity and separation of concerns.
 
 ```
-shuffify/
+raccoon.fm/
 ├── config.py                 # Application configuration (loads from .env)
 ├── requirements/             # Python dependencies (prod.in, dev.in) and their hashed locks
 ├── run.py                    # Application entry point
 ├── documentation/            # Project documentation
-├── shuffify/
+├── raccoon/
 │   ├── __init__.py           # API app factory (Redis, DB, security headers)
 │   ├── routes/               # Feature-based route modules
 │   ├── services/             # Service modules (business logic layer)
@@ -130,6 +130,10 @@ Legal copy is canonical in `assets/legal/`. The frontend prerenders that copy
 for `/terms` and `/privacy`, and `tests/test_legal_copy_pin.py` fails when the
 copy changes without its pinned hash being updated.
 
+For an implicit SQLite configuration, existing default database files stay in
+use. Fresh local instances use `raccoon_dev.db`. Set `DATABASE_URL` to select a
+specific database.
+
 The frontend build escapes the `CONTACT_ADDRESS` environment value into that
 copy and otherwise uses the owner address, `christophertrogers37@gmail.com`. An
 unresolved `CONTACT_ADDRESS` marker fails generation and the release build. Use
@@ -141,18 +145,18 @@ This project is licensed under the MIT License - see the `LICENSE` file for deta
 
 ## Split runtime
 
-The API runs Gunicorn with one gthread worker, eight threads, a 30-second timeout, and application preload disabled. Its command is `gunicorn --config gunicorn.conf.py run:app`. The background service runs `python -m shuffify.worker`; it owns queued Spotify writes and the in-memory scheduler. Start one worker replica. API and worker each expose `/health` on their own listener. Worker health reports whether the command processor is serving; scheduler leadership and registration are reported separately by authenticated private control. A healthy standby can take the scheduler lock when the leader drains. Detailed worker control requires the shared bearer credential and stays on the private network.
+The API runs Gunicorn with one gthread worker, eight threads, a 30-second timeout, and application preload disabled. Its command is `gunicorn --config gunicorn.conf.py run:app`. The background service owns queued Spotify writes and the in-memory scheduler. Start one worker replica. API and worker each expose `/health` on their own listener. Worker health reports whether the command processor is serving; scheduler leadership and registration are reported separately by authenticated private control. A healthy standby can take the scheduler lock when the leader drains. Detailed worker control requires the shared bearer credential and stays on the private network.
 
-Run `SCHEDULER_ENABLED=false SHUFFIFY_MIGRATION_STEP=1 flask db upgrade` as a separate pre-deploy step. `scripts/pre-deploy.sh` provides that command. Starting the image only executes the selected service command. An empty development database requires an explicit one-time `flask create-schema` bootstrap before upgrading; never stamp a populated database to bypass migration checks. With `SHUFFIFY_PREDEPLOY_CREATE_SCHEMA` set on the api to the Neon endpoint id of a new database, read from Neon's metadata and not from `DATABASE_URL`, pre-deploy runs `flask create-schema` first, which refuses a database that isn't on that endpoint, builds one that has no revision and no tables, an empty version table aside, leaves one that has a revision to the upgrade, and refuses one that has any other table and no revision; the variable is set only while a new database is being built.
+Run `SCHEDULER_ENABLED=false RACCOON_MIGRATION_STEP=1 flask db upgrade` as a separate pre-deploy step. `scripts/pre-deploy.sh` provides that command. Starting the image only executes the selected service command. An empty development database requires an explicit one-time `flask create-schema` bootstrap before upgrading; never stamp a populated database to bypass migration checks. With `RACCOON_PREDEPLOY_CREATE_SCHEMA` set on the api to the Neon endpoint id of a new database, read from Neon's metadata and not from `DATABASE_URL`, pre-deploy runs `flask create-schema` first, which refuses a database that isn't on that endpoint, builds one that has no revision and no tables, an empty version table aside, leaves one that has a revision to the upgrade, and refuses one that has any other table and no revision; the variable is set only while a new database is being built.
 
-The Railway infrastructure definition and setup instructions are in [.railway/README.md](.railway/README.md).
+Use the worker startup command from the [managed Railway configuration](.railway/README.md). Keep its compatibility entrypoint until the oldest rollback deployment supports `python -m raccoon.worker`.
 
 | Service | Required environment variable names |
 | --- | --- |
 | API and worker | `APP_CONFIG`, `DATABASE_URL` (required owner-set Neon URL; production's is the pooled host), `REDIS_URL`, `SECRET_KEY`, `TOKEN_ENCRYPTION_KEY`, `WORKER_CONTROL_TOKEN`, `SCHEDULER_ENABLED`, `SCHEDULER_TIMEZONE` |
 | API pre-deploy migration | Inherits the API environment, including the same `DATABASE_URL` and a writable Redis at `REDIS_URL`. |
-| API | `PORT`, `SHUFFIFY_PROCESS_ROLE`, `WORKER_CONTROL_URL`, `PUBLIC_ORIGIN` (required owner-set browser-facing origin), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` (Google sign-in), `EDGE_ORIGIN_SECRET` ([visitor address](documentation/guides/production.md#visitor-address)) |
-| Worker | `PORT`, `SHUFFIFY_PROCESS_ROLE`, `WORKER_CONTROL_HOST`, `WORKER_CONTROL_PORT` |
+| API | `PORT`, `RACCOON_PROCESS_ROLE`, `WORKER_CONTROL_URL`, `PUBLIC_ORIGIN` (required owner-set browser-facing origin), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` (Google sign-in), `EDGE_ORIGIN_SECRET` ([visitor address](documentation/guides/production.md#visitor-address)) |
+| Worker | `PORT`, `RACCOON_PROCESS_ROLE`, `WORKER_CONTROL_HOST`, `WORKER_CONTROL_PORT` |
 | Frontend build | `RAILWAY_API_URL`; optional `CONTACT_ADDRESS` override |
 | Frontend middleware (Production) | `EDGE_ORIGIN_SECRET`, the same value as the API's |
 
@@ -161,12 +165,12 @@ New accounts need an allowlisted Google subject or an active operator invitation
 Keep the OAuth callback on the public frontend origin. API rewrites preserve the same-origin session and CSRF flow. Public legal content receives its contact address at build time. Store credentials in the hosting platforms and keep environment files out of Git and build artifacts.
 
 Railway does not provision the application database. Production uses the Neon
-project `shuffify-db`, branch `production`, through the shared `DATABASE_URL`,
+project `raccoon.fm-db`, branch `production`, through the shared `DATABASE_URL`,
 the branch's pooled host; the worker reaches the direct host, without
 `-pooler`, for `LISTEN`, its scheduler lock and its operation target locks.
 Every API deployment upgrades
 the database in the pre-deploy step. Staging's database is a separate Neon
-project, not a branch of `shuffify-db` (a backup branch is not staging), and
+project, not a branch of `raccoon.fm-db` (a backup branch is not staging), and
 staging must never use production. Check the Neon project and endpoint in the
 owner console before setting `DATABASE_URL`.
 [Production](documentation/guides/production.md) describes what runs where, the

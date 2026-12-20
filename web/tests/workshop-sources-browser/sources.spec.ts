@@ -598,8 +598,12 @@ test("a proved unstarted source refusal retains its facts and needs fresh exact 
   await expect
     .poll(() => calls.filter((x) => x.path.endsWith("/finalize")).length)
     .toBe(1);
+  await expect(
+    panel(page).getByRole("region", { name: "Retained source work" }),
+  ).toContainText("· refused");
   await close(page);
   await open(page, "Inbox");
+  await expect(panel(page).getByText("1 selected · refused", { exact: true })).toBeVisible();
   await expect(
     panel(page)
       .getByText("Source access was refused before admission.", { exact: true })

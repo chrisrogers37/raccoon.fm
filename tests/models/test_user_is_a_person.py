@@ -2,7 +2,7 @@
 
 import sqlalchemy as sa
 
-from shuffify.models.db import SpotifyConnection, User, db
+from raccoon.models.db import SpotifyConnection, User, db
 
 SPOTIFY_COLUMNS = {"spotify_id", "country", "spotify_product", "spotify_uri", "encrypted_refresh_token"}
 

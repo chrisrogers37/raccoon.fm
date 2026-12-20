@@ -499,6 +499,145 @@ def test_bulk_captured_inbox_above_two_hundred_finalizes_without_target_replay(a
     assert alice.ok("get", f"/playlist/{TARGET}/pending-raids")["tracks"] == []
 
 
+@pytest.mark.parametrize("all_present", [False, True], ids=["six-additions", "all-already-present"])
+def test_selected_inbox_review(alice, fake, all_present):
+    """Resolve only the seven reviewed finds, even when fewer songs need adding."""
+    pending_path = f"/playlist/{TARGET}/pending-raids"
+    context_path = f"/workshop/{TARGET}/source-context?raid=1&archive=0"
+
+    def pending_rows():
+        return [(row["id"], row["track_uri"]) for row in alice.ok("get", pending_path)["tracks"]]
+
+    def attempts_since_review():
+        return [
+            (call["operation"], call.get("playlist_id"))
+            for call in fake.wait_for_playlist_mutations()[cursor:]
+            if not call["operation"].startswith("GET ")
+        ]
+
+    alice.write(
+        f"/playlist/{TARGET}/raid-link", json={"create_new": False, "raid_playlist_id": ARCHIVE},
+    )
+    source = add_playlist_source(alice, TARGET, pid("alice-long-haul"))
+    alice.ok("put", f"/playlist/{TARGET}/raid-source-count", json={"source_id": source["id"], "raid_count": 50})
+    alice.write(f"/playlist/{TARGET}/raid-now", json={})
+    pending = pending_rows()
+    assert len(pending) == len({row_id for row_id, _ in pending}) == 50
+    selected = [pending[index] for index in (1, 5, 12, 19, 26, 35, 44)]
+    selected_ids = [row_id for row_id, _ in selected]
+    selected_uris = [uri for _, uri in selected]
+    remaining = [row for row in pending if row[0] not in selected_ids]
+    assert len(selected) == len(set(selected_uris)) == 7
+    assert len(remaining) == 43
+
+    # After capture, two copies of the same find reach the target independently.
+    original = fake.uris(TARGET)
+    assert set(selected_uris).isdisjoint(original)
+    existing = selected_uris if all_present else selected_uris[:1]
+    baseline = [selected_uris[0], *original, *existing]
+    _save(alice, TARGET, original, baseline)
+    additions = [] if all_present else selected_uris[1:]
+    desired = baseline + additions
+    target_before, collection_before = fake.playlist(TARGET), fake.playlist(ARCHIVE)
+    cursor = len(fake.wait_for_playlist_mutations())
+
+    current = alice.ok("get", f"/workshop/{TARGET}/current-state")
+    assert current["current_track_uris"] == baseline
+    assert current["snapshot_id"] == target_before["snapshot_id"]
+    review = alice.ok("get", context_path)["raid"]
+    assert review["id"] == ARCHIVE
+    assert review["snapshot_id"] == collection_before["snapshot_id"]
+    assert review["baseline_track_uris"] == collection_before["uris"]
+    assert len(review["baseline_track_uris"]) == 50
+    assert set(review["baseline_track_uris"]) == {uri for _, uri in pending}
+    source_uris = [uri for uri in review["baseline_track_uris"] if uri in selected_uris]
+    assert len(source_uris) == 7 and set(source_uris) == set(selected_uris)
+    assert pending_rows() == pending
+    assert attempts_since_review() == []
+
+    # Record every reviewed ID with the save, including finds already on the target.
+    selection = {
+        "source_playlist_id": ARCHIVE,
+        "source_review": {"snapshot_id": review["snapshot_id"], "track_uris": source_uris},
+        "track_ids": selected_ids,
+    }
+    save_key, cleanup_key = "selected-inbox-save", "selected-inbox-cleanup"
+    save = alice.write(f"/workshop/{TARGET}/commit", headers={"Idempotency-Key": save_key}, json={
+        "baseline_track_uris": baseline,
+        "baseline_added_at": [row["added_at"] for row in current["current_tracks"]],
+        "baseline_snapshot_id": current["snapshot_id"],
+        "track_uris": desired,
+        "sources": list(range(len(baseline))) + [None] * len(additions),
+        "reviewed_mode": "unchanged" if all_present else "add",
+        "source_plan": {"steps": [{
+            "key": cleanup_key, "kind": "raid_promotion", "source_name": review["name"], "body": selection,
+        }]},
+    })
+    assert save["target_status"] == ("already_applied" if all_present else "saved")
+    assert save["saved_track_uris"] == desired
+    target_saved = fake.playlist(TARGET)
+    assert target_saved["uris"] == desired
+    assert [target_saved["uris"].count(uri) for uri in selected_uris] == [2, 1, 1, 1, 1, 1, 1]
+    assert (target_saved["snapshot_id"] == target_before["snapshot_id"]) is all_present
+    expected_attempts = [] if all_present else [("POST /playlists/{playlist_id}/items", TARGET)]
+    assert attempts_since_review() == expected_attempts
+    assert fake.playlist(ARCHIVE) == collection_before
+    assert pending_rows() == pending
+
+    receipt = alice.ok("get", f"/workshop/{TARGET}")["pending_source_save"]
+    task, = receipt["tasks"]
+    assert receipt["key"] == save_key and task["key"] == cleanup_key
+    assert task["kind"] == "raid_promotion" and task["selectedCount"] == 7
+    body = task["body"]
+    assert body == {**selection, "target_track_uris": desired}
+    finalize = f"{pending_path}/finalize"
+    headers = {"Idempotency-Key": cleanup_key, "X-Workshop-Parent": save_key}
+    remove = ("DELETE /playlists/{playlist_id}/items", ARCHIVE)
+    if not all_present:
+        fake.arm(operation=remove[0], kind="quota", playlist_id=ARCHIVE)
+        rejected = alice.queued(finalize, json=body, headers=headers)
+        assert rejected["state"] == "failed", rejected
+        failure = rejected["result"]
+        assert (failure["status"], failure["error_code"], failure["retryable"]) == (
+            "failed", "source_write_rejected", True,
+        )
+        assert failure["promoted_count"] == 0
+        assert fake.faults()[0]["fired"] == 1
+        expected_attempts.append(remove)
+        assert attempts_since_review() == expected_attempts
+        assert pending_rows() == pending
+        assert fake.playlist(TARGET) == target_saved
+        assert fake.playlist(ARCHIVE) == collection_before
+        # Recover the failed step from a fresh Workshop read before retrying.
+        reopened = alice.ok("get", f"/workshop/{TARGET}")["pending_source_save"]
+        assert reopened["key"] == save_key and reopened["tasks"] == [task]
+        child, = reopened["children"]
+        assert child["key"] == cleanup_key and child["operation"]["id"] == rejected["id"]
+        assert child["operation"]["state"] == "failed"
+        assert child["operation"]["result"] == failure
+        assert failure["source_status"] == failure["database_status"] == "not_started"
+        body = reopened["tasks"][0]["body"]
+        # Checking the original request must return its rejection, not run cleanup again.
+        checked = alice.queued(finalize, json=body, headers=headers)
+        assert checked["id"] == rejected["id"] and checked["result"] == failure
+        assert pending_rows() == pending
+        assert fake.playlist(TARGET) == target_saved
+        assert alice.ok("get", context_path)["raid"] == review
+        assert attempts_since_review() == expected_attempts
+        headers = {**headers, "Idempotency-Key": "selected-inbox-retry"}
+
+    completed = alice.write(finalize, json=body, headers=headers)
+    assert completed["status"] == completed["database_status"] == completed["source_status"] == "complete"
+    assert completed["promoted_count"] == completed["affected_count"] == 7
+    assert pending_rows() == remaining
+    assert "pending_source_save" not in alice.ok("get", f"/workshop/{TARGET}")
+    collection_after = fake.playlist(ARCHIVE)
+    assert collection_after["uris"] == [uri for uri in collection_before["uris"] if uri not in selected_uris]
+    assert collection_after["snapshot_id"] != collection_before["snapshot_id"]
+    assert fake.playlist(TARGET) == target_saved
+    assert attempts_since_review() == expected_attempts + [remove]
+
+
 class CsrfRecoveryVisit(RecoveryVisit):
     expected_source_statuses = (400, 502)
 

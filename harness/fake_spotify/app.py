@@ -1,8 +1,8 @@
-"""The fake Spotify: every call shuffify makes, served from local state.
+"""The fake Spotify: every call raccoon.fm makes, served from local state.
 
-Which calls come from shuffify's client (shuffify/spotify/, the scraper);
+Which calls come from raccoon's client (raccoon/spotify/, the scraper);
 how each behaves comes from Spotify's documentation, never from what
-shuffify expects. One origin stands in for all three Spotify hosts, which is
+raccoon.fm expects. One origin stands in for all three Spotify hosts, which is
 what SPOTIFY_BASE_URL does on the app side:
 
   accounts.spotify.com  /authorize, /api/token
@@ -446,7 +446,7 @@ def _check_uris(uris) -> None:
 
 
 def _refuse_collaborative() -> None:
-    # Documented, but shuffify never sends it, so the fake does not model it.
+    # Documented, but raccoon.fm never sends it, so the fake does not model it.
     if "collaborative" in g.body:
         raise APIError(400, "the fake does not model collaborative")
 
@@ -565,7 +565,7 @@ def _register_api(app: Flask) -> None:
 
     @app.get("/v1/search")
     def search():
-        # One type per request, track or playlist: all shuffify sends.
+        # One type per request, track or playlist: all raccoon.fm sends.
         kind = request.args["type"]
         if kind not in ("track", "playlist"):
             raise APIError(400, f"the fake does not model searching for {kind}")
@@ -598,9 +598,9 @@ def _search_playlists(words):
 
 
 # ---------------------------------------------------------------------------
-# open.spotify.com: the public pages shuffify's scraper reads
+# open.spotify.com: the public pages raccoon.fm's scraper reads
 # ---------------------------------------------------------------------------
-# Undocumented by Spotify. The embed page carries the structure shuffify's
+# Undocumented by Spotify. The embed page carries the structure raccoon.fm's
 # scraper documents (a __NEXT_DATA__ script with entity.trackList); the
 # live integration tests check the real pages separately.
 

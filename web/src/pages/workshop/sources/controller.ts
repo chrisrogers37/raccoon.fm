@@ -35,6 +35,7 @@ import {
   prepareTasks,
   records,
   removeArchiveCopy,
+  retainedOutcome,
   sourceResult,
   taskOperationKind,
   taskPath,
@@ -297,10 +298,7 @@ export function createSourcesController(
       staging.push({
         kind: "raid_promotion",
         source_playlist_id: state.pendingSource?.id ?? null,
-        pending_rows: state.stagedPending.map((x) => ({
-          id: x.id,
-          track_uri: x.track_uri,
-        })),
+        pending_rows: state.stagedPending,
       });
     if (state.stagedRestore.length)
       staging.push({
@@ -353,6 +351,7 @@ export function createSourcesController(
       });
       return false;
     }
+    const beforeLength = c.getSnapshot().working.length;
     if (
       !c.appendTracks(ready.map(pendingTrack), {
         mode: "append-missing",
@@ -360,10 +359,20 @@ export function createSourcesController(
       })
     )
       return false;
+    // Append-missing creates at most one copy per URI. Only its first find owns that key.
+    const appendedKeys = new Map(
+      c.getSnapshot().working.slice(beforeLength).map((row) => [row.uri, row.key]),
+    );
+    const staged = ready.map(({ id, track_uri }) => {
+      const occurrenceKey = appendedKeys.get(track_uri);
+      if (occurrenceKey === undefined) return { id, track_uri };
+      appendedKeys.delete(track_uri);
+      return { id, track_uri, draft_occurrence_key: occurrenceKey };
+    });
     stageUpdate({
-      stagedPending: [...state.stagedPending, ...ready],
+      stagedPending: [...state.stagedPending, ...staged],
       pendingSource: state.stagedPending.length ? state.pendingSource : binding,
-      message: `${ready.length} pending tracks staged for the next save.`,
+      message: "",
       error: "",
     });
     return true;
@@ -1163,7 +1172,7 @@ export function createSourcesController(
           label: x.task.label,
           source: x.task.source,
           operationId: actionFor(x.task.id)?.operationId ?? null,
-          status: x.phase === "refused" ? ("failed" as const) : x.phase,
+          status: retainedOutcome(x),
         })),
       ...state.actions
         .filter(
@@ -1183,7 +1192,7 @@ export function createSourcesController(
           label: x.label,
           source: null,
           operationId: x.operationId,
-          status: x.phase === "refused" ? ("failed" as const) : x.phase,
+          status: x.phase,
         })),
     ];
   }

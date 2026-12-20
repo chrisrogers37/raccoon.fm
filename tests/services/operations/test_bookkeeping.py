@@ -4,10 +4,10 @@ from datetime import datetime, timezone
 
 import pytest
 
-from shuffify.enums import SnapshotType
-from shuffify.models.db import ActivityLog, PlaylistSnapshot, TrackLock, WorkspaceSettings, db
-from shuffify.services.operations.bookkeeping import OperationBookkeeping
-from shuffify.services.operations.repository import LeaseLost, OperationRepository
+from raccoon.enums import SnapshotType
+from raccoon.models.db import ActivityLog, PlaylistSnapshot, TrackLock, WorkspaceSettings, db
+from raccoon.services.operations.bookkeeping import OperationBookkeeping
+from raccoon.services.operations.repository import LeaseLost, OperationRepository
 from tests.workspaces import new_workspace
 
 
@@ -76,7 +76,7 @@ def test_snapshot_creation_retention_and_job_tag_are_one_replayable_transaction(
 
 
 def test_legacy_snapshot_with_zero_retention_deletions_finishes_its_transaction(local_operation):
-    from shuffify.services.playlist_snapshot_service import PlaylistSnapshotService
+    from raccoon.services.playlist_snapshot_service import PlaylistSnapshotService
 
     repository, lease, workspace_id = local_operation
     snapshot = PlaylistSnapshotService.create_snapshot(
@@ -89,7 +89,7 @@ def test_legacy_snapshot_with_zero_retention_deletions_finishes_its_transaction(
 
 
 def test_snapshot_lookup_can_use_the_callers_explicit_owned_transaction(local_operation):
-    from shuffify.services.playlist_snapshot_service import PlaylistSnapshotNotFoundError, PlaylistSnapshotService
+    from raccoon.services.playlist_snapshot_service import PlaylistSnapshotNotFoundError, PlaylistSnapshotService
 
     repository, lease, workspace_id = local_operation
 
@@ -191,7 +191,7 @@ def test_optional_must_propagate_lease_loss(local_operation):
 
 @pytest.mark.parametrize("wrapped", [False, True])
 def test_optional_must_propagate_direct_or_wrapped_durable_abort(local_operation, wrapped):
-    from shuffify.services.operations.journal import OperationAborted
+    from raccoon.services.operations.journal import OperationAborted
 
     repository, lease, workspace_id = local_operation
 

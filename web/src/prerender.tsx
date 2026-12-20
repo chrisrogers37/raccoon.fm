@@ -14,7 +14,7 @@ export async function renderPublic(path: string) {
   const routes = createAppRoutes(createServices()),
     handler = createStaticHandler(routes);
   const context = await handler.query(
-    new Request(`https://shuffify.invalid${path}`),
+    new Request(`https://raccoon.invalid${path}`),
   );
   if (context instanceof Response)
     throw Error(`Unexpected prerender response: ${context.status}`);

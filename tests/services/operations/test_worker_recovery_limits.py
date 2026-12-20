@@ -3,12 +3,12 @@
 
 import pytest
 
-from shuffify.services.executors.base_executor import PlaylistVerificationError
-from shuffify.services.operations.repository import PlaylistNeedsReview
-from shuffify.services.operations.runtime import OperationRuntime
-from shuffify.services.playlist_service import PlaylistAccessError
-from shuffify.services.workshop_commit_service import UnsupportedPlaylistItems
-from shuffify.spotify.exceptions import SpotifyAuthError, SpotifyForbiddenError, SpotifyNotFoundError
+from raccoon.services.executors.base_executor import PlaylistVerificationError
+from raccoon.services.operations.repository import PlaylistNeedsReview
+from raccoon.services.operations.runtime import OperationRuntime
+from raccoon.services.playlist_service import PlaylistAccessError
+from raccoon.services.workshop_commit_service import UnsupportedPlaylistItems
+from raccoon.spotify.exceptions import SpotifyAuthError, SpotifyForbiddenError, SpotifyNotFoundError
 from tests.services.operations.test_composite_runtime import (
     BEFORE,  # noqa: F401
     COLLECTED,
@@ -110,7 +110,7 @@ def test_empty_next_boundary_cannot_inherit_previous_steps_verified_protection(c
 
 
 def test_compensation_receives_a_fresh_budget_after_forward_budget_expires(terminal, monkeypatch):
-    from shuffify.spotify import deadline
+    from raccoon.spotify import deadline
     from tests.services.operations.test_worker_finalization import AFTER, BEFORE
 
     now = [0.0]
@@ -139,7 +139,7 @@ def test_compensation_receives_a_fresh_budget_after_forward_budget_expires(termi
 
 
 def test_unambiguous_forward_deadline_retains_command_for_a_later_budget(terminal):
-    from shuffify.spotify.deadline import SpotifyDeadlineError
+    from raccoon.spotify.deadline import SpotifyDeadlineError
 
     def handler(runtime):
         raise SpotifyDeadlineError("Forward budget exhausted before dispatch")
@@ -154,7 +154,7 @@ def test_unambiguous_forward_deadline_retains_command_for_a_later_budget(termina
 
 
 def test_fresh_compensation_budget_restores_the_spent_parent_deadline(monkeypatch):
-    from shuffify.spotify import deadline
+    from raccoon.spotify import deadline
 
     now = [0.0]
     monkeypatch.setattr(deadline.time, "monotonic", lambda: now[0])
@@ -173,8 +173,8 @@ def test_fresh_compensation_budget_restores_the_spent_parent_deadline(monkeypatc
 def test_wrapped_terminal_controls_cannot_become_permanent_read_failure(terminal, monkeypatch, control):
     from datetime import datetime, timedelta, timezone
 
-    from shuffify.services.operations.journal import DurableJournal, OperationDeferred
-    from shuffify.services.operations.repository import LeaseLost
+    from raccoon.services.operations.journal import DurableJournal, OperationDeferred
+    from raccoon.services.operations.repository import LeaseLost
 
     operation, handler = pending_terminal(terminal, monkeypatch)
     due = datetime.now(timezone.utc) + timedelta(seconds=120)
@@ -201,7 +201,7 @@ def test_wrapped_terminal_controls_cannot_become_permanent_read_failure(terminal
 def test_transient_terminal_deferrals_do_not_spend_the_unclassified_failure_limit(terminal, monkeypatch):
     from datetime import datetime, timedelta, timezone
 
-    from shuffify.services.operations.journal import DurableJournal, OperationDeferred
+    from raccoon.services.operations.journal import DurableJournal, OperationDeferred
 
     operation, handler = pending_terminal(terminal, monkeypatch)
     attempts = []

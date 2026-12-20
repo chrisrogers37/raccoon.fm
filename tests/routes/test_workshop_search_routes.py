@@ -13,9 +13,9 @@ import redis
 from pydantic import ValidationError
 
 from harness.fake_spotify.shapes import SHAPES
-from shuffify.schemas.requests import SEARCH_RESULT_WINDOW, WorkshopSearchRequest
-from shuffify.spotify.api import SpotifyAPI
-from shuffify.spotify.cache import SpotifyCache
+from raccoon.schemas.requests import SEARCH_RESULT_WINDOW, WorkshopSearchRequest
+from raccoon.spotify.api import SpotifyAPI
+from raccoon.spotify.cache import SpotifyCache
 from tests.paths import api_path
 from tests.workspaces import connected_workspace_stub
 
@@ -189,9 +189,9 @@ class TestWorkshopSearchRoute:
         )
         assert response.status_code == 401
 
-    @patch("shuffify.is_db_available")
-    @patch("shuffify.routes.get_db_workspace")
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.is_db_available")
+    @patch("raccoon.routes.get_db_workspace")
+    @patch("raccoon.routes.require_auth")
     def test_search_requires_json_body(
         self,
         mock_auth,
@@ -213,9 +213,9 @@ class TestWorkshopSearchRoute:
         )
         assert response.status_code == 400
 
-    @patch("shuffify.is_db_available")
-    @patch("shuffify.routes.get_db_workspace")
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.is_db_available")
+    @patch("raccoon.routes.get_db_workspace")
+    @patch("raccoon.routes.require_auth")
     def test_search_validates_empty_query(
         self,
         mock_auth,
@@ -237,9 +237,9 @@ class TestWorkshopSearchRoute:
         )
         assert response.status_code == 400
 
-    @patch("shuffify.is_db_available")
-    @patch("shuffify.routes.get_db_workspace")
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.is_db_available")
+    @patch("raccoon.routes.get_db_workspace")
+    @patch("raccoon.routes.require_auth")
     def test_search_returns_tracks(
         self,
         mock_auth,
@@ -291,9 +291,9 @@ class TestWorkshopSearchRoute:
         assert data["tracks"][0]["album_name"] == "Help!"
         assert data["tracks"][0]["album_image_url"] == "https://example.com/help.jpg"
 
-    @patch("shuffify.is_db_available")
-    @patch("shuffify.routes.get_db_workspace")
-    @patch("shuffify.routes.require_auth")
+    @patch("raccoon.is_db_available")
+    @patch("raccoon.routes.get_db_workspace")
+    @patch("raccoon.routes.require_auth")
     def test_search_returns_empty_for_no_results(
         self,
         mock_auth,
@@ -329,9 +329,9 @@ class TestWorkshopSearchRoute:
         mock_workspace = connected_workspace_stub()
         mock_workspace.id = 1
         with (
-            patch("shuffify.routes.require_auth", return_value=mock_client),
-            patch("shuffify.routes.get_db_workspace", return_value=mock_workspace),
-            patch("shuffify.is_db_available", return_value=True),
+            patch("raccoon.routes.require_auth", return_value=mock_client),
+            patch("raccoon.routes.get_db_workspace", return_value=mock_workspace),
+            patch("raccoon.is_db_available", return_value=True),
         ):
             yield mock_client
 

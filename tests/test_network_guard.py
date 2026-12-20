@@ -10,7 +10,7 @@ import socket
 import pytest
 import requests
 
-from shuffify.spotify import http_client
+from raccoon.spotify import http_client
 from tests.network_guard import PROXY_VARIABLES, LeftThisMachine, on_this_machine
 
 

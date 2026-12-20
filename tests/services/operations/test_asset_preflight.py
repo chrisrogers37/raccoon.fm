@@ -2,9 +2,9 @@
 
 import pytest
 
-from shuffify.models.db import ActivityLog, PlaylistPair
-from shuffify.services.playlist_service import PlaylistAccessError, PlaylistNotFoundError
-from shuffify.spotify.exceptions import SpotifyAPIError, SpotifyRateLimitError, SpotifyTokenExpiredError
+from raccoon.models.db import ActivityLog, PlaylistPair
+from raccoon.services.playlist_service import PlaylistAccessError, PlaylistNotFoundError
+from raccoon.spotify.exceptions import SpotifyAPIError, SpotifyRateLimitError, SpotifyTokenExpiredError
 from tests.services.operations.test_asset_commands import asset_operation as asset_operation
 
 

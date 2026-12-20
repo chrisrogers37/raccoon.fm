@@ -19,9 +19,11 @@ def set_production_credentials(monkeypatch):
     monkeypatch.delenv("PUBLIC_ORIGIN", raising=False)
 
 
-def test_production_split_api_requires_public_origin(monkeypatch):
+@pytest.mark.parametrize("role_var", ["RACCOON_PROCESS_ROLE", "SHUFFIFY_PROCESS_ROLE"])
+def test_production_split_api_requires_public_origin(monkeypatch, role_var):
     set_production_credentials(monkeypatch)
-    monkeypatch.setenv("SHUFFIFY_PROCESS_ROLE", "api")
+    monkeypatch.delenv("RACCOON_PROCESS_ROLE", raising=False)
+    monkeypatch.setenv(role_var, "api")
 
     with pytest.raises(ValueError, match="PUBLIC_ORIGIN"):
         validate_required_env_vars("production")
@@ -30,7 +32,7 @@ def test_production_split_api_requires_public_origin(monkeypatch):
 def test_production_split_api_accepts_owner_supplied_public_origin(monkeypatch):
     set_production_credentials(monkeypatch)
     set_google_sign_in(monkeypatch)
-    monkeypatch.setenv("SHUFFIFY_PROCESS_ROLE", "api")
+    monkeypatch.setenv("RACCOON_PROCESS_ROLE", "api")
     monkeypatch.setenv("PUBLIC_ORIGIN", "https://shuffify-v2.vercel.app")
 
     validate_required_env_vars("production")
@@ -40,15 +42,15 @@ def test_production_split_api_accepts_owner_supplied_public_origin(monkeypatch):
 def test_non_api_production_roles_do_not_require_browser_origin(monkeypatch, role):
     set_production_credentials(monkeypatch)
     if role is None:
-        monkeypatch.delenv("SHUFFIFY_PROCESS_ROLE", raising=False)
+        monkeypatch.delenv("RACCOON_PROCESS_ROLE", raising=False)
     else:
-        monkeypatch.setenv("SHUFFIFY_PROCESS_ROLE", role)
+        monkeypatch.setenv("RACCOON_PROCESS_ROLE", role)
 
     validate_required_env_vars("production")
 
 
 def test_development_api_does_not_require_public_origin(monkeypatch):
-    monkeypatch.setenv("SHUFFIFY_PROCESS_ROLE", "api")
+    monkeypatch.setenv("RACCOON_PROCESS_ROLE", "api")
     monkeypatch.delenv("PUBLIC_ORIGIN", raising=False)
 
     validate_required_env_vars("development")
@@ -58,7 +60,7 @@ def test_development_api_does_not_require_public_origin(monkeypatch):
 def test_production_split_services_require_owner_database_url(monkeypatch, role):
     set_production_credentials(monkeypatch)
     monkeypatch.delenv("DATABASE_URL", raising=False)
-    monkeypatch.setenv("SHUFFIFY_PROCESS_ROLE", role)
+    monkeypatch.setenv("RACCOON_PROCESS_ROLE", role)
     if role == "api":
         monkeypatch.setenv("PUBLIC_ORIGIN", "https://shuffify-v2.vercel.app")
 
@@ -70,7 +72,7 @@ def test_production_split_services_require_owner_database_url(monkeypatch, role)
 def test_production_split_services_require_token_encryption_key(monkeypatch, role):
     set_production_credentials(monkeypatch)
     monkeypatch.delenv("TOKEN_ENCRYPTION_KEY", raising=False)
-    monkeypatch.setenv("SHUFFIFY_PROCESS_ROLE", role)
+    monkeypatch.setenv("RACCOON_PROCESS_ROLE", role)
     if role == "api":
         monkeypatch.setenv("PUBLIC_ORIGIN", "https://raccoon.fm")
 
@@ -81,7 +83,7 @@ def test_production_split_services_require_token_encryption_key(monkeypatch, rol
 def test_production_migration_does_not_require_token_encryption_key(monkeypatch):
     set_production_credentials(monkeypatch)
     monkeypatch.delenv("TOKEN_ENCRYPTION_KEY", raising=False)
-    monkeypatch.setenv("SHUFFIFY_PROCESS_ROLE", "migration")
+    monkeypatch.setenv("RACCOON_PROCESS_ROLE", "migration")
 
     validate_required_env_vars("production")
 
@@ -107,7 +109,7 @@ def set_google_sign_in(monkeypatch):
     monkeypatch.setenv("GOOGLE_CLIENT_ID", "fixture-google-client")
     monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "fixture-google-secret")
     monkeypatch.setenv(
-        "GOOGLE_REDIRECT_URI", "https://shuffify.app/auth/google/callback"
+        "GOOGLE_REDIRECT_URI", "https://different-site.invalid/auth/google/callback"
     )
 
 
@@ -115,8 +117,8 @@ def set_google_sign_in(monkeypatch):
 def test_production_api_requires_the_google_sign_in_settings(monkeypatch, name):
     set_production_credentials(monkeypatch)
     set_google_sign_in(monkeypatch)
-    monkeypatch.setenv("SHUFFIFY_PROCESS_ROLE", "api")
-    monkeypatch.setenv("PUBLIC_ORIGIN", "https://shuffify.app")
+    monkeypatch.setenv("RACCOON_PROCESS_ROLE", "api")
+    monkeypatch.setenv("PUBLIC_ORIGIN", "https://different-site.invalid")
     monkeypatch.delenv(name)
 
     with pytest.raises(ValueError, match=name):
@@ -127,7 +129,7 @@ def test_the_production_worker_needs_no_google_sign_in_settings(monkeypatch):
     set_production_credentials(monkeypatch)
     for name in GOOGLE_SIGN_IN:
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("SHUFFIFY_PROCESS_ROLE", "worker")
+    monkeypatch.setenv("RACCOON_PROCESS_ROLE", "worker")
 
     validate_required_env_vars("production")
 
@@ -135,8 +137,8 @@ def test_the_production_worker_needs_no_google_sign_in_settings(monkeypatch):
 def test_the_production_api_requires_the_value_shared_with_the_site_edge(monkeypatch):
     set_production_credentials(monkeypatch)
     set_google_sign_in(monkeypatch)
-    monkeypatch.setenv("SHUFFIFY_PROCESS_ROLE", "api")
-    monkeypatch.setenv("PUBLIC_ORIGIN", "https://shuffify.app")
+    monkeypatch.setenv("RACCOON_PROCESS_ROLE", "api")
+    monkeypatch.setenv("PUBLIC_ORIGIN", "https://different-site.invalid")
     monkeypatch.delenv("EDGE_ORIGIN_SECRET")
 
     with pytest.raises(ValueError, match="EDGE_ORIGIN_SECRET"):
@@ -146,7 +148,7 @@ def test_the_production_api_requires_the_value_shared_with_the_site_edge(monkeyp
 def test_the_production_worker_needs_no_value_shared_with_the_site_edge(monkeypatch):
     set_production_credentials(monkeypatch)
     monkeypatch.delenv("EDGE_ORIGIN_SECRET")
-    monkeypatch.setenv("SHUFFIFY_PROCESS_ROLE", "worker")
+    monkeypatch.setenv("RACCOON_PROCESS_ROLE", "worker")
     monkeypatch.setenv("EDGE_ORIGIN_SECRET_NEXT", "unused-worker-value")
 
     validate_required_env_vars("production")
@@ -167,8 +169,8 @@ def test_the_production_worker_needs_no_value_shared_with_the_site_edge(monkeypa
 def test_the_production_api_refuses_an_edge_value_that_is_short_or_outside_its_alphabet(monkeypatch, name, value):
     set_production_credentials(monkeypatch)
     set_google_sign_in(monkeypatch)
-    monkeypatch.setenv("SHUFFIFY_PROCESS_ROLE", "api")
-    monkeypatch.setenv("PUBLIC_ORIGIN", "https://shuffify.app")
+    monkeypatch.setenv("RACCOON_PROCESS_ROLE", "api")
+    monkeypatch.setenv("PUBLIC_ORIGIN", "https://different-site.invalid")
     monkeypatch.setenv(name, value)
 
     with pytest.raises(ValueError, match=f"{name} must be at least 32 characters") as rejected:
@@ -179,8 +181,8 @@ def test_the_production_api_refuses_an_edge_value_that_is_short_or_outside_its_a
 def test_the_production_api_accepts_edge_values_of_the_documented_shape(monkeypatch):
     set_production_credentials(monkeypatch)
     set_google_sign_in(monkeypatch)
-    monkeypatch.setenv("SHUFFIFY_PROCESS_ROLE", "api")
-    monkeypatch.setenv("PUBLIC_ORIGIN", "https://shuffify.app")
+    monkeypatch.setenv("RACCOON_PROCESS_ROLE", "api")
+    monkeypatch.setenv("PUBLIC_ORIGIN", "https://different-site.invalid")
     monkeypatch.setenv("EDGE_ORIGIN_SECRET", "fixture_edge-origin-value_with-both-separators")
     monkeypatch.setenv("EDGE_ORIGIN_SECRET_NEXT", "A" * 32)
 
@@ -191,7 +193,7 @@ def test_the_production_api_accepts_edge_values_of_the_documented_shape(monkeypa
 def test_production_refuses_a_public_origin_that_is_not_https(monkeypatch, role):
     set_production_credentials(monkeypatch)
     set_google_sign_in(monkeypatch)
-    monkeypatch.setenv("SHUFFIFY_PROCESS_ROLE", role)
+    monkeypatch.setenv("RACCOON_PROCESS_ROLE", role)
     monkeypatch.setenv("PUBLIC_ORIGIN", "http://127.0.0.1:8000")
 
     with pytest.raises(ValueError, match="PUBLIC_ORIGIN must be an HTTPS origin"):
@@ -201,10 +203,10 @@ def test_production_refuses_a_public_origin_that_is_not_https(monkeypatch, role)
 def test_production_refuses_the_google_override_for_every_role(monkeypatch):
     set_production_credentials(monkeypatch)
     set_google_sign_in(monkeypatch)
-    monkeypatch.setenv("PUBLIC_ORIGIN", "https://shuffify.app")
+    monkeypatch.setenv("PUBLIC_ORIGIN", "https://different-site.invalid")
     monkeypatch.setenv("GOOGLE_BASE_URL", "http://127.0.0.1:8901")
     for role in ("api", "worker", "migration"):
-        monkeypatch.setenv("SHUFFIFY_PROCESS_ROLE", role)
+        monkeypatch.setenv("RACCOON_PROCESS_ROLE", role)
         with pytest.raises(ValueError, match="GOOGLE_BASE_URL"):
             validate_required_env_vars("production")
 
@@ -233,7 +235,7 @@ def set_incident_alerts(monkeypatch):
 def test_the_production_worker_refuses_incident_alerts_it_cannot_send(monkeypatch, name, value):
     set_production_credentials(monkeypatch)
     set_incident_alerts(monkeypatch)
-    monkeypatch.setenv("SHUFFIFY_PROCESS_ROLE", "worker")
+    monkeypatch.setenv("RACCOON_PROCESS_ROLE", "worker")
     if value is None:
         monkeypatch.delenv(name)
     else:
@@ -247,7 +249,7 @@ def test_the_production_worker_refuses_incident_alerts_it_cannot_send(monkeypatc
 def test_the_production_worker_starts_with_incident_alerts_it_can_send(monkeypatch, authenticated):
     set_production_credentials(monkeypatch)
     set_incident_alerts(monkeypatch)
-    monkeypatch.setenv("SHUFFIFY_PROCESS_ROLE", "worker")
+    monkeypatch.setenv("RACCOON_PROCESS_ROLE", "worker")
     if authenticated:
         monkeypatch.setenv("EMAIL_SMTP_USERNAME", "fixture-username")
         monkeypatch.setenv("EMAIL_SMTP_PASSWORD", "fixture-password")
@@ -258,7 +260,7 @@ def test_the_production_worker_starts_with_incident_alerts_it_can_send(monkeypat
 @pytest.mark.parametrize("recipient_configured", [False, True])
 def test_the_production_worker_starts_with_resend_invitations(monkeypatch, recipient_configured):
     set_production_credentials(monkeypatch)
-    monkeypatch.setenv("SHUFFIFY_PROCESS_ROLE", "worker")
+    monkeypatch.setenv("RACCOON_PROCESS_ROLE", "worker")
     monkeypatch.setenv("SCHEDULER_ENABLED", "true")
     monkeypatch.setenv("EMAIL_TRANSPORT_BACKEND", "resend")
     monkeypatch.setenv("EMAIL_FROM", "invitations@example.test")
@@ -276,7 +278,7 @@ def test_the_production_worker_starts_with_resend_invitations(monkeypatch, recip
 def test_worker_requires_selected_resend_credentials(monkeypatch, setting):
     set_production_credentials(monkeypatch)
     set_incident_alerts(monkeypatch)
-    monkeypatch.setenv("SHUFFIFY_PROCESS_ROLE", "worker")
+    monkeypatch.setenv("RACCOON_PROCESS_ROLE", "worker")
     monkeypatch.setenv("EMAIL_TRANSPORT_BACKEND", "resend")
     monkeypatch.setenv("RESEND_API_KEY", "fixture-key")
     monkeypatch.delenv(setting)
@@ -287,7 +289,7 @@ def test_worker_requires_selected_resend_credentials(monkeypatch, setting):
 
 def test_the_production_worker_starts_when_cutover_leaves_mail_disabled(monkeypatch):
     set_production_credentials(monkeypatch)
-    monkeypatch.setenv("SHUFFIFY_PROCESS_ROLE", "worker")
+    monkeypatch.setenv("RACCOON_PROCESS_ROLE", "worker")
     monkeypatch.setenv("EMAIL_TRANSPORT_BACKEND", "disabled")
     monkeypatch.delenv("BLOCKING_INCIDENT_OPERATOR_EMAIL", raising=False)
 
@@ -297,8 +299,8 @@ def test_the_production_worker_starts_when_cutover_leaves_mail_disabled(monkeypa
 def test_the_production_api_queues_incident_alerts_without_a_mail_transport(monkeypatch):
     set_production_credentials(monkeypatch)
     set_google_sign_in(monkeypatch)
-    monkeypatch.setenv("SHUFFIFY_PROCESS_ROLE", "api")
-    monkeypatch.setenv("PUBLIC_ORIGIN", "https://shuffify.app")
+    monkeypatch.setenv("RACCOON_PROCESS_ROLE", "api")
+    monkeypatch.setenv("PUBLIC_ORIGIN", "https://different-site.invalid")
     monkeypatch.delenv("EMAIL_TRANSPORT_BACKEND", raising=False)
     monkeypatch.delenv("BLOCKING_INCIDENT_OPERATOR_EMAIL", raising=False)
 
@@ -311,12 +313,12 @@ def test_the_production_api_queues_incident_alerts_without_a_mail_transport(monk
 def test_activity_production_api_advertises_only_the_selected_worker_backend(monkeypatch, backend, available):
     from flask import Config
 
-    from shuffify.models.activity_email import activity_email_available
-    from shuffify.services.activity_email import transport_for_owner
+    from raccoon.models.activity_email import activity_email_available
+    from raccoon.services.activity_email import transport_for_owner
 
     set_production_credentials(monkeypatch)
     set_google_sign_in(monkeypatch)
-    monkeypatch.setenv("SHUFFIFY_PROCESS_ROLE", "api")
+    monkeypatch.setenv("RACCOON_PROCESS_ROLE", "api")
     monkeypatch.setenv("PUBLIC_ORIGIN", "https://raccoon.fm")
     monkeypatch.delenv("EMAIL_TRANSPORT_BACKEND", raising=False)
     monkeypatch.delenv("RESEND_API_KEY", raising=False)

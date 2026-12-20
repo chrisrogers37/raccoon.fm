@@ -14,9 +14,9 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import PlaylistPair, RaidPlaylistLink, Schedule, UpstreamSource, db
-from shuffify.services import RaidSyncService, SchedulerService
-from shuffify.spotify.exceptions import SpotifyForbiddenError, SpotifyNotFoundError
+from raccoon.models.db import PlaylistPair, RaidPlaylistLink, Schedule, UpstreamSource, db
+from raccoon.services import RaidSyncService, SchedulerService
+from raccoon.spotify.exceptions import SpotifyForbiddenError, SpotifyNotFoundError
 
 TARGET = "target"
 PLAYLISTS = {
@@ -33,9 +33,9 @@ PLAYLISTS = {
 }
 # Every path that creates, syncs, enables, disables or deletes a scheduled job.
 SCHEDULER_PATHS = [
-    ("shuffify.scheduler", "add_job_for_schedule"),
-    ("shuffify.scheduler", "remove_job_for_schedule"),
-    ("shuffify.scheduler", "sync_schedule_registration"),
+    ("raccoon.scheduler", "add_job_for_schedule"),
+    ("raccoon.scheduler", "remove_job_for_schedule"),
+    ("raccoon.scheduler", "sync_schedule_registration"),
     (SchedulerService, "create_schedule"),
     (SchedulerService, "update_schedule"),
     (SchedulerService, "delete_schedule"),
@@ -134,7 +134,7 @@ class SetupSpotify:
 @pytest.fixture
 def no_scraping():
     """A playlist Spotify does not have is never looked up on the public web in these tests."""
-    with patch("shuffify.services.playlist_service.scrape_playlist_metadata", return_value=None) as scraper:
+    with patch("raccoon.services.playlist_service.scrape_playlist_metadata", return_value=None) as scraper:
         yield scraper
 
 
@@ -160,9 +160,9 @@ def collect_sources(schedule):
     The setup tests use this to assert what the next run would really use. It runs the production capture and
     the step's own source assembly, so it cannot drift from them.
     """
-    from shuffify.services.operations.commands import routines
-    from shuffify.services.operations.commands.routine_capture import capture_schedule
-    from shuffify.services.operations.executors.raid import _sources
+    from raccoon.services.operations.commands import routines
+    from raccoon.services.operations.commands.routine_capture import capture_schedule
+    from raccoon.services.operations.executors.raid import _sources
 
     with Session(db.engine) as storage:
         command = capture_schedule(storage, schedule.workspace_id, schedule.id)

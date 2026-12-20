@@ -3,9 +3,9 @@
 import pytest
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import ActivityLog, JobExecution, PendingRaidTrack, RaidPlaylistLink, db
-from shuffify.services.operations.commands.dismissal import pending_dismiss
-from shuffify.worker import OperationWorker
+from raccoon.models.db import ActivityLog, JobExecution, PendingRaidTrack, RaidPlaylistLink, db
+from raccoon.services.operations.commands.dismissal import pending_dismiss
+from raccoon.worker import OperationWorker
 from tests.services.operations.test_dismiss_commands import inbox as inbox
 from tests.services.operations.test_routine_commands import routine as routine
 from tests.workspaces import session_values, workspace_of
@@ -35,8 +35,8 @@ def test_dismiss_admission_is_local_and_same_key_replays_before_pending_or_bindi
     def forbidden(*args, **kwargs):
         pytest.fail("Dismiss admission cannot authenticate or contact Spotify")
 
-    monkeypatch.setattr("shuffify.routes.require_auth", forbidden)
-    monkeypatch.setattr("shuffify.spotify.api.SpotifyAPI.__init__", forbidden)
+    monkeypatch.setattr("raccoon.routes.require_auth", forbidden)
+    monkeypatch.setattr("raccoon.spotify.api.SpotifyAPI.__init__", forbidden)
     body = {"track_ids": [ids[1], ids[0], ids[0], 9999]} if suffix == "dismiss" else None
     path = f"/api/playlist/target/pending-raids/{suffix}"
     accepted = auth_client.post(path, json=body, headers={"Idempotency-Key": "one-dismiss"})
@@ -80,7 +80,7 @@ def test_accepted_dismissal_runs_real_observed_worker_then_status_get_reads_with
             heartbeat_interval=0,
         )
         assert worker.run_once(response.json["operation_id"])
-        monkeypatch.setattr("shuffify.routes.require_auth", lambda: pytest.fail("Status GET is DB-only"))
+        monkeypatch.setattr("raccoon.routes.require_auth", lambda: pytest.fail("Status GET is DB-only"))
         completed = client.get(response.headers["Location"])
         assert completed.status_code == 200 and completed.json["operation"]["state"] == "succeeded"
         assert completed.json["operation"]["result"]["dismissed_count"] == 2

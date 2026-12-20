@@ -19,11 +19,11 @@ from typing import get_args
 import pytest
 import sqlalchemy as sa
 
-from shuffify.enums import BrokenReason, ConnectionStatus, JobType, PendingRaidStatus, ScheduleType, SnapshotType
-from shuffify.models.db import db
-from shuffify.services.operations.commands.routine_schemas import JobKind
-from shuffify.services.playlist_snapshot_service import FALLBACK_SNAPSHOTS_LIMIT
-from shuffify.services.user_settings_service import MAX_SNAPSHOTS_LIMIT
+from raccoon.enums import BrokenReason, ConnectionStatus, JobType, PendingRaidStatus, ScheduleType, SnapshotType
+from raccoon.models.db import db
+from raccoon.services.operations.commands.routine_schemas import JobKind
+from raccoon.services.playlist_snapshot_service import FALLBACK_SNAPSHOTS_LIMIT
+from raccoon.services.user_settings_service import MAX_SNAPSHOTS_LIMIT
 
 SCHEMAS = Path(__file__).resolve().parents[2] / "web" / "schemas"
 # Each CHECK constraint that lists an enum's values, by constraint name.
@@ -71,8 +71,8 @@ def test_web_union_lists_its_enum(name, enum):
 
 
 def test_each_copy_of_the_snapshot_cap_is_the_cap():
-    # Imported here: importing shuffify.schemas ahead of shuffify.services meets an import cycle.
-    from shuffify.schemas.settings_requests import UserSettingsUpdateRequest
+    # Imported here: importing raccoon.schemas ahead of raccoon.services meets an import cycle.
+    from raccoon.schemas.settings_requests import UserSettingsUpdateRequest
 
     field = UserSettingsUpdateRequest.model_fields["max_snapshots_per_playlist"]
     assert [rule.le for rule in field.metadata if hasattr(rule, "le")] == [MAX_SNAPSHOTS_LIMIT]
@@ -99,7 +99,7 @@ def test_each_copy_of_the_snapshot_cap_is_the_cap():
 
 def test_each_count_check_is_its_range():
     # Imported here for the same reason as the settings request.
-    from shuffify.schemas.playlist_setup_requests import DRIP_COUNT_RANGE, RAID_COUNT_RANGE
+    from raccoon.schemas.playlist_setup_requests import DRIP_COUNT_RANGE, RAID_COUNT_RANGE
 
     texts = check_texts()
     for name, column, (low, high) in (

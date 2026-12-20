@@ -4,21 +4,21 @@ from contextlib import contextmanager
 from copy import deepcopy
 from unittest.mock import patch
 
-from shuffify.services.executors import JobExecutorService
+from raccoon.services.executors import JobExecutorService
 from tests.paths import api_path
 
 
 @contextmanager
 def serving(api):
     """Answer every session and executor Spotify call from ``api``."""
-    with patch("shuffify.routes.require_auth", return_value=api), patch.object(
+    with patch("raccoon.routes.require_auth", return_value=api), patch.object(
         JobExecutorService, "_get_spotify_api", return_value=api,
     ):
         yield
 
 
 def reviewed_delete(schedule):
-    from shuffify.services.routine_activation_service import schedule_payloads
+    from raccoon.services.routine_activation_service import schedule_payloads
 
     row, = schedule_payloads([schedule])
     return {"expected_revision": row["schedule_revision"], "intent": row["delete_intent"], "confirmed": True}

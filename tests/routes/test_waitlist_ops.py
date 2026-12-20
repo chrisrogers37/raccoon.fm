@@ -6,7 +6,7 @@ from unittest.mock import Mock, call
 import pytest
 from sqlalchemy.exc import SQLAlchemyError
 
-from shuffify.models.db import (
+from raccoon.models.db import (
     InvitationEmailOutbox,
     User,
     WaitlistEntry,
@@ -14,7 +14,7 @@ from shuffify.models.db import (
     WaitlistOperatorEmailOutbox,
     db,
 )
-from shuffify.services import email_delivery, invitations, waitlist_telegram
+from raccoon.services import email_delivery, invitations, waitlist_telegram
 from tests.routes.test_spotify_app import postgres_app as postgres_app
 from tests.routes.test_spotify_app import postgres_repository as postgres_repository
 from tests.workspaces import saved_workspace, session_values

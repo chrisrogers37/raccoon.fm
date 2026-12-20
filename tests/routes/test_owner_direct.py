@@ -7,13 +7,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from shuffify.models.db import JobExecution, db
-from shuffify.schemas.requests import ShuffleRequest
-from shuffify.services import agent_grants, agent_playlist_targets, agent_read
-from shuffify.services.operations.repository import OperationRepository
-from shuffify.services.shuffle_service import ShuffleService
-from shuffify.shuffle_algorithms import basic
-from shuffify.shuffle_algorithms.registry import ShuffleRegistry
+from raccoon.models.db import JobExecution, db
+from raccoon.schemas.requests import ShuffleRequest
+from raccoon.services import agent_grants, agent_playlist_targets, agent_read
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.shuffle_service import ShuffleService
+from raccoon.shuffle_algorithms import basic
+from raccoon.shuffle_algorithms.registry import ShuffleRegistry
 from tests.routes.test_agent_routine_run import _dispatch
 from tests.routes.test_mcp_read_tools import call
 from tests.routes.test_mcp_writes import _token

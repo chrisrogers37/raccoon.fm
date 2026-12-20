@@ -1,7 +1,7 @@
-"""Every Spotify URL shuffify builds: where it is bound, and its path.
+"""Every Spotify URL raccoon.fm builds: where it is bound, and its path.
 
 Each is a module-level name bound once, at import, from
-shuffify/spotify/endpoints.py. test_spotify_endpoints reads them all to prove
+raccoon/spotify/endpoints.py. test_spotify_endpoints reads them all to prove
 SPOTIFY_BASE_URL moves every one; the fake-Spotify contract tests repoint
 them all at the fake. A Spotify URL added to shuffify belongs here, or the
 contract tests would send it to the real host.
@@ -11,15 +11,15 @@ import importlib
 
 # name: (module, attribute -- dotted through a class --, path after the origin)
 SPOTIFY_URLS = {
-    "api": ("shuffify.spotify.http_client", "BASE_URL", "/v1"),
-    "authorize": ("shuffify.spotify.auth", "SpotifyAuthManager._AUTHORIZE_URL", "/authorize"),
-    "token": ("shuffify.spotify.auth", "SpotifyAuthManager._TOKEN_URL", "/api/token"),
-    "revoke": ("shuffify.spotify.auth", "SpotifyAuthManager._REVOKE_URL", "/api/revoke"),
-    "scraper_embed": ("shuffify.services.source_resolver.public_scraper_pathway", "EMBED_URL",
+    "api": ("raccoon.spotify.http_client", "BASE_URL", "/v1"),
+    "authorize": ("raccoon.spotify.auth", "SpotifyAuthManager._AUTHORIZE_URL", "/authorize"),
+    "token": ("raccoon.spotify.auth", "SpotifyAuthManager._TOKEN_URL", "/api/token"),
+    "revoke": ("raccoon.spotify.auth", "SpotifyAuthManager._REVOKE_URL", "/api/revoke"),
+    "scraper_embed": ("raccoon.services.source_resolver.public_scraper_pathway", "EMBED_URL",
                       "/embed/playlist/{playlist_id}"),
-    "scraper_public": ("shuffify.services.source_resolver.public_scraper_pathway", "PUBLIC_URL",
+    "scraper_public": ("raccoon.services.source_resolver.public_scraper_pathway", "PUBLIC_URL",
                        "/playlist/{playlist_id}"),
-    "metadata_embed": ("shuffify.services.playlist_service", "_EMBED_URL", "/embed/playlist/{playlist_id}"),
+    "metadata_embed": ("raccoon.services.playlist_service", "_EMBED_URL", "/embed/playlist/{playlist_id}"),
 }
 
 
@@ -32,7 +32,7 @@ def _owner(module: str, attribute: str):
 
 
 def current() -> dict:
-    """Each URL as shuffify has it bound right now."""
+    """Each URL as raccoon.fm has it bound right now."""
     return {key: getattr(*_owner(module, attr)) for key, (module, attr, _) in SPOTIFY_URLS.items()}
 
 

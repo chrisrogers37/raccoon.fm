@@ -119,8 +119,8 @@ def test_each_endpoint_rate_limit_is_enforced_without_running_actions(app, endpo
     assert hasattr(app.view_functions[endpoint], "__wrapped__")
     client = app.test_client()
     # Incomplete OAuth attempts and signed-out API requests cannot reach Spotify.
-    with patch("shuffify.spotify.http_client.SpotifyHTTPClient._request_url", autospec=True) as spotify_request, patch(
-        "shuffify.services.AuthService.get_authenticated_api", autospec=True
+    with patch("raccoon.spotify.http_client.SpotifyHTTPClient._request_url", autospec=True) as spotify_request, patch(
+        "raccoon.services.AuthService.get_authenticated_api", autospec=True
     ) as authenticated_api:
         for _ in range(limit):
             assert client.open(path, method=method).status_code != 429
@@ -157,11 +157,11 @@ def test_only_oauth_assets_and_health_remain_outside_the_api(app):
 
 @pytest.mark.parametrize("value,saved,status", [("17", True, 200), ("invalid", False, 400)])
 def test_settings_form_encoding_uses_the_same_json_api_contract(auth_client, db_app, value, saved, status):
-    from shuffify.models.db import WorkspaceSettings
+    from raccoon.models.db import WorkspaceSettings
 
     with db_app.app_context():
         before = WorkspaceSettings.query.one().max_snapshots_per_playlist
-    with patch("shuffify.routes.require_auth", return_value=object(), autospec=True):
+    with patch("raccoon.routes.require_auth", return_value=object(), autospec=True):
         response = auth_client.post("/api/settings", data={"max_snapshots_per_playlist": value})
     assert response.status_code == status
     assert_envelope(response)
@@ -174,8 +174,8 @@ def test_manual_admission_refuses_a_grant_replaced_after_preflight(auth_client, 
     from sqlalchemy import update
     from sqlalchemy.orm import Session
 
-    from shuffify.models.db import JobExecution, SpotifyConnection, db
-    from shuffify.services.operations.repository import OperationRepository
+    from raccoon.models.db import JobExecution, SpotifyConnection, db
+    from raccoon.services.operations.repository import OperationRepository
 
     enqueue = OperationRepository.enqueue
 

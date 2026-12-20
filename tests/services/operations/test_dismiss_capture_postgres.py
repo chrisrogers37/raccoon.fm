@@ -5,8 +5,8 @@ from sqlalchemy import select, text, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import JobExecution, PendingRaidTrack, RaidPlaylistLink
-from shuffify.services.operations.commands.dismiss_capture import capture_dismiss, dismiss_captured
+from raccoon.models.db import JobExecution, PendingRaidTrack, RaidPlaylistLink
+from raccoon.services.operations.commands.dismiss_capture import capture_dismiss, dismiss_captured
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
 from tests.workspaces import new_workspace
 

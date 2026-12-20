@@ -11,13 +11,13 @@ is gone.
 | Domain | Namecheap DNS, zone `raccoon.fm` | The apex `A` record (TTL 300) points at Vercel. The zone's MX and SPF `TXT` records are Namecheap's email forwarding; it has no `www` record. |
 | Invitation email | Resend, verified sending domain `mail.raccoon.fm` | The Railway worker sends from `"raccoon.fm" <invites@mail.raccoon.fm>` using a domain-scoped sending key. Namecheap hosts the records for this subdomain. |
 | Previous domain | DigitalOcean DNS, zone `shuffify.app` | Apex `A` records `216.150.1.1` and `216.150.16.1` (TTL 300) point at Vercel, which redirects the domain, and `shuffify.vercel.app` with it, to `raccoon.fm`. The zone has no MX, TXT or `www` records. |
-| Frontend | Vercel project `shuffify` (team `chrisrogers37`), domain `raccoon.fm` | Root `web/`, build `npm run build:vercel`, production branch `main`. Serves the React app and forwards `/api`, `/login`, `/auth/google/callback`, `/spotify/connect`, `/spotify/callback`, `/logout` and `/health` to the URL in `RAILWAY_API_URL`, through a Routing Middleware that passes the [visitor's address](#visitor-address). |
-| API | Railway project `shuffify`, environment `production`, service `api` | Public at the service's Railway domain. Each deployment runs `scripts/pre-deploy.sh` (Alembic upgrade) first; a failure blocks it. |
+| Frontend | Vercel project `raccoon.fm` (team `chrisrogers37`), domain `raccoon.fm` | Root `web/`, build `npm run build:vercel`, production branch `main`. Serves the React app and forwards `/api`, `/login`, `/auth/google/callback`, `/spotify/connect`, `/spotify/callback`, `/logout` and `/health` to the URL in `RAILWAY_API_URL`, through a Routing Middleware that passes the [visitor's address](#visitor-address). |
+| API | Railway project `raccoon.fm`, environment `production`, service `api` | Public at the service's Railway domain. Each deployment runs `scripts/pre-deploy.sh` (Alembic upgrade) first; a failure blocks it. |
 | Worker | Same environment, service `worker` | Private. One replica owns queued Spotify writes and the scheduler. |
 | Redis | Same environment, service `redis` | Sessions, short-lived Spotify authorization state, rate-limit counters and Spotify caching. |
-| Database | Neon project `shuffify-db`, branch `production`, database `neondb` | The API, its pre-deploy migration and the worker use the branch's pooled endpoint; the worker's `LISTEN` connection, scheduler lock and operation target locks use its direct host, without `-pooler`. Schema head `e1f2a3b4c5d6`. |
+| Database | Neon project `raccoon.fm-db`, branch `production`, database `neondb` | The API, its pre-deploy migration and the worker use the branch's pooled endpoint; the worker's `LISTEN` connection, scheduler lock and operation target locks use its direct host, without `-pooler`. The [pre-deploy upgrade](../../scripts/pre-deploy.sh) applies migrations and startup checks the deployed code's Alembic head. |
 
-Railway builds the API and worker from `main` of `chrisrogers37/shuffify`. Both services receive `REDIS_URL` from the Redis service. The API, its pre-deploy migration and the worker each verify that Redis answers a ping and accepts a rate-limit counter write at startup. Failure blocks startup until writable Redis is available.
+Railway builds the API and worker from `main` of `chrisrogers37/raccoon.fm`. Both services receive `REDIS_URL` from the Redis service. The API, its pre-deploy migration and the worker each verify that Redis answers a ping and accepts a rate-limit counter write at startup. Failure blocks startup until writable Redis is available.
 
 The `production` environment's required shared variables for
 `.railway/railway.ts` are:
@@ -173,8 +173,8 @@ time and check that the copy I pinned is still at position 2.”
   site's default. When `requires_limit_update` is true, the requested count
   needs a follow-up change after creation.
 
-Raccoon is playlist management and scheduling software. The user supplies
-the agent that translates language into typed requests. Raccoon hosts the API,
+raccoon.fm is playlist management and scheduling software. The user supplies
+the agent that translates language into typed requests. raccoon.fm hosts the API,
 validates the rules and uses its existing scheduler and operation engine for
 saved work. The connector has no language model or prompt store. Spotify
 handles the underlying playlist operations. A draft leaves schedules and
@@ -185,7 +185,7 @@ A pin check describes the current slot only.
 
 On **Settings → Agent connections**, turn on **Allow confirmed changes**
 for one trusted connection. Both OAuth and manual connections start read-only.
-The owner controls write permission separately in Raccoon. Replacing a token or
+The owner controls write permission separately in raccoon.fm. Replacing a token or
 connecting a new client starts over. A client may need a tool refresh or new chat.
 
 - `preview_reorder` calculates Newest First from a fresh observation. The agent
@@ -200,7 +200,7 @@ connecting a new client starts over. A client may need a tool refresh or new cha
   the existing routine and add a separate one.
 - Show the proposal and ask “Apply it?” or “Save this routine?” once. The agent
   calls `apply_preview` with the reference and an affirmative decision only after
-  the user says yes. Raccoon checks the exact plan, account, grant and current
+  the user says yes. raccoon.fm checks the exact plan, account, grant and current
   state. It trusts the agent to relay the decision. No independent human
   identity check takes place. A reorder receipt means the worker accepted the
   job. Check `get_operation_status` for the verified outcome.
@@ -208,7 +208,7 @@ connecting a new client starts over. A client may need a tool refresh or new cha
   or sooner when their authority ends. Changing permissions invalidates them.
   An applied or cancelled preview retains a content-free receipt for 24 hours
   so the same decision can be retried. Already admitted jobs finish through
-  the worker, and approved routines remain in Raccoon after disconnection.
+  the worker, and approved routines remain in raccoon.fm after disconnection.
   Pause or delete them separately.
 
 Apply the database migrations before starting the new processes. During a
@@ -405,12 +405,12 @@ It never updates the ledger.
 - **API and worker:** in Railway, redeploy each service's previous successful deployment, or revert the change on `main`.
   - The API refuses to start unless the schema is exactly at its own Alembic head.
   - A rollback across a migration therefore also needs the matching schema change.
-  - Releases before #62 use head `c9d0e1f2a3b4`. From #62 they use `d0e1f2a3b4c5`, which drops v1's
-    `apscheduler_jobs` table. From #143 on they use `e1f2a3b4c5d6`, which clears the session ids stored in login
-    history.
+  - Releases before #62 use head `c9d0e1f2a3b4`. Release #62 introduced `d0e1f2a3b4c5`, which drops v1's
+    `apscheduler_jobs` table. Release #143 introduced `e1f2a3b4c5d6`, which clears the session ids stored in login
+    history. Use the target release's migration chain to determine its head.
   - To roll back to a release before #143, first step the schema back. From a checkout of a later release, with the
     repository's virtualenv active, run it with the API's variables:
-    `railway run --service api --environment production -- env FLASK_APP=run.py SCHEDULER_ENABLED=false SHUFFIFY_MIGRATION_STEP=1 flask db downgrade d0e1f2a3b4c5`.
+    `railway run --service api --environment production -- env FLASK_APP=run.py SCHEDULER_ENABLED=false RACCOON_MIGRATION_STEP=1 flask db downgrade d0e1f2a3b4c5`.
     For a release before #62, downgrade to `c9d0e1f2a3b4` instead. Each of these downgrades changes only the recorded
     revision.
 
@@ -420,7 +420,7 @@ Stop the worker first, so no operation runs across the restore: in Railway, open
 
 ```sh
 npx neonctl branches restore production '^self@2026-10-20T12:00:00Z' \
-  --project-id <project id of shuffify-db> --preserve-under-name production-before-restore
+  --project-id <project id of raccoon.fm-db> --preserve-under-name production-before-restore
 ```
 
 Connections drop briefly and the API reconnects. Then redeploy the API, then the worker. If the restore point
@@ -435,11 +435,11 @@ This discards everything since 2026-10-17.
 2. Restore `production` from the backup branch:
    ```sh
    npx neonctl branches restore production backup-final-before-v2-cutover-2026-10-17 \
-     --project-id <project id of shuffify-db> --preserve-under-name production-before-restore
+     --project-id <project id of raccoon.fm-db> --preserve-under-name production-before-restore
    ```
 3. Clear the unreadable tokens and pause routines, as the cutover did. Use the branch's direct connection string:
    ```sh
-   psql "$(npx neonctl connection-string production --project-id <project id of shuffify-db> --database-name neondb)" \
+   psql "$(npx neonctl connection-string production --project-id <project id of raccoon.fm-db> --database-name neondb)" \
      -c "BEGIN; UPDATE users SET encrypted_refresh_token = NULL; UPDATE schedules SET is_enabled = false; COMMIT;"
    ```
 4. Redeploy the API. Its pre-deploy step upgrades the schema from `f7a8b9c0d1e2` to `e1f2a3b4c5d6`.

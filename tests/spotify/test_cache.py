@@ -7,7 +7,7 @@ from unittest.mock import Mock
 import pytest
 import redis
 
-from shuffify.spotify.cache import SpotifyCache
+from raccoon.spotify.cache import SpotifyCache
 
 
 class TestSpotifyCacheInit:

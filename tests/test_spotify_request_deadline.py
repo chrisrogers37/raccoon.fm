@@ -2,7 +2,7 @@
 
 
 def test_api_request_has_one_bounded_spotify_budget(app):
-    from shuffify.spotify.deadline import remaining_seconds
+    from raccoon.spotify.deadline import remaining_seconds
 
     @app.get("/api/deadline-probe")
     def deadline_probe():
@@ -17,7 +17,7 @@ def test_api_request_has_one_bounded_spotify_budget(app):
 
 
 def test_api_deadline_is_reset_after_a_failed_view(app):
-    from shuffify.spotify.deadline import remaining_seconds
+    from raccoon.spotify.deadline import remaining_seconds
 
     observed = []
 
@@ -34,7 +34,7 @@ def test_api_deadline_is_reset_after_a_failed_view(app):
 
 
 def test_public_request_does_not_create_a_spotify_budget(app):
-    from shuffify.spotify.deadline import remaining_seconds
+    from raccoon.spotify.deadline import remaining_seconds
 
     @app.get("/deadline-public")
     def public_probe():

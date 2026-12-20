@@ -6,9 +6,9 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import TrackLock, db
-from shuffify.services.operations.commands.registry import COMMAND_HANDLERS
-from shuffify.worker import OperationWorker
+from raccoon.models.db import TrackLock, db
+from raccoon.services.operations.commands.registry import COMMAND_HANDLERS
+from raccoon.worker import OperationWorker
 from tests.services.operations.test_crash_recovery import uri
 from tests.services.operations.test_dismiss_commands import inbox as inbox
 from tests.services.operations.test_finalizer_commands import cleanup as cleanup
@@ -168,7 +168,7 @@ def test_writers_cannot_grant_a_revision_to_a_replacement_with_a_missing_date(
     client = routine.app.test_client()
     with client.session_transaction() as session:
         session.update(session_values(routine.workspace))
-    with patch("shuffify.routes.require_auth", return_value=routine.factory(routine.workspace)):
+    with patch("raccoon.routes.require_auth", return_value=routine.factory(routine.workspace)):
         for observed_date in (None, NEW):
             playlist["track_added_at"][position] = observed_date
             reply = client.post(f"/api/workshop/{resource}/locks/toggle", json={
@@ -199,7 +199,7 @@ def test_drip_carries_revision_proof_when_the_mapped_date_is_ambiguous(routine, 
         body.update(added_at=initial_date)
     elif source != "legacy":
         body.update(added_at=None, expected_snapshot_id="reviewed")
-    with patch("shuffify.routes.require_auth", return_value=routine.factory(routine.workspace)):
+    with patch("raccoon.routes.require_auth", return_value=routine.factory(routine.workspace)):
         reply = client.post("/api/workshop/target/locks/toggle", json=body)
     assert reply.status_code == 200, reply.json
     original = reply.json["lock"]
@@ -412,7 +412,7 @@ def test_incremental_worker_moves_pin_proof_on_written_linked_playlists(
         before, before_dates, position = [7, 4, 4], [NEW, OLD, None], 2
         after, after_dates, destination = [4, 4], [OLD, None], 1
         monkeypatch.setattr(
-            "shuffify.services.operations.executors.drip.random.sample", lambda rows, count: rows[:count],
+            "raccoon.services.operations.executors.drip.random.sample", lambda rows, count: rows[:count],
         )
         method = "DELETE"
     elif kind == "rotate":
@@ -423,7 +423,7 @@ def test_incremental_worker_moves_pin_proof_on_written_linked_playlists(
         after, after_dates, destination = [6, 6, 1], [OLD, None, NEW], 1
         dates_after_writes["DELETE", "/playlists/archive/items"] = [OLD, None]
         monkeypatch.setattr(
-            "shuffify.services.operations.executors.rotate.random.sample", lambda rows, count: rows[:count],
+            "raccoon.services.operations.executors.rotate.random.sample", lambda rows, count: rows[:count],
         )
         method = "POST"
     else:

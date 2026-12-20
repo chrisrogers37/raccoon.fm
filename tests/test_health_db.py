@@ -22,7 +22,7 @@ class TestHealthEndpoint:
     def test_health_returns_degraded_when_db_unavailable(self, client):
         """Health should answer 503 'degraded' when DB is down."""
         with patch(
-            "shuffify.is_db_available",
+            "raccoon.is_db_available",
             return_value=False,
         ):
             response = client.get("/health")
@@ -39,7 +39,7 @@ class TestHealthEndpoint:
     def test_health_does_not_expose_subsystem_on_failure(self, client):
         """Health response must NOT expose details even when degraded."""
         with patch(
-            "shuffify.is_db_available",
+            "raccoon.is_db_available",
             return_value=False,
         ):
             response = client.get("/health")

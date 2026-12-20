@@ -4,8 +4,8 @@ from unittest.mock import patch
 
 import pytest
 
-from shuffify.models.db import ActivityLog, JobExecution, PlaylistPair, db
-from shuffify.services.operations.repository import OperationRepository
+from raccoon.models.db import ActivityLog, JobExecution, PlaylistPair, db
+from raccoon.services.operations.repository import OperationRepository
 from tests.workspaces import workspace_of
 
 A, B = ["spotify:track:" + letter * 22 for letter in "ab"]
@@ -26,12 +26,12 @@ def no_spotify(monkeypatch):
         pytest.fail("Unarchive admission cannot authenticate or contact Spotify")
 
     for path in [
-        "shuffify.routes.require_auth",
-        "shuffify.services.AuthService.get_authenticated_api",
-        "shuffify.spotify.api.SpotifyAPI.__init__",
+        "raccoon.routes.require_auth",
+        "raccoon.services.AuthService.get_authenticated_api",
+        "raccoon.spotify.api.SpotifyAPI.__init__",
         "requests.sessions.Session.request",
-        "shuffify.services.operations.commands.archive_move.prepare_unarchive",
-        "shuffify.services.operations.commands.archive_move.execute_unarchive",
+        "raccoon.services.operations.commands.archive_move.prepare_unarchive",
+        "raccoon.services.operations.commands.archive_move.execute_unarchive",
     ]:
         monkeypatch.setattr(path, forbidden)
 
@@ -104,7 +104,7 @@ def test_broken_history_for_either_resource_refuses_locally(auth_client, paired,
 
 def test_unarchive_over_spotify_playlist_limit_never_enqueues(auth_client, paired, no_spotify):
     uris = [f"spotify:track:{i:022d}" for i in range(10_001)]
-    with patch("shuffify.routes.playlist_pairs.enqueue_command") as enqueue:
+    with patch("raccoon.routes.playlist_pairs.enqueue_command") as enqueue:
         response = auth_client.post("/api/playlist/target/pair/unarchive", json={"track_uris": uris})
     assert response.status_code == 400
     assert response.json["success"] is False

@@ -4,7 +4,7 @@ from copy import deepcopy
 
 import pytest
 
-from shuffify.services.operations.journal import DurableJournal, NeedsAttention, OperationAborted
+from raccoon.services.operations.journal import DurableJournal, NeedsAttention, OperationAborted
 from tests.services.operations.test_crash_recovery import World, uri
 
 

@@ -2,7 +2,7 @@
 
 import pytest
 
-from shuffify.shuffle_algorithms.registry import ShuffleRegistry
+from raccoon.shuffle_algorithms.registry import ShuffleRegistry
 from tests.e2e.conftest import pid
 
 LONG_HAUL = pid("alice-long-haul")  # 250 tracks: three pages to read, three batches to write

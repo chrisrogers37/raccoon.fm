@@ -4,9 +4,9 @@ from unittest.mock import Mock
 
 import pytest
 
-from shuffify.models.db import BlockingIncidentAlert, PlaylistPair, db
-from shuffify.spotify.api import SpotifyAPI
-from shuffify.spotify.exceptions import (
+from raccoon.models.db import BlockingIncidentAlert, PlaylistPair, db
+from raccoon.spotify.api import SpotifyAPI
+from raccoon.spotify.exceptions import (
     SpotifyAppRejected,
     SpotifyForbiddenError,
     SpotifyGrantRevoked,
@@ -55,7 +55,7 @@ def test_playlist_read_refusals_stay_quiet_and_outages_queue_spotify_incidents(
     api = Mock(spec=SpotifyAPI)
     api.get_playlist_summary.return_value = {"id": "target", "owner": {"id": "user123"}}
     getattr(api, spotify_call).side_effect = failure("fixture provider failure")
-    monkeypatch.setattr("shuffify.routes.require_auth", lambda: api)
+    monkeypatch.setattr("raccoon.routes.require_auth", lambda: api)
 
     response = auth_client.get(path) if body is None else auth_client.post(path, json=body)
 

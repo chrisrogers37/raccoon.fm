@@ -5,10 +5,10 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from shuffify.models.db import ActivityLog, PlaylistPair
-from shuffify.services.operations.commands.asset_capture import capture_asset
-from shuffify.services.operations.commands.assets import HANDLERS
-from shuffify.worker import OperationWorker
+from raccoon.models.db import ActivityLog, PlaylistPair
+from raccoon.services.operations.commands.asset_capture import capture_asset
+from raccoon.services.operations.commands.assets import HANDLERS
+from raccoon.worker import OperationWorker
 from tests.services.operations.test_asset_commands import asset_operation as asset_operation
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
 from tests.workspaces import new_workspace
@@ -80,7 +80,7 @@ def test_new_association_before_required_receipt_keeps_verified_orphan_without_o
     db_app,
     monkeypatch,
 ):
-    import shuffify.services.operations.commands.assets as assets
+    import raccoon.services.operations.commands.assets as assets
 
     case, repository = asset_operation, postgres_repository
     row = enqueue(case, repository)

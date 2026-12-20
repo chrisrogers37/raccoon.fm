@@ -33,10 +33,10 @@ select = ["E", "W", "F", "I"]
 [tool.ruff.lint.per-file-ignores]
 # The blueprint's route modules are imported at the bottom of the package to
 # break a circular import, and are re-exported rather than used locally.
-"shuffify/routes/__init__.py" = ["E402", "F401"]
+"raccoon/routes/__init__.py" = ["E402", "F401"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["shuffify"]
+known-first-party = ["raccoon"]
 
 [tool.uv.pip]
 # uv pip compile (scripts/lock.sh, and Dependabot's updates) only considers

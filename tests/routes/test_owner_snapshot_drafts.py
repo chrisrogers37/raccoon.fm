@@ -3,7 +3,7 @@
 import json
 import sys
 
-from shuffify.models.db import PlaylistSnapshot
+from raccoon.models.db import PlaylistSnapshot
 from tests.routes.test_mcp_read_tools import call
 from tests.routes.test_owner_drafts import _apply, _grant, _stage, _which, _write
 from tests.routes.test_owner_routines import Terminal, cli_for

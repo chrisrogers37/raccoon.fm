@@ -406,7 +406,7 @@ test("a batch rebuild discloses the date impact before a single reviewed run", a
     const body = await response!.json();
     Object.assign(body.context.run_once, {
       track_count: 101, order_method: "replace", move_count: null,
-      date_warning: "Spotify will reset Date Added when Raccoon replaces these tracks in batches. Undo and snapshots cannot restore those dates.",
+      date_warning: "Spotify will reset Date Added when raccoon.fm replaces these tracks in batches. Undo and snapshots cannot restore those dates.",
     });
     await route.fulfill({ json: body });
   });

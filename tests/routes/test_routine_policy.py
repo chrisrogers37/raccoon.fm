@@ -6,8 +6,8 @@ from uuid import uuid4
 import pytest
 from apscheduler.triggers.cron import CronTrigger
 
-from shuffify.models.db import ActivityLog, RoutineActivationReceipt, Schedule, UpstreamSource, db
-from shuffify.services.schedule_utils import schedule_revision
+from raccoon.models.db import ActivityLog, RoutineActivationReceipt, Schedule, UpstreamSource, db
+from raccoon.services.schedule_utils import schedule_revision
 from tests.playlist_setup_fixtures import SetupSpotify
 from tests.routes.live_review_helpers import reviewed_delete
 from tests.workspaces import new_workspace, session_values, workspace_of
@@ -22,10 +22,10 @@ def provider(monkeypatch):
         **{f"mix{i}": {"name": f"Mix {i}", "collaborative": True} for i in range(24)},
         SOURCE: {"name": "External", "owner": "external"},
     })
-    monkeypatch.setattr("shuffify.routes.require_auth", lambda: spotify)
+    monkeypatch.setattr("raccoon.routes.require_auth", lambda: spotify)
     pokes = []
-    monkeypatch.setattr("shuffify.services.worker_control.WorkerControlClient.poke", lambda self: pokes.append(True))
-    monkeypatch.setattr("shuffify.services.worker_control.WorkerControlClient.registrations", lambda *args: None)
+    monkeypatch.setattr("raccoon.services.worker_control.WorkerControlClient.poke", lambda self: pokes.append(True))
+    monkeypatch.setattr("raccoon.services.worker_control.WorkerControlClient.registrations", lambda *args: None)
     yield pokes
     assert spotify.writes == []
 
@@ -210,8 +210,8 @@ def test_raid_auto_edit_refusal_rolls_back_staged_source(accounts, provider):
 
 
 def test_valid_prepolicy_intent_rechecked_at_activation(accounts, provider):
-    from shuffify.services import signed_digest
-    from shuffify.services.routine_activation_service import INTENT_PURPOSE, _intent_payload
+    from raccoon.services import signed_digest
+    from raccoon.services.routine_activation_service import INTENT_PURPOSE, _intent_payload
 
     alice, _ = accounts
     response, body = review(alice, "mix0")
@@ -228,8 +228,8 @@ def test_valid_prepolicy_intent_rechecked_at_activation(accounts, provider):
 
 @pytest.mark.parametrize("scope,limit", [("user", 20), ("target", 6)])
 def test_legacy_over_capacity_fires_but_edits_and_resume_require_room(accounts, scope, limit, provider):
-    from shuffify.services.operations.repository import OperationRepository
-    from shuffify.services.scheduled_admission import admit_scheduled, build_cadence
+    from raccoon.services.operations.repository import OperationRepository
+    from raccoon.services.scheduled_admission import admit_scheduled, build_cadence
 
     alice, _ = accounts
     accepted, _ = create(alice, "mix0")
@@ -276,7 +276,7 @@ def test_setup_save_refuses_legacy_routine_edit_and_preserves_source(accounts, p
 
 
 def test_scheduler_move_counts_the_destination_and_legacy_pause_still_works(accounts, provider):
-    from shuffify.services.scheduler_service import SchedulerService
+    from raccoon.services.scheduler_service import SchedulerService
 
     alice, _ = accounts
     accepted, _ = create(alice, "mix0")
@@ -301,7 +301,7 @@ def test_scheduler_move_counts_the_destination_and_legacy_pause_still_works(acco
     ({"kind": "weekly", "time": "01:30", "weekday": "sun"}, "30 1 * * sun"),
 ])
 def test_advanced_and_preset_same_expression_keep_distinct_fold_behavior(accounts, preset, expression):
-    from shuffify.services.scheduled_admission import build_cadence
+    from raccoon.services.scheduled_admission import build_cadence
 
     alice, _ = accounts
     zone = "Australia/Lord_Howe"
@@ -339,8 +339,8 @@ def test_advanced_and_preset_same_expression_keep_distinct_fold_behavior(account
 
 
 def test_raid_clock_preset_and_raw_scheduler_cron_keep_distinct_fold_behavior(accounts):
-    from shuffify.services.scheduled_admission import build_cadence
-    from shuffify.services.scheduler_service import SchedulerService
+    from raccoon.services.scheduled_admission import build_cadence
+    from raccoon.services.scheduler_service import SchedulerService
 
     alice, _ = accounts
     response = alice.post("/api/playlist/mix0/raid-add-url", json={

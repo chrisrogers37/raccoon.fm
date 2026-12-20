@@ -138,7 +138,7 @@ def parse(argv, operations):
         parser.add_argument("--json", action="store_true", help="Print one JSON result")
         parser.add_argument("--no-color", action="store_true", help="Use plain text")
 
-    parser = Parser(prog="raccoon", description="Work with your hosted Raccoon workspace.")
+    parser = Parser(prog="raccoon", description="Work with your hosted raccoon.fm workspace.")
     common(parser)
     subcommands = {"": parser.add_subparsers(required=True)}
     for command in [*LOCAL, *operations]:
