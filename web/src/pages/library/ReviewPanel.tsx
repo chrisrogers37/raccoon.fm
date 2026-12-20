@@ -19,7 +19,7 @@ function Facts({ operation, occurrenceOnly }: { operation: Operation; occurrence
       {operation.kind === "workshop_commit" && record(operation.result?.bookkeeping) &&
         typeof operation.result.bookkeeping.history === "string" && (
         <p>{occurrenceOnly && operation.state === "succeeded" && operation.result.bookkeeping.history === "confirmed"
-          ? "Dated copies moved. Song order stayed the same. No new Undo step was added."
+          ? "Dated copies moved. Song order stayed the same. Undo cannot restore the original add dates."
           : <>Saved playlist history · {operation.result.bookkeeping.history}</>}</p>
       )}
       {facts.resources.length > 0 && (
@@ -197,7 +197,9 @@ export function ReviewPanel({
                 <>
                   <p>
                     Restore saved version {review.action.selected_index + 1}{" "}
-                    from version {review.action.current_index + 1}.
+                    from version {review.action.current_index + 1}. Undo restores
+                    the saved song order. Spotify may reset Date Added when it
+                    replaces the tracks.
                   </p>
                   <p>
                     {review.action.summary.added_count} added ·{" "}
@@ -221,7 +223,7 @@ export function ReviewPanel({
                   </ul>
                   <p>
                     {order?.occurrence_only
-                      ? "Only the dated copies change places. The song order stays the same, so this move adds no new Undo step."
+                      ? "Only the dated copies change places. Undo cannot restore the original add dates. Saved history may include changes made since your last shuffle."
                       : review.required_bookkeeping.length
                       ? "Saved playlist history must also be confirmed."
                       : "No saved playlist history change is required."}
@@ -439,7 +441,10 @@ export function ReviewPanel({
                   Retry status read
                 </Button>
               )}
-              {op?.result && <Facts operation={op} occurrenceOnly={order?.occurrence_only === true} />}
+              {op?.result && <Facts
+                operation={op}
+                occurrenceOnly={r.operationId === op.id && order?.occurrence_only === true}
+              />}
               {op && r.operationId === op.id && (
                 <OperationRestoration
                   operation={op}

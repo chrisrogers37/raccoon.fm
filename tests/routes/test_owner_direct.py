@@ -173,7 +173,17 @@ def test_library_worker_refuses_drift_after_confirmation(agent, browser, worker,
     assert not world.requests
 
 
-def test_dated_copy_only_shuffle_does_not_promise_a_new_undo(agent, browser, worker):
+@pytest.mark.parametrize("different_baseline", [False, True])
+def test_dated_copy_only_shuffle_preserves_song_order(agent, browser, worker, different_baseline):
+    from raccoon.services.operations.history import get_history_scope
+    from tests.queued_operations import scoped_history
+    from tests.routes.live_review_helpers import seed_history
+    from tests.services.test_agent_reorder import K
+
+    with browser.session_transaction() as state:
+        get_history_scope(state)
+    if different_baseline:
+        seed_history(browser, PLAYLIST, [[K, X, X]])
     world = agent.queued.world
     world.uris[:] = [X, X]
     world.stamps[:] = [STAMPS["O"], STAMPS["N"]]
@@ -188,6 +198,9 @@ def test_dated_copy_only_shuffle_does_not_promise_a_new_undo(agent, browser, wor
     assert accepted.status_code == 202
     assert _dispatch(agent, accepted.json["operation_id"]).state == "succeeded"
     assert world.rows() == list(reversed(before)) and len(world.requests) == 1
+    # A changed baseline can add an Undo step even when the move only swaps copies.
+    expected = [[K, X, X], [X, X]] if different_baseline else [[X, X]]
+    assert scoped_history(browser, PLAYLIST) == {"states": expected, "current_index": len(expected) - 1}
 
 
 def test_library_review_does_not_issue_confirmation_for_no_change(agent, browser, monkeypatch):
@@ -239,6 +252,48 @@ def test_exact_fields_never_fall_through_to_a_legacy_shuffle(agent, browser, fie
                             **{channel: data})
     assert response.status_code == 400
     assert not agent.queued.world.requests and not JobExecution.query.first()
+
+
+@pytest.mark.parametrize("content_type", [
+    "text/plain", "application/octet-stream", "application/x-www-form-urlencoded",
+])
+@pytest.mark.parametrize("use_review_key", [True, False])
+def test_mislabeled_confirmation_cannot_request_a_default_shuffle(agent, browser, content_type, use_review_key):
+    order = browser_shuffle(agent, browser)
+    key = order["request_key"] if use_review_key else "unrelated-form-key"
+    response = browser.post(f"/api/shuffle/{PLAYLIST}", headers={"Idempotency-Key": key},
+                            data=json.dumps({"preview_ref": order["preview_ref"], "confirmed": False}),
+                            content_type=content_type)
+    assert response.status_code == 400
+    assert not agent.queued.world.requests and not JobExecution.query.first()
+
+
+@pytest.mark.parametrize("form", [{}, {"algorithm": "BasicShuffle"}])
+def test_an_exact_request_key_cannot_be_admitted_by_the_legacy_route(agent, browser, form):
+    order = browser_shuffle(agent, browser)
+    response = browser.post(f"/api/shuffle/{PLAYLIST}", headers={"Idempotency-Key": order["request_key"]},
+                            data=form)
+    assert response.status_code == 400 and not JobExecution.query.first()
+    assert confirm_shuffle(browser, order).status_code == 202
+    assert JobExecution.query.one().kind == "workshop_commit"
+
+
+def test_late_review_preflight_does_not_recreate_a_retired_login(agent, browser, monkeypatch):
+    interface = agent.queued.app.session_interface
+    with browser.session_transaction() as state:
+        login = interface._get_store_id(state.sid)
+
+    def retire():
+        session.modified = True
+        interface._delete_session(login)
+        return None
+
+    monkeypatch.setattr("raccoon.routes.require_auth", retire)
+    response = browser.post(f"/api/playlist/{PLAYLIST}/live-context",
+                            json={"kind": "shuffle", "form": {"algorithm": "BasicShuffle"}, "exact_order": True})
+    assert response.status_code == 401
+    assert interface._retrieve_session_data(login) is None
+    assert not response.headers.getlist("Set-Cookie")
 
 
 def test_library_confirmation_crosses_deadline_during_target_reservation(agent, browser, monkeypatch):

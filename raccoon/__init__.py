@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import msgspec
 import redis
-from flask import Flask, Request, current_app, g, request
+from flask import Flask, Request, current_app, request
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from flask_migrate import Migrate
@@ -190,9 +190,12 @@ def _init_login_session(app):
     save_session = interface.save_session
 
     def save_login_session(app, session, response):
-        if ((request.endpoint == "api.live_context" and g.get("exact_shuffle_review"))
-                or (request.endpoint == "api.shuffle" and request.is_json)):
-            # Samples and receipts are separate. A late response must never revive a retired login.
+        if request.endpoint == "api.live_context" or (
+            request.endpoint == "api.shuffle"
+            and (request.is_json or library_review.is_review_key(request.headers.get("Idempotency-Key")))
+        ):
+            # Read-only contexts and detached decisions never write login state.
+            # Include early exits during authentication, before the view runs.
             response.vary.add("Cookie")
             return
         if request.endpoint == "api.claim_waitlist_invitation":
@@ -210,11 +213,11 @@ def _init_login_session(app):
 
     interface.save_session = save_login_session
 
-    from raccoon.services.library_review import init_library_reviews
+    from raccoon.services import library_review
     from raccoon.services.spotify_connect_flow import init_spotify_flow_store
 
     init_spotify_flow_store(app)
-    init_library_reviews(app)
+    library_review.init_library_reviews(app)
 
 
 def _address_key():

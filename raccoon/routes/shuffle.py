@@ -2,7 +2,7 @@
 
 from contextlib import ExitStack
 
-from flask import g, jsonify, request
+from flask import jsonify, request
 from pydantic import ValidationError
 
 from raccoon.error_handlers import json_error_response
@@ -10,6 +10,7 @@ from raccoon.routes import api_bp, json_error, json_reply, require_session_and_d
 from raccoon.routes.proof_scope import spotify_grant_scope
 from raccoon.routes.queue import AdmissionRejected, capture_direct_history, enqueue_command
 from raccoon.schemas import parse_shuffle_request
+from raccoon.schemas.requests import ShuffleRequest
 from raccoon.services import agent_reorder, library_review
 from raccoon.services.agent_read import ToolError, utc_text
 from raccoon.services.agent_reorder_preview import ReorderRejected
@@ -42,7 +43,6 @@ _CHANGED = "This shuffle changed or expired. Review the playlist again."
 def review_shuffle(playlist_id, workspace, api, algorithm, options):
     from raccoon.routes.owner import BrowserRead
 
-    g.exact_shuffle_review = True
     login = spotify_grant_scope(workspace)
     if not login:
         return json_error(_CHANGED, 409)
@@ -162,6 +162,11 @@ def shuffle(playlist_id, workspace=None):
         return _respond(invalid_binding_result("shuffle"))
     if request.is_json:
         return _confirm_order(playlist_id, workspace)
+    if (library_review.is_review_key(request.headers.get("Idempotency-Key"))
+            or request.files
+            or (not request.form and (request.content_length or request.get_data()))
+            or (request.form and not (ShuffleRequest.model_fields.keys() & request.form.keys() or reviewed))):
+        return _respond(invalid_binding_result("shuffle"))
     try:
         parsed = parse_shuffle_request(request.form.to_dict())
     except (ValidationError, ValueError):

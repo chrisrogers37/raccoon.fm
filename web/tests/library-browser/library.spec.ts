@@ -250,7 +250,7 @@ test("a focused Run stays reachable through live expiry and fresh review without
   const panel = page.locator(".sh-task-panel:visible");
   const run = panel.getByRole("button", { name: "Run shuffle", exact: true });
   await run.focus();
-  await expect(panel).toContainText("no new Undo step");
+  await expect(panel).toContainText("Undo cannot restore the original add dates");
   const again = panel.getByRole("button", { name: "Review again" });
   await expect(again).toBeFocused({ timeout: 8000 });
   await again.press("Enter");
@@ -340,6 +340,29 @@ test("fresh review cancels with no write and restores trigger; duplicate Run dis
     page.getByText("The playlist change was verified.", { exact: true }),
   ).toBeVisible();
   expect(commands(state.calls)).toHaveLength(1);
+});
+test("a busy Workshop operation never inherits a dated-copy result from a refused shuffle", async ({ page }) => {
+  await setup(page, "library-busy");
+  await page.route("**/api/playlist/alice-mix/live-context", async (route) => {
+    const context = fixtureReview("alice-mix", route.request().postDataJSON());
+    if (context.kind !== "shuffle") throw Error("Expected shuffle");
+    context.action.order.occurrence_only = true;
+    await route.fulfill({ json: { success: true, context } });
+  });
+  await page.route("**/api/operations/99", (route) => route.fulfill({
+    json: { success: true, operation: {
+      id: 99, kind: "workshop_commit", state: "succeeded", targets: ["alice-mix"],
+      started_at: "2026-01-01T12:00:00Z", completed_at: "2026-01-01T12:01:00Z",
+      progress: { batches_done: 1, total_batches: 1 },
+      result: { success: true, message: "Workshop save verified.", bookkeeping: { history: "confirmed" } },
+      recovery: { available: false, action: null, reason: null },
+    } },
+  }));
+  const panel = await review(page);
+  await panel.getByRole("button", { name: "Run shuffle", exact: true }).click();
+  await expect(panel).toContainText("Workshop save verified.");
+  await expect(panel).toContainText("Saved playlist history · confirmed");
+  await expect(panel).not.toContainText("Dated copies moved");
 });
 test("a retired login retains the unknown key and offers Activity instead of another retry", async ({ page }) => {
   const state = await setup(page, "library-unknown");

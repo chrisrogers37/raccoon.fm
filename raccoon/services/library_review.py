@@ -14,6 +14,13 @@ from raccoon.services import agent_grants, signed_digest
 from raccoon.services.live_review_bindings import DIGEST, fingerprint
 
 _MAX_PENDING = 5
+# Keys remain 64 lowercase hex characters. Reserve a namespace after the deadline
+# so even a missing or mislabeled body cannot consume a review as a legacy form.
+_REVIEW_TAG = b"review".hex()
+
+
+def is_review_key(key):
+    return bool(key and DIGEST.fullmatch(key) and key.startswith(_REVIEW_TAG, 16))
 
 
 def init_library_reviews(app):
@@ -40,7 +47,7 @@ def save(login, command, expires):
     ttl = int(REVIEW_TTL.total_seconds()) + 1
     if expires <= agent_grants.utcnow():
         raise ValueError("Review already expired")
-    key = f"{int(expires.timestamp() * 1000000):016x}" + secrets.token_hex(24)
+    key = f"{int(expires.timestamp() * 1000000):016x}" + _REVIEW_TAG + secrets.token_hex(18)
     ref = _reference(login, command.playlist_id, key)
     cache, name = _storage(login)
     entry = json.dumps([ref, command.model_dump(mode="json")])
