@@ -386,6 +386,9 @@ Use the full suite's actual checkout and run IDs. The tested merge and selected
 candidate must be the same commit, even if another commit has the same tree.
 Trace each role through its build ID, digest and deployment. Include the
 serving API and worker boots, queue and scheduler evidence and live web route.
+Use provider-qualified build IDs. A shared build ID must refer to the same
+digest. Record a redacted database identity for the API, worker queue and
+scheduler's direct connection. Each must match the inspected database.
 Before promotion the previous web deployment still serves traffic.
 Check the staged build separately, including its API origin and asset digest.
 After promotion, collect fresh evidence for the live candidate.

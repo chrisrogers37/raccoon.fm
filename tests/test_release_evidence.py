@@ -142,11 +142,13 @@ def test_complete_inventory_excludes_extra_consumers_and_drift(scenario, evidenc
     ("database.committed_revision", "ae35f178db91"),
     ("database.objects_match", False),
     ("database.evidence_id", " Unknown "),
+    ("api.database_id", "other-db-at-same-schema"),
     ("api.boot_id", "old-boot"),
     ("api.booted", False),
     ("api.started", False),
     ("api.route_healthy", False),
     ("api.schema_revision", "ae35f178db91"),
+    ("worker.database_id", "other-db-at-same-schema"),
     ("worker.boot_id", "old-boot"),
     ("worker.booted", False),
     ("worker.commands_compatible", False),
@@ -156,6 +158,7 @@ def test_complete_inventory_excludes_extra_consumers_and_drift(scenario, evidenc
     ("worker.last_queue_success_at", "2026-12-15T14:25:11Z"),
     ("worker.scheduler.leader_deployment_id", "old-leader"),
     ("worker.scheduler.leader_boot_id", "other-boot"),
+    ("worker.scheduler.database_id", "other-direct-db"),
     ("worker.scheduler.connected", False),
     ("worker.scheduler.registered_generation", "stale-generation"),
     ("worker.scheduler.registration_refreshed", False),
@@ -193,12 +196,25 @@ def test_serving_and_build_records_cannot_retarget_the_planned_digest(scenario, 
     _check(scenario, evidence)
 
 
+@pytest.mark.parametrize("role", ["worker", "previous_web"])
+def test_one_build_id_cannot_name_different_artifacts(scenario, evidence, role):
+    source = evidence["artifacts"]["api"]
+    if role == "worker":
+        for record in (evidence["artifacts"]["worker"], _serving(evidence, "worker"), evidence["worker"]):
+            record["build_id"] = source["build_id"]
+    else:
+        _serving(evidence, "web")["build_id"] = source["build_id"]
+    _check(scenario, evidence)
+
+
 def test_shared_image_still_requires_distinct_role_deployments(scenario, evidence):
     api = _serving(evidence, "api")
     target = scenario["target"]["artifacts"]
     api_records = (target["api"], evidence["artifacts"]["api"], api, evidence["api"])
     for record in api_records:
         record["digest"] = target["worker"]["digest"]
+    for record in api_records[1:]:
+        record["build_id"] = evidence["artifacts"]["worker"]["build_id"]
     _check(scenario, evidence, expected="MATCHED")
     for record in api_records:
         record["deployment_id"] = target["worker"]["deployment_id"]

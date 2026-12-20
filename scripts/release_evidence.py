@@ -139,6 +139,14 @@ def _serving_inventory(inventory, artifacts, observation, before_promotion):
     return by_role
 
 
+def _consistent_build_ids(artifacts, serving):
+    digests = {}
+    for record in (*artifacts.values(), *serving.values()):
+        digest = record["digest"].lower()
+        previous = digests.setdefault(record["build_id"], digest)
+        _require(previous == digest, "a build ID identifies more than one artifact digest")
+
+
 def _database_ready(database, target, observation):
     status._fields(database, ("database_id", "committed_revision", "objects_match", "evidence_id"))
     _identifier(database["committed_revision"])
@@ -152,8 +160,11 @@ def _database_ready(database, target, observation):
 
 
 def _api_ready(api, serving, database, web_artifact):
-    status._fields(api, (*_BOOT_KEYS, "origin_id", "booted", "started", "schema_revision", "route_healthy"))
+    status._fields(api, (
+        *_BOOT_KEYS, "database_id", "origin_id", "booted", "started", "schema_revision", "route_healthy",
+    ))
     _require(_same_fields(api, serving, _BOOT_KEYS), "API proof is for a different serving boot")
+    _require(api["database_id"] == database["database_id"], "API boot is connected to a different database")
     _require(
         api["origin_id"] == web_artifact["api_origin_id"]
         and api["schema_revision"] == database["committed_revision"]
@@ -162,12 +173,13 @@ def _api_ready(api, serving, database, web_artifact):
     )
 
 
-def _worker_ready(worker, serving, observed_at, now):
+def _worker_ready(worker, serving, database_id, observed_at, now):
     status._fields(worker, (
-        *_BOOT_KEYS, "booted", "commands_compatible", "backlog_compatible", "queue_healthy",
+        *_BOOT_KEYS, "database_id", "booted", "commands_compatible", "backlog_compatible", "queue_healthy",
         "last_queue_success_at", "scheduler",
     ))
     _require(_same_fields(worker, serving, _BOOT_KEYS), "worker proof is for a different serving boot")
+    _require(worker["database_id"] == database_id, "worker queue is connected to a different database")
     _require(
         all(worker[key] is True for key in (
             "booted", "commands_compatible", "backlog_compatible", "queue_healthy",
@@ -181,9 +193,10 @@ def _worker_ready(worker, serving, observed_at, now):
     )
     scheduler = worker["scheduler"]
     status._fields(scheduler, (
-        "leader_deployment_id", "leader_boot_id", "connected", "connected_generation",
+        "database_id", "leader_deployment_id", "leader_boot_id", "connected", "connected_generation",
         "registered_generation", "registration_refreshed",
     ))
+    _require(scheduler["database_id"] == database_id, "scheduler is connected to a different database")
     _identifier(scheduler["connected_generation"])
     _require(
         scheduler["leader_deployment_id"] == serving["deployment_id"]
@@ -247,12 +260,16 @@ def evaluate(ledger, evidence, now):
         _build_provenance(evidence["artifacts"], target)
         section = "Serving inventory"
         serving = _serving_inventory(evidence["inventory"], evidence["artifacts"], observation, before_promotion)
+        _consistent_build_ids(evidence["artifacts"], serving)
         section = "Database"
         _database_ready(evidence["database"], target, observation)
         section = "API"
         _api_ready(evidence["api"], serving["api"], evidence["database"], evidence["artifacts"]["web"])
         section = "Worker"
-        _worker_ready(evidence["worker"], serving["worker"], observation["observed_at"], now)
+        _worker_ready(
+            evidence["worker"], serving["worker"], evidence["database"]["database_id"],
+            observation["observed_at"], now,
+        )
         section = "Web"
         _web_ready(evidence["web"], evidence["artifacts"]["web"], serving["web"])
     except ValueError as error:

@@ -78,6 +78,7 @@
     "evidence_id": "fixture-schema-inspection"
   },
   "api": {
+    "database_id": "fixture-db",
     "deployment_id": "api-candidate",
     "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "build_id": "fixture-api-build",
@@ -89,6 +90,7 @@
     "route_healthy": true
   },
   "worker": {
+    "database_id": "fixture-db",
     "deployment_id": "worker-candidate",
     "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     "build_id": "fixture-worker-build",
@@ -99,6 +101,7 @@
     "queue_healthy": true,
     "last_queue_success_at": "2026-12-15T14:25:09Z",
     "scheduler": {
+      "database_id": "fixture-db",
       "leader_deployment_id": "worker-candidate",
       "leader_boot_id": "fixture-worker-boot",
       "connected": true,
