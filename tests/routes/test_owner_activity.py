@@ -92,6 +92,24 @@ def test_history_only_skip_is_addressable_by_entry_and_has_no_queue_receipt(oaut
     assert cli.json["data"] == item
 
 
+def test_retained_rollback_is_a_recorded_state_without_a_receipt_or_inferred_effect(oauth_app):
+    owner, wid, _ = sign_in(oauth_app)
+    _, token = create(owner)
+    with oauth_app.app_context():
+        schedule = Schedule(workspace_id=wid, job_type="shuffle", target_playlist_id="CANARY")
+        db.session.add(schedule)
+        db.session.flush()
+        run = JobExecution(workspace_id=wid, schedule_id=schedule.id, status="failed_rolled_back")
+        db.session.add(run)
+        db.session.flush()
+        db.session.add(ActivityLog(workspace_id=wid, activity_type="schedule_run_rolled_back", description="CANARY",
+                                   metadata_json={"execution_id": run.id, "triggered_by": "manual"}))
+        db.session.commit()
+    entry, = call(oauth_app, token, "list_activity", {})["data"]["items"]
+    assert entry["run_state"] == "rolled_back" and entry["run_ref"] is None
+    assert entry.get("rollback_scope") is None and "CANARY" not in json.dumps(entry)
+
+
 def test_review_requires_the_exact_open_partial_and_does_not_release_a_hold(oauth_app):
     owner, wid, _ = sign_in(oauth_app)
     grant, token = create(owner)

@@ -214,7 +214,8 @@ def list_routine_history(context, arguments):
     item = get_routine(context, {"routine_ref": query.routine_ref})
     workspace = agent_read._workspace(context.workspace_id)
     control = read_control(db.session, context.workspace_id)
-    key = _page_key(context, query, control) + b":execution-time"
+    legacy_key = _page_key(context, query, control)
+    key = legacy_key + b":execution-time"
     filters = [JobExecution.workspace_id == context.workspace_id, JobExecution.schedule_id == item["schedule_id"]]
     if not agent_read._spotify_visible(workspace):
         filters.append(agent_read._reduced_visible())
@@ -227,17 +228,29 @@ def list_routine_history(context, arguments):
     ).where(*filters)
     highest = db.session.scalar(select(func.max(JobExecution.id)).where(*filters)) or 0
     # A history-only skip may be pruned before the next page is requested.
-    before, maximum, boundary = _page_bounds(query, key, highest, timed=True)
-    if before:
+    # Keep authenticated pre-upgrade traversals in their original ID order.
+    try:
+        before, maximum, boundary = _page_bounds(query, key, highest, timed=True)
+    except agent_read.ToolError as error:
+        if error.code != "invalid_cursor":
+            raise
+        before, maximum = _page_bounds(query, legacy_key, highest)
+        boundary = None
+    legacy = bool(before and boundary is None)
+    if legacy:
+        statement = statement.where(JobExecution.id < before)
+    elif before:
         statement = statement.where(tuple_(EXECUTION_TIME, JobExecution.id) < (boundary, before))
+    order = (JobExecution.id.desc(),) if legacy else EXECUTION_ORDER
     rows = db.session.execute(statement.where(JobExecution.id <= maximum)
-                              .order_by(*EXECUTION_ORDER).limit(query.limit + 1)).all()
+                              .order_by(*order).limit(query.limit + 1)).all()
     items = [_history_item(workspace.id, row, routine_origin(row, row.origin, row.recorded_origin), row.skip_code)
              for row in rows[:query.limit]]
     cursor = None
     if len(rows) > query.limit:
         last = rows[query.limit - 1]
-        cursor = _next_cursor(key, last.id, maximum, at=last.admitted_at or last.started_at)
+        cursor = (_next_cursor(legacy_key, last.id, maximum) if legacy else
+                  _next_cursor(key, last.id, maximum, at=last.admitted_at or last.started_at))
     return HistoryPage(items=items, next_cursor=cursor).model_dump(mode="json")
 
 

@@ -98,7 +98,7 @@ _ACTION_OF = {
     "workshop_finalize_restore": "restore",
 }
 _STATE_OF_LEGACY = {"running": "running", "queued": "queued", "success": "succeeded", "succeeded": "succeeded",
-                    "failed": "failed", "skipped": "skipped"}
+                    "failed": "failed", "failed_rolled_back": "rolled_back", "skipped": "skipped"}
 _ORIGIN_OF = {"scheduler": "routine", "manual": "manual", "agent": "agent"}
 
 

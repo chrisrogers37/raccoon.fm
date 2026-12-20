@@ -6,6 +6,10 @@ See [Using the owner interfaces](../guides/owner-interfaces.md) for a saved run,
 
 ## Reviewed results and request limits
 
+History pages follow admission time, or the original due time of a skipped run. A continuation issued before this change keeps its original ID ordering and the same grant and query checks. A recorded rollback says nothing about verified provider state on its own.
+
+The latest-results read includes every saved routine, including workspaces above today's creation limits. The original projection retains its 32 KiB response budget. Only the extra scheduled-skip field gets a separate allowance, limited to its encoded size, 192 bytes per result and 32 KiB in total.
+
 CLI and hosted MCP share a compact UTF-8 argument limit of 4,096 bytes. Draft staging and Inbox dismissal allow 8,192 bytes. Both HTTP routes bound the complete wire document separately at 25,600 bytes for escaping and framing. The local edits file may use up to 24,576 bytes before normalization. Check the full payload before asking for confirmation.
 
 The write-family output schema describes lifecycle fields. Each domain keeps its public detail projection and must test that projection. A returned `accepted` status requires a run reference and stays pending until a separate read proves the outcome. The CLI refreshes before fresh discovery and before reviewing a durable saved routine. Continuing a selection, cursor or pending preview preserves the current valid grant. After normal OAuth refresh, a settled decision remains readable for 24 hours from confirmation on the same active grant with unchanged write permission. Pending reviews remain tied to the original credential. Read-only MCP discovery omits write tools. A call to a known unavailable tool returns `scope_denied` through both transports. Unknown MCP names still return JSON-RPC invalid params.

@@ -159,6 +159,62 @@ def test_late_skip_preserves_due_order_and_safe_reason_across_clients(agent, bro
     assert cli(*args, "--cursor", page["next_cursor"]) == {"items": items[1:], "next_cursor": None}
 
 
+def test_pre_upgrade_history_cursor_finishes_in_original_id_order(agent):
+    from raccoon.schemas.owner.routines import RoutineHistory
+    from raccoon.services.owner.routines import _next_cursor, _page_key
+    from raccoon.services.workspace_control import read_control
+
+    token = _token(agent)
+    routine = _friday(agent)
+    args = {"routine_ref": _args(routine)["routine_ref"], "limit": 1}
+    ctx = agent_grants.authenticate(db.session, f"Bearer {token}")
+    key = _page_key(ctx, RoutineHistory(**args), read_control(db.session, routine.workspace_id))
+    due = datetime(2026, 1, 2, 23, tzinfo=timezone.utc)
+    rows = [JobExecution(workspace_id=routine.workspace_id, schedule_id=routine.id, status="skipped",
+                         started_at=due - timedelta(days=i)) for i in range(4)]
+    db.session.add_all(rows)
+    db.session.commit()
+    cursor = _next_cursor(key, rows[2].id, rows[2].id)
+    db.session.delete(rows[2])
+    db.session.commit()
+    app = agent.queued.app
+    other = _friday(agent)
+    wrong = {**args, "cursor": cursor, "routine_ref": _args(other)["routine_ref"]}
+    assert call(app, token, "list_routine_history", wrong)["error"]["code"] == "invalid_cursor"
+    wrong_grant = call(app, _token(agent), "list_routine_history", {**args, "cursor": cursor})
+    assert wrong_grant["error"]["code"] == "invalid_cursor"
+    for row in (rows[1], rows[0]):
+        page = call(app, token, "list_routine_history", {**args, "cursor": cursor})["data"]
+        item, = page["items"]
+        assert item["accepted_at"] == agent_read.utc_text(row.started_at)
+        cursor = page["next_cursor"]
+    assert cursor is None
+    fresh = call(app, token, "list_routine_history", args)["data"]
+    assert fresh["items"][0]["accepted_at"] == agent_read.utc_text(rows[0].started_at)
+
+
+def test_latest_retains_every_known_skip_for_grandfathered_routines(agent, cli, monkeypatch):
+    token = _token(agent)
+    due = datetime(2026, 1, 2, 23, tzinfo=timezone.utc)
+    for _ in range(100):
+        routine = _friday(agent)
+        db.session.add(JobExecution(
+            workspace_id=routine.workspace_id, schedule_id=routine.id, status="skipped", started_at=due,
+            completed_at=due, result_json={"schedule_skip_code": "misfire", "metadata": {"triggered_by": "scheduler"}},
+        ))
+    db.session.commit()
+    listing = call(agent.queued.app, token, "list_routine_latest", {})["data"]
+    assert listing == cli("routine", "latest") and len(listing["items"]) == 100
+    assert all(row["latest"]["scheduled_skip"]["reason"] for row in listing["items"])
+    # Even with the skip details removed the original response must still fit.
+    original = deepcopy(listing)
+    for row in original["items"]:
+        del row["latest"]["scheduled_skip"]
+    encoded = json.dumps({"ok": True, "data": original}, separators=(",", ":"))
+    monkeypatch.setattr(agent_read, "MAX_RESPONSE_BYTES", len(encoded) - 1)
+    assert call(agent.queued.app, token, "list_routine_latest", {})["error"]["code"] == "unavailable"
+
+
 def test_claiming_an_older_manual_run_does_not_change_history_or_its_cursor(agent, browser, cli):
     _token(agent)
     routine = _friday(agent)

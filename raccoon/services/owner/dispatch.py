@@ -21,9 +21,20 @@ def _unavailable():
 
 
 def _response_limit(name, envelope):
-    """Keep the usual budget for everything except the positions in a complete order review."""
+    """Budget only the bounded additions to otherwise size-limited responses."""
     limit = agent_read.MAX_RESPONSE_BYTES
     review = envelope.get("data")
+    if name == "list_routine_latest" and isinstance(review, dict):
+        # Workspaces predating the routine cap may have many retained results.
+        # Charge the original projection against the same limit. Only the new
+        # allowlisted reason and timestamp (or null) get a separate bounded budget.
+        extra = 0
+        for row in review["items"]:
+            latest = row["latest"]
+            if latest and "scheduled_skip" in latest:
+                value = json.dumps(latest["scheduled_skip"], ensure_ascii=True, separators=(",", ":"))
+                extra += min(192, len(',"scheduled_skip":') + len(value))
+        return limit + min(limit, extra)
     if (name in ("preview_routine_run", "preview_reorder", "preview_playlist_shuffle",
                  "preview_workshop_commit", "get_preview")
             and isinstance(review, dict) and isinstance(review.get("position_mapping"), list)):
