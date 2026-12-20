@@ -20,7 +20,7 @@ class RotateRuntime(OperationRuntime):
         self.world = world
         self.workspace = SimpleNamespace(id=7)
         self.lease = SimpleNamespace(targets=("target", "archive"))
-        self.operation = SimpleNamespace(targets=["target", "archive"])
+        self.operation = SimpleNamespace(kind="schedule_run", targets=["target", "archive"])
         self._lease_lost = None
         self._journal = None
         self._api = object.__new__(SpotifyAPI)
