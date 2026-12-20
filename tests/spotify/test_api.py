@@ -445,7 +445,7 @@ class TestSpotifyAPIPlaylistOperations:
         from raccoon.models.playlist import Playlist
 
         song = {**sample_tracks[0], "id": "track1"}
-        with patch("raccoon.spotify.api.SpotifyHTTPClient") as http:
+        with patch("raccoon.spotify.api.SpotifyHTTPClient", autospec=True) as http:
             http.return_value.get.return_value = {"id": "playlist123", "name": "Example", "owner": {"id": "a"}}
             http.return_value.get_all_pages.return_value = [
                 {"item": None},
