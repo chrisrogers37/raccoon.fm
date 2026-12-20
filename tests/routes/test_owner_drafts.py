@@ -93,6 +93,45 @@ def test_newest_first_keeps_undated_catalog_additions_after_dated_copies(choices
     ]
 
 
+def test_album_sequence_joins_imports_to_matching_live_groups_privately(choices, monkeypatch):
+    from raccoon.models.db import db
+    from tests.routes.test_owner_inbox import _pending
+    from tests.routes.test_owner_selections import SECRET, _entry
+
+    # Freeze only the album permutation. Album grouping still runs in the real sampler.
+    monkeypatch.setattr("raccoon.shuffle_algorithms.album_sequence.random.shuffle", lambda _: None)
+    first = {"name": SECRET}
+    for i in (0, 2):
+        choices.api.rows["target"][i]["item"]["album"] = first
+    choices.api.hits[4]["album"] = first
+    choices.api.rows[EXTERNAL] = [_entry(50)]
+    choices.api.rows[ARCHIVE] = [_entry(51)]
+    choices.api.rows[ARCHIVE][0]["item"]["album"] = first
+    _pair(choices)
+    with choices.app.app_context():
+        pending = _pending(choices.workspace, 52)
+        pending.track_album = SECRET
+        db.session.add(pending)
+        db.session.commit()
+    item = _read(choices, "search_tracks", query=QUERY)["items"][4]
+    src = _read(choices, "find_external_playlist", url=EXTERNAL)["tracks"]["items"][0]
+    added = _stage(choices, [
+        {"op": "add", "external": {"url": EXTERNAL}, "occurrence_refs": [src["occurrence_ref"]]},
+        {"op": "add", "catalog": {"query": QUERY}, "occurrence_refs": [item["occurrence_ref"]]},
+    ])
+    archive = _read(choices, "list_archived_tracks", playlist_ref=choices.target)
+    archived = _read(choices, "stage_archived", **_which(added), archive_revision=archive["revision"],
+                     occurrence_refs=[archive["items"][0]["occurrence_ref"]])
+    inbox = _read(choices, "get_inbox", playlist_ref=choices.target)
+    staged = _read(choices, "stage_pending", **_which(archived), inbox_revision=inbox["revision"], all=True)
+    grouped = _read(choices, "shuffle_draft", **_which(staged), algorithm_name="AlbumSequenceShuffle")
+    assert [(r["source"], r["source_position"]) for r in grouped["items"]] == [
+        ("live", 1), ("live", 3), ("catalog", 5), ("archive", 1), ("inbox", 1),
+        ("live", 2), ("external", 1),
+    ]
+    assert "album" not in json.dumps(grouped)
+
+
 def test_shuffle_uses_original_positions_and_rejects_live_drift(choices):
     opened = _stage(choices)
     result = _read(choices, "shuffle_draft", **_which(opened), algorithm_name="NewestFirstShuffle",

@@ -1,6 +1,7 @@
 """Read-only, source-bound Workshop choices. A position never confers write access."""
 
 import hmac
+from typing import NamedTuple
 
 from raccoon.schemas.owner.selections import (
     ArchiveList,
@@ -142,14 +143,25 @@ def list_snapshot_tracks(context, arguments):
     return _page(context, request, "snapshot", revision, uris).model_dump(mode="json")
 
 
-def _track_uri(entry):
+class _Pick(NamedTuple):
+    uri: str
+    added_at: str | None
+    album_group: str
+
+
+def album_group(name):
+    # Match Album Sequence's fallback without retaining provider labels in the draft.
+    return fingerprint(name or "Unknown Album")
+
+
+def _pick(entry):
     track = entry.get("item", entry.get("track")) if isinstance(entry, dict) else None
     if unsupported_item(entry) or unsupported_item(track):
         raise UnsupportedPlaylistItems()
     row = WorkshopCommitService._represent_track(entry)
     if row["id"] != row["uri"].rsplit(":", 1)[-1]:
         raise UnsupportedPlaylistItems()
-    return row["uri"]
+    return _Pick(row["uri"], row["added_at"], album_group(row["album_name"]))
 
 
 def search_tracks(context, arguments, *, selected=None, guarded_api=None):
@@ -160,22 +172,23 @@ def search_tracks(context, arguments, *, selected=None, guarded_api=None):
         raw = api.search_tracks(**request.model_dump(), skip_cache=True)
         if not isinstance(raw, list) or len(raw) > request.limit:
             raise IncompletePlaylistRead()
-        uris = []
+        picks = []
         for track in raw:
             try:
-                uris.append(_track_uri({"item": track}) if track and track.get("id") else None)
+                picks.append(_pick({"item": track}) if track and track.get("id") else None)
             except UnsupportedPlaylistItems:
-                uris.append(None)
-        return uris
+                picks.append(None)
+        return picks
 
     # Composite Workshop edits share one guarded provider read. Only its
     # outer boundary takes the final workspace lock after the last page.
-    uris = read(guarded_api) if guarded_api is not None else targets.guarded_read(context, workspace, binding, read)
+    picks = read(guarded_api) if guarded_api is not None else targets.guarded_read(context, workspace, binding, read)
+    uris = [pick.uri if pick else None for pick in picks]
     revision = _revision(context, binding, "catalog", request.model_dump(), uris)
     items = _choices(context, "catalog", revision, uris, offset=request.offset)
     if selected is not None:
         for item in items:
-            selected[item.occurrence_ref] = (uris[item.position - request.offset - 1], item.position)
+            selected[item.occurrence_ref] = (picks[item.position - request.offset - 1], item.position)
     next_offset = request.offset + request.limit
     more = len(uris) == request.limit and search_page_fits(next_offset, request.limit)
     return SearchPage(revision=revision, items=items, next_offset=next_offset if more else None).model_dump(mode="json")
@@ -212,7 +225,7 @@ def _window(api, playlist, offset, end, total, *, foreign, external):
     if page["total"] != total or len(page["items"]) != end - offset:
         raise IncompletePlaylistRead()
     return [
-        (None, None) if external and external_gap(entry) else (_track_uri(entry), entry.get("added_at"))
+        None if external and external_gap(entry) else _pick(entry)
         for entry in page["items"]
     ]
 
@@ -244,15 +257,14 @@ def _inspect(context, binding, api, request, playlist, owner, *, archive=None, s
         raise IncompletePlaylistRead()
     if rows is None:
         return _unavailable(source, "restricted")
-    uris = [uri for uri, _ in rows]
+    uris = [row.uri if row else None for row in rows]
+    dates = [row.added_at if row else None for row in rows]
     if selected is not None:
-        # External draft additions keep their source dates privately. Archive returns
-        # are new additions, just like the rows the browser stages from its archive.
-        selected.update(enumerate(uris if archive else rows, start + 1))
+        selected.update(enumerate(rows, start + 1))
     if archive:
-        revision = _revision(context, binding, source, version, rows)
+        revision = _revision(context, binding, source, version, list(zip(uris, dates, strict=True)))
         return _page(context, request, source, revision, uris, offset=start)
-    items = _choices(context, source, version, uris, offset=start, dates=[added for _, added in rows])
+    items = _choices(context, source, version, uris, offset=start, dates=dates)
     return OccurrencePage(source=source, status="ready", revision=version, total=total,
                           pin_state="not_applicable", items=items, next_cursor=cursor)
 

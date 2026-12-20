@@ -79,10 +79,13 @@ class PendingRaidService:
         return db.session.scalars(statement).all()
 
     @staticmethod
-    def pending_identities(workspace_id, target_playlist_id):
-        """Version an Inbox page in Workshop order without loading provider display data."""
+    def pending_identities(workspace_id, target_playlist_id, *, for_draft=False):
+        """Only staging needs album membership for a later private shuffle."""
         row = PendingRaidTrack
-        statement = _pending_query(workspace_id, row.id, row.track_uri, row.created_at).where(
+        columns = [row.id, row.track_uri, row.created_at]
+        if for_draft:
+            columns.append(row.track_album)
+        statement = _pending_query(workspace_id, *columns).where(
             row.target_playlist_id == target_playlist_id,
         ).order_by(*_NEWEST_FIRST)
         return db.session.execute(statement).all()

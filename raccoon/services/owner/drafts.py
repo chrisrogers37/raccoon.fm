@@ -192,11 +192,9 @@ def _from_page(page, positions, refs, source):
     rows = []
     for ref in refs:
         position = choices[ref]
-        if source == "external":
-            uri, added_at = positions[position]
-            rows.append(_row(source, position, uri, ref=ref, added_at=added_at))
-        else:
-            rows.append(_row(source, position, positions[position], ref=ref))
+        pick = positions[position]
+        rows.append(_row(source, position, pick.uri, ref=ref, album_group=pick.album_group,
+                         added_at=pick.added_at if source == "external" else None))
     return rows
 
 
@@ -213,7 +211,8 @@ def _selected(context, edit, pages, api):
     if edit.catalog:
         if not set(edit.occurrence_refs) <= selected.keys():
             raise ToolError("not_found")
-        return [_row("catalog", selected[ref][1], selected[ref][0], ref=ref) for ref in edit.occurrence_refs]
+        return [_row("catalog", selected[ref][1], selected[ref][0].uri, ref=ref,
+                     album_group=selected[ref][0].album_group) for ref in edit.occurrence_refs]
     return _from_page(page["tracks"], selected, edit.occurrence_refs, "external")
 
 
@@ -306,10 +305,19 @@ def shuffle_draft(context, arguments):
     if not rows or (request.algorithm_name == "NewestFirstShuffle"
                     and any(row["source"] == "external" and "added_at" not in row for row in rows)):
         raise ToolError("unsupported_order")
-    tracks = [observed.tracks[r["position"] - 1] if r["source"] == "live"
+    tracks = [dict(observed.tracks[r["position"] - 1]) if r["source"] == "live"
               else {"uri": r["uri"], "added_at": r.get("added_at")} for r in rows]
-    if request.algorithm_name == "AlbumSequenceShuffle" and any(row["source"] != "live" for row in rows):
-        raise ToolError("unsupported_order")
+    if request.algorithm_name == "AlbumSequenceShuffle":
+        for row, track in zip(rows, tracks, strict=True):
+            if row["source"] == "live":
+                group = selections.album_group(track.get("album_name"))
+            elif row["source"] == "saved":
+                group = selections.album_group(None)  # Saved additions have only a URI in Workshop.
+            elif "album_group" in row:
+                group = row["album_group"]
+            else:
+                raise ToolError("unsupported_order")  # Older drafts predate album capture.
+            track["album_name"] = group
     locks = {pos - 1: rows[pos - 1]["uri"] for pos in body["pins"]}
     try:
         result = ShuffleService.execute_occurrences(request.algorithm_name, tracks, validated.normalized_params(),
@@ -324,11 +332,12 @@ def shuffle_draft(context, arguments):
 def stage_pending(context, arguments):
     request = parse(schema.StagePending, arguments)
     binding, observed, body = _open(context, request)
-    _, _, pending, revision = inbox._selection(context, InboxGet(playlist_ref=body["playlist_ref"]))
+    _, _, pending, revision = inbox._selection(context, InboxGet(playlist_ref=body["playlist_ref"]), for_draft=True)
     if revision != request.inbox_revision:
         raise ToolError("review_changed")
     available = {make_ref("pending", context.workspace_id, r.id): _row("inbox", i, r.track_uri, pending_id=r.id,
-                                                            created_at=utc_text(r.created_at))
+                                                            created_at=utc_text(r.created_at),
+                                                            album_group=selections.album_group(r.track_album))
                  for i, r in enumerate(pending, 1)}
     selected = request.pending_refs or list(available)
     if not selected or len(set(selected)) != len(selected) or not set(selected) <= available.keys():
@@ -361,7 +370,7 @@ def stage_archived(context, arguments):
     if len(set(refs)) != len(refs) or used.intersection(refs):
         raise ToolError("invalid_input")
     chosen = _from_page(page, positions, refs, "archive")
-    copies = Counter(positions.values())
+    copies = Counter(pick.uri for pick in positions.values())
     if any(copies[r["uri"]] != 1 for r in chosen):
         raise ToolError("unsupported_change")
     if len(chosen) == 1 and any(r["uri"] == chosen[0]["uri"] for r in body["rows"]):

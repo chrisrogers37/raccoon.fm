@@ -68,13 +68,13 @@ def list_inbox(context, arguments):
                      if cursor else None).model_dump(mode="json")
 
 
-def _selection(context, request):
+def _selection(context, request, *, for_draft=False):
     binding = _binding(context)
     if request.inbox_ref:
         target = targets.open_reference(context, binding, request.inbox_ref, role=_DESTINATION)
     else:
         target = targets.open_reference(context, binding, request.playlist_ref)
-    rows = PendingRaidService.pending_identities(context.workspace_id, target)
+    rows = PendingRaidService.pending_identities(context.workspace_id, target, for_draft=for_draft)
     digest = fingerprint([
         targets.binding_bytes(context, binding, _DESTINATION).hex(), target,
         [(row.id, row.track_uri, utc_text(row.created_at)) for row in rows],
