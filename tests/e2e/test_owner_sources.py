@@ -32,6 +32,8 @@ def stage_in_browser(browser, alice, title, before, selected):
 
 
 def _check_staged(owner, page, previous_count, source, count):
+    # Archive displays its newest (last) entry first. Inbox is already newest first.
+    positions = range(count, 0, -1) if source == "archive" else range(1, count + 1)
     rows = list(page["items"])
     while page["next_cursor"]:
         page = owner("draft get", draft_ref=page["draft_ref"], cursor=page["next_cursor"])
@@ -39,7 +41,7 @@ def _check_staged(owner, page, previous_count, source, count):
         rows.extend(page["items"])
         assert len(rows) <= previous_count + count
     assert [(row["source"], row["source_position"]) for row in rows] == [
-        *[("live", i + 1) for i in range(previous_count)], *[(source, i + 1) for i in range(count)]
+        *[("live", i + 1) for i in range(previous_count)], *[(source, pos) for pos in positions]
     ]
     ordered = owner("draft shuffle", **_draft_version(page), algorithm_name="NewestFirstShuffle",
                     algorithm_params={"jitter": 1})
@@ -51,7 +53,7 @@ def _check_staged(owner, page, previous_count, source, count):
         assert len(tail) <= len(rows)
     assert len(tail) == len(rows)
     assert [(row["source"], row["source_position"]) for row in tail[-count:]] == [
-        (source, i + 1) for i in range(count)
+        (source, pos) for pos in positions
     ]
 
 
@@ -177,7 +179,7 @@ def test_archive(alice, fake, owner, surface, request, record_property):
     if web:
         archived = alice.ok("get", BASE + "/pair/archive-tracks")
         assert archived["total"] == 3 and [t["uri"] for t in archived["tracks"]] == source
-        stage_in_browser(request.getfixturevalue("browser"), alice, "Archive", before, source)
+        stage_in_browser(request.getfixturevalue("browser"), alice, "Archive", before, source[::-1])
     else:
         ref = owner.playlist(TARGET)
         page = owner("archive list", playlist_ref=ref)

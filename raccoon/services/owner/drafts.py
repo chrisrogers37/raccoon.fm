@@ -393,7 +393,7 @@ def stage_archived(context, arguments):
         raise ToolError("review_changed")
     used = {r["ref"] for r in prior}
     refs = request.occurrence_refs or [
-        item["occurrence_ref"] for item in page["items"] if item["occurrence_ref"] not in used
+        item["occurrence_ref"] for item in reversed(page["items"]) if item["occurrence_ref"] not in used
     ]
     if not refs or len(set(refs)) != len(refs) or used.intersection(refs):
         raise ToolError("invalid_input")
