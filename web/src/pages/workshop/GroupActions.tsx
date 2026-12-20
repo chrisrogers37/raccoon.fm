@@ -84,7 +84,7 @@ export function GroupActions({
     const frame = requestAnimationFrame(() => {
       const current = document.activeElement;
       if ((current === document.body || current === previous) &&
-          !document.querySelector(".sh-task-panel:not([hidden]), dialog:modal")) {
+          !document.querySelector("section.sh-task-panel:not([hidden]), dialog:modal")) {
         lastFocused.current = null;
         focus(bar.current?.querySelector("button:enabled, input:enabled"));
       }

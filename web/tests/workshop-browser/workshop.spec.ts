@@ -1776,63 +1776,66 @@ test("numeric group placement blocks held slots and explains a manual crossing",
   expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
 });
 
-test("numeric group exits an armed range when its anchor becomes held", async ({ page }) => {
-  const calls = await start(page, "workshop-happy", "/workshop/target", 3);
-  const button = (name: string) => page.getByRole("button", { name, exact: true });
-  const rows = page.locator("[data-occurrence]");
-  const check = (n: number) => rows.nth(n - 1).getByRole("checkbox");
-  await button("Select tracks").click();
-  await check(2).click();
-  await button("Select through").click();
-  await expect(page.getByText(/From #2/)).toBeVisible();
-  await button("Playlist tools").click();
-  await button("Track locks").click();
-  await expect(page.getByText("No tracks are held.")).toBeVisible();
-  const track = workshopTrack(2);
-  await page.route("**/api/workshop/target/locks", (route) =>
-    route.fulfill({ json: { success: true, locks: [{
-      id: 7, spotify_playlist_id: "target", track_uri: track.uri,
-      position: 1, lock_tier: "super", added_at: track.added_at,
-      created_at: "2026-02-01T00:00:00Z", expires_at: null,
-    }] } }),
-  );
-  await button("Refresh locks").click();
-  await expect(page.getByRole("button", {name: "Unlock", exact: true})).toBeEnabled();
-  await page.keyboard.press("Escape");
-  await page.keyboard.press("Escape");
-  await expect(check(2)).toBeDisabled();
-  await expect(page.getByText(/From #/)).toHaveCount(0);
-  await expect(page.locator("[data-marked]")).toHaveCount(0);
-  await button("Clear selection").press("Shift+Tab");
-  await expect(check(1)).toBeFocused();
+for (const view of ["range", "selection count"]) {
+  test(`numeric group recovers focus from ${view} after its anchor becomes held`, async ({ page }) => {
+    const calls = await start(page, "workshop-happy", "/workshop/target", 3);
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    const rows = page.locator("[data-occurrence]");
+    const check = (n: number) => rows.nth(n - 1).getByRole("checkbox");
+    await button("Select tracks").click();
+    await check(2).click();
+    await button("Select through").click();
+    await expect(page.getByText(/From #2/)).toBeVisible();
+    await button("Playlist tools").click();
+    await button("Track locks").click();
+    await expect(page.getByText("No tracks are held.")).toBeVisible();
+    const track = workshopTrack(2);
+    await page.route("**/api/workshop/target/locks", (route) =>
+      route.fulfill({ json: { success: true, locks: [{
+        id: 7, spotify_playlist_id: "target", track_uri: track.uri,
+        position: 1, lock_tier: "super", added_at: track.added_at,
+        created_at: "2026-02-01T00:00:00Z", expires_at: null,
+      }] } }),
+    );
+    await button("Refresh locks").click();
+    await expect(page.getByRole("button", {name: "Unlock", exact: true})).toBeEnabled();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await expect(check(2)).toBeDisabled();
+    await expect(page.getByText(/From #/)).toHaveCount(0);
+    await expect(page.locator("[data-marked]")).toHaveCount(0);
+    await button("Clear selection").press("Shift+Tab");
+    await expect(check(1)).toBeFocused();
 
-  // Let the refresh finish after closing the tool and returning to the range.
-  await check(1).click();
-  await button("Select through").click();
-  let releaseLocks!: () => void;
-  const delayedLocks = new Promise<void>((resolve) => { releaseLocks = resolve; });
-  await page.route("**/api/workshop/target/locks", async (route) => {
-    await delayedLocks;
-    await route.fulfill({ json: { success: true, locks: [1, 2, 3].map((n) => ({
-      id: n, spotify_playlist_id: "target", track_uri: workshopTrack(n).uri,
-      position: n - 1, lock_tier: "super", added_at: workshopTrack(n).added_at,
-      created_at: "2026-02-01T00:00:00Z", expires_at: null,
-    })) } });
+    // Let the refresh finish after closing the tool and returning to the range.
+    await check(1).click();
+    if (view === "range") await button("Select through").click();
+    let releaseLocks!: () => void;
+    const delayedLocks = new Promise<void>((resolve) => { releaseLocks = resolve; });
+    await page.route("**/api/workshop/target/locks", async (route) => {
+      await delayedLocks;
+      await route.fulfill({ json: { success: true, locks: [1, 2, 3].map((n) => ({
+        id: n, spotify_playlist_id: "target", track_uri: workshopTrack(n).uri,
+        position: n - 1, lock_tier: "super", added_at: workshopTrack(n).added_at,
+        created_at: "2026-02-01T00:00:00Z", expires_at: null,
+      })) } });
+    });
+    await button("Playlist tools").click();
+    await button("Track locks").click();
+    const fresh = page.waitForRequest("**/api/workshop/target/locks");
+    await button("Refresh locks").click();
+    await fresh;
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await expect(button("Playlist tools")).toBeFocused();
+    const current = button(view === "range" ? "Cancel" : "Show 1 selected tracks");
+    await current.focus();
+    await expect(current).toBeFocused();
+    releaseLocks();
+    const clear = button("Clear selection");
+    await expect(clear).toBeFocused();
+    await clear.press("Shift+Tab");
+    await expect(rows.last().locator("[data-row-actions]")).toBeFocused();
+    expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
   });
-  await button("Playlist tools").click();
-  await button("Track locks").click();
-  const fresh = page.waitForRequest("**/api/workshop/target/locks");
-  await button("Refresh locks").click();
-  await fresh;
-  await page.keyboard.press("Escape");
-  await page.keyboard.press("Escape");
-  await expect(button("Playlist tools")).toBeFocused();
-  await button("Cancel").focus();
-  await expect(button("Cancel")).toBeFocused();
-  releaseLocks();
-  const clear = button("Clear selection");
-  await expect(clear).toBeFocused();
-  await clear.press("Shift+Tab");
-  await expect(rows.last().locator("[data-row-actions]")).toBeFocused();
-  expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
-});
+}
