@@ -9,7 +9,7 @@ import { useAnnouncer } from "../../../a11y/Announcer";
 import type { WorkshopController } from "../core/controller";
 import { useWorkshop } from "../workspace";
 import { ResultActivityLink } from "../ResultActivityLink";
-import { selectedStep, stepEffect, type StepSelection } from "./linked-review";
+import { selectedStep, stepEffect, stepLabels, type StepSelection } from "./linked-review";
 import { getSourcesController } from "./controller";
 import type { QueuedAction } from "./types";
 import { OperationRestoration } from "../../../components/results/OperationRestoration";
@@ -424,10 +424,7 @@ export function Continuations({
                 void t.runTask(item.task.id);
               }}
             >
-              {!selection ? "Run reviewed cleanup"
-                : item.task.kind === "raid_promotion" ? "Finish Inbox update"
-                : item.task.kind === "archive_restore" ? "Finish Archive removal"
-                : "Finish updating Archive"}
+              {selection ? stepLabels[item.task.kind].finish : "Run reviewed cleanup"}
             </Button>
           )}
           {t.canReviewRetry(item.task.id) && (!selection || item.phase !== "unknown") && (

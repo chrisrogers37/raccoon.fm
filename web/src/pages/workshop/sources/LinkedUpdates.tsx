@@ -3,15 +3,7 @@ import { Button } from "../../../components/ui/controls";
 import type { WorkshopController } from "../core/controller";
 import { useWorkshop } from "../workspace";
 import { Continuations, SourceActor } from "./hooks";
-import type { StepSelection } from "./linked-review";
-
-function reviewTitle(kind: string) {
-  switch (kind) {
-    case "raid_promotion": return "Review Inbox update";
-    case "archive_restore": return "Review Archive removal";
-    case "archive_append": return "Review Archive update";
-  }
-}
+import { hasStepLabels, stepLabels, type StepSelection } from "./linked-review";
 
 export function LinkedUpdates({ controller: c }: { controller: WorkshopController }) {
   const { retainedSourceWork, sourceError, sourceHandoff } = useWorkshop(c);
@@ -42,7 +34,8 @@ export function LinkedUpdates({ controller: c }: { controller: WorkshopControlle
       <ul className="sh-sources-list" aria-live="polite" aria-atomic="true">
         {items.map((item) => {
           const { targetOperationId, id, operationId } = item;
-          const title = reviewTitle(item.kind);
+          // Retained work also lists kinds that have no focused review.
+          const title = hasStepLabels(item.kind) ? stepLabels[item.kind].review : null;
           return (
             <li className="sh-sources-card" key={id}>
               <span>

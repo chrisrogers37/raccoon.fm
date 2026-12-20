@@ -1,10 +1,20 @@
 import { taskOperationKind } from "./model.ts";
-import type { SourceState, SourceTask } from "./types.ts";
+import type { SourceState, SourceTask, TaskKind } from "./types.ts";
 
 export interface StepSelection {
   targetOperationId: number;
   id: string;
   operationId: number | null;
+}
+
+export const stepLabels: Record<TaskKind, { review: string; finish: string }> = {
+  raid_promotion: { review: "Review Inbox update", finish: "Finish Inbox update" },
+  archive_restore: { review: "Review Archive removal", finish: "Finish Archive removal" },
+  archive_append: { review: "Review Archive update", finish: "Finish updating Archive" },
+};
+
+export function hasStepLabels(kind: string): kind is TaskKind {
+  return Object.hasOwn(stepLabels, kind);
 }
 
 // Source actions address tasks by ID. Never offer controls for an ambiguous ID,
