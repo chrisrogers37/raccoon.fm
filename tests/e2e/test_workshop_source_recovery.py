@@ -618,8 +618,8 @@ def test_selected_inbox_review(alice, fake, all_present):
         assert failure["source_status"] == failure["database_status"] == "not_started"
         body = reopened["tasks"][0]["body"]
         # Checking the original request must return its rejection, not run cleanup again.
-        original = alice.queued(finalize, json=body, headers=headers)
-        assert original["id"] == rejected["id"] and original["result"] == failure
+        checked = alice.queued(finalize, json=body, headers=headers)
+        assert checked["id"] == rejected["id"] and checked["result"] == failure
         assert pending_rows() == pending
         assert fake.playlist(TARGET) == target_saved
         assert alice.ok("get", context_path)["raid"] == review
