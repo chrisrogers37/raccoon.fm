@@ -869,9 +869,7 @@ export function RoutinesPage({ authority, owner }: {
                         <p className="sh-caption">Scheduled shuffle runs are paused for everyone.</p>
                       ) : bound && row.graph?.role !== "linked" && !row.graph?.reason &&
                         (!starterProgress || row.registration.next_run_at || row.state === "paused") && (
-                        <p className="sh-caption whitespace-pre-line">
-                          <NextRunTime row={row} stale={!!read?.stale} />
-                        </p>
+                        <NextRunTime row={row} stale={!!read?.stale} className="sh-caption" />
                       )}
                       {row.state !== "paused" && row.state !== "workspace_paused" && starterTiming?.state === "missed" && (
                         <p className="sh-caption">

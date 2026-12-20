@@ -122,9 +122,7 @@ export function RoutinesPanel(context: WorkshopToolContext) {
                 <p>Planned: {timingLine(row.timing, "Timezone unavailable")}</p>
                 {row.timing.legacy && <p>{legacyTimingNote(row.timing)}</p>}
                 {row.timing.explanation && <p>{row.timing.explanation}</p>}
-                <p className="whitespace-pre-line">
-                  <NextRunTime row={row} stale={state.routines.phase !== "ready"} />
-                </p>
+                <NextRunTime row={row} stale={state.routines.phase !== "ready"} />
               </>
             )}
             {latest ? (

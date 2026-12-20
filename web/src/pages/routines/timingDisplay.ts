@@ -1,4 +1,4 @@
-import { useEffect, useReducer } from "react";
+import { createElement, useEffect, useReducer } from "react";
 import type { RoutineRow } from "../../api/contracts";
 
 type Timing = RoutineRow["timing"];
@@ -81,15 +81,17 @@ export function nextRunDisplay(
 }
 
 /** Expire a displayed time in place. The existing refresh controls read a new slot. */
-export function NextRunTime({ row, stale }: { row: RoutineRow; stale: boolean }) {
-  const now = Date.now();
-  const { label, expiresAt } = nextRunDisplay(row, now);
+export function NextRunTime({ row, stale, className }: { row: RoutineRow; stale: boolean; className?: string }) {
+  const { label, expiresAt } = nextRunDisplay(row, Date.now());
   const [, tick] = useReducer((value: number) => value + 1, 0);
+  // Re-arm after every render, including the tick that follows a capped or early timeout.
   useEffect(() => {
     if (expiresAt === undefined) return;
     // A slot may be farther away than the maximum browser timeout.
     const timer = window.setTimeout(tick, Math.min(expiresAt - Date.now(), 2_147_483_647));
     return () => window.clearTimeout(timer);
-  }, [expiresAt, now]);
-  return `${stale ? "Last known next run" : "Next run"}: ${label}`;
+  });
+  // The label may put the viewer's time on a second line.
+  return createElement("p", { className: className ? `${className} whitespace-pre-line` : "whitespace-pre-line" },
+    `${stale ? "Last known next run" : "Next run"}: ${label}`);
 }
