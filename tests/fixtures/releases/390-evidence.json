@@ -1,0 +1,131 @@
+{
+  "schema_version": 1,
+  "observation": {
+    "release_id": "synthetic-390",
+    "environment": "fixture",
+    "owner": "fixture-operator",
+    "candidate_sha": "1111111111111111111111111111111111111111",
+    "database_id": "fixture-db",
+    "source": "fixture-inventory",
+    "sequence": 10,
+    "observed_at": "2026-12-15T14:25:10Z"
+  },
+  "checks": {
+    "tested_sha": "1111111111111111111111111111111111111111",
+    "tested_tree": "2222222222222222222222222222222222222222",
+    "check_run_ids": [
+      "fixture-check-1"
+    ],
+    "full_suite_passed": true,
+    "skipped_count": 0
+  },
+  "artifacts": {
+    "api": {
+      "deployment_id": "api-candidate",
+      "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "candidate_sha": "1111111111111111111111111111111111111111",
+      "candidate_tree": "2222222222222222222222222222222222222222",
+      "build_id": "fixture-api-build"
+    },
+    "worker": {
+      "deployment_id": "worker-candidate",
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "candidate_sha": "1111111111111111111111111111111111111111",
+      "candidate_tree": "2222222222222222222222222222222222222222",
+      "build_id": "fixture-worker-build"
+    },
+    "web": {
+      "deployment_id": "web-candidate",
+      "digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "candidate_sha": "1111111111111111111111111111111111111111",
+      "candidate_tree": "2222222222222222222222222222222222222222",
+      "build_id": "fixture-web-build",
+      "api_origin_id": "fixture-api-origin",
+      "asset_digest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
+  },
+  "inventory": {
+    "verified_at": "2026-12-15T14:25:10Z",
+    "complete": true,
+    "old_consumers_terminated": true,
+    "old_consumers_restart_prevented": true,
+    "serving": [
+      {
+        "role": "api",
+        "deployment_id": "api-candidate",
+        "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "build_id": "fixture-api-build",
+        "boot_id": "fixture-api-boot"
+      },
+      {
+        "role": "worker",
+        "deployment_id": "worker-candidate",
+        "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "build_id": "fixture-worker-build",
+        "boot_id": "fixture-worker-boot"
+      },
+      {
+        "role": "web",
+        "deployment_id": "web-old",
+        "digest": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "build_id": "fixture-old-web-build"
+      }
+    ]
+  },
+  "database": {
+    "verified_at": "2026-12-15T14:25:10Z",
+    "database_id": "fixture-db",
+    "committed_revision": "c85ca8307c16",
+    "objects_match": true,
+    "evidence_id": "fixture-schema-inspection"
+  },
+  "api": {
+    "verified_at": "2026-12-15T14:25:10Z",
+    "database_id": "fixture-db",
+    "deployment_id": "api-candidate",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "build_id": "fixture-api-build",
+    "boot_id": "fixture-api-boot",
+    "origin_id": "fixture-api-origin",
+    "booted": true,
+    "started": true,
+    "schema_revision": "c85ca8307c16",
+    "route_healthy": true
+  },
+  "worker": {
+    "verified_at": "2026-12-15T14:25:10Z",
+    "database_id": "fixture-db",
+    "deployment_id": "worker-candidate",
+    "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "build_id": "fixture-worker-build",
+    "boot_id": "fixture-worker-boot",
+    "booted": true,
+    "commands_compatible": true,
+    "backlog_compatible": true,
+    "queue_healthy": true,
+    "boot_started_at": "2026-12-15T14:25:07.500000Z",
+    "last_queue_success_at": "2026-12-15T14:25:09Z",
+    "last_queue_success_boot_id": "fixture-worker-boot",
+    "scheduler": {
+      "verified_at": "2026-12-15T14:25:10Z",
+      "database_id": "fixture-db",
+      "leader_deployment_id": "worker-candidate",
+      "leader_boot_id": "fixture-worker-boot",
+      "connected": true,
+      "connected_generation": "fixture-generation-2",
+      "registered_generation": "fixture-generation-2",
+      "registration_refreshed": true,
+      "scheduler_running": true
+    }
+  },
+  "web": {
+    "verified_at": "2026-12-15T14:25:10Z",
+    "deployment_id": "web-candidate",
+    "digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "build_id": "fixture-web-build",
+    "api_origin_id": "fixture-api-origin",
+    "asset_digest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "live_deployment_id": "web-old",
+    "route_verified": true
+  }
+}

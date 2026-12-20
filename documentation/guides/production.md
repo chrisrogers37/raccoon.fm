@@ -371,6 +371,67 @@ python3 scripts/release_status.py resume "$replay_dir/ledger.json" --now 2026-12
 The two reads report the next action as `verify_control` and leave the ledger
 revision unchanged. The fixture exercises the checker with invented evidence.
 
+### Check the candidate against the serving inventory
+
+At promotion review or after verifying live routing, compare the latest ledger
+snapshot with independently collected, redacted evidence. Use the snapshot time
+as `verified_at` for each inventory, database, API, worker, scheduler and web
+record after verifying it for that observation. Keep original verification times
+with earlier records.
+
+```sh
+python3 -m scripts.release_evidence "$ledger" "$evidence"
+```
+
+To try [the synthetic evidence file](../../tests/fixtures/releases/390-evidence.json),
+continue the replay above from ledger revision 1.
+
+```sh
+python3 - "$replay_dir" <<'PYTHON'
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+fixture = json.loads(Path("tests/fixtures/releases/390.json").read_text())
+replay_dir = Path(sys.argv[1])
+observation = replay_dir / "next.json"
+for revision, entry in enumerate(fixture["timeline"][1:10], start=1):
+    observation.write_text(json.dumps(entry["observation"]))
+    subprocess.run([
+        sys.executable, "-m", "scripts.release_status", "observe",
+        str(replay_dir / "ledger.json"), str(observation),
+        "--expect-revision", str(revision), "--now", fixture["now"],
+    ], check=True, stdout=subprocess.DEVNULL)
+PYTHON
+python3 -m scripts.release_evidence "$replay_dir/ledger.json" \
+  tests/fixtures/releases/390-evidence.json --now 2026-12-15T14:26:00Z
+```
+
+The companion reports `MATCHED` with one retained hold.
+
+Use the full suite's actual checkout and run IDs. The tested merge and selected
+candidate must be the same commit, even if another commit has the same tree.
+Trace each role through its build ID, digest and deployment. Include the
+serving API and worker boots, queue and scheduler evidence and live web route.
+Use provider-qualified build IDs. A shared build ID must refer to the same
+digest. Record a redacted database identity for the API, worker queue and
+scheduler's direct connection. Each must match the inspected database. The
+latest successful queue check must come from the currently serving worker boot
+and be at most 300 seconds old at evaluation.
+Confirm that the connected leader is running the scheduler after it refreshes
+registrations for the current generation.
+Before promotion the previous web deployment still serves traffic.
+Check the staged build separately, including its API origin and asset digest.
+After promotion, collect fresh evidence for the live candidate.
+
+`MATCHED` (exit 0) means the supplied records agree. It leaves every hold and
+manual decision in place. `HELD` (exit 1) means stop and reconcile the evidence.
+If an old service lacks metadata, independently verify its identity, exit and
+inability to restart. Keep the hold if any consumer is unaccounted for.
+This command cannot authenticate a source or confirm inventory completeness.
+It never updates the ledger.
+
 ## Rolling back
 
 ### Code
