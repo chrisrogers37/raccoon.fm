@@ -1782,6 +1782,13 @@ for (const view of ["range", "selection count"]) {
     const button = (name: string) => page.getByRole("button", { name, exact: true });
     const rows = page.locator("[data-occurrence]");
     const check = (n: number) => rows.nth(n - 1).getByRole("checkbox");
+    const clear = button("Clear selection");
+    async function closeTrackLocks() {
+      await page.keyboard.press("Escape");
+      await expect(button("Track locks")).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(button("Playlist tools")).toBeFocused();
+    }
     await button("Select tracks").click();
     await check(2).click();
     await button("Select through").click();
@@ -1799,12 +1806,13 @@ for (const view of ["range", "selection count"]) {
     );
     await button("Refresh locks").click();
     await expect(page.getByRole("button", {name: "Unlock", exact: true})).toBeEnabled();
-    await page.keyboard.press("Escape");
-    await page.keyboard.press("Escape");
+    await closeTrackLocks();
     await expect(check(2)).toBeDisabled();
     await expect(page.getByText(/From #/)).toHaveCount(0);
     await expect(page.locator("[data-marked]")).toHaveCount(0);
-    await button("Clear selection").press("Shift+Tab");
+    await clear.focus();
+    await expect(clear).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
     await expect(check(1)).toBeFocused();
 
     // Let the refresh finish after closing the tool and returning to the range.
@@ -1825,16 +1833,13 @@ for (const view of ["range", "selection count"]) {
     const fresh = page.waitForRequest("**/api/workshop/target/locks");
     await button("Refresh locks").click();
     await fresh;
-    await page.keyboard.press("Escape");
-    await page.keyboard.press("Escape");
-    await expect(button("Playlist tools")).toBeFocused();
+    await closeTrackLocks();
     const current = button(view === "range" ? "Cancel" : "Show 1 selected tracks");
     await current.focus();
     await expect(current).toBeFocused();
     releaseLocks();
-    const clear = button("Clear selection");
     await expect(clear).toBeFocused();
-    await clear.press("Shift+Tab");
+    await page.keyboard.press("Shift+Tab");
     await expect(rows.last().locator("[data-row-actions]")).toBeFocused();
     expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
   });
