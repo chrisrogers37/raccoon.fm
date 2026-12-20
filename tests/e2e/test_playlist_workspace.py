@@ -318,7 +318,8 @@ def test_saved_draft_saves_loads_over_a_draft_after_asking_and_deletes_without_w
     page = s.page
     page.goto(WORKSHOP, wait_until="networkidle")
     _remove_row(page)
-    saved = _uris(page)
+    saved = unchanged["uris"][1:]
+    assert _uris(page) == saved
     _open_tool(page, "Saved drafts")
     page.get_by_label("Draft name", exact=True).fill(DRAFT_NAME)
     page.get_by_role("button", name="Save named draft", exact=True).click()
