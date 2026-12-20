@@ -11,6 +11,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from tests.e2e.conftest import APP, pid
 from tests.e2e.test_pages import CHROMIUM_ARGS, CHROMIUM_SANDBOX, Visit
+from tests.e2e.workshop_actions import choose_remove_from_draft
 from tests.paths import api_path
 from tests.routine_flow import add_playlist_source
 
@@ -210,11 +211,13 @@ def _start(visit, width=1440, *, archive=True):
 
 
 def _remove_and_archive(page):
-    _ui()._remove_row(page, wait_for_removal=False)
+    row = choose_remove_from_draft(page)
     dialog = page.get_by_role("dialog")
     expect(dialog).to_contain_text("Morning Mix [Archive]")
     expect(_ui()._rows(page)).to_have_count(40)
+    expect(row).to_have_count(1)
     dialog.get_by_role("button", name="Remove and archive", exact=True).click()
+    expect(row).to_have_count(0)
     expect(_ui()._rows(page)).to_have_count(39)
 
 

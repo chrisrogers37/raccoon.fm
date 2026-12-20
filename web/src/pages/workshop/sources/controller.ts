@@ -684,8 +684,8 @@ export function createSourcesController(
           const present = inboxPhase === "ready" && inboxEvidence ? released.length - missing.length : 0;
           const unconfirmed = released.length - present - missing.length;
           detail = [
-            present === 1 ? "One staged find will return to the Inbox."
-              : present > 1 ? `${present} staged finds will return to the Inbox.` : "",
+            present === 1 ? "One find was pending at the last Inbox check. Removing this song releases its staging."
+              : present > 1 ? `${present} finds were pending at the last Inbox check. Removing this song releases their staging.` : "",
             missing.length ? "Staged links for finds that were missing or changed when last checked will be removed." : "",
             unconfirmed ? "Staged links will be removed for finds whose current Inbox status is unconfirmed." : "",
           ].filter(Boolean).join(" ");

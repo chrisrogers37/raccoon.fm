@@ -1271,7 +1271,7 @@ test.describe("selected Inbox group", () => {
       if (removeBeforeRefresh) {
         await close(page);
         const dialog = await requestRemoval();
-        await expect(dialog).toContainText("One staged find will return to the Inbox.");
+        await expect(dialog).toContainText("One find was pending at the last Inbox check.");
         await dialog.getByRole("button", { name: "Remove only" }).click();
         await expect(rows).toHaveCount(3);
         await open(page, "Inbox");
@@ -1305,7 +1305,7 @@ test.describe("selected Inbox group", () => {
         await close(page);
         const dialog = await requestRemoval();
         await expect(dialog).toContainText("missing or changed");
-        await expect(dialog).not.toContainText("will return to the Inbox");
+        await expect(dialog).not.toContainText("was pending at the last Inbox check");
         await dialog.getByRole("button", { name: "Remove only" }).click();
         await expect(rows).toHaveCount(3);
         expect(await keys()).toEqual(initial);
@@ -1337,7 +1337,7 @@ test.describe("selected Inbox group", () => {
     await button("Remove from draft").click();
     const dialog = page.getByRole("dialog", { name: "Remove #4 · Parallel Signals?" });
     await expect(dialog).toContainText("0 songs are eligible for Evening archive.");
-    await expect(dialog).toContainText("One staged find will return to the Inbox.");
+    await expect(dialog).toContainText("One find was pending at the last Inbox check.");
     await page.screenshot({ path: info.outputPath("selected-removal.png") });
     await dialog.getByRole("button", { name: "Cancel" }).click();
     expect(await keys()).toEqual(staged);

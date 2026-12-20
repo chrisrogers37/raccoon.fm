@@ -1388,7 +1388,7 @@ test("a staged already-present Inbox find survives a saved twin and returns only
   assert.deepEqual(h.t.snapshot()[0], inbox);
   assert.deepEqual(h.t.getSnapshot().archiveQueue, [uri(1)]);
   await h.c.requestRemoval(before[0].key, async (choice) => {
-    assert.match(choice.detail, /return to the Inbox/);
+    assert.match(choice.detail, /pending at the last Inbox check/);
     return "archive";
   });
   assert.deepEqual(h.t.visiblePending().map((find) => find.id), [7]);
@@ -1780,7 +1780,7 @@ test("reviewed removal releases only the bound find and Undo restores it without
   t.togglePending(9);
   for (const [removed, reason, ids] of [
     [twin, /staging stays unchanged/, [1, 3, 5]],
-    [bound, /One staged find will return to the Inbox/, [1, 5]],
+    [bound, /One find was pending at the last Inbox check/, [1, 5]],
   ]) {
     const ask = (answer) => async (choice) => {
       assert.equal(choice.eligible, false);
@@ -1876,9 +1876,9 @@ test("removing the shared copy counts only the repeated find still in the Inbox"
   rows = [pending(8)];
   await h.t.loadPending();
   assert.equal(await h.c.requestRemoval(bound.key, async ({ detail }) => {
-    assert.match(detail, /One staged find will return/);
+    assert.match(detail, /One find was pending at the last Inbox check/);
     assert.match(detail, /missing or changed/);
-    assert.doesNotMatch(detail, /2 staged finds will return/);
+    assert.doesNotMatch(detail, /2 finds were pending at the last Inbox check/);
     return "remove";
   }), true);
   assert.deepEqual(h.t.snapshot(), []);
