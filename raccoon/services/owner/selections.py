@@ -20,7 +20,7 @@ from raccoon.services import agent_playlist_match, signed_digest
 from raccoon.services import agent_playlist_targets as targets
 from raccoon.services.agent_read import ToolError, make_ref, utc_text
 from raccoon.services.agent_reorder_preview import ReorderRejected
-from raccoon.services.agent_reorder_reader import read_preview_baseline, unsupported_item
+from raccoon.services.agent_reorder_reader import read_preview_baseline
 from raccoon.services.live_review_bindings import fingerprint
 from raccoon.services.live_review_scope import fresh_reads, pair_ref
 from raccoon.services.owner import snapshots
@@ -32,7 +32,7 @@ from raccoon.services.workshop_commit_service import (
     UnsupportedPlaylistItems,
     WorkshopCommitService,
 )
-from raccoon.spotify.api import MAX_PLAYLIST_TRACKS, playlist_item_count
+from raccoon.spotify.api import MAX_PLAYLIST_TRACKS, external_gap, playlist_item_count, unsupported_item
 from raccoon.spotify.exceptions import SpotifyForbiddenError, spotify_failure_of
 from raccoon.spotify.url_parser import parse_spotify_playlist_url
 
@@ -199,18 +199,6 @@ def _summary(api, playlist, required_owner):
     return owner, snapshot, total
 
 
-def _external_gap(entry):
-    """Workshop cannot import a missing, local or non-track slot. Keep its position without offering a choice."""
-    if not isinstance(entry, dict) or not ("item" in entry or "track" in entry):
-        return False  # Leave malformed pages to the strict reader.
-    track = entry.get("item", entry.get("track"))
-    return track is None or entry.get("is_local") is True or (
-        isinstance(track, dict) and (
-            track.get("is_local") is True or track.get("type") == "episode" or not track.get("id")
-        )
-    )
-
-
 def _window(api, playlist, offset, end, total, *, foreign, external):
     if offset == end:
         return []
@@ -224,7 +212,7 @@ def _window(api, playlist, offset, end, total, *, foreign, external):
     if page["total"] != total or len(page["items"]) != end - offset:
         raise IncompletePlaylistRead()
     return [
-        (None, None) if external and _external_gap(entry) else (_track_uri(entry), entry.get("added_at"))
+        (None, None) if external and external_gap(entry) else (_track_uri(entry), entry.get("added_at"))
         for entry in page["items"]
     ]
 

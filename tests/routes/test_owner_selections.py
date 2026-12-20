@@ -329,6 +329,31 @@ def test_external_gap_never_becomes_a_choice_or_relaxes_complete_orders(choices)
         assert page["status"] == "unsupported" and not page["items"] and page["revision"] is None
 
 
+@pytest.mark.parametrize("restriction", [{"is_playable": False}, {"restrictions": {}}, {"linked_from": _track(8)}])
+def test_unavailable_imports_are_not_selectable_from_any_client(
+    choices, monkeypatch, capsys, valid_token_info, restriction,
+):
+    choices.api.hits[1].update(restriction)
+    choices.api.rows[EXTERNAL][1]["item"].update(restriction)
+    with patch("raccoon.spotify.api.SpotifyHTTPClient", autospec=True) as http:
+        http.return_value.get.side_effect = [
+            {"tracks": {"items": choices.api.hits}}, choices.api.get_playlist_summary(EXTERNAL, include_revision=True),
+        ]
+        http.return_value.get_all_pages.return_value = choices.api.rows[EXTERNAL]
+        with serving(SpotifyAPI(valid_token_info)):
+            search = choices.owner.post("/api/workshop/search", json={"query": QUERY})
+            external = choices.owner.post("/api/workshop/load-external-playlist", json={"url": EXTERNAL})
+    assert search.status_code == 200 and search.json["more"]
+    assert [row["uri"] for row in search.json["tracks"]] == [t["uri"] for i, t in enumerate(choices.api.hits) if i != 1]
+    assert external.status_code == 409 and external.json["error_code"] == "unsupported_order"
+    cli = cli_for(choices.app, choices.owner, monkeypatch, capsys)
+    local = cli("playlist", "external", "--url", EXTERNAL)
+    for page in (local, _read(choices, "find_external_playlist", url=EXTERNAL)):
+        assert page["tracks"]["status"] == "unsupported" and not page["tracks"]["items"]
+    for page in (cli("track", "search", "--query", QUERY), _read(choices, "search_tracks", query=QUERY)):
+        assert [t["position"] for t in page["items"]] == [1, *range(3, 11)]
+
+
 def test_foreign_empty_listing_is_restricted_but_provider_denial_is_not_a_read(choices, monkeypatch):
     lookup = "find_external_playlist"
 

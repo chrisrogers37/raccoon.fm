@@ -30,6 +30,7 @@ from .exceptions import (
     SpotifyRateLimitError,
     SpotifyTokenExpiredError,
     SpotifyWriteRejectedError,
+    UnsupportedImport,
 )
 from .http_client import SpotifyHTTPClient
 from .observation import observed_mutation
@@ -62,6 +63,24 @@ def _write_may_have_applied(error: Exception) -> bool:
         SpotifyTokenExpiredError,
         SpotifyWriteRejectedError,
     ))
+
+
+def unsupported_item(raw):
+    return isinstance(raw, dict) and (
+        "linked_from" in raw or "restrictions" in raw or raw.get("is_playable", True) is not True
+    )
+
+
+def external_gap(entry):
+    """Workshop cannot import a missing, local or non-track slot. Keep its position without offering a choice."""
+    if not isinstance(entry, dict) or not ("item" in entry or "track" in entry):
+        return False  # Leave malformed pages to the strict reader.
+    track = entry.get("item", entry.get("track"))
+    return track is None or entry.get("is_local") is True or (
+        isinstance(track, dict) and (
+            track.get("is_local") is True or track.get("type") == "episode" or not track.get("id")
+        )
+    )
 
 
 def playlist_item_count(playlist: Dict[str, Any], default: Optional[int] = 0) -> Optional[int]:
@@ -415,10 +434,11 @@ class SpotifyAPI:
 
     @api_error_handler
     def get_playlist_tracks(
-        self, playlist_id: str, skip_cache: bool = False
+        self, playlist_id: str, skip_cache: bool = False, *, for_import: bool = False
     ) -> List[Dict[str, Any]]:
         """
-        Get all tracks from a playlist.
+        Get all tracks from a playlist. Import selections always use fresh provider
+        slots and must never populate the general playlist cache.
 
         Args:
             playlist_id: The Spotify playlist ID.
@@ -435,7 +455,7 @@ class SpotifyAPI:
         user_id = self._get_user_id() if self._cache else None
 
         # Check cache first
-        if self._cache and not skip_cache:
+        if self._cache and not skip_cache and not for_import:
             cached = self._cache.get_playlist_tracks(playlist_id, user_id=user_id)
             if cached is not None:
                 return cached
@@ -447,8 +467,15 @@ class SpotifyAPI:
             # The playlist-items resource names the nested object "track" on
             # the legacy shape and "item" on the current one. A single
             # playlist can return either, so both are read.
-            track = item.get("track") or item.get("item")
-            # Only include valid tracks (not None, not local-only)
+            if for_import:
+                if external_gap(item):
+                    continue
+                track = item.get("item", item.get("track")) if isinstance(item, dict) else None
+                if (not isinstance(track, dict) or unsupported_item(item) or unsupported_item(track)
+                        or track.get("type", "track") != "track" or track.get("uri") != f"spotify:track:{track['id']}"):
+                    raise UnsupportedImport("Check the source playlist before importing tracks.")
+            else:
+                track = item.get("track") or item.get("item")
             if track and track.get("uri"):
                 # Positions belong to occurrences, including gaps left by unavailable items.
                 track = {**track, "source_position": position}
@@ -459,7 +486,7 @@ class SpotifyAPI:
         logger.debug(f"Retrieved {len(tracks)} tracks from playlist {playlist_id}")
 
         # Cache the result
-        if self._cache:
+        if self._cache and not for_import:
             self._cache.set_playlist_tracks(playlist_id, tracks, user_id=user_id)
 
         return tracks

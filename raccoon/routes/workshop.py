@@ -56,8 +56,8 @@ from raccoon.services.workshop_recovery import capture_source_plan
 from raccoon.services.workshop_request_status import lookup_request_status
 from raccoon.services.workshop_save_plan import large_workshop_order, plan_workshop_save
 from raccoon.services.workshop_session_service import WorkshopSessionConflict
-from raccoon.spotify.api import MAX_PLAYLIST_TRACKS, TOO_MANY_TRACKS
-from raccoon.spotify.exceptions import SpotifyError, SpotifyRefreshUnavailable, spotify_failure_of
+from raccoon.spotify.api import MAX_PLAYLIST_TRACKS, TOO_MANY_TRACKS, unsupported_item
+from raccoon.spotify.exceptions import SpotifyError, SpotifyRefreshUnavailable, UnsupportedImport, spotify_failure_of
 from raccoon.spotify.url_parser import (
     parse_spotify_playlist_url,
 )
@@ -293,11 +293,13 @@ def workshop_search(api=None, workspace=None):
         query=search_request.query,
         limit=search_request.limit,
         offset=search_request.offset,
+        skip_cache=True,
     )
 
     tracks = []
     for track in raw_tracks:
-        if not track.get("id") or not track.get("uri"):
+        if (not track.get("id") or track.get("uri") != f"spotify:track:{track['id']}" or unsupported_item(track)
+                or track.get("is_local") or track.get("type", "track") != "track"):
             continue
         tracks.append({
             "id": track["id"],
@@ -365,6 +367,8 @@ def _load_playlist_by_url(api, ext_request, current_user_id=None):
                 and (playlist.total_tracks or 0) > 0
                 and playlist.owner_id != current_user_id
             )
+        except UnsupportedImport:
+            return json_error_response("This source contains unsupported tracks.", 409, error_code="unsupported_order")
         except PlaylistAccessError as error:
             if failure := spotify_failure_of(error):
                 raise failure

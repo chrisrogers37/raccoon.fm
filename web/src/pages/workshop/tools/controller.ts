@@ -612,7 +612,7 @@ export function createToolsController(
         : []),
     ];
   }
-  function addTrack(
+  async function addTrack(
     track: DeepReadonly<WorkshopTrack>,
     origin: "catalog" | "external" = "catalog",
     expectedCopies = 0,
@@ -624,6 +624,7 @@ export function createToolsController(
     if (!source.includes(track)) return false;
     const copies = core.getSnapshot().working.filter((o) => o.uri === track.uri).length;
     if (copies !== expectedCopies) return false;
+    if (origin === "external" && !await confirmExternalRows()) return false;
     return core.appendTracks([track], { mode: copies ? "append" : "append-missing", origin });
   }
   function setExternalInput(input: string) {
@@ -657,9 +658,39 @@ export function createToolsController(
       if (ticket === externalTicket) update("external", { busy: false });
     }
   }
-  function appendExternal() {
+  async function confirmExternalRows() {
+    const { result, busy } = state.external;
+    if (result?.mode !== "tracks" || busy || waiting("external") || !canRead()
+      || !core.permission("draft").allowed) return false;
+    const revision = core.getSnapshot().revision;
+    const ticket = ++externalTicket;
+    update("external", { busy: true, error: "", message: "Checking source tracks…" });
+    try {
+      const fresh = await client.external({ url: result.playlist.id });
+      if (ticket !== externalTicket || !canRead()) return false;
+      if (fresh.mode !== "tracks" || result.playlist.id !== fresh.playlist.id
+        || result.tracks.length !== fresh.tracks.length
+        || result.tracks.some((row, i) => row.uri !== fresh.tracks[i]!.uri
+          || row.added_at !== fresh.tracks[i]!.added_at
+          || result.sourcePositions?.[i] !== fresh.sourcePositions?.[i])) {
+        update("external", { result: null, error: "The source changed. Load it again to review its tracks." });
+        return false;
+      }
+      if (revision !== core.getSnapshot().revision) {
+        update("external", { error: "The draft changed. Review it before adding tracks." });
+        return false;
+      }
+      return true;
+    } catch (e) {
+      if (ticket === externalTicket) error("external", e);
+      return false;
+    } finally {
+      if (ticket === externalTicket) update("external", { busy: false, message: "" });
+    }
+  }
+  async function appendExternal() {
     const result = state.external.result;
-    if (result?.mode !== "tracks") return false;
+    if (result?.mode !== "tracks" || !await confirmExternalRows()) return false;
     const ok = core.appendTracks(result.tracks, {
       mode: "append-missing",
       origin: "external",

@@ -9,13 +9,7 @@ from raccoon.services.workshop_commit_service import (
     UnsupportedPlaylistItems,
     WorkshopCommitService,
 )
-from raccoon.spotify.api import MAX_PLAYLIST_TRACKS, playlist_item_count
-
-
-def unsupported_item(raw):
-    return isinstance(raw, dict) and (
-        "linked_from" in raw or "restrictions" in raw or raw.get("is_playable", True) is not True
-    )
+from raccoon.spotify.api import MAX_PLAYLIST_TRACKS, playlist_item_count, unsupported_item
 
 
 def _label(value):

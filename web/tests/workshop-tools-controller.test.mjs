@@ -1308,8 +1308,8 @@ test("catalog stale response cannot replace newer input, load-more failure retai
   await h.t.search(true);
   assert.equal(h.t.getSnapshot().catalog.tracks.length, 1);
   const selected = h.t.getSnapshot().catalog.tracks[0];
-  assert.equal(h.t.addTrack(selected), true);
-  assert.equal(h.t.addTrack(selected), false);
+  assert.equal(await h.t.addTrack(selected), true);
+  assert.equal(await h.t.addTrack(selected), false);
   assert.equal(
     h.c.getSnapshot().working.filter((o) => o.uri === uri(3)).length,
     1,
@@ -1344,6 +1344,52 @@ test("load more is offered only while the reply says another page follows; the l
   assert.equal(catalog.tracks.length, 20);
   assert.deepEqual(offsets, [0, 10]);
 });
+test("an external occurrence must still have its original position, track and date when staged", async () => {
+  const selected = { ...track(3, "2026-02-02T00:00:00Z"), source_position: 4 };
+  let rows = [selected];
+  const h = await harness(path => path.endsWith("load-external-playlist") ? json({
+    success: true, mode: "tracks",
+    playlist: { id: "sourceA", name: "From", owner_id: "A", description: null, track_count: rows.length },
+    tracks: rows,
+  }) : null);
+  await h.t.initialize();
+  const before = h.c.getSnapshot().working;
+  for (const changed of [[], [{ ...selected, source_position: 5 }], [{ ...selected, added_at: null }],
+    [{ ...track(4), source_position: 4 }]]) {
+    for (const bulk of [false, true]) {
+      rows = [selected];
+      await h.t.loadExternal("sourceA");
+      const original = h.t.getSnapshot().external.result.tracks[0];
+      rows = changed;
+      assert.equal(await (bulk ? h.t.appendExternal() : h.t.addTrack(original, "external")), false);
+      assert.match(h.t.getSnapshot().external.error, /changed/i);
+      assert.deepEqual(h.c.getSnapshot().working, before);
+    }
+  }
+});
+test("two clicks cannot stage a duplicate while checking a source or apply a late reply to another draft", async () => {
+  const pending = deferred();
+  const source = () => json({
+    success: true, mode: "tracks",
+    playlist: { id: "sourceA", name: "From", owner_id: "A", description: null, track_count: 1 },
+    tracks: [track(3)],
+  });
+  let reads = 0;
+  const h = await harness(path => path.endsWith("load-external-playlist")
+    ? ++reads === 1 ? source() : pending.promise : null);
+  await h.t.initialize();
+  await h.t.loadExternal("sourceA");
+  const selected = h.t.getSnapshot().external.result.tracks[0];
+  const first = h.t.addTrack(selected, "external");
+  assert.equal(await h.t.addTrack(selected, "external"), false);
+  assert.equal(reads, 2);
+  assert.ok(h.c.appendTracks([track(4)], { mode: "append", origin: "catalog" }));
+  const changed = h.c.getSnapshot().working;
+  pending.resolve(source());
+  assert.equal(await first, false);
+  assert.deepEqual(h.c.getSnapshot().working, changed);
+  assert.match(h.t.getSnapshot().external.error, /draft changed/i);
+});
 test("adding a dated external copy keeps its own date even after a catalog match", async () => {
   const date = "2026-02-02T00:00:00Z";
   const h = await harness(path => {
@@ -1362,17 +1408,17 @@ test("adding a dated external copy keeps its own date even after a catalog match
   await h.t.search();
   await h.t.loadExternal("sourceA");
   const selected = h.t.getSnapshot().external.result.tracks[1];
-  assert.equal(h.t.addTrack(selected), false);
-  assert.equal(h.t.addTrack(selected, "external"), true);
+  assert.equal(await h.t.addTrack(selected), false);
+  assert.equal(await h.t.addTrack(selected, "external"), true);
   assert.equal(h.c.getSnapshot().working.at(-1).track.added_at, date);
   const original = h.c.getSnapshot().working.at(-1);
-  assert.equal(h.t.addTrack(selected, "external"), false);
-  assert.equal(h.t.addTrack(selected, "external", 1), true);
-  assert.equal(h.t.addTrack(selected, "external", 1), false);
+  assert.equal(await h.t.addTrack(selected, "external"), false);
+  assert.equal(await h.t.addTrack(selected, "external", 1), true);
+  assert.equal(await h.t.addTrack(selected, "external", 1), false);
   const copy = h.c.getSnapshot().working.at(-1);
   assert.notEqual(copy.key, original.key);
   assert.equal(copy.track.added_at, date);
-  assert.equal(h.t.appendExternal(), true);
+  assert.equal(await h.t.appendExternal(), true);
   assert.equal(h.c.getSnapshot().working.at(-1).key, copy.key);
 });
 test("external restricted source keeps null count and never appends; selected exact identity loads only that source", async () => {
@@ -1422,7 +1468,7 @@ test("external restricted source keeps null count and never appends; selected ex
   await h.t.loadExternal();
   await h.t.loadExternal("sourceB");
   assert.equal(h.t.getSnapshot().external.result.playlist.track_count, null);
-  assert.equal(h.t.appendExternal(), false);
+  assert.equal(await h.t.appendExternal(), false);
   assert.equal(h.c.hasDraft(), false);
   assert.deepEqual(
     JSON.parse(
@@ -1499,7 +1545,7 @@ test("actor switch blocks tool mutation and late results cannot install another 
   await action;
   assert.equal(h.c.getSnapshot().locks[h.c.getSnapshot().working[0].key], undefined);
   assert.equal(h.c.permission("draft").allowed, false);
-  assert.equal(h.t.addTrack(track(3)), false);
+  assert.equal(await h.t.addTrack(track(3)), false);
 });
 test("authored 5xx after unsafe local writes remains unknown and cannot automatically repeat the POST", async () => {
   const h = await harness((path, init) =>

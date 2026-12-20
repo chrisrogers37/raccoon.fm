@@ -320,7 +320,7 @@ export function ExternalTool(context: WorkshopToolContext) {
             <>
               <Button
                 aria-disabled={
-                  !p.allowed ||
+                  !p.allowed || s.busy || wait > 0 ||
                   result.tracks.every((track) =>
                     workshop.working.some((o) => o.uri === track.uri),
                   )
@@ -341,8 +341,8 @@ export function ExternalTool(context: WorkshopToolContext) {
                       ? `Source position ${result.sourcePositions[index]}`
                       : `Import row ${index + 1}`}
                     copies={counts.get(track.uri) ?? 0}
-                    allowed={p.allowed}
-                    reason={p.reason}
+                    allowed={p.allowed && !s.busy && wait === 0}
+                    reason={s.busy ? "Checking source tracks…" : wait ? "Wait before retrying." : p.reason}
                     onAdd={(copies) => t.addTrack(track, "external", copies)}
                   />
                 ))}

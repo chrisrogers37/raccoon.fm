@@ -33,8 +33,12 @@ class Playlist:
         include_source_positions: bool = False,
     ) -> "Playlist":
         """Load a playlist and its tracks."""
-        playlist_data = api.get_playlist(playlist_id)
-        raw_tracks = api.get_playlist_tracks(playlist_id)
+        if include_source_positions:
+            playlist_data = api.get_playlist(playlist_id, skip_cache=True)
+            raw_tracks = api.get_playlist_tracks(playlist_id, for_import=True)
+        else:
+            playlist_data = api.get_playlist(playlist_id)
+            raw_tracks = api.get_playlist_tracks(playlist_id)
 
         tracks = []
         for track in raw_tracks:

@@ -74,6 +74,10 @@ class SpotifyAPIError(SpotifyError):
     pass
 
 
+class UnsupportedImport(SpotifyAPIError):
+    """The source contains an occurrence that cannot be identified safely."""
+
+
 class SpotifyReadTransientError(SpotifyAPIError):
     """A safe read exhausted transport retries and may be resumed later."""
 
