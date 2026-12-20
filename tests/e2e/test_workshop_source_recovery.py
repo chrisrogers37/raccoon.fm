@@ -608,7 +608,15 @@ def test_selected_inbox_review(alice, fake, all_present):
         assert pending_rows() == pending
         assert fake.playlist(TARGET) == target_saved
         assert fake.playlist(ARCHIVE) == collection_before
+        # Recover the failed step from a fresh Workshop read before retrying.
+        reopened = alice.ok("get", f"/workshop/{TARGET}")["pending_source_save"]
+        assert reopened["key"] == save_key and reopened["tasks"] == [task]
+        child, = reopened["children"]
+        assert child["key"] == cleanup_key and child["operation"]["id"] == rejected["id"]
+        assert child["operation"]["state"] == "failed"
+        body = reopened["tasks"][0]["body"]
         assert alice.ok("get", context_path)["raid"] == review
+        assert attempts_since_review() == expected_attempts
         headers = {**headers, "Idempotency-Key": "selected-inbox-retry"}
 
     completed = alice.write(finalize, json=body, headers=headers)
