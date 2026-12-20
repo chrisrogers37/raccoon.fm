@@ -49,7 +49,10 @@ export function GroupActions({
   const showEnd = selection.active !== selection.keys.at(-1);
   function choose() {
     setView("choose");
-    requestAnimationFrame(() => focus(bar.current?.querySelector("[data-group-move]")));
+    requestAnimationFrame(() => focus(
+      bar.current?.querySelector("[data-group-move]:enabled") ??
+      bar.current?.querySelector("button:enabled"),
+    ));
   }
   function applied(plan: Move) {
     const text = `Moved ${count} to ${plan.start}${count > 1 ? "–" + plan.end : ""} of ${plan.rows.length}.`;

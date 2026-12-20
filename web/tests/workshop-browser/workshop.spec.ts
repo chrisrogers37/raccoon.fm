@@ -1714,6 +1714,17 @@ test.describe("numeric group touch controls", () => {
     await page.keyboard.press("Escape");
     await expect(rows.nth(3).locator("[data-row-actions]")).toBeFocused();
     await expect(page.locator(".sh-workshop-drag")).toHaveCount(12);
+
+    await button("Select tracks").tap();
+    const anchor = rows.nth(3).getByRole("checkbox");
+    await anchor.tap();
+    await anchor.tap();
+    await expect(checked).toHaveCount(0);
+    await button("Select through").press("Enter");
+    await expect(button("Cancel")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(button("Select through")).toBeFocused();
+    await button("Clear selection").tap();
     await expect(button("Undo move")).toHaveCount(0);
     expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
   });
