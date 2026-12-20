@@ -27,6 +27,7 @@ type Slot = {
   incomplete: boolean;
   editedAt?: number;
 };
+type CorruptSlot = { revision: number; corrupt: true };
 type Failure = { kind: "off" | "conflict" | "invalid" | "unavailable" | "incomplete" };
 type WriteResult = Failure | { kind: "committed"; version: Version };
 type ReadResult = Failure | { kind: "empty" | "staged-only" | "unverified"; version: Version } | {
@@ -54,18 +55,19 @@ function consent(value: unknown): Consent | null {
 
 const empty = (revision: number): Slot => ({ revision, order: null, incomplete: false });
 
-function readSlot(value: unknown): Slot {
+function readSlot(value: unknown): Slot | CorruptSlot {
   if (value === undefined) return empty(0);
-  if (!record(value) || !id(value.revision) || typeof value.incomplete !== "boolean" ||
+  if (!record(value) || !id(value.revision)) throw new Error("Invalid local order revision");
+  if (typeof value.incomplete !== "boolean" ||
       (value.order === null
         ? (value.incomplete ? !count(value.editedAt) : value.editedAt !== undefined)
         : !isStoredOrder(value.order) || !count(value.editedAt) ||
           value.order.generation !== value.revision - Number(value.incomplete)))
-    throw new Error("Invalid local order");
+    return { revision: value.revision, corrupt: true };
   return value as Slot;
 }
 
-function nextRevision(slot: Slot) {
+function nextRevision(slot: Pick<Slot, "revision">) {
   if (!id(slot.revision + 1)) throw new Error("Checkpoint revision exhausted");
   return slot.revision + 1;
 }
@@ -154,7 +156,7 @@ export function checkpointStore(
   }
 
   async function access(playlistId: string, change?: Change): Promise<
-    Failure | { kind: "slot"; slot: Slot; version: Version }
+    Failure | { kind: "slot"; slot: Slot | CorruptSlot; version: Version }
   > {
     if (!current()) return { kind: "off" };
     if (!playlistId.trim() || playlistId.length > 255) return { kind: "invalid" };
@@ -167,7 +169,7 @@ export function checkpointStore(
       let slot = readSlot(await readRequest(orders.get(address)));
       if (!current()) return "off";
       const time = now();
-      if (slot.editedAt !== undefined) {
+      if (!("corrupt" in slot) && slot.editedAt !== undefined) {
         if (time < slot.editedAt) return "invalid";
         if (time - slot.editedAt >= lifetime) {
           slot = empty(nextRevision(slot));
@@ -181,6 +183,7 @@ export function checkpointStore(
             expected.revision !== slot.revision) return "conflict";
         const revision = nextRevision(slot);
         if (change.kind === "delete") slot = empty(revision);
+        else if ("corrupt" in slot) return "invalid";
         else if (slot.incomplete) return "incomplete";
         else if (change.kind === "stage") {
           slot = { revision, order: slot.order, incomplete: true, editedAt: slot.editedAt ?? time };
@@ -207,6 +210,7 @@ export function checkpointStore(
       const entry = await access(playlistId);
       if (entry.kind !== "slot") return entry;
       const { slot, version } = entry;
+      if ("corrupt" in slot) return { kind: "unverified", version };
       if (!slot.order) return { kind: slot.incomplete ? "staged-only" : "empty", version };
       const rows = await restoreStoredOrder(slot.order, {
         scope: { ...owner!, playlistId }, baseline, snapshot, generation: slot.order.generation,

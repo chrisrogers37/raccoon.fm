@@ -73,12 +73,15 @@ async function tab(context, changes = {}, size = 555) {
       const { rows, ...header } = await read(id);
       return rows ? { ...header, sources: commitSources(baseline, rows).sources } : header;
     };
-    window.dump = async () => {
+    window.openCheckpointDb = () => {
       const request = indexedDB.open("raccoon.fm.workshop.checkpoints");
-      const db = await new Promise((resolve, reject) => {
+      return new Promise((resolve, reject) => {
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
       });
+    };
+    window.dump = async () => {
+      const db = await openCheckpointDb();
       const all = {};
       const tx = db.transaction(["orders", "consent"]);
       for (const name of ["orders", "consent"]) {
@@ -292,6 +295,38 @@ test("a staged-only marker or changed baseline permits conditional deletion with
   assert.deepEqual(changed, { kind: "unverified", version: written.version });
   assert.equal((await a.evaluate(v => store.deleteNow("fixture-target", v), changed.version)).kind, "committed");
   assert.equal((await a.evaluate(() => inspect())).kind, "empty");
+});
+
+test("Delete now discards a corrupt checkpoint only at the current version and fences stale writes", async t => {
+  const a = await tab(await isolated(t));
+  const initial = await optIn(a);
+  const saved = await a.evaluate(version => write(version), initial);
+  const key = (await a.evaluate(() => dump())).ordersKeys[0];
+  await a.evaluate(async key => {
+    const db = await openCheckpointDb();
+    try {
+      const tx = db.transaction("orders", "readwrite");
+      const orders = tx.objectStore("orders");
+      const get = orders.get(key);
+      get.onsuccess = () => orders.put({
+        ...get.result, order: { ...get.result.order, sources: ["malformed"] },
+      }, key);
+      await new Promise((resolve, reject) => {
+        tx.oncomplete = resolve;
+        tx.onabort = () => reject(tx.error);
+      });
+    } finally {
+      db.close();
+    }
+  }, key);
+  const reply = await a.evaluate(() => read());
+  assert.deepEqual(reply, { kind: "unverified", version: saved.version });
+  assert.equal((await a.evaluate(v => store.deleteNow("fixture-target", v), initial)).kind, "conflict");
+  assert.equal((await a.evaluate(v => write(v), reply.version)).kind, "invalid");
+  assert.equal((await a.evaluate(v => store.deleteNow("fixture-target", v), reply.version)).kind, "committed");
+  assert.equal((await a.evaluate(v => write(v), reply.version)).kind, "conflict");
+  assert.equal((await a.evaluate(() => read())).kind, "empty");
+  assert.equal((await a.evaluate(() => dump())).orders[0].order, null);
 });
 
 test("aborting checkpoint 14 keeps checkpoint 13, and missing storage or locks never falls back", async t => {
