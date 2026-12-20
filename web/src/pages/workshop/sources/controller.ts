@@ -1192,7 +1192,7 @@ export function createSourcesController(
           label: x.label,
           source: null,
           operationId: x.operationId,
-          status: x.phase === "refused" ? ("failed" as const) : x.phase,
+          status: x.phase,
         })),
     ];
   }
