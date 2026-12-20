@@ -48,11 +48,16 @@ def _review_and_send(page):
     _panel(page).get_by_role("button", name="Save to Spotify", exact=True).click()
 
 
+def _expect_saved(page):
+    operation = page.get_by_role("region", name="Retained operation")
+    expect(operation.get_by_text("Saved to Spotify", exact=True)).to_be_visible(timeout=45000)
+
+
 def _save_and_wait(page):
     with page.expect_response(lambda response: response.url == COMMIT) as reply:
         _review_and_send(page)
     assert reply.value.status == 202
-    expect(page.get_by_text("Playlist saved to Spotify!", exact=True).first).to_be_visible(timeout=45000)
+    _expect_saved(page)
 
 
 def _writes(fake, cursor):
@@ -153,7 +158,7 @@ def test_workshop_save_still_works_when_browser_storage_is_denied_before_opt_in(
         with page.expect_response(lambda response: response.url == COMMIT) as reply:
             save.click()
         assert reply.value.status == 202
-        expect(page.get_by_text("Playlist saved to Spotify!", exact=True).first).to_be_visible(timeout=45000)
+        _expect_saved(page)
         assert fake.uris(TARGET) == desired
         assert len(_writes(fake, cursor)) == 1
     finally:
@@ -175,7 +180,11 @@ def test_workshop_browser_save_fence_survives_lost_admission_reply(
         expect(page.get_by_text("Draft kept on this browser for 7 days.", exact=True)).to_be_visible()
         baseline, desired = fake.uris(TARGET), _uris(page)
         cursor = len(fake.calls())
-        admissions = []
+        admissions, posts = [], []
+
+        def record_commit(request):
+            if request.url == COMMIT and request.method == "POST":
+                posts.append(request)
 
         def lose_reply(route):
             if accepted:
@@ -187,7 +196,8 @@ def test_workshop_browser_save_fence_survives_lost_admission_reply(
                 admissions.append(operation_id)
             route.fulfill(status=502, content_type="text/plain", body="Harness dropped the admission reply")
 
-        page.route(COMMIT, lose_reply)
+        page.on("request", record_commit)
+        page.route(COMMIT, lose_reply, times=1)
         with page.expect_response(lambda response: response.url == COMMIT, timeout=60000) as reply:
             _review_and_send(page)
         assert reply.value.status == 502
@@ -196,6 +206,7 @@ def test_workshop_browser_save_fence_survives_lost_admission_reply(
         else:
             page.close()
             page = visit.context.new_page()
+            page.on("request", record_commit)
             if outcome == "uncertain-sources-offline":
                 page.route("**/raid-status", lambda route: route.fulfill(status=503, json={
                     "success": False,
@@ -213,13 +224,14 @@ def test_workshop_browser_save_fence_survives_lost_admission_reply(
             expect(page.get_by_role("button", name="Reload Workshop", exact=True)).to_be_visible()
             expect(page.get_by_text("The earlier submission remains uncertain.", exact=False)).to_be_visible()
             record_property("fake_spotify_write_attempts", len(_writes(fake, cursor)))
+            assert len(posts) == 1
             assert not _writes(fake, cursor)
             return
         if accepted:
             panel = _open_preferences(page)
             expect(panel.get_by_text("Browser recovery is on for this sign-in.", exact=True)).to_be_visible()
             close_tool(page)
-            assert len(admissions) == 1
+            assert len(admissions) == len(posts) == 1
             assert fake.uris(TARGET) == desired
             observed = len(_writes(fake, cursor))
             assert observed == 1
@@ -227,25 +239,23 @@ def test_workshop_browser_save_fence_survives_lost_admission_reply(
             expect(page.get_by_text("Draft kept on this browser for 7 days.", exact=True)).to_be_visible()
             next_order = _uris(page)
             _save_and_wait(page)
-            assert fake.uris(TARGET) == next_order and len(_writes(fake, cursor)) == 2
+            assert fake.uris(TARGET) == next_order and len(_writes(fake, cursor)) == len(posts) == 2
         else:
             expect(page.get_by_text("The earlier submission remains uncertain.", exact=False)).to_be_visible()
             expect(page.get_by_role("button", name="Delete now", exact=True)).to_have_count(0)
             assert fake.uris(TARGET) == baseline
             assert not _writes(fake, cursor)
-            posts = []
-            page.on("request", lambda request: posts.append(request) if request.url == COMMIT else None)
             _move_last_to_front(page)
             _review_and_send(page)
             expect(_panel(page).get_by_text("This save was not sent.", exact=False)).to_be_visible()
-            assert not posts
+            assert len(posts) == 1
             close_tool(page)
             # A distinct target-only edit can use the ordinary provider preflight.
             _move(page, draft_rows(page).first, 2)
             unrelated = _uris(page)
             assert unrelated != desired and unrelated != baseline
             _save_and_wait(page)
-            assert fake.uris(TARGET) == unrelated and len(_writes(fake, cursor)) == 1 and len(posts) == 1
+            assert fake.uris(TARGET) == unrelated and len(_writes(fake, cursor)) == 1 and len(posts) == 2
         record_property("fake_spotify_write_attempts", len(_writes(fake, cursor)))
     finally:
         visit.close()
@@ -313,6 +323,10 @@ def test_workshop_browser_draft_keeps_the_earlier_order_after_archive_staging(
         _move_last_to_front(page)
         expect(page.get_by_text("Draft kept on this browser for 7 days.", exact=True)).to_be_visible()
         earlier = _uris(page)
+        # Moving the track leaves its actions open. The shared removal gesture opens them from closed.
+        actions = draft_rows(page).first.locator("[data-row-actions]")
+        expect(actions).to_have_attribute("aria-expanded", "true")
+        actions.click()
         _remove_and_archive(page)
         expect(page.get_by_text("Earlier draft kept on this browser.", exact=False)).to_be_visible()
         page.close()
