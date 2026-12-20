@@ -58,6 +58,26 @@ async function tab(context, changes = {}, size = 555) {
     window.active = proof;
     window.time = start;
     window.createStore = (check = () => active) => checkpointStore(active, check, () => time);
+    window.connectEditor = async () => {
+      const { createCheckpointSession } = await import("/src/pages/workshop/core/checkpoint-session.ts");
+      const state = { baseline, working: baseline, baselineSnapshotId: "fixture-snapshot",
+        staging: [], sourceError: "", revision: 0 };
+      Date.now = () => time;
+      const editor = createCheckpointSession("fixture-target", () => state, () => state.working !== baseline);
+      const disconnect = editor.connect(proof, () => active);
+      window.editor = editor;
+      window.cleanEditor = () => { state.working = baseline; };
+      window.edit = () => {
+        state.working = moveOccurrence(baseline, baseline[2].key, 1);
+        state.revision++;
+        editor.capture(false, baseline[2].key);
+      };
+      window.fenceEditor = (key, independent = async () => false) => {
+        const desired = state.working.map(row => row.uri);
+        return editor.fence(key, { track_uris: desired }, desired, () => true, independent);
+      };
+      window.disconnectEditor = disconnect;
+    };
     window.store = createStore();
     window.read = (id = "fixture-target", snapshot = "fixture-snapshot", adapter = store) =>
       adapter.read(id, baseline, snapshot);
@@ -538,4 +558,77 @@ test("a save fence survives tab close, protects the earlier order, and settles o
   }, { earlier, proof });
   assert.equal(settled.kind, "committed");
   assert.equal((await b.evaluate(() => inspect())).kind, "empty");
+});
+
+test("an editor drops its in-memory fence after another tab settles that revision", async t => {
+  const context = await isolated(t);
+  const a = await tab(context, {}, 3);
+  await optIn(a);
+  await a.evaluate(() => connectEditor());
+  await a.waitForFunction(() => editor.getSnapshot().mode === "ready");
+  await a.evaluate(() => edit());
+  await a.waitForFunction(() => editor.getSnapshot().mode === "kept");
+  assert.equal(await a.evaluate(() => fenceEditor("original")), true);
+
+  const b = await tab(context, {}, 3);
+  const pending = await b.evaluate(() => read());
+  assert.equal(pending.submission.key, "original");
+  await a.evaluate(() => cleanEditor());
+  const settled = await b.evaluate(({ version }) =>
+    store.resolveSubmission("fixture-target", version, true), pending);
+  assert.equal(settled.kind, "committed");
+  await a.evaluate(() => editor.resolve("original", true));
+  await a.waitForFunction(() => editor.getSnapshot().mode === "ready");
+  await a.evaluate(() => edit());
+  await a.waitForFunction(() => editor.getSnapshot().mode === "kept");
+  assert.equal(await a.evaluate(() => fenceEditor("second")), true);
+  assert.equal((await b.evaluate(() => read())).submission.key, "second");
+});
+
+test("storage loss after consent protects a witnessed copy and allows a witnessed empty slot", async t => {
+  for (const kept of [false, true]) {
+    const context = await isolated(t);
+    const page = await tab(context, {}, 3);
+    await optIn(page);
+    await page.evaluate(() => connectEditor());
+    await page.waitForFunction(() => editor.getSnapshot().mode === "ready");
+    if (kept) {
+      await page.evaluate(() => edit());
+      await page.waitForFunction(() => editor.getSnapshot().mode === "kept");
+    }
+    assert.equal(await page.evaluate(async () => {
+      Object.defineProperty(window, "indexedDB", { value: undefined });
+      return fenceEditor("probe");
+    }), !kept);
+  }
+});
+
+test("a marker replacement during independent preflight blocks a second dispatch", async t => {
+  const context = await isolated(t);
+  const a = await tab(context, {}, 3);
+  const empty = await optIn(a);
+  const { version: order } = await a.evaluate(version => write(version), empty);
+  const original = { key: "original", digest: "a".repeat(64), orderDigest: "b".repeat(64) };
+  const { version: marker } = await a.evaluate(({ order, original }) =>
+    store.fence("fixture-target", order, original), { order, original });
+
+  const b = await tab(context, {}, 3);
+  await b.evaluate(() => connectEditor());
+  await b.waitForFunction(() => editor.getSnapshot().mode === "review");
+  await b.evaluate(() => {
+    edit();
+    window.preflight = false;
+    window.dispatch = fenceEditor("independent", () => new Promise(resolve => {
+      window.allow = resolve;
+      window.preflight = true;
+    }));
+  });
+  await b.waitForFunction(() => preflight);
+  const changed = await a.evaluate(async marker => {
+    const { version } = await store.resolveSubmission("fixture-target", marker, false);
+    return store.fence("fixture-target", version, { key: "replacement", digest: "c".repeat(64) });
+  }, marker);
+  assert.equal(changed.kind, "committed");
+  assert.equal(await b.evaluate(() => { allow(true); return dispatch; }), false);
+  assert.equal((await a.evaluate(() => read())).submission.key, "replacement");
 });

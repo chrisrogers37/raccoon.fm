@@ -354,7 +354,9 @@ export function createWorkshopFixtures(scenario: string) {
         success: true,
         representable: true,
         current_track_uris: order,
-        ...(scenario === "workshop-section" && { snapshot_id: `fixture-${url.split("/")[3]}-initial` }),
+        ...((scenario === "workshop-section" || new Headers(init?.headers).has("X-Spotify-Grant-Scope")) && {
+          snapshot_id: `fixture-${url.split("/")[3]}-${desired === null ? "initial" : "saved"}`,
+        }),
         recovery_blocked: scenario === "workshop-hold",
         current_tracks: observed.map(({ artist_urls: _urls, ...track }) => track),
         loaded_at: scenario === "workshop-overview"

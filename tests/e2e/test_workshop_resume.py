@@ -19,10 +19,14 @@ CURRENT = api_path(f"/workshop/{TARGET}/current-state")
 COMMIT = APP + api_path(f"/workshop/{TARGET}/commit")
 
 
-def _move_last_to_front(page):
-    draft_rows(page).last.locator("[data-row-actions]").click()
-    page.get_by_label("Move to position", exact=True).fill("1")
+def _move(page, row, position):
+    row.locator("[data-row-actions]").click()
+    page.get_by_label("Move to position", exact=True).fill(str(position))
     page.get_by_role("button", name="Move", exact=True).click()
+
+
+def _move_last_to_front(page):
+    _move(page, draft_rows(page).last, 1)
 
 
 def _enable_recovery(page):
@@ -33,6 +37,17 @@ def _enable_recovery(page):
 def _review_and_send(page):
     _review(page)
     _panel(page).get_by_role("button", name="Save to Spotify", exact=True).click()
+
+
+def _save_and_wait(page):
+    with page.expect_response(lambda response: response.url == COMMIT) as reply:
+        _review_and_send(page)
+    assert reply.value.status == 202
+    expect(page.get_by_text("Playlist saved to Spotify!", exact=True).first).to_be_visible(timeout=45000)
+
+
+def _writes(fake, cursor):
+    return [call for call in fake.calls()[cursor:] if not call["operation"].startswith("GET ")]
 
 
 @pytest.mark.parametrize("older_api", [False, True], ids=["fresh-proof", "older-api"])
@@ -82,7 +97,7 @@ def test_workshop_browser_order_reopens_without_provider_writes(
 
         # A legacy client still receives the same current-state contract.
         assert "recovery_blocked" not in alice.ok("get", f"/workshop/{TARGET}/current-state")
-        attempts = [call for call in fake.calls()[cursor:] if not call["operation"].startswith("GET ")]
+        attempts = _writes(fake, cursor)
         record_property("fake_spotify_write_attempts_after_close", len(attempts))
         assert not attempts
         assert fake.uris(TARGET) == baseline
@@ -105,10 +120,7 @@ def test_workshop_save_still_works_when_browser_storage_is_denied_before_opt_in(
         _move_last_to_front(page)
         desired = _uris(page)
         assert desired != fake.uris(TARGET)
-        with page.expect_response(lambda response: response.url == COMMIT) as reply:
-            _review_and_send(page)
-        assert reply.value.status == 202
-        expect(page.get_by_text("Playlist saved to Spotify!", exact=True).first).to_be_visible(timeout=45000)
+        _save_and_wait(page)
         assert fake.uris(TARGET) == desired
     finally:
         visit.close()
@@ -152,29 +164,22 @@ def test_workshop_browser_save_fence_survives_lost_admission_reply(
         expect(check).to_be_visible()
         expect(page.get_by_role("button", name="Resume draft", exact=True)).to_have_count(0)
         check.click()
-
-        def writes():
-            return [call for call in fake.calls()[cursor:] if not call["operation"].startswith("GET ")]
-
         if accepted:
             expect(page.get_by_text("Browser recovery is on for this sign-in.", exact=True)).to_be_visible()
             assert len(admissions) == 1
             assert fake.uris(TARGET) == desired
-            observed = len(writes())
+            observed = len(_writes(fake, cursor))
             assert observed == 1
             _move_last_to_front(page)
             expect(page.get_by_text("Draft kept on this browser for 7 days.", exact=True)).to_be_visible()
             next_order = _uris(page)
-            with page.expect_response(lambda response: response.url == COMMIT) as new_reply:
-                _review_and_send(page)
-            assert new_reply.value.status == 202
-            expect(page.get_by_text("Playlist saved to Spotify!", exact=True).first).to_be_visible(timeout=45000)
-            assert fake.uris(TARGET) == next_order and len(writes()) == 2
+            _save_and_wait(page)
+            assert fake.uris(TARGET) == next_order and len(_writes(fake, cursor)) == 2
         else:
             expect(page.get_by_text("The earlier submission remains uncertain.", exact=False)).to_be_visible()
             expect(page.get_by_role("button", name="Delete now", exact=True)).to_have_count(0)
             assert fake.uris(TARGET) == baseline
-            assert not writes()
+            assert not _writes(fake, cursor)
             posts = []
             page.on("request", lambda request: posts.append(request) if request.url == COMMIT else None)
             _move_last_to_front(page)
@@ -183,17 +188,12 @@ def test_workshop_browser_save_fence_survives_lost_admission_reply(
             assert not posts
             close_tool(page)
             # A distinct target-only edit can use the ordinary provider preflight.
-            draft_rows(page).first.locator("[data-row-actions]").click()
-            page.get_by_label("Move to position", exact=True).fill("2")
-            page.get_by_role("button", name="Move", exact=True).click()
+            _move(page, draft_rows(page).first, 2)
             unrelated = _uris(page)
             assert unrelated != desired and unrelated != baseline
-            with page.expect_response(lambda response: response.url == COMMIT) as new_reply:
-                _review_and_send(page)
-            assert new_reply.value.status == 202
-            expect(page.get_by_text("Playlist saved to Spotify!", exact=True).first).to_be_visible(timeout=45000)
-            assert fake.uris(TARGET) == unrelated and len(writes()) == 1 and len(posts) == 1
-        record_property("fake_spotify_write_attempts", len(writes()))
+            _save_and_wait(page)
+            assert fake.uris(TARGET) == unrelated and len(_writes(fake, cursor)) == 1 and len(posts) == 1
+        record_property("fake_spotify_write_attempts", len(_writes(fake, cursor)))
     finally:
         visit.close()
 
@@ -222,10 +222,7 @@ def test_workshop_confirmed_refusal_preserves_the_current_browser_draft(fake, re
         expect(page.get_by_text("Draft kept on this browser for 7 days.", exact=True)).to_be_visible()
         assert _uris(page) == desired and fake.uris(TARGET) == unchanged
 
-        with page.expect_response(lambda response: response.url == COMMIT) as reply:
-            _review_and_send(page)
-        assert reply.value.status == 202
-        expect(page.get_by_text("Playlist saved to Spotify!", exact=True).first).to_be_visible(timeout=45000)
+        _save_and_wait(page)
         assert fake.uris(TARGET) == desired
     finally:
         visit.close()
@@ -246,7 +243,7 @@ def test_workshop_browser_draft_keeps_the_earlier_order_after_archive_staging(
         expect(page.get_by_text("Draft kept on this browser for 7 days.", exact=True)).to_be_visible()
         earlier = _uris(page)
         _remove_and_archive(page)
-        expect(page.get_by_text("Only the earlier order can be kept.", exact=False)).to_be_visible()
+        expect(page.get_by_text("Earlier draft kept on this browser.", exact=False)).to_be_visible()
         page.close()
 
         page = visit.context.new_page()
@@ -259,6 +256,47 @@ def test_workshop_browser_draft_keeps_the_earlier_order_after_archive_staging(
         expect(draft_rows(page)).to_have_count(len(earlier))
         expect(draft_rows(page).first.locator("[data-row-actions]")).to_be_focused()
         assert _uris(page) == earlier and fake.uris(TARGET) == baseline
-        assert not [call for call in fake.calls()[cursor:] if not call["operation"].startswith("GET ")]
+        assert not _writes(fake, cursor)
+    finally:
+        visit.close()
+
+
+def test_workshop_terminal_no_write_keeps_browser_draft(alice, fake, recovery_browser):
+    visit = Visit(recovery_browser, "desktop")
+    try:
+        visit.log_in()
+        page = visit.page
+        page.goto(WORKSHOP)
+        _enable_recovery(page)
+        baseline = fake.uris(TARGET)
+        _move_last_to_front(page)
+        expect(page.get_by_text("Draft kept on this browser for 7 days.", exact=True)).to_be_visible()
+        desired = _uris(page)
+        newer = baseline[1:] + baseline[:1]
+        assert newer != desired
+
+        def change_spotify_after_review(route):
+            alice.write(f"/workshop/{TARGET}/commit", json={
+                "baseline_track_uris": baseline, "track_uris": newer,
+            })
+            accepted = route.fetch()
+            assert accepted.status == 202
+            operation = alice.wait_operation(accepted.headers["location"], accepted.json()["operation_id"])
+            assert operation["state"] == "failed"
+            assert operation["result"]["target_status"] == "not_written"
+            assert operation["result"]["confirmed_batches"] == 0
+            route.fulfill(response=accepted)
+
+        page.route(COMMIT, change_spotify_after_review, times=1)
+        cursor = len(fake.calls())
+        with page.expect_response(lambda response: response.url == COMMIT, timeout=60000):
+            _review_and_send(page)
+        refusal = _panel(page).get_by_text("Spotify changed since this draft was loaded.", exact=False).first
+        expect(refusal).to_be_visible()
+        close_tool(page)
+        expect(page.get_by_text("Draft kept on this browser for 7 days.", exact=True)).to_be_visible()
+        assert _uris(page) == desired and fake.uris(TARGET) == newer
+        assert len(_writes(fake, cursor)) == 1
+        _review(page)
     finally:
         visit.close()

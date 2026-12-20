@@ -64,6 +64,28 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
   async function read(active: Store, baseline = state().baseline, snapshot = state().baselineSnapshotId) {
     return active.read(playlist, baseline, snapshot);
   }
+  function observe(entry: Entry) {
+    // The conditional revision is authoritative even if another tab settles
+    // the request before this editor receives its original operation receipt.
+    if (submission && !sameCheckpoint(submission.version, entry.version)) submission = null;
+    if (version && !sameCheckpoint(version, entry.version) && dirty()) {
+      ownsVersion = false;
+      retained = entry.kind !== "empty";
+      version = entry.version;
+      set({ mode: entry.kind === "submission" ? "review" : "warning", entry,
+        message: "Another tab changed the browser draft. Your current edits are still in this tab." });
+      return;
+    }
+    if (entry.kind === "empty" && !ownsVersion && dirty() && version) return;
+    if (ownsVersion && version && sameCheckpoint(version, entry.version)) {
+      if (submission || entry.kind === "submission") set({ mode: "review", entry });
+      else if (incomplete) warn("Only the earlier order is kept. Source changes stay in this tab.");
+      else if (retained) set({ mode: "kept", entry, ...(view.covered !== undefined && { covered: view.covered }) });
+      else set({ mode: "ready" });
+      return;
+    }
+    install(entry);
+  }
   async function open(active: Store, enable = false) {
     await afterWrites(async () => {
       if (store !== active) return;
@@ -86,23 +108,7 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
         warn("The saved browser order could not be checked. Check it again before saving.");
         return;
       }
-      if (version && !sameCheckpoint(version, entry.version) && dirty()) {
-        ownsVersion = false;
-        retained = entry.kind !== "empty";
-        version = entry.version;
-        set({ mode: entry.kind === "submission" ? "review" : "warning", entry,
-          message: "Another tab changed the browser draft. Your current edits are still in this tab." });
-        return;
-      }
-      if (entry.kind === "empty" && !ownsVersion && dirty() && version) return;
-      if (ownsVersion && version && sameCheckpoint(version, entry.version)) {
-        if (submission || entry.kind === "submission") set({ mode: "review", entry });
-        else if (incomplete) warn("Only the earlier order is kept. Source changes stay in this tab.");
-        else if (retained) set({ mode: "kept", entry, ...(view.covered !== undefined && { covered: view.covered }) });
-        else set({ mode: "ready" });
-        return;
-      }
-      install(entry);
+      observe(entry);
     });
   }
   function connect(proof: BrowserProof, current: () => BrowserProof | null) {
@@ -128,10 +134,11 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
     const ticket = ++editTicket;
     const mixed = unsupported || !!sourceError || staging.length > 0;
     const focusSlot = key === undefined ? -1 : working.findIndex(row => row.key === key);
-    if (mixed) warn("Only the earlier order can be kept. Inbox and Archive changes stay in this tab.");
+    if (mixed) warn("Inbox and Archive changes stay in this tab.");
     else if (!incomplete || replaceEarlier) set({ mode: "checking" });
     void afterWrites(async () => {
       if (store !== active || !version || !ownsVersion || (incomplete && !replaceEarlier)) return;
+      const hadOrder = retained && (!incomplete || replaceEarlier);
       const result = clean && !mixed
         ? await active.deleteNow(playlist, version)
         : mixed ? await active.markIncomplete(playlist, version)
@@ -145,7 +152,9 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
         incomplete = mixed;
         replaceEarlier = false;
         if (store !== active || (!mixed && ticket !== editTicket)) return;
-        if (mixed) warn("Only the earlier order can be kept. Inbox and Archive changes stay in this tab.");
+        if (mixed) warn(hadOrder
+          ? "Earlier draft kept on this browser. Inbox and Archive changes stay in this tab."
+          : "Inbox and Archive changes stay in this tab.");
         else if (clean) set({ mode: "ready" });
         else set({ mode: "kept", covered: revision });
         return;
@@ -156,7 +165,9 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
           version = marked.version;
           retained = incomplete = true;
           replaceEarlier = false;
-          if (store === active) warn("These tracks could not be kept. The earlier browser order is preserved.");
+          if (store === active) warn(hadOrder
+            ? "These tracks could not be kept. The earlier browser order is preserved."
+            : "These tracks could not be kept on this browser.");
           return;
         }
       }
@@ -215,18 +226,25 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
       // Recovery is optional until this editor has observed browser consent.
       if (!enabled) return true;
       const active = store;
-      if (!active || !version || submission) return false;
+      if (!version || submission) return false;
+      if (!active) return !retained;
       if (!ownsVersion || !retained) {
         const latest = await read(active);
         if (!valid() || active !== store) return false;
         if (latest.kind === "submission") {
           const { orderDigest } = latest.submission;
-          return orderDigest !== undefined && orderDigest !== await digest(desired) &&
-            await independent() && valid() && active === store;
+          if (orderDigest === undefined || orderDigest === await digest(desired) || !await independent())
+            return false;
+          const confirmed = await read(active);
+          return valid() && active === store && confirmed.kind === "submission" &&
+            sameCheckpoint(latest.version, confirmed.version);
         }
         // A separate editor may save its own reviewed draft. It cannot change
         // another tab's order record or adopt its compare-and-swap version.
-        return "version" in latest;
+        if ("version" in latest) return true;
+        if (latest.kind === "unavailable" && !retained) return true;
+        warn("Browser storage could not verify the kept draft. Restore storage access and check it again.");
+        return false;
       }
       const [requestDigest, orderDigest] = await Promise.all([digest(body), digest(desired)]);
       if (!valid() || active !== store) return false;
@@ -251,6 +269,11 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
         ? { key: view.entry.submission.key, version: view.entry.version } : null);
       if (pending?.key !== key) return;
       const result = await active.resolveSubmission(playlist, pending.version, saved);
+      if (result.kind === "conflict") {
+        const latest = await read(active);
+        if (store === active && "version" in latest) observe(latest);
+        return;
+      }
       if (result.kind !== "committed") return;
       submission = null;
       version = result.version;

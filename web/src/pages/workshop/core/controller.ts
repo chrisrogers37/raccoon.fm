@@ -28,11 +28,12 @@ import {
   spotifyResources,
   admissionUnknown,
   refusedBeforePlaylistWrite,
+  safelySettled,
 } from "../../../operations/admissions.ts";
 import type { AdmissionRequest } from "../../../operations/admissions.ts";
 import type { ApiClient } from "../../../api/client.ts";
 import { terminalOperationStates } from "../../../api/contracts.ts";
-import type { WorkshopTrack } from "../../../api/contracts.ts";
+import type { Operation, WorkshopTrack } from "../../../api/contracts.ts";
 import { confirmedWorkspace } from "../../../auth/workspace.ts";
 import type { SessionStore } from "../../../auth/session-store.ts";
 import {
@@ -88,6 +89,22 @@ type BaselineReplacementListener = (
   previous: WorkshopState["baseline"],
   reason: "reload" | "save",
 ) => void;
+
+function matchesBaseline(
+  current: { tracks: Parameters<typeof sameObservedRows>[0]; snapshot_id?: string | null },
+  captured: Pick<WorkshopState, "baseline" | "baselineSnapshotId">,
+) {
+  return sameObservedRows(current.tracks, captured.baseline) &&
+    (captured.baselineSnapshotId === undefined || captured.baselineSnapshotId === current.snapshot_id);
+}
+
+function verifiedNoWrite(operation: Operation) {
+  if (refusedBeforePlaylistWrite(operation)) return true;
+  const result = targetResult(operation.result);
+  return operation.state === "failed" && operation.result?.success === false &&
+    result?.target_status === "not_written" && result.confirmed_batches === 0 &&
+    safelySettled(operation);
+}
 
 let reviewIssued = 0,
   observationIssued = 0;
@@ -1158,9 +1175,7 @@ export function createWorkshopController(
         const independent = async () => {
           if (review.sourceReview.tasks.length || !valid()) return false;
           const latest = await client.current(grant);
-          return latest.recovery_blocked === false &&
-            sameObservedRows(latest.tracks, captured.baseline) &&
-            (captured.baselineSnapshotId === undefined || captured.baselineSnapshotId === latest.snapshot_id);
+          return latest.recovery_blocked === false && matchesBaseline(latest, captured);
         };
         if (!await checkpoints.fence(review.key, request.body.value, review.body.track_uris, valid, independent) || !valid()) {
           // No admission call has run. Release only this exact marker.
@@ -1490,7 +1505,8 @@ export function createWorkshopController(
     });
     if (commitSaved && !hasRetainedSourceWork() && !receipt.review.staging.length) {
       checkpoints.resolve(receipt.review.key, true);
-    } else if (refusedBeforePlaylistWrite(op)) {
+    } else if (admissions.getSnapshot().get(receipt.review.key)?.relation === "original" &&
+      verifiedNoWrite(op)) {
       checkpoints.resolve(receipt.review.key, false);
     }
   }
@@ -1543,9 +1559,7 @@ export function createWorkshopController(
       if (!valid()) return { message: "Workshop changed while checking the order. Try again." };
       if (current.recovery_blocked !== false)
         return { message: "Review any open save results or playlist holds before resuming." };
-      if (!sameObservedRows(current.tracks, captured.baseline) ||
-          (captured.baselineSnapshotId !== undefined &&
-            captured.baselineSnapshotId !== current.snapshot_id))
+      if (!matchesBaseline(current, captured))
         return { message: "Spotify’s order changed. The browser order is still kept for inspection." };
       const verified = await session.revalidate(signal, valid);
       if (!verified?.signed_in || !valid())
@@ -1577,7 +1591,7 @@ export function createWorkshopController(
       const operation = await api.getOperation(id);
       if (signal.aborted || !accessConfirmed() || operation.kind !== "workshop_commit" ||
           !operation.targets.includes(playlistId)) return null;
-      if (refusedBeforePlaylistWrite(operation)) {
+      if (verifiedNoWrite(operation)) {
         checkpoints.resolve(submission.key, false);
       } else if (operation.state === "succeeded" && operation.result?.success === true) {
         const result = targetResult(operation.result);
