@@ -1,3 +1,4 @@
+import type { CheckpointSourceState } from "../CheckpointRecovery";
 import { useEffect } from "react";
 import type {ReactNode} from 'react';
 import { TaskProvider } from "../../../components/tasks/TaskPanel";
@@ -74,12 +75,12 @@ export function ToolsWorkshopPage({
   controller,
   tools = workshopTools,
   children,
-  checkpointReady,
+  checkpointSources,
 }: {
   controller: WorkshopController;
   tools?: readonly WorkshopTool[];
   children?: ReactNode;
-  checkpointReady?: boolean | undefined;
+  checkpointSources?: CheckpointSourceState | undefined;
 }) {
   const failed = useWorkshop(controller).phase === "error";
   useEffect(() => {
@@ -89,7 +90,7 @@ export function ToolsWorkshopPage({
   return (
     <>
       <LockBootstrapNotice controller={controller} />
-      <WorkshopPage controller={controller} tools={tools} checkpointReady={checkpointReady ?? true}>{children}</WorkshopPage>
+      <WorkshopPage controller={controller} tools={tools} checkpointSources={checkpointSources ?? "ready"}>{children}</WorkshopPage>
     </>
   );
 }

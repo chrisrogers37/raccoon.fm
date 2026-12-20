@@ -6,6 +6,7 @@ import { Button } from "../../../components/ui/controls";
 import { TaskProvider, useTasks } from "../../../components/tasks/TaskPanel";
 import { useRetry } from "../tools/hooks";
 import { ToolsWorkshopPage, workshopTools } from "../tools";
+import type { CheckpointSourceState } from "../CheckpointRecovery";
 import type { WorkshopController } from "../core/controller";
 import type { WorkshopTool } from "../workspace";
 import { useWorkshop, useWorkshopWorkspace } from "../workspace";
@@ -139,17 +140,18 @@ function CombinedPage({
   useWorkshop(c);
   const accessConfirmed = c.accessConfirmed();
   const [source, setSource] = useState<SourcesController | null>(null),
-    [sourceReady, setSourceReady] = useState(false),
+    [sourceState, setSourceState] = useState<CheckpointSourceState>("loading"),
     [query] = useSearchParams();
   useEffect(() => {
     const value = getSourcesController(c);
     setSource(value);
-    const syncReady = () => {
+    const syncSourceState = () => {
       const { pair, status, pending } = value.getSnapshot();
-      setSourceReady([pair.phase, status.phase, pending.phase].every(phase => phase === "ready"));
+      const phases = [pair.phase, status.phase, pending.phase];
+      setSourceState(phases.includes("error") ? "error" : phases.every(phase => phase === "ready") ? "ready" : "loading");
     };
-    const unsubscribe = value.subscribe(syncReady);
-    void value.initialize({ inboxHandoff: inbox }).then(syncReady);
+    const unsubscribe = value.subscribe(syncSourceState);
+    void value.initialize({ inboxHandoff: inbox }).then(syncSourceState);
     return () => { unsubscribe(); };
   }, [c, inbox]);
   const setup = query.get("setup");
@@ -157,7 +159,7 @@ function CombinedPage({
     <>
       {accessConfirmed && <SourceAnnouncements controller={c} />}
       {accessConfirmed && <SourceBootstrap controller={c} />}
-      <ToolsWorkshopPage controller={c} tools={allWorkshopTools} checkpointReady={sourceReady}>
+      <ToolsWorkshopPage controller={c} tools={allWorkshopTools} checkpointSources={sourceState}>
         {accessConfirmed && <RetainedRestorationTasks />}
         {inbox && <InboxDeepLink />}
         {!inbox && setup && ["raids", "archive", "rotation"].includes(setup) && (

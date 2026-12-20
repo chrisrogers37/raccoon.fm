@@ -44,7 +44,13 @@ export function CheckpointPreference({ c }: { c: WorkshopController }) {
   return null;
 }
 
-export function CheckpointRecovery({ c, ready }: { c: WorkshopController; ready: boolean }) {
+export type CheckpointSourceState = "loading" | "ready" | "error";
+
+export function CheckpointRecovery({ c, sourceState }: {
+  c: WorkshopController;
+  sourceState: CheckpointSourceState;
+}) {
+  const ready = sourceState === "ready";
   const { session: store } = useServices();
   const authority = useProofReadAuthority();
   const view = useCheckpointView(c);
@@ -138,7 +144,7 @@ export function CheckpointRecovery({ c, ready }: { c: WorkshopController; ready:
   if (entry?.kind === "unverified") status = "The browser order could not be matched to this Spotify version.";
   if (entry?.kind === "staged-only") status = "No earlier order was kept. Check Inbox and Archive separately.";
   if (operation) status = "An earlier save still needs verification. You can review a different order while this draft stays protected.";
-  const needsSources = !ready && !!(order || operation);
+  const needsSources = sourceState === "error" && !!(order || operation);
   const edits = order ? describeEdits(c.getSnapshot().baseline, order.rows) : null;
 
   if (!(status || order || expected || operation || message)) return null;

@@ -37,7 +37,7 @@ import {
 import { NamedDrafts } from "./NamedDrafts";
 import { HoldReviewLink, PlaylistHold } from "./PlaylistHold";
 import { PlaylistPicker } from "./PlaylistPicker";
-import { CheckpointPreference, CheckpointRecovery } from "./CheckpointRecovery";
+import { CheckpointPreference, CheckpointRecovery, type CheckpointSourceState } from "./CheckpointRecovery";
 import { useDraftDecision } from "./DraftDecision";
 import "./workshop.css";
 const noTools: readonly WorkshopTool[] = [];
@@ -103,12 +103,12 @@ export function WorkshopPage({
   controller: c,
   tools = noTools,
   children,
-  checkpointReady = true,
+  checkpointSources = "ready",
 }: {
   controller: WorkshopController;
   tools?: readonly WorkshopTool[];
   children?: ReactNode;
-  checkpointReady?: boolean;
+  checkpointSources?: CheckpointSourceState;
 }) {
   const s = useWorkshop(c),
     now = useClock(s.retryUntil),
@@ -635,7 +635,7 @@ export function WorkshopPage({
                       {s.notice}
                     </p>
                   )}
-                  {c.grant && <CheckpointRecovery c={c} ready={checkpointReady} />}
+                  {c.grant && <CheckpointRecovery c={c} sourceState={checkpointSources} />}
                   <TrackList
                     controller={c}
                     renderActions={(row) =>
