@@ -20,6 +20,8 @@ import { hasIndistinguishableCopies } from "./core/draft-identity";
 import { remap, sameObservedRows } from "./core/occurrences";
 import { OperationRestoration } from "../../components/results/OperationRestoration";
 import { useClock } from "../library/hooks";
+import { ResultActivityLink } from "./ResultActivityLink";
+import { LinkedUpdates } from "./sources/LinkedUpdates";
 import { PlaylistHold } from "./PlaylistHold";
 import { describePendingDraft } from "./sources/model";
 export function ActorTask({
@@ -80,7 +82,7 @@ export type PlaylistDestination = { id: string; name: string };
 export type ReviewIntent = (
   | { mode: "compare" }
   | { mode: "review"; reviewId: number }
-  | { mode: "result"; reviewId: number | null }
+  | { mode: "result"; reviewId: number | null; saveId: number | null }
   | { mode: "error"; message: string }
 ) & { destination?: PlaylistDestination | undefined };
 
@@ -477,6 +479,18 @@ export function ReviewPanel({
     "reviewId" in intent && s.receipt?.review.id === intent.reviewId
       ? s.receipt
       : null;
+  // A submitting result can receive its operation ID after this panel opened.
+  // Retain that link if another review later replaces the controller's receipt.
+  const [saveId, setSaveId] = useState(intent.mode === "result" ? intent.saveId : null);
+  const acceptedId = relevant?.review.kind === "commit" ? relevant.operationId : null;
+  useEffect(() => {
+    if (acceptedId) setSaveId(acceptedId);
+  }, [acceptedId]);
+  const saveLink = saveId && (
+    <ResultActivityLink operationId={saveId}>
+      View this save in Activity
+    </ResultActivityLink>
+  );
   useEffect(() => {
     if (
       intent.mode === "review" &&
@@ -510,7 +524,10 @@ export function ReviewPanel({
         {intent.mode === "compare" ? (
           <Comparison controller={c} />
         ) : staleResult ? (
-          <Button onClick={openResults}>View latest result</Button>
+          <>
+            {saveLink}
+            <Button onClick={openResults}>View latest result</Button>
+          </>
         ) : intent.mode === "error" ||
           (intent.mode === "review" && !relevant && !valid) ? (
           <>
@@ -681,6 +698,13 @@ export function ReviewPanel({
                 <h3>{relevant.review.target.name}</h3>
                 <strong>{outcome(relevant)}</strong>
                 <p role="status">{relevant.message}</p>
+                <LinkedUpdates controller={c} />
+                {saveLink}
+                {relevant.review.kind === "commit" && relevant.busyId && (
+                  <ResultActivityLink operationId={relevant.busyId}>
+                    View blocking operation #{relevant.busyId} in Activity
+                  </ResultActivityLink>
+                )}
                 {destination && (
                   <Link
                     className="sh-button-secondary"
@@ -846,63 +870,7 @@ export function ReviewPanel({
                 )}
               </section>
             )}
-            {(s.sourceError ||
-              s.retainedSourceWork.some((x) => x.status !== "complete")) && (
-              <section aria-labelledby="workshop-retained-sources-heading">
-                <h3 id="workshop-retained-sources-heading">
-                  Retained source work
-                </h3>
-                {s.sourceError && <p role="status">{s.sourceError}</p>}
-                <ul aria-live="polite" aria-atomic="true">
-                  {s.retainedSourceWork
-                    .filter((x) => x.status !== "complete")
-                    .map((x) => (
-                      <li key={x.id}>
-                        <span>
-                          {x.label} · {x.source?.name ?? "This playlist"} ·{" "}
-                          {x.status.replaceAll("_", " ")}
-                          {x.operationId ? ` · Operation ${x.operationId}` : ""}
-                        </span>
-                        {x.kind === "raid_promotion" && (
-                          <Button
-                            variant="secondary"
-                            onClick={(e) =>
-                              openTool("sources", e.currentTarget, "push")
-                            }
-                          >
-                            Open Inbox
-                          </Button>
-                        )}
-                        {(x.kind === "archive_restore" ||
-                          x.kind === "archive_append") && (
-                          <Button
-                            variant="secondary"
-                            onClick={(e) =>
-                              openTool("archive", e.currentTarget, "push")
-                            }
-                          >
-                            Open Archive
-                          </Button>
-                        )}
-                      </li>
-                    ))}
-                </ul>
-                <p>
-                  Open the original source tools to inspect or finish this work.
-                  Discarding a local draft does not cancel saved or uncertain
-                  changes.
-                </p>
-                {s.sourceHandoff && (
-                  <Button
-                    variant="secondary"
-                    disabled={!c.permission("pause").allowed}
-                    onClick={() => c.retrySourceHandoff()}
-                  >
-                    Finish reviewed source changes
-                  </Button>
-                )}
-              </section>
-            )}
+            {!relevant && <LinkedUpdates controller={c} />}
             {error && <p role="alert">{error}</p>}
           </>
         )}

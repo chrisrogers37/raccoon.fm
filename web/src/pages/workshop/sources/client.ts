@@ -1,7 +1,7 @@
 import { parseSourceContext } from "../core/source-review.ts";
 import type { ApiClient, ApiRequestInit } from "../../../api/client.ts";
 import type { JsonRecord } from "../../../api/contracts.ts";
-import { ApiRequestError, ProtocolError } from "../../../api/errors.ts";
+import { ApiRequestError, ProtocolError, retryDeadline } from "../../../api/errors.ts";
 import {
   count,
   countRange,
@@ -287,7 +287,7 @@ export function createSourcesClient(api: ApiClient, target: string) {
           }),
         );
       } catch (e) {
-        if (e instanceof ApiRequestError)
+        if (e instanceof ApiRequestError && retryDeadline(e, Date.now()) === null)
           return sourceResult(task, e.error as unknown as JsonRecord);
         throw e;
       }

@@ -222,12 +222,14 @@ export function WorkshopPage({
     openIntent({ mode: "compare" });
   }
   function openResults(trigger: HTMLElement | null = toolsButton.current) {
-    const reviewId = c.getSnapshot().receipt?.review.id ?? null;
+    const receipt = c.getSnapshot().receipt;
+    const reviewId = receipt?.review.id ?? null;
     const selection = reviewedDestination.current;
     openIntent(
       {
         mode: "result",
         reviewId,
+        saveId: receipt?.review.kind === "commit" ? receipt.operationId : null,
         destination:
           selection?.reviewId === reviewId ? selection.playlist : undefined,
       },
@@ -679,7 +681,7 @@ export function WorkshopPage({
                             openResults(e.currentTarget);
                           }}
                         >
-                          Review save results
+                          {receipt ? "Review save results" : "View linked updates"}
                         </Button>
                       )}
                       {c.hasDraft() && (

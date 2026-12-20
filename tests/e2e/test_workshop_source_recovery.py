@@ -839,11 +839,15 @@ def test_reload_recovers_unsent_archive_step_after_lost_target_reply(
 
     fake.before_reset = before_reset
 
+    original_operation_id = None
+
     def lose_target_reply(route):
+        nonlocal original_operation_id
         actual = route.fetch(max_redirects=0)
         evidence["app_commit_status"] = actual.status
         assert actual.status == 202
-        settled = alice.wait_operation(actual.headers["location"], actual.json()["operation_id"])
+        original_operation_id = actual.json()["operation_id"]
+        settled = alice.wait_operation(actual.headers["location"], original_operation_id)
         evidence["worker_state"] = settled["state"]
         assert settled["state"] == "succeeded"
         route.fulfill(status=502, content_type="text/plain", body="Local proxy lost acknowledgement")
@@ -877,8 +881,16 @@ def test_reload_recovers_unsent_archive_step_after_lost_target_reply(
         page.on("dialog", lambda dialog: dialog.accept())
         page.reload(wait_until="networkidle")
         expect(_ui()._rows(page)).to_have_count(len(original) - 1)
-        card = _source_task(page)
-        resume = card.get_by_role("button", name="Run reviewed cleanup", exact=True)
+        page.get_by_role("button", name="Review save results", exact=True).click()
+        panel = _ui()._panel(page)
+        link = panel.get_by_role("link", name="View this save in Activity", exact=False)
+        expect(link).to_have_attribute("href", f"/activity#run-{original_operation_id}")
+        expect(link).to_have_attribute("target", "_blank")
+        panel.get_by_role("button", name="Review Archive update", exact=True).click()
+        card = panel.locator("article.sh-sources-card")
+        expect(card).to_have_count(1)
+        expect(card).to_contain_text(ARCHIVE)
+        resume = card.get_by_role("button", name="Finish updating Archive", exact=True)
         expect(resume).to_be_visible()
         assert [request.url for request in posts] == [commit_url]
         observe("first_reload", fake.calls(), [target_delete], snapshots(), (saved, archive_before))
