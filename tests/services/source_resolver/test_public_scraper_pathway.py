@@ -262,9 +262,12 @@ class TestExtractFromNextData:
     """Tests for __NEXT_DATA__ JSON extraction."""
 
     @pytest.mark.parametrize("tag", ["script", "ScRiPt"])
-    def test_tracks_items_nested_format(self, tag):
+    @pytest.mark.parametrize("closing_space", ["", " ", "\t\n"], ids=["adjacent", "space", "tab-and-newline"])
+    def test_tracks_items_nested_format(self, tag, closing_space):
         """tracks.items[].track.uri pattern (most common)."""
-        html = NEXT_DATA_TRACKS_ITEMS_HTML.replace("<script ", f"<{tag} ").replace("</script>", f"</{tag}>")
+        html = NEXT_DATA_TRACKS_ITEMS_HTML.replace("<script ", f"<{tag} ").replace(
+            "</script>", f"</{tag}{closing_space}>"
+        )
         result = _extract_from_next_data(html)
         assert len(result) == 3
         assert "spotify:track:aaaaaaaaaaaaaaaaaaaaaa" in result
@@ -345,8 +348,11 @@ class TestExtractFromTrackList:
     """Tests for trackList extraction from script blocks."""
 
     @pytest.mark.parametrize("tag", ["script", "ScRiPt"])
-    def test_basic_track_list(self, tag):
-        html = SCRIPT_TRACK_LIST_HTML.replace("<script>", f"<{tag}>").replace("</script>", f"</{tag}>")
+    @pytest.mark.parametrize("closing_space", ["", " ", "\t\n"], ids=["adjacent", "space", "tab-and-newline"])
+    def test_basic_track_list(self, tag, closing_space):
+        html = SCRIPT_TRACK_LIST_HTML.replace("<script>", f"<{tag}>").replace(
+            "</script>", f"</{tag}{closing_space}>"
+        )
         result = _extract_from_track_list(html)
         assert len(result) == 2
         assert "spotify:track:dddddddddddddddddddddd" in result

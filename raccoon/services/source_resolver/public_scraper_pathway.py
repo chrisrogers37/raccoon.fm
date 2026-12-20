@@ -86,14 +86,14 @@ CACHE_TTL = 3600  # 1 hour
 # This contains a JSON blob with full playlist/track metadata.
 NEXT_DATA_PATTERN = re.compile(
     r'<script\s+id="(?-i:__NEXT_DATA__)"\s+type="application/json"'
-    r"[^>]*>(.*?)</script>",
+    r"[^>]*>(.*?)</script\s*>",
     re.DOTALL | re.IGNORECASE,
 )
 
 # Pattern to locate any <script> tag containing a "trackList" key.
 # The embed player stores a simplified track list in these blocks.
 TRACK_LIST_SCRIPT_PATTERN = re.compile(
-    r"<script[^>]*>(.*?)</script>",
+    r"<script[^>]*>(.*?)</script\s*>",
     re.DOTALL | re.IGNORECASE,
 )
 
