@@ -216,7 +216,7 @@ export function checkpointStore(
       if (!current()) return "off";
       const time = now();
       if (!("unverified" in slot) && slot.editedAt !== undefined) {
-        if (time < slot.editedAt) {
+        if (time < slot.editedAt && !slot.submission) {
           slot = { revision: slot.revision, unverified: true };
         } else if (time - slot.editedAt >= lifetime) {
           slot = empty(nextRevision(slot));

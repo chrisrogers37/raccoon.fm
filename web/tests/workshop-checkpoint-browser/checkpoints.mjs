@@ -722,3 +722,26 @@ test("a stalled recovery check releases editing without permitting an unchecked 
   await page.waitForFunction(() => editor.getSnapshot().mode === "ready");
   assert.equal((await page.evaluate(() => inspect())).kind, "empty");
 });
+
+test("clock rollback hides rows without hiding a live submission fence", async t => {
+  const context = await isolated(t);
+  const a = await tab(context, {}, 3);
+  await optIn(a);
+  await a.evaluate(() => connectEditor());
+  await a.waitForFunction(() => editor.getSnapshot().mode === "ready");
+  await a.evaluate(() => edit());
+  await a.waitForFunction(() => editor.getSnapshot().mode === "kept");
+  assert.equal(await a.evaluate(() => fenceEditor("pending-save")), true);
+
+  const b = await tab(context, {}, 3);
+  await b.evaluate(async () => {
+    time--;
+    await connectEditor();
+  });
+  await b.waitForFunction(() => editor.getSnapshot().mode === "review");
+  assert.equal((await b.evaluate(() => read())).submission.key, "pending-save");
+  assert.equal(await b.evaluate(async () => {
+    edit();
+    return fenceEditor("same-order", async () => { throw new Error("Matching orders cannot preflight"); });
+  }), false);
+});

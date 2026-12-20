@@ -115,6 +115,7 @@ function spotifyGrant(session: SessionStore) {
     ? snapshot.session.setup.spotify_grant_scope ?? undefined : undefined;
 }
 
+const recoveryWaitNotice = "Browser recovery is still checking. Edits stay in this tab until it’s ready.";
 const asError = (e: unknown) =>
   e instanceof Error ? e : Error("This action could not be completed.");
 export function createWorkshopController(
@@ -172,9 +173,8 @@ export function createWorkshopController(
     draftsError: "",
   };
   const checkpoints = createCheckpointSession(playlistId, () => state, () => hasDraft(), (editingVolatile) => {
-    update(editingVolatile
-      ? { notice: "Browser recovery is still checking. Edits stay in this tab until it’s ready." }
-      : {});
+    if (editingVolatile) update({ notice: recoveryWaitNotice });
+    else update(state.notice === recoveryWaitNotice ? { notice: "" } : {});
   });
   let checkpointDispatch = false;
   const captureOrder = (key?: string, unsupported = false) =>
