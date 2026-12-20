@@ -420,7 +420,6 @@ export function Continuations({
               onClick={(event) => {
                 // A second click on Review can land on the newly opened action.
                 if (selection && event.detail > 1) return;
-                if (selection) setActed(true);
                 void t.runTask(item.task.id);
               }}
             >
