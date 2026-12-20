@@ -1,5 +1,5 @@
 import {
-  checkpointStore, onCheckpointChange, type BrowserProof, type CheckpointRead, type CheckpointSubmission,
+  checkpointStore, onCheckpointChange, type BrowserProof, type CheckpointRead,
   type CheckpointVersion,
 } from "./checkpoint-store.ts";
 import type { WorkshopState } from "./types.ts";
@@ -13,6 +13,7 @@ type View = {
   entry?: Entry;
   covered?: number;
   preferenceOnly?: boolean;
+  storageUnavailable?: boolean;
 };
 type CompletedEdit = Pick<WorkshopState, "baseline" | "working" | "baselineSnapshotId" | "staging" | "revision"> & {
   clean: boolean;
@@ -100,8 +101,8 @@ export function createCheckpointSession(
       set({ mode: entry.kind === "submission" ? "review" : "offer", entry });
     }
   }
-  async function read(active: Store, baseline = state().baseline, snapshot = state().baselineSnapshotId) {
-    return active.read(playlist, baseline, snapshot);
+  async function read(active: Store) {
+    return active.read(playlist, state().baseline, state().baselineSnapshotId);
   }
   function observe(entry: Entry) {
     // The conditional revision is authoritative even if another tab settles
@@ -145,7 +146,8 @@ export function createCheckpointSession(
       }
       if (consent.kind !== "enabled") {
         setAuthorityPending(false);
-        warn("Browser storage is unavailable. Keep this tab open to retain your edits.", !holdsDraft());
+        set({ mode: "warning", message: "Browser storage is unavailable. Keep this tab open to retain your edits.",
+          preferenceOnly: !holdsDraft(), storageUnavailable: true });
         return;
       }
       enabled = true;
@@ -189,7 +191,8 @@ export function createCheckpointSession(
     consentProbe = active;
     enabled = consent.kind === "enabled" || holdsDraft();
     setAuthorityPending(false);
-    warn("Browser recovery could not confirm your access. Reopen Workshop to try again.", true);
+    set({ mode: "warning", message: "Browser recovery could not confirm your access. Reopen Workshop to try again.",
+      preferenceOnly: true, storageUnavailable: consent.kind === "unavailable" });
   }
   function enable() {
     if (store && proofNow) return open(store, proofNow, true);
@@ -211,7 +214,7 @@ export function createCheckpointSession(
     else if (!incomplete || replaceEarlier) set({ mode: "checking" });
     void afterWrites(async () => {
       if (store !== active || !version || !ownsVersion || (incomplete && !replaceEarlier)) return;
-      const hadOrder = retained && (!incomplete || replaceEarlier);
+      const hadOrder = retained;
       const result = clean && !mixed
         ? await active.deleteNow(playlist, version)
         : mixed ? await active.markIncomplete(playlist, version)
@@ -292,12 +295,15 @@ export function createCheckpointSession(
   }
   async function fence(
     key: string, body: unknown, desired: readonly string[], valid: () => boolean,
-    independent: () => Promise<boolean>,
+    verifySave: (reason: "unavailable-storage" | "independent-order") => Promise<boolean>,
   ) {
     return afterWrites(async () => {
       if (!valid()) return false;
       if (authorityPending) return false;
       const active = store;
+      const verifyWithoutStorage = async (probe: Store) =>
+        !holdsDraft() && await verifySave("unavailable-storage") &&
+        valid() && !authorityPending && probe === (store ?? consentProbe);
       // Another tab may have enabled recovery since this editor checked.
       // Broadcast is only a view notification, never proof that a slot is empty.
       if (!enabled) {
@@ -305,6 +311,7 @@ export function createCheckpointSession(
         if (!probe) return false;
         const consent = await probe.visit();
         if (!valid() || authorityPending || probe !== (store ?? consentProbe)) return false;
+        if (consent.kind === "unavailable") return verifyWithoutStorage(probe);
         if (consent.kind !== "enabled") return !holdsDraft();
         enabled = true;
       }
@@ -314,7 +321,7 @@ export function createCheckpointSession(
         if (!valid() || active !== store) return false;
         if (latest.kind === "submission") {
           const { orderDigest } = latest.submission;
-          if (orderDigest === undefined || orderDigest === await digest(desired) || !await independent())
+          if (orderDigest === undefined || orderDigest === await digest(desired) || !await verifySave("independent-order"))
             return false;
           const confirmed = await read(active);
           return valid() && active === store && confirmed.kind === "submission" &&
@@ -323,20 +330,24 @@ export function createCheckpointSession(
         // A separate editor may save its own reviewed draft. It cannot change
         // another tab's order record or adopt its compare-and-swap version.
         if ("version" in latest) return true;
-        if (latest.kind === "unavailable" && version && !holdsDraft()) return true;
+        if (latest.kind === "unavailable" && version) return verifyWithoutStorage(active);
         warn("Browser storage could not verify the kept draft. Restore storage access and check it again.");
         return false;
       }
       const [requestDigest, orderDigest] = await Promise.all([digest(body), digest(desired)]);
       if (!valid() || active !== store) return false;
       const request = { key, digest: requestDigest, orderDigest };
+      const previous = view;
       const result = await active.fence(playlist, version, request);
-      if (result.kind !== "committed") {
-        warn("The browser order could not be protected. Check it before saving.");
+      if (result.kind !== "committed" && result.kind !== "suspended-fence") {
+        if (active === store) warn("The browser order could not be protected. Check it before saving.");
         return false;
       }
       version = result.version;
-      submission = { key: request.key, version, previous: view, live: true };
+      submission = { key, version, previous, live: true };
+      // Keep conditional ownership for no-send cleanup even when this proof
+      // no longer permits a status display or an admission request.
+      if (result.kind === "suspended-fence" || active !== store || !valid()) return false;
       set({ mode: "review", entry: { kind: "submission", version, submission: request } });
       return true;
     });

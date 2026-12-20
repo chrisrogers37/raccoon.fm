@@ -1178,12 +1178,12 @@ export function createWorkshopController(
         const valid = () => state.review === review && stillCurrent(captured) &&
           validateReview(review) && permission("save").allowed &&
           (!review.staging.some(step => step.kind === "raid_promotion") || permission("collect").allowed);
-        const independent = async () => {
-          if (review.sourceReview.tasks.length || !valid()) return false;
+        const verifySave = async (reason: "unavailable-storage" | "independent-order") => {
+          if (!valid() || (reason === "independent-order" && review.sourceReview.tasks.length)) return false;
           const latest = await client.current(grant);
           return latest.recovery_blocked === false && matchesBaseline(latest, captured);
         };
-        if (!await checkpoints.fence(review.key, request.body.value, review.body.track_uris, valid, independent) || !valid()) {
+        if (!await checkpoints.fence(review.key, request.body.value, review.body.track_uris, valid, verifySave) || !valid()) {
           // No admission call has run. Release only this exact marker.
           checkpoints.resolve(review.key, false);
           update({ notice: "This save was not sent. Check the browser order and review the draft again." });

@@ -8,7 +8,7 @@ import { describeEdits } from "./core/review-diff";
 import type { WorkshopController } from "./core/controller";
 import "./checkpoint-recovery.css";
 
-function useCheckpointView(c: WorkshopController) {
+export function useCheckpointView(c: WorkshopController) {
   const store = c.checkpoints;
   return useSyncExternalStore(store.subscribe, store.getSnapshot);
 }
@@ -80,7 +80,7 @@ export function CheckpointRecovery({ c, ready }: { c: WorkshopController; ready:
     return c.checkpoints.connect(proof, current);
   }, [failed, signal, workspace, c, store]);
 
-  if (!signal || workspace === null || !ready || signal.aborted || view.preferenceOnly) return null;
+  if (!signal || workspace === null || signal.aborted || view.preferenceOnly) return null;
   const entry = view.entry;
   const order = view.mode === "offer" && entry?.kind === "order" ? entry : null;
   const operation = entry?.kind === "submission" ? entry.submission : null;
@@ -98,7 +98,7 @@ export function CheckpointRecovery({ c, ready }: { c: WorkshopController; ready:
     }
   }
   const resume = (trigger: HTMLElement) => perform(async () => {
-    if (!order || !signal) return;
+    if (!ready || !order || !signal) return;
     const earlier = order.coverage === "incomplete";
     if (earlier && !await confirm({
       title: "Resume the earlier draft?",
@@ -138,6 +138,7 @@ export function CheckpointRecovery({ c, ready }: { c: WorkshopController; ready:
   if (entry?.kind === "unverified") status = "The browser order could not be matched to this Spotify version.";
   if (entry?.kind === "staged-only") status = "No earlier order was kept. Check Inbox and Archive separately.";
   if (operation) status = "An earlier save still needs verification. You can review a different order while this draft stays protected.";
+  const needsSources = !ready && !!(order || operation);
   const edits = order ? describeEdits(c.getSnapshot().baseline, order.rows) : null;
 
   if (!(status || order || expected || operation || message)) return null;
@@ -163,11 +164,13 @@ export function CheckpointRecovery({ c, ready }: { c: WorkshopController; ready:
             </details>
           </>
         )}
+        {needsSources && <p>Reload Workshop to check Inbox and Archive before resuming a draft.</p>}
         {message && <p role="status">{message}</p>}
       </div>
       {(order || expected || operation || view.mode === "warning") && (
         <div className="sh-checkpoint-actions">
-          {order && <Button disabled={busy || c.hasRetainedWork()}
+          {needsSources && <Button variant="secondary" onClick={() => window.location.reload()}>Reload Workshop</Button>}
+          {order && <Button disabled={!ready || busy || c.hasRetainedWork()}
             onClick={event => void resume(event.currentTarget)}>
             {order.coverage === "incomplete" ? "Resume earlier draft" : "Resume draft"}
           </Button>}

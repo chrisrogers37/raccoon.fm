@@ -6,6 +6,7 @@ import { Button, Select } from "../../components/ui/controls";
 import { State } from "../../components/ui/States";
 import { useConfirm } from "../../components/tasks/ConfirmDialog";
 import { useWorkshop } from "./workspace";
+import { useCheckpointView } from "./CheckpointRecovery";
 import type { WorkshopController } from "./core/controller";
 import type { Occurrence } from "./core/types";
 import { useTasks } from "../../components/tasks/TaskPanel";
@@ -470,6 +471,7 @@ export function ReviewPanel({
     transitioned = useRef(false),
     { confirm } = useConfirm(),
     [error, setError] = useState("");
+  const recovery = useCheckpointView(c);
   const now = useClock(Math.max(s.retryUntil, s.receipt?.retryUntil ?? 0));
   const r =
     intent.mode === "review" && intent.reviewId === s.review?.id
@@ -650,6 +652,11 @@ export function ReviewPanel({
                   <p>
                     Spotify changes only when you save. Submitting clears Undo and Redo,
                     even if the save fails.
+                  </p>
+                )}
+                {r.kind === "commit" && recovery.storageUnavailable && (
+                  <p role="status">
+                    Browser storage is unavailable. Workshop can’t check for earlier browser saves.
                   </p>
                 )}
                 <Button

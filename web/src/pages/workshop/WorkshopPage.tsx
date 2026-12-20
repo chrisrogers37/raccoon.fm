@@ -7,7 +7,7 @@ import {
   useMemo,
   useRef,
 } from "react";
-import { Link, useLocation, useNavigate, useParams } from "react-router";
+import { Link, useLocation, useParams } from "react-router";
 import { ApiRequestError } from "../../api/errors";
 import { useServices, useSession } from "../../auth/SessionProvider";
 import { useAnnouncer } from "../../a11y/Announcer";
@@ -113,7 +113,6 @@ export function WorkshopPage({
   const s = useWorkshop(c),
     now = useClock(s.retryUntil),
     tasks = useTasks(),
-    navigate = useNavigate(),
     { confirm } = useConfirm(),
     announce = useAnnouncer(),
     heading = useRef<HTMLHeadingElement>(null),
@@ -129,6 +128,7 @@ export function WorkshopPage({
     panelStack.current = tasks.stack;
     return () => { panelStack.current = null; };
   }, [tasks.stack]);
+  const switchDestination = useRef<PlaylistDestination | null>(null);
   const reviewedDestination = useRef<{
     reviewId: number;
     playlist: PlaylistDestination;
@@ -149,7 +149,7 @@ export function WorkshopPage({
     );
   }, [s.working]);
   const handlers = useRef<{
-    review: () => Promise<void>;
+    review: (destination?: PlaylistDestination) => Promise<void>;
     openResults: () => void;
     ask: typeof decision.ask;
   }>({ review: async () => {}, openResults: () => {}, ask: decision.ask });
@@ -323,27 +323,18 @@ export function WorkshopPage({
       c.hasRetainedSourceWork()
     )
       return;
-    event.preventDefault();
     event.currentTarget.focus({ preventScroll: true });
-    void decision.ask("switch playlists").then((choice) => {
-      if (
-        !c.accessConfirmed() ||
-        c.hasUnresolvedReceipt() ||
-        c.hasRetainedSourceWork()
-      )
-        return;
-      if (choice === "review") void review({ id, name });
-      if (choice === "discard" && c.discardLocal())
-        void navigate(`/workshop/${encodeURIComponent(id)}`);
-    });
+    switchDestination.current = { id, name };
   }
   handlers.current = { review, openResults, ask: decision.ask };
   const resolveDraft = useCallback(
-    async (action: string) => {
+    async (action: string, destination?: PlaylistDestination) => {
       if (!c.accessConfirmed() || !c.hasDraft()) return true;
       const choice = await handlers.current.ask(action);
+      if (destination && (!c.accessConfirmed() || c.hasUnresolvedReceipt() || c.hasRetainedSourceWork()))
+        return false;
       if (choice === "review") {
-        await handlers.current.review();
+        await handlers.current.review(destination);
         return false;
       }
       return choice === "discard" && c.discardLocal();
@@ -351,6 +342,8 @@ export function WorkshopPage({
     [c],
   );
   const navigateDecision = useCallback(async () => {
+    const destination = switchDestination.current ?? undefined;
+    switchDestination.current = null;
     if (!c.accessConfirmed()) return true;
     if (c.hasUnresolvedReceipt() || c.hasRetainedSourceWork()) {
       const choice = await handlers.current.ask("leave this playlist", true);
@@ -358,7 +351,7 @@ export function WorkshopPage({
       return choice === "discard";
     }
     if (await c.checkpoints.canLeave(c.getSnapshot().revision)) return true;
-    return resolveDraft("leave this playlist");
+    return resolveDraft(destination ? "switch playlists" : "leave this playlist", destination);
   }, [c, resolveDraft]);
   useNavigationBlocker(
     `workshop-${c.identityKey}`,

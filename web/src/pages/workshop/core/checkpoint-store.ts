@@ -59,7 +59,8 @@ type Slot = {
 };
 type UnverifiedSlot = { revision: number; unverified: true };
 type Failure = { kind: "off" | "conflict" | "invalid" | "unavailable" | "incomplete" };
-type WriteResult = Failure | { kind: "committed"; version: Version };
+type SuspendedFence = { kind: "suspended-fence"; version: Version };
+type WriteResult = Failure | SuspendedFence | { kind: "committed"; version: Version };
 export type CheckpointRead = Failure |
   { kind: "empty" | "staged-only" | "unverified"; version: Version } |
   { kind: "submission"; version: Version; submission: CheckpointSubmission } | {
@@ -202,7 +203,7 @@ export function checkpointStore(
   }
 
   async function access(playlistId: string, change?: Change): Promise<
-    Failure | { kind: "slot"; slot: Slot | UnverifiedSlot; version: Version }
+    Failure | SuspendedFence | { kind: "slot"; slot: Slot | UnverifiedSlot; version: Version }
   > {
     if (!current()) return { kind: "off" };
     if (!playlistId.trim() || playlistId.length > 255) return { kind: "invalid" };
@@ -252,7 +253,13 @@ export function checkpointStore(
       }
       return { slot, version: { activation, playlist, revision: slot.revision } };
     });
-    if (!current()) return { kind: "off" };
+    if (!current()) {
+      // The transaction may already have committed. Keep only the exact fence
+      // handle so this editor can undo its unsent request after revalidation.
+      return change?.kind === "fence" && typeof result !== "string"
+        ? { kind: "suspended-fence", version: result.version }
+        : { kind: "off" };
+    }
     return typeof result === "string" ? { kind: result } : { kind: "slot", ...result };
   }
 
@@ -263,6 +270,7 @@ export function checkpointStore(
   ): Promise<CheckpointRead> {
     try {
       const entry = await access(playlistId);
+      if (entry.kind === "suspended-fence") return { kind: "off" };
       if (entry.kind !== "slot") return entry;
       if (!current()) return { kind: "off" };
       const { slot, version } = entry;
@@ -274,6 +282,7 @@ export function checkpointStore(
       });
       // The asynchronous proof ran outside the lock. Recheck before disclosure.
       const latest = await access(playlistId);
+      if (latest.kind === "suspended-fence") return { kind: "off" };
       if (latest.kind !== "slot") return latest;
       const time = now();
       if (!current()) return { kind: "off" };
@@ -296,9 +305,8 @@ export function checkpointStore(
   async function update(playlistId: string, change: Change): Promise<WriteResult> {
     try {
       const result = await access(playlistId, { ...change, version: { ...change.version } });
-      if (result.kind !== "slot") return result;
-      broadcastChange();
-      return { kind: "committed", version: result.version };
+      if (result.kind === "slot" || result.kind === "suspended-fence") broadcastChange();
+      return result.kind === "slot" ? { kind: "committed", version: result.version } : result;
     } catch {
       return { kind: "unavailable" };
     }

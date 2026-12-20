@@ -600,10 +600,15 @@ test("storage loss after consent protects a witnessed copy and allows a witnesse
       await page.evaluate(() => edit());
       await page.waitForFunction(() => editor.getSnapshot().mode === "kept");
     }
-    assert.equal(await page.evaluate(async () => {
+    assert.deepEqual(await page.evaluate(async () => {
       Object.defineProperty(window, "indexedDB", { value: undefined });
-      return fenceEditor("probe");
-    }), !kept);
+      const calls = [];
+      const allowed = await fenceEditor("probe", async reason => {
+        calls.push(reason);
+        return true;
+      });
+      return { allowed, calls };
+    }), { allowed: !kept, calls: kept ? [] : ["unavailable-storage"] });
   }
 });
 
@@ -744,4 +749,61 @@ test("clock rollback hides rows without hiding a live submission fence", async t
     edit();
     return fenceEditor("same-order", async () => { throw new Error("Matching orders cannot preflight"); });
   }), false);
+});
+
+test("suspending after a fence put prevents dispatch and releases the marker on return", async t => {
+  const context = await isolated(t);
+  const page = await tab(context, {}, 3);
+  await optIn(page);
+  await page.evaluate(() => connectEditor());
+  await page.waitForFunction(() => editor.getSnapshot().mode === "ready");
+  await page.evaluate(() => edit());
+  await page.waitForFunction(() => editor.getSnapshot().mode === "kept");
+
+  const timing = await page.evaluate(async () => {
+    window.originalProof = active;
+    const key = "unsent-suspended-save";
+    const put = IDBObjectStore.prototype.put;
+    const events = [];
+    let committed;
+    IDBObjectStore.prototype.put = function (value, ...args) {
+      const request = put.call(this, value, ...args);
+      if (this.name === "orders" && value.submission?.key === key) {
+        request.addEventListener("success", () => {
+          events.push("put succeeded");
+          active = null;
+          closeEditor();
+          events.push("authority suspended");
+        });
+        committed = new Promise(resolve => this.transaction.addEventListener("complete", () => {
+          events.push("fence committed");
+          resolve();
+        }));
+      }
+      return request;
+    };
+    try {
+      if (await fenceEditor(key)) events.push("dispatched");
+      else editor.resolve(key, false);
+      await committed;
+      return events;
+    } finally {
+      IDBObjectStore.prototype.put = put;
+    }
+  });
+  assert.deepEqual(timing, ["put succeeded", "authority suspended", "fence committed"]);
+  assert.deepEqual(await page.evaluate(() => read()), { kind: "off" });
+
+  const other = await tab(context, { grantScope: "b".repeat(64) }, 3);
+  await optIn(other);
+  assert.equal((await other.evaluate(() => inspect())).kind, "empty");
+
+  await page.evaluate(() => {
+    active = originalProof;
+    openEditor();
+  });
+  await page.waitForFunction(() => editor.getSnapshot().mode === "kept", null, { timeout: 2000 });
+  assert.deepEqual((await page.evaluate(() => inspect())).sources, [2, 0, 1]);
+  assert.equal(await page.evaluate(() => fenceEditor("fresh-review")), true);
+  assert.equal((await page.evaluate(() => read())).submission.key, "fresh-review");
 });
