@@ -105,6 +105,7 @@ export interface SourceRetainedWork {
     | "submitting"
     | "unknown"
     | "accepted"
+    | "refused"
     | "failed"
     | "complete";
 }
