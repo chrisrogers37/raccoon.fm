@@ -1249,8 +1249,13 @@ test("direct archive return reviews every matching copy and confirms only its or
 test.describe("selected Inbox group", () => {
   test.use({ hasTouch: true });
 
-  for (const [shared, inboxFirst] of [[true, true], [true, false], [false, true], [false, false]]) {
-    test(`overlapping sources refuse the second staged removal, shared=${shared}, Inbox first=${inboxFirst}`, async ({ page }) => {
+  for (const [mode, inboxFirst] of [
+    ["shared", true], ["shared", false],
+    ["distinct", true], ["distinct", false],
+    ["unlinked Inbox", true], ["unlinked Inbox", false],
+  ] as const) {
+    test(`overlapping sources refuse the second staged removal, ${mode}, Inbox first=${inboxFirst}`, async ({ page }) => {
+      const shared = mode === "shared";
       const calls = await start(page, "workshop-sources-selection", "/workshop/target?tool=inbox");
       const button = (name: string) => page.getByRole("button", { name, exact: true });
       const song = workshopTrack(103);
@@ -1276,8 +1281,15 @@ test.describe("selected Inbox group", () => {
       await read("**/api/playlist/target/pair/archive-tracks", {
         success: true, tracks: archiveTracks, total: archive.baseline_track_uris.length,
       });
+      if (mode === "unlinked Inbox")
+        await read("**/api/playlist/target/raid-status", {
+          success: true, raid_status: {
+            sources: [], raid_link: null, source_count: 0, max_sources: 10,
+            raid_count_range: [1, 100], drip_count_range: [1, 50],
+          },
+        });
       await read("**/api/workshop/target/source-context?*", {
-        success: true, target: workshopContext().playlist, raid: source, archive,
+        success: true, target: workshopContext().playlist, raid: mode === "unlinked Inbox" ? null : source, archive,
       });
       await page.reload();
       await expect(button("Select finds")).toBeVisible();
