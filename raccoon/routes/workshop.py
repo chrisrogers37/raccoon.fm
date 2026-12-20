@@ -25,6 +25,7 @@ from raccoon.routes import (
     require_session_and_db,
     validate_json,
 )
+from raccoon.routes.proof_scope import proof_read_scope_changed, proof_read_scope_error
 from raccoon.routes.queue import AdmissionRejected, capture_direct_history, enqueue_command
 from raccoon.schemas import (
     ExternalPlaylistRequest,
@@ -45,6 +46,7 @@ from raccoon.services import (
 )
 from raccoon.services.base import is_commit_failure
 from raccoon.services.operations.commands.schemas import WorkshopCommitCommand
+from raccoon.services.operations.repository import OperationRepository
 from raccoon.services.storage_limits import StorageLimitReached
 from raccoon.services.workshop_commit_service import (
     WorkshopCommitService,
@@ -52,7 +54,7 @@ from raccoon.services.workshop_commit_service import (
 )
 from raccoon.services.workshop_draft_identity import valid_map
 from raccoon.services.workshop_finalize_service import WorkshopFinalizeService
-from raccoon.services.workshop_recovery import capture_source_plan
+from raccoon.services.workshop_recovery import capture_source_plan, pending_source_save
 from raccoon.services.workshop_request_status import lookup_request_status
 from raccoon.services.workshop_save_plan import large_workshop_order, plan_workshop_save
 from raccoon.services.workshop_session_service import WorkshopSessionConflict
@@ -136,6 +138,8 @@ def _commit_preflight_error(message, status_code):
 @require_session_and_db(on_preflight_error=_commit_preflight_error)
 def workshop_commit(playlist_id, workspace=None):
     """Validate and serialize a target-only Workshop commit."""
+    if proof_read_scope_changed(workspace):
+        return proof_read_scope_error()
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return _commit_preflight_error("Request body must be a JSON object.", 400)
@@ -249,6 +253,9 @@ def workshop_request_status(playlist_id):
         if workspace is None:
             return json_error("Please log in first.", 401)
 
+        if proof_read_scope_changed(workspace):
+            return proof_read_scope_error()
+
         key = request.headers.get("Idempotency-Key", "")
         digest = request.headers.get("X-Workshop-Request-Digest", "")
         if request.args.getlist("kind") != ["workshop_commit"]:
@@ -268,8 +275,19 @@ def workshop_request_status(playlist_id):
 @require_auth_and_db
 def workshop_current_state(playlist_id, api=None, workspace=None):
     """Read a complete current order without altering the draft or its history."""
+    if proof_read_scope_changed(workspace):
+        return proof_read_scope_error()
     result = WorkshopCommitService(api).read_current(playlist_id, workspace)
-    return jsonify(result.to_dict()), result.http_status
+    data = result.to_dict()
+    if result.http_status == 200 and "X-Spotify-Grant-Scope" in request.headers:
+        if proof_read_scope_changed(workspace):
+            return proof_read_scope_error()
+        # The receipt lookup can walk the whole save history, so it runs only if nothing else blocks.
+        data["recovery_blocked"] = (
+            OperationRepository().workshop_recovery_blocked(workspace.id, playlist_id)
+            or pending_source_save(db.session, workspace, playlist_id) is not None
+        )
+    return jsonify(data), result.http_status
 
 
 @api_bp.route("/workshop/<playlist_id>/source-context")

@@ -347,14 +347,17 @@ export function createWorkshopFixtures(scenario: string) {
         ? workshopContext(url.split("/")[3], scenario).tracks
         : [];
       const order = desired ?? original.map((track) => track.uri);
-      const observed =
-        scenario === "workshop-overview" && desired === null
-          ? original
-          : order.map((uri) => workshopTrack(Number(uri.split(":")[2])));
+      const observed = desired === null
+        ? original
+        : order.map((uri) => workshopTrack(Number(uri.split(":")[2])));
       return json({
         success: true,
         representable: true,
         current_track_uris: order,
+        ...((scenario === "workshop-section" || new Headers(init?.headers).has("X-Spotify-Grant-Scope")) && {
+          snapshot_id: `fixture-${url.split("/")[3]}-${desired === null ? "initial" : "saved"}`,
+        }),
+        recovery_blocked: held,
         current_tracks: observed.map(({ artist_urls: _urls, ...track }) => track),
         loaded_at: scenario === "workshop-overview"
           ? "2026-02-02T12:02:00Z"

@@ -384,6 +384,8 @@ def _workshop_baseline(api, playlist_id, spotify_id, tracks):
 @require_auth_and_db
 def workshop_context(playlist_id, api=None, workspace=None):
     """Read an editable playlist, its tracks, navigation and loaded source history."""
+    if proof_read_scope_changed(workspace):
+        return proof_read_scope_error()
     playlists = PlaylistService(api)
     try:
         playlists.validate_user_can_edit(playlist_id, workspace.spotify_connection.spotify_id, lean=True)

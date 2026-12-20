@@ -6,6 +6,7 @@ import { Button } from "../../../components/ui/controls";
 import { TaskProvider, useTasks } from "../../../components/tasks/TaskPanel";
 import { useRetry } from "../tools/hooks";
 import { ToolsWorkshopPage, workshopTools } from "../tools";
+import type { CheckpointSourceState } from "../CheckpointRecovery";
 import type { WorkshopController } from "../core/controller";
 import type { WorkshopTool } from "../workspace";
 import { useWorkshop, useWorkshopWorkspace } from "../workspace";
@@ -139,21 +140,26 @@ function CombinedPage({
   useWorkshop(c);
   const accessConfirmed = c.accessConfirmed();
   const [source, setSource] = useState<SourcesController | null>(null),
-    [query] = useSearchParams(),
-    initialized = useRef(false);
+    [sourceState, setSourceState] = useState<CheckpointSourceState>("loading"),
+    [query] = useSearchParams();
   useEffect(() => {
-    if (initialized.current) return;
-    initialized.current = true;
     const value = getSourcesController(c);
-    void value.initialize({ inboxHandoff: inbox });
     setSource(value);
+    const syncSourceState = () => {
+      const { pair, status, pending } = value.getSnapshot();
+      const phases = [pair.phase, status.phase, pending.phase];
+      setSourceState(phases.includes("error") ? "error" : phases.every(phase => phase === "ready") ? "ready" : "loading");
+    };
+    const unsubscribe = value.subscribe(syncSourceState);
+    void value.initialize({ inboxHandoff: inbox }).then(syncSourceState);
+    return () => { unsubscribe(); };
   }, [c, inbox]);
   const setup = query.get("setup");
   return source ? (
     <>
       {accessConfirmed && <SourceAnnouncements controller={c} />}
       {accessConfirmed && <SourceBootstrap controller={c} />}
-      <ToolsWorkshopPage controller={c} tools={allWorkshopTools}>
+      <ToolsWorkshopPage controller={c} tools={allWorkshopTools} checkpointSources={sourceState}>
         {accessConfirmed && <RetainedRestorationTasks />}
         {inbox && <InboxDeepLink />}
         {!inbox && setup && ["raids", "archive", "rotation"].includes(setup) && (

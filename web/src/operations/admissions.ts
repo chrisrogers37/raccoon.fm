@@ -3,6 +3,7 @@ import type {
   UnidentifiedCreationAcknowledgement,
   UnidentifiedCreatorKind,
 } from "./domain-evidence.ts";
+import { spotifyGrantHeaders } from "../api/client.ts";
 import type { ApiClient, ApiResult } from "../api/client.ts";
 import { terminalOperationStates } from "../api/contracts.ts";
 import type { JsonValue, Operation } from "../api/contracts.ts";
@@ -35,6 +36,7 @@ export interface AdmissionRequest {
   readonly starterSessionScope?: string;
   /** Checked browser scope that owns this admission. */
   readonly browserScope?: string;
+  readonly workshopGrant?: string;
   readonly resources: readonly AdmissionResource[];
   readonly path: string;
   readonly body:
@@ -465,6 +467,7 @@ export function createAdmissionRegistry(
         method: "POST",
         headers: {
           "Idempotency-Key": r.key,
+          ...spotifyGrantHeaders(r.workshopGrant),
           ...(a.continuation && { "X-Workshop-Parent": a.continuation.parentKey }),
         },
         ...(body ? { body } : { json: r.body.value }),
