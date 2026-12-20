@@ -13,6 +13,7 @@ from uuid import uuid4
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import types
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.hybrid import hybrid_property
 
 from raccoon.enums import (
     ConnectionStatus,
@@ -884,6 +885,17 @@ class JobExecution(db.Model):
     )
     targets = db.Column(db.JSON, nullable=True)
     payload = db.Column(db.JSON, nullable=True)
+
+    @hybrid_property
+    def owner_action(self):
+        """The product action may differ from the worker command used to execute it."""
+        intent = self.payload.get("intent") if isinstance(self.payload, dict) else None
+        return intent.get("action") if isinstance(intent, dict) else None
+
+    @owner_action.expression
+    def owner_action(cls):
+        return cls.payload["intent"]["action"].as_string()
+
     state = db.Column(db.String(32), nullable=True)
     journal = db.Column(journal_json, nullable=True)
     lease_owner = db.Column(db.String(128), nullable=True)

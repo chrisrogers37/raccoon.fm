@@ -41,6 +41,11 @@ import {
   shuffleForm,
 } from "./model.ts";
 import type { ShuffleDraft } from "./model.ts";
+export function retiredShuffle(receipt: Receipt) {
+  return receipt.intent.kind === "shuffle" && receipt.status === "unknown" &&
+    receipt.rejection?.error_code === "shuffle_scope_changed";
+}
+
 export interface Receipt {
   id: number;
   playlistId: string;
@@ -211,6 +216,8 @@ export function createLibraryController(
   function blocked(target?: string): boolean {
     if (target && admissions.conflict(spotifyResources(target))) return true;
     return [...state.receipts.values()].some((r) => {
+      // A retired login cannot resolve this key. Keep its playlist guarded.
+      if (target && target !== r.playlistId && retiredShuffle(r)) return false;
       const resolution = admissions.getSnapshot().get(r.key)?.resolution;
       if (
         resolution?.kind === "restored" &&
@@ -298,7 +305,8 @@ export function createLibraryController(
       authorize();
       const review = await loadReview(api, receipt.playlistId, receipt.intent);
       if (state.receipts.get(id)?.status !== "loading") return;
-      changeReceipt(id, { review, status: "ready", retryUntil: 0 });
+      const key = review.kind === "shuffle" ? review.action.order.request_key ?? receipt.key : receipt.key;
+      changeReceipt(id, { review, key, status: "ready", retryUntil: 0 });
     } catch (e) {
       if (state.receipts.get(id)?.status !== "loading") return;
       changeReceipt(id, {
@@ -320,6 +328,7 @@ export function createLibraryController(
     if (
       !r ||
       !r.review ||
+      (r.review.kind === "shuffle" && !r.review.action.order.changes_spotify) ||
       !sameActor() ||
       state.loading ||
       Date.now() < r.retryUntil
@@ -327,10 +336,15 @@ export function createLibraryController(
       return;
     if (
       exactRetry
-        ? r.status !== "unknown"
+        ? r.status !== "unknown" || retiredShuffle(r)
         : r.status !== "ready" || stale(r) || blocked(r.playlistId)
     )
       return;
+    if (!exactRetry && r.review.kind === "shuffle" && r.review.action.order.expires_at &&
+        Date.parse(r.review.action.order.expires_at) <= Date.now()) {
+      changeReceipt(id, { status: "refused", error: "This shuffle review expired. Review the playlist again." });
+      return;
+    }
     // Freeze intent and key before the first network boundary; never generate a retry key here.
     changeReceipt(id, { status: "sending", error: "" });
     try {
@@ -365,7 +379,9 @@ export function createLibraryController(
             : null,
         error: known
           ? message(e)
-          : "The request may have been accepted. Its exact request and key are retained. New Spotify changes are blocked until this is reconciled.",
+          : e instanceof ApiRequestError && e.error.error_code === "shuffle_scope_changed"
+            ? "The original login or Spotify connection changed. The result remains unknown. Check Activity before making more changes to this playlist."
+            : "The request may have been accepted. Its exact request and key are retained. New Spotify changes are blocked until this is reconciled.",
         retryUntil: retryDeadline(e, Date.now()) ?? 0,
         busyId: busy,
       });
@@ -473,6 +489,14 @@ export function createLibraryController(
         const result = op.result;
         if (r.intent.kind === "privacy" && typeof result.public === "boolean")
           patchPlaylist(r.playlistId, { public: result.public });
+        if (r.intent.kind === "shuffle" && op.kind === "workshop_commit" &&
+            record(result.bookkeeping) && result.bookkeeping.history === "confirmed" &&
+            record(result.playlist_state) && Number.isSafeInteger(result.playlist_state.current_index)) {
+          patchPlaylist(r.playlistId, {
+            can_undo: Number(result.playlist_state.current_index) > 0,
+            ...(Array.isArray(result.current_track_uris) ? { track_count: result.current_track_uris.length } : {}),
+          });
+        }
         if (record(result.playlist) && result.playlist.id === r.playlistId) {
           const patch: Partial<
             Pick<

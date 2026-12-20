@@ -7,15 +7,21 @@ import { useSession } from "../../auth/SessionProvider";
 import { Button } from "../../components/ui/controls";
 import { State } from "../../components/ui/States";
 import { useTasks } from "../../components/tasks/TaskPanel";
-import type { LibraryController } from "./controller";
+import { retiredShuffle, type LibraryController } from "./controller";
 import { resultFacts } from "./api";
 import { OperationRestoration } from "../../components/results/OperationRestoration";
 import { useLibrary, useClock } from "./hooks";
-function Facts({ operation }: { operation: Operation }) {
+function Facts({ operation, occurrenceOnly }: { operation: Operation; occurrenceOnly: boolean }) {
   const facts = resultFacts(operation.result);
   return (
     <div className="sh-library-facts">
       <p>{facts.message}</p>
+      {operation.kind === "workshop_commit" && record(operation.result?.bookkeeping) &&
+        typeof operation.result.bookkeeping.history === "string" && (
+        <p>{occurrenceOnly && operation.state === "succeeded" && operation.result.bookkeeping.history === "confirmed"
+          ? "Dated copies moved. Song order stayed the same. Undo cannot restore the original add dates."
+          : <>Saved playlist history · {operation.result.bookkeeping.history}</>}</p>
+      )}
       {facts.resources.length > 0 && (
         <>
           <h3>Spotify resources</h3>
@@ -72,7 +78,9 @@ export function ReviewPanel({
     r = s.receipts.get(receiptId),
     tasks = useTasks(),
     session = useSession(),
-    now = useClock(Math.max(r?.retryUntil ?? 0, r?.inspectionRetryUntil ?? 0));
+    expires = r?.review?.kind === "shuffle" && r.review.action.order.expires_at
+      ? Date.parse(r.review.action.order.expires_at) : 0,
+    now = useClock(Math.max(r?.retryUntil ?? 0, r?.inspectionRetryUntil ?? 0, r?.status === "ready" ? expires : 0));
   const signed =
     session.status === "ready" &&
     session.session.signed_in &&
@@ -120,6 +128,9 @@ export function ReviewPanel({
     entry = id === null ? null : observed.get(id),
     op = entry?.operation,
     review = r.review,
+    order = review?.kind === "shuffle" ? review.action.order : null,
+    unchanged = order?.changes_spotify === false,
+    expired = r.status === "ready" && expires > 0 && now >= expires,
     seconds = Math.max(0, Math.ceil((r.retryUntil - now) / 1000)),
     stale = c.stale(r);
   return (
@@ -137,7 +148,7 @@ export function ReviewPanel({
                   {new Date(review.current.loaded_at).toLocaleTimeString()}
                 </time>
                 .
-                {r.status === "ready"
+                {r.status === "ready" && !unchanged && !expired
                   ? " Nothing changes until you choose Run."
                   : ""}
               </p>
@@ -148,6 +159,25 @@ export function ReviewPanel({
                     {review.current.track_count} current tracks ·{" "}
                     {review.action.algorithm.name}
                   </p>
+                  {order && (unchanged ? (
+                    <p>Already in this order. No Spotify moves or saved history changes are needed.</p>
+                  ) : (
+                    <>
+                      <p>
+                        {order.move_count} Spotify {order.move_count === 1 ? "move" : "moves"} · Date Added stays the same.
+                        {order.expires_at && <> Confirm by <time dateTime={order.expires_at}>
+                          {new Date(order.expires_at).toLocaleTimeString()}
+                        </time>.</>}
+                      </p>
+                      <details>
+                        <summary>Exact order by current position</summary>
+                        <p>{order.position_mapping.join(", ")}</p>
+                      </details>
+                    </>
+                  ))}
+                  {order && order.pinned_positions.length > 0 && (
+                    <p>Pinned positions stay fixed at {order.pinned_positions.join(", ")}.</p>
+                  )}
                   <dl>
                     {Object.entries(review.action.params).map(([k, v]) => (
                       <div key={k}>
@@ -167,7 +197,9 @@ export function ReviewPanel({
                 <>
                   <p>
                     Restore saved version {review.action.selected_index + 1}{" "}
-                    from version {review.action.current_index + 1}.
+                    from version {review.action.current_index + 1}. Undo restores
+                    the saved song order. Spotify may reset Date Added when it
+                    replaces the tracks.
                   </p>
                   <p>
                     {review.action.summary.added_count} added ·{" "}
@@ -178,20 +210,26 @@ export function ReviewPanel({
                   </p>
                 </>
               )}
-              <ul>
-                {review.resources.map((resource, index) => (
-                  <li key={index}>
-                    {resource.resource_name}: Spotify{" "}
-                    {resource.mutation_type.replaceAll("_", " ")} write
-                    {resource.field ? ` (${resource.field})` : ""}
-                  </li>
-                ))}
-              </ul>
-              <p>
-                {review.required_bookkeeping.length
-                  ? "Saved playlist history must also be confirmed."
-                  : "No saved playlist history change is required."}
-              </p>
+              {!unchanged && (
+                <>
+                  <ul>
+                    {review.resources.map((resource, index) => (
+                      <li key={index}>
+                        {resource.resource_name}: Spotify{" "}
+                        {resource.mutation_type.replaceAll("_", " ")} write
+                        {resource.field ? ` (${resource.field})` : ""}
+                      </li>
+                    ))}
+                  </ul>
+                  <p>
+                    {order?.occurrence_only
+                      ? "Only the dated copies change places. Undo cannot restore the original add dates. Saved history may include changes made since your last shuffle."
+                      : review.required_bookkeeping.length
+                      ? "Saved playlist history must also be confirmed."
+                      : "No saved playlist history change is required."}
+                  </p>
+                </>
+              )}
             </section>
           )}
           {stale && r.status === "ready" && (
@@ -233,25 +271,28 @@ export function ReviewPanel({
               <pre>{JSON.stringify(r.rejection, null, 2)}</pre>
             </details>
           )}
+          {expired && <p role="alert">This shuffle review expired. Review a fresh order before running.</p>}
           {(r.status === "ready" || r.status === "sending") && (
             <div className="sh-library-actions">
               <Button
                 ref={run}
                 busy={r.status === "sending"}
                 aria-disabled={
-                  stale || !signed || s.loading || c.blocked(r.playlistId)
+                  !signed || s.loading || (!(expired || unchanged) && (stale || c.blocked(r.playlistId)))
                 }
                 onClick={() => {
                   transitionFocus.current = true;
-                  void c.dispatch(r.id);
+                  if (expired || unchanged) void c.reviewAgain(r.id);
+                  else void c.dispatch(r.id);
                 }}
               >
-                Run{" "}
-                {r.intent.kind === "privacy"
-                  ? "visibility change"
-                  : r.intent.kind === "undo"
-                    ? "restore"
-                    : "shuffle"}
+                {expired || unchanged
+                  ? "Review again"
+                  : r.intent.kind === "privacy"
+                    ? "Run visibility change"
+                    : r.intent.kind === "undo"
+                      ? "Run restore"
+                      : "Run shuffle"}
               </Button>
               {r.status === "ready" && (
                 <Button
@@ -268,29 +309,29 @@ export function ReviewPanel({
           )}
           {r.status === "unknown" && (
             <>
-              <p>
-                Retry this exact request checks or reuses its operation using
-                the original key. It never chooses a fresh shuffle. Do this only
-                to reconcile this request.
-              </p>
               <p className="sh-caption">
                 Retained request key: <code>{r.key}</code>
               </p>
-              <Button
-                variant="secondary"
-                aria-disabled={!signed || s.loading || seconds > 0}
-                onClick={() => {
-                  transitionFocus.current = true;
-                  void c.dispatch(r.id, true);
-                }}
-              >
-                Retry this exact request
-              </Button>
-              {!signed && (
-                <p>
-                  Confirm the same signed-in account before retrying. The
-                  unknown details are retained.
-                </p>
+              {retiredShuffle(r) ? (
+                <Link to="/activity">Check Activity</Link>
+              ) : (
+                <>
+                  <p>
+                    Retry uses the original key. It can submit the same approved
+                    request if the first attempt never arrived, or recover its
+                    existing operation. It never chooses a fresh shuffle.
+                  </p>
+                  <Button
+                    variant="secondary"
+                    aria-disabled={!signed || s.loading || seconds > 0}
+                    onClick={() => {
+                      transitionFocus.current = true;
+                      void c.dispatch(r.id, true);
+                    }}
+                  >
+                    Retry this exact request
+                  </Button>
+                </>
               )}
             </>
           )}
@@ -400,7 +441,10 @@ export function ReviewPanel({
                   Retry status read
                 </Button>
               )}
-              {op?.result && <Facts operation={op} />}
+              {op?.result && <Facts
+                operation={op}
+                occurrenceOnly={r.operationId === op.id && order?.occurrence_only === true}
+              />}
               {op && r.operationId === op.id && (
                 <OperationRestoration
                   operation={op}

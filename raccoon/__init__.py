@@ -190,6 +190,14 @@ def _init_login_session(app):
     save_session = interface.save_session
 
     def save_login_session(app, session, response):
+        if request.endpoint == "api.live_context" or (
+            request.endpoint == "api.shuffle"
+            and (request.is_json or library_review.is_review_key(request.headers.get("Idempotency-Key")))
+        ):
+            # Read-only contexts and detached decisions never write login state.
+            # Include early exits during authentication, before the view runs.
+            response.vary.add("Cookie")
+            return
         if request.endpoint == "api.claim_waitlist_invitation":
             # Claiming an invitation uses its own cookie. A claim that raced
             # logout or SID rotation must never resave the old login session.
@@ -205,9 +213,11 @@ def _init_login_session(app):
 
     interface.save_session = save_login_session
 
+    from raccoon.services import library_review
     from raccoon.services.spotify_connect_flow import init_spotify_flow_store
 
     init_spotify_flow_store(app)
+    library_review.init_library_reviews(app)
 
 
 def _address_key():

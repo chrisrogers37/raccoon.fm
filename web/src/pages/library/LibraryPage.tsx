@@ -290,8 +290,8 @@ export function LibraryPage({
           )}
           {c.blocked() && (
             <p className="sh-library-alert">
-              New Spotify changes are paused while a retained request or result
-              needs reconciliation. Open View action results.
+              New Spotify changes are paused for affected playlists. Open View
+              action results to review the retained request or result.
             </p>
           )}
           {s.loading && !context ? (

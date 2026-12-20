@@ -1,6 +1,7 @@
 """Library preferences are local to the workspace. Playlist writes are independently observed."""
 
 from tests.e2e.owner_clients import SURFACES
+from tests.e2e.test_activity_incident_journey import writes
 from tests.e2e.test_agent_writes import TARGET
 from tests.e2e.test_queued_routine_operations import _executions
 
@@ -98,6 +99,11 @@ def test_library_preferences(alice, fake, owner, surface, record_property):
     record_property("owner.L06", "verified_result")
 
 
+def dated_order(alice):
+    view = alice.ok("get", f"/workshop/{TARGET}/current-state")
+    return [(row["uri"], row["added_at"]) for row in view["current_tracks"]]
+
+
 def web_action(alice, kind, **intent):
     context = alice.ok("post", f"/playlist/{TARGET}/live-context", json={"kind": kind, **intent})["context"]
     binding = context["review_binding"]
@@ -114,22 +120,49 @@ def web_action(alice, kind, **intent):
 def test_direct_actions(alice, fake, owner, surface, record_property):
     before = fake.playlist(TARGET)
     order = before["uris"]
+    dated = dated_order(alice)
+    assert [uri for uri, _ in dated] == order and all(date for _, date in dated)
+    mutations = writes(fake)
     refs = {read: target(read)["playlist_ref"] for read in (owner.cli, owner.mcp)}
     current = owner.playlist(TARGET) if surface != "web" else None
     if surface == "web":
-        web_action(alice, "shuffle", form={"algorithm": "NewestFirstShuffle", "jitter": "1"})
+        intent = {"kind": "shuffle", "exact_order": True, "form": {"algorithm": "NewestFirstShuffle", "jitter": "1"}}
+        path = f"/playlist/{TARGET}/live-context"
+        preview = alice.ok("post", path, json=intent)["context"]["action"]["order"]
+        assert preview["position_mapping"] == list(range(len(order), 0, -1)) and preview["move_count"] > 0
+        assert writes(fake) == mutations and not _executions() and dated_order(alice) == dated
+        approval = {"json": {"preview_ref": preview["preview_ref"], "confirmed": True},
+                    "headers": {"Idempotency-Key": preview["request_key"]}}
+        accepted = alice.queued(f"/shuffle/{TARGET}", **approval)
+        assert accepted["state"] == "succeeded" and accepted["result"]["bookkeeping"]["history"] == "confirmed"
+        settled = writes(fake)
+        assert alice.queued(f"/shuffle/{TARGET}", **approval)["id"] == accepted["id"]
+        assert writes(fake) == settled
     else:
         preview = owner("playlist shuffle", playlist_ref=current, algorithm_name="NewestFirstShuffle",
                         algorithm_params={"jitter": 1})
         assert preview["position_mapping"] == list(range(len(order), 0, -1))
         assert fake.uris(TARGET) == order
         owner.execute(alice, preview)
-    assert fake.uris(TARGET) == order[::-1] != order
+    assert fake.uris(TARGET) == order[::-1] != order and dated_order(alice) == dated[::-1]
+    assert len(writes(fake)) - len(mutations) == preview["move_count"]
+    if surface == "web":
+        no_change = alice.ok("post", path, json=intent)["context"]["action"]["order"]
+        assert "preview_ref" not in no_change and "request_key" not in no_change
+    else:
+        no_change = owner("playlist shuffle", playlist_ref=current, algorithm_name="NewestFirstShuffle",
+                          algorithm_params={"jitter": 1})
+        assert no_change["status"] == "no_changes"
+    assert not no_change["changes_spotify"] and not no_change["move_count"]
+    assert len(writes(fake)) - len(mutations) == preview["move_count"]
     record_property("owner.L08", "verified_effect")
 
     previous = _executions()
     operation_id, = previous
-    run = owner.mcp("activity list")["items"][0]["run_ref"]
+    for read in (owner.mcp, owner.cli):
+        entry, = [item for item in read("activity list")["items"] if item["type"] in ("shuffle", "workshop_commit")]
+        assert entry["type"] == "shuffle" and entry["run_ref"]
+    run = entry["run_ref"]
     assert alice.ok("get", f"/activity/runs/{run}")["operation"]["id"] == operation_id
     retained = owner.mcp("operation get", run_ref=run)
     assert retained == owner.cli("operation get", run_ref=run) and retained["effect"] == "target_verified"

@@ -34,6 +34,7 @@ def _activity_coverage(storage, owner, page):
     if links:
         commands = {row.id: row for row in storage.execute(select(
             JobExecution.id, JobExecution.kind, JobExecution.schedule_id, JobExecution.starter_outcome_version,
+            JobExecution.owner_action,
         ).join(Event, Event.execution_id == JobExecution.id).where(
             JobExecution.workspace_id == owner, JobExecution.id.in_(links.values()), Event.workspace_id == owner,
             Event.source_kind == "execution", Event.transition == "recorded", Event.root_id.is_(None),

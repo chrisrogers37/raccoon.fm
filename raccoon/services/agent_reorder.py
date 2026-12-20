@@ -196,15 +196,20 @@ def history_scope(context):
     return fingerprint({"purpose": _PURPOSE, "workspace_id": context.workspace_id, "grant_id": context.grant_id})
 
 
-def capture_reorder(storage, context, playlist_id, observed, sources, pin_revision):
+def reorder_command(playlist_id, observed, sources, pin_revision, *, triggered_by):
     """Capture a fully reviewed permutation without sampling again."""
-    command = WorkshopCommitCommand(
+    return WorkshopCommitCommand(
         playlist_id=playlist_id, baseline_track_uris=list(observed.track_uris),
         track_uris=[observed.track_uris[source] for source in sources],
         baseline_added_at=observed.track_added_at, sources=sources,
         agent_reorder_pin_revision=pin_revision,
-        triggered_by="agent",
+        baseline_snapshot_id=observed.snapshot_id,
+        triggered_by=triggered_by,
     )
+
+
+def capture_reorder(storage, context, playlist_id, observed, sources, pin_revision):
+    command = reorder_command(playlist_id, observed, sources, pin_revision, triggered_by="agent")
     history = HistoryStore(session=storage).capture(context.workspace_id, history_scope(context), [playlist_id])
     return command, history
 

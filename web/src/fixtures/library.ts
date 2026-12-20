@@ -3,7 +3,6 @@ import signedIn from "../../fixtures/valid/session-signed-in.json" with { type: 
 import signedOut from "../../fixtures/valid/session-signed-out.json" with { type: "json" };
 import type { LibraryContext, Operation } from "../api/contracts";
 import type { Intent, Review } from "../pages/library/api";
-import type { ShuffleForm } from "../pages/library/model.ts";
 import { findRow, placeRow } from "../pages/library/model.ts";
 export const libraryScenarios = [
   "library-empty",
@@ -40,7 +39,7 @@ const fail = (message: string, extra: object = {}) => ({
   message,
   ...extra,
 });
-export function fixtureReview(id: string, intent: Intent): Review {
+export function fixtureReview(id: string, intent: Intent, sample = 1): Review {
   const row = findRow(initial.sections, id)!;
   const common = {
     version: 1 as const,
@@ -115,6 +114,15 @@ export function fixtureReview(id: string, intent: Intent): Review {
       loaded_at: "2026-01-01T12:00:00Z",
     },
     action: {
+      order: {
+        track_count: row.track_count, pinned_count: 0, pinned_positions: [],
+        changes_spotify: true, move_count: 1,
+        position_mapping: Array.from({ length: row.track_count }, (_, i) =>
+          i === 1 ? 3 : i === 2 ? 2 : i + 1),
+        preview_ref: sample.toString(16).padStart(64, "a"),
+        request_key: sample.toString(16).padStart(64, "b"),
+        expires_at: "2036-01-01T12:10:00Z",
+      },
       algorithm: {
         id: intent.form.algorithm,
         name:
@@ -136,6 +144,7 @@ export function createLibraryFixtures(scenario: string) {
     preferences = 0,
     signed = true,
     nextId = 101;
+  const previews = new Map<string, { id: string; key: string; intent: Intent }>();
   const receipts = new Map<
     string,
     { fingerprint: string; operation: Operation; intent: Intent; polls: number }
@@ -276,14 +285,15 @@ export function createLibraryFixtures(scenario: string) {
       );
     }
     const context = /^\/api\/playlist\/([^/]+)\/live-context$/u.exec(path);
-    if (context && method === "POST")
-      return json({
-        success: true,
-        context: fixtureReview(
-          decodeURIComponent(context[1]!),
-          JSON.parse(String(init?.body)) as Intent,
-        ),
-      });
+    if (context && method === "POST") {
+      const id = decodeURIComponent(context[1]!);
+      const intent = JSON.parse(String(init?.body)) as Intent;
+      const review = fixtureReview(id, intent, previews.size + 1);
+      if (review.kind === "shuffle") {
+        previews.set(review.action.order.preview_ref!, { id, key: review.action.order.request_key!, intent });
+      }
+      return json({ success: true, context: review });
+    }
     const command = /^\/api\/(shuffle|undo)\/([^/]+)$/u.exec(path),
       privacy = /^\/api\/playlist\/([^/]+)\/toggle-visibility$/u.exec(path);
     if ((command || privacy) && method === "POST") {
@@ -309,24 +319,16 @@ export function createLibraryFixtures(scenario: string) {
         init?.body instanceof FormData
           ? fieldsOf(init.body)
           : (JSON.parse(String(init?.body)) as Record<string, unknown>);
-      const intent: Intent =
-        kind === "privacy"
-          ? { kind: "privacy", public: fields.public === true }
-          : kind === "undo"
-            ? { kind: "undo" }
-            : {
-                kind: "shuffle",
-                form: {
-                  algorithm: String(fields.algorithm),
-                  ...Object.fromEntries(
-                    Object.entries(fields).filter(
-                      ([k, v]) =>
-                        !k.startsWith("reviewed_") && typeof v === "string",
-                    ),
-                  ),
-                } as ShuffleForm,
-              };
       const key = new Headers(init?.headers).get("Idempotency-Key");
+      const preview = previews.get(String(fields.preview_ref));
+      const legacy = kind === "shuffle" && init?.body instanceof FormData;
+      if (kind === "shuffle" && !legacy &&
+          (!preview || preview.id !== id || fields.confirmed !== true || preview.key !== key))
+        return json(fail("Review the playlist again."), 409);
+      const intent: Intent = kind === "privacy" ? { kind: "privacy", public: fields.public === true }
+        : kind === "undo" ? { kind: "undo" }
+        : legacy ? { kind: "shuffle", form: { algorithm: String(fields.algorithm) } }
+        : preview!.intent;
       if (!key) return json(fail("Missing request key."), 400);
       const fingerprint = JSON.stringify({ id, fields }),
         old = receipts.get(key);
@@ -334,7 +336,7 @@ export function createLibraryFixtures(scenario: string) {
         return json(fail("Request key changed intent."), 409);
       const operation: Operation = old?.operation ?? {
         id: nextId++,
-        kind: kind === "privacy" ? "visibility" : kind,
+        kind: kind === "privacy" ? "visibility" : kind === "shuffle" && !legacy ? "workshop_commit" : kind,
         state: "queued",
         targets: [id],
         started_at: null,

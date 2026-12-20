@@ -42,6 +42,8 @@ def admit(context, plan, digest, *, action, build, on_admit, task_key=None):
     repository = OperationRepository()
     key = (task_key or action.replace(".", "-")) + ":" + digest
     intent = {"review": fingerprint(plan), "channel": context.audience}
+    if action == SHUFFLE:
+        intent["action"] = action
     with repository._transaction(write=True) as storage:
         repository._admission_locks(storage, targets=(), workspace_id=context.workspace_id, request_key=key,
                                     schedule_id=None, scheduled_for=None)

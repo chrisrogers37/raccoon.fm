@@ -88,6 +88,11 @@ def test_shuffle_review_reads_only_then_one_named_run_dispatches_once(
         expect(quick).to_be_focused()
         assert posts == [api_path(f"/playlist/{TARGET}/live-context")] and fake.uris(TARGET) == before
         run = _open_review(page, quick)
+        preview = _panel(page).locator("details").filter(has_text="Exact order by current position")
+        preview.locator("summary").click()
+        mapping = [int(part) for part in preview.locator("p").inner_text().split(", ")]
+        assert sorted(mapping) == list(range(1, len(before) + 1))
+        preview.locator("summary").click()
         path = api_path(f"/shuffle/{TARGET}")
         with page.expect_response(
             lambda response: response.url == APP + path and response.request.method == "POST"
@@ -100,7 +105,9 @@ def test_shuffle_review_reads_only_then_one_named_run_dispatches_once(
         assert operation["state"] == "succeeded"
         _settled(page)
         assert posts.count(path) == 1 and _operation(page)["id"] == operation["id"]
-        assert _operation(page)["result"]["operation"]["aggregate_status"] == "complete"
+        result = _operation(page)["result"]
+        assert result["target_status"] == "saved" and result["bookkeeping"]["history"] == "confirmed"
+        assert fake.uris(TARGET) == [before[i - 1] for i in mapping]
         after = fake.uris(TARGET)
         assert after != before and Counter(after) == Counter(before)
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth") and visit.problems == []
@@ -257,8 +264,12 @@ def test_accepted_work_keeps_observing_across_navigation_until_verified(alice, f
         fake.arm(operation="PUT /playlists/{playlist_id}/items", kind="slow", delay=3, playlist_id=TARGET)
         card = _choose_shuffle(page, TARGET)
         path = api_path(f"/shuffle/{TARGET}")
+        before = fake.uris(TARGET)
+        with page.expect_response(APP + api_path(f"/playlist/{TARGET}/live-context")) as preview:
+            run = _open_review(page, _shuffle(card))
+        mapping = preview.value.json()["context"]["action"]["order"]["position_mapping"]
         with page.expect_response(APP + path) as reply:
-            _open_review(page, _shuffle(card)).click()
+            run.click()
         assert reply.value.status == 202
         accepted = reply.value.json()
         _close_result(page)
@@ -274,10 +285,8 @@ def test_accepted_work_keeps_observing_across_navigation_until_verified(alice, f
         expect(page).to_have_url(APP + "/settings")
         expect(page.get_by_role("heading", name="Settings", exact=True)).to_be_visible()
         settled = alice.wait_operation(reply.value.headers["location"], accepted["operation_id"])
-        assert (
-            settled["state"] == "succeeded"
-            and fake.uris(TARGET) != settled["result"]["operation"]["resources"][0]["baseline_track_uris"]
-        )
+        assert settled["state"] == "succeeded" and settled["result"]["target_status"] == "saved"
+        assert fake.uris(TARGET) == [before[i - 1] for i in mapping] != before
         # The Settings panel aborts its pending read on unmount.
         if page.request.get(f"{APP}/api/session").json()["activity_email_settings_enabled"]:
             email = page.get_by_role("region", name="Activity email", exact=True)

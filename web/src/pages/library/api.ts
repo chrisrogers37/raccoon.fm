@@ -1,6 +1,6 @@
 import { spotifyResources } from "../../operations/admissions.ts";
 import type { AdmissionRequest } from "../../operations/admissions.ts";
-import type { ApiClient, ApiResult } from "../../api/client.ts";
+import type { ApiClient } from "../../api/client.ts";
 import type { JsonRecord, LibraryContext } from "../../api/contracts.ts";
 import { ApiRequestError, ProtocolError } from "../../api/errors.ts";
 import { count, digest, record } from "../../api/guards.ts";
@@ -32,12 +32,46 @@ interface ReviewBase {
   required_bookkeeping: string[];
   review_binding: Binding;
 }
+interface ShuffleOrder {
+  track_count: number;
+  pinned_count: number;
+  move_count: number;
+  occurrence_only?: boolean;
+  pinned_positions: number[];
+  position_mapping: number[];
+  changes_spotify: boolean;
+  preview_ref?: string;
+  request_key?: string;
+  expires_at?: string;
+}
+
+function validOrder(value: unknown, total: number): value is ShuffleOrder {
+  if (!record(value) || total < 1 || total > 10000 || value.track_count !== total ||
+      !count(value.move_count) || value.move_count > total ||
+      (value.occurrence_only !== undefined && typeof value.occurrence_only !== "boolean") ||
+      (value.occurrence_only && !value.move_count) ||
+      !Array.isArray(value.pinned_positions) || !Array.isArray(value.position_mapping)) return false;
+  const { pinned_positions: pins, position_mapping: sources } = value;
+  const positions = (rows: unknown[]) =>
+    rows.length <= total && new Set(rows).size === rows.length &&
+    rows.every((position) => count(position) && position > 0 && position <= total);
+  if (!positions(pins) || pins.length !== value.pinned_count) return false;
+  if (!value.move_count) return value.changes_spotify === false && !sources.length &&
+    value.preview_ref === undefined && value.request_key === undefined;
+  return value.changes_spotify === true && sources.length === total && positions(sources) &&
+    pins.every((pin) => sources[pin - 1] === pin) &&
+    sources.some((source, index) => source !== index + 1) &&
+    digest(value.preview_ref) && digest(value.request_key) &&
+    typeof value.expires_at === "string" && Number.isFinite(Date.parse(value.expires_at));
+}
+
 export type Review = ReviewBase &
   (
     | {
         kind: "shuffle";
         current: { track_count: number; loaded_at: string };
         action: {
+          order: ShuffleOrder;
           algorithm: { id: string; name: string };
           params: Record<string, string | number>;
         };
@@ -166,6 +200,7 @@ export function assertReview(
   if (intent.kind === "shuffle") {
     if (
       !count(current.track_count) ||
+      !validOrder(action.order, current.track_count) ||
       !record(action.algorithm) ||
       action.algorithm.id !== intent.form.algorithm ||
       typeof action.algorithm.name !== "string" ||
@@ -215,7 +250,7 @@ export async function loadReview(
 ): Promise<Review> {
   const result = await api.request<{ success: true; context: Review }>(
     `/api/playlist/${encodeURIComponent(id)}/live-context`,
-    { method: "POST", json: intent },
+    { method: "POST", json: intent.kind === "shuffle" ? { ...intent, exact_order: true } : intent },
   );
   if (result.status !== "completed")
     throw new ProtocolError("A live review cannot accept a write.");
@@ -228,71 +263,45 @@ export function libraryAdmission(
   review: Review,
   key: string,
 ): AdmissionRequest {
-  const binding = {
-    reviewed_scope: review.review_binding.scope,
-    ...(intent.kind === "undo"
-      ? {
-          reviewed_before_order: review.review_binding.before_order!,
-          reviewed_history: review.review_binding.history!,
-        }
-      : {}),
-  };
-  return {
+  const base = {
     key,
-    feature: "library",
+    feature: "library" as const,
     label: `${review.label} · ${review.target.name}`,
     resources: spotifyResources(id, review.resources),
-    expected: {
-      kind: intent.kind === "privacy" ? "visibility" : intent.kind,
-      target: id,
-    },
-    path:
-      intent.kind === "privacy"
-        ? `/api/playlist/${encodeURIComponent(id)}/toggle-visibility`
-        : `/api/${intent.kind === "shuffle" ? "shuffle" : "undo"}/${encodeURIComponent(id)}`,
-    body:
-      intent.kind === "privacy"
-        ? { encoding: "json", value: { public: intent.public, ...binding } }
-        : {
-            encoding: "form",
-            value: {
-              ...(intent.kind === "shuffle" ? intent.form : {}),
-              ...binding,
-            },
-          },
   };
-}
-export function sendReviewed(
-  api: ApiClient,
-  id: string,
-  intent: Intent,
-  review: Review,
-  key: string,
-): Promise<ApiResult<never>> {
-  const binding = {
-    reviewed_scope: review.review_binding.scope,
-    ...(intent.kind === "undo"
-      ? {
-          reviewed_before_order: review.review_binding.before_order!,
-          reviewed_history: review.review_binding.history!,
-        }
-      : {}),
-  };
-  const headers = { "Idempotency-Key": key };
+  const target = encodeURIComponent(id);
+  if (intent.kind === "shuffle") {
+    const order = review.kind === "shuffle" && review.action.order;
+    if (!order || !order.changes_spotify || !order.preview_ref || key !== order.request_key)
+      throw new ProtocolError("This shuffle needs a fresh review.");
+    return {
+      ...base,
+      expected: { kind: "workshop_commit", target: id },
+      path: `/api/shuffle/${target}`,
+      body: { encoding: "json", value: { preview_ref: order.preview_ref, confirmed: true } },
+    };
+  }
+  const binding = { reviewed_scope: review.review_binding.scope };
   if (intent.kind === "privacy")
-    return api.request(
-      `/api/playlist/${encodeURIComponent(id)}/toggle-visibility`,
-      { method: "POST", headers, json: { public: intent.public, ...binding } },
-    );
-  const body = new FormData();
-  if (intent.kind === "shuffle")
-    for (const [name, value] of Object.entries(intent.form))
-      body.set(name, value);
-  for (const [name, value] of Object.entries(binding)) body.set(name, value);
-  return api.request(
-    `/api/${intent.kind === "shuffle" ? "shuffle" : "undo"}/${encodeURIComponent(id)}`,
-    { method: "POST", headers, body },
-  );
+    return {
+      ...base,
+      expected: { kind: "visibility", target: id },
+      path: `/api/playlist/${target}/toggle-visibility`,
+      body: { encoding: "json", value: { public: intent.public, ...binding } },
+    };
+  return {
+    ...base,
+    expected: { kind: "undo", target: id },
+    path: `/api/undo/${target}`,
+    body: {
+      encoding: "form",
+      value: {
+        ...binding,
+        reviewed_before_order: review.review_binding.before_order!,
+        reviewed_history: review.review_binding.history!,
+      },
+    },
+  };
 }
 export async function preference(
   api: ApiClient,

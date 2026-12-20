@@ -245,7 +245,8 @@ def test_library_shuffle_and_undo_show_verified_results_without_navigation(
         assert posts == [] and fake.uris(TARGET) == before
         run = _open_review(page, card.get_by_role("button", name=re.compile("^Shuffle now")))
         first = _run_accepted(page, run, api_path(f"/shuffle/{TARGET}"), alice)
-        assert first["result"]["operation"]["aggregate_status"] == "complete"
+        assert first["kind"] == "workshop_commit" and first["result"]["target_status"] == "saved"
+        assert first["result"]["bookkeeping"]["history"] == "confirmed"
         assert fake.uris(TARGET) != before and Counter(fake.uris(TARGET)) == Counter(before)
         assert page.url == f"{APP}/library"
         page.screenshot(path=tmp_path / f"library-direct-{width}.png", full_page=True)

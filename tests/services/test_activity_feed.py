@@ -348,6 +348,40 @@ def test_historical_operation_receipt_coalesces_summary_and_preserves_older_book
         assert entry(owner, entry_id=old_bookmark)["operation_id"] == run.id
 
 
+@pytest.mark.parametrize("kind", ["shuffle", "workshop_commit"])
+@pytest.mark.parametrize("order", [(), ("activity", "execution"), ("execution", "activity")])
+def test_verified_shuffle_keeps_one_receipt_when_using_workshop_moves(owner, kind, order):
+    payload = {"intent": {"action": "playlist.shuffle"}} if kind == "shuffle" else {"intent": {}}
+    run = JobExecution(workspace_id=owner.id, kind="workshop_commit", payload=payload,
+                       state="succeeded", status="success")
+    db.session.add(run)
+    db.session.flush()
+    log = activity(owner, kind, metadata_json={"operation_id": run.id})
+    if order:
+        db.session.execute(delete(Event))
+        bounds = backfill_watermarks(db.session, owner.id)
+        for source in order:
+            backfill_page(db.session, owner.id, source, watermark=bounds[source])
+    item, = page(owner)["entries"]
+    assert item["type"] == kind and item["operation_id"] == run.id and item["activity"]["id"] == log.id
+
+
+def test_workshop_backfill_reads_action_without_materializing_commands(owner):
+    from sqlalchemy import inspect
+
+    runs = [JobExecution(workspace_id=owner.id, kind="workshop_commit", payload={"intent": {"action": action}},
+                         state="succeeded", status="success") for action in ("playlist.shuffle", "workshop.commit")]
+    db.session.add_all(runs)
+    db.session.flush()
+    db.session.execute(delete(Event))
+    watermark = backfill_watermarks(db.session, owner.id)["execution"]
+    for run in runs:
+        db.session.expire(run)
+    assert backfill_page(db.session, owner.id, "execution", watermark=watermark)["inserted"] == 2
+    assert all("payload" in inspect(run).unloaded for run in runs)
+    assert sorted(db.session.scalars(select(Event.type)).all()) == ["shuffle", "workshop_commit"]
+
+
 def test_local_feed_query_uses_partial_timeline_index(owner):
     now = datetime.now(timezone.utc)
     values = dict(workspace_id=owner.id, type="routine_partial", occurred_at=now, source_kind="incident",

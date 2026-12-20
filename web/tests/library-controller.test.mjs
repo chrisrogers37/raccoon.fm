@@ -19,7 +19,7 @@ const signed = JSON.parse(
 const wait = () => new Promise((resolve) => setTimeout(resolve, 0));
 const op = (id = 1, state = "queued") => ({
   id,
-  kind: "shuffle",
+  kind: "workshop_commit",
   state,
   targets: ["alice-mix"],
   started_at: null,
@@ -54,6 +54,11 @@ function review(body) {
     },
     current: { track_count: 3, loaded_at: "2026-01-01T00:00:00Z" },
     action: {
+      order: {
+        move_count: 1, track_count: 3, pinned_count: 1, pinned_positions: [1],
+        position_mapping: [1, 3, 2], changes_spotify: true, preview_ref: "e".repeat(64),
+        request_key: "b".repeat(64), expires_at: "2036-01-01T12:10:00Z",
+      },
       algorithm: { id: body.form.algorithm, name: "Basic" },
       params: { keep_first: Number(body.form.keep_first) },
     },
@@ -160,11 +165,55 @@ test("unknown admission blocks new work; explicit retry reuses exact frozen body
   const writes = t.calls.filter((x) => x.path === "/api/shuffle/alice-mix");
   assert.equal(writes.length, 2);
   for (const x of writes) {
-    assert.equal(x.init.headers.get("Idempotency-Key"), "original-key");
-    assert.equal(x.init.body.get("keep_first"), "1");
+    assert.equal(x.init.headers.get("Idempotency-Key"), "b".repeat(64));
+    assert.deepEqual(JSON.parse(x.init.body), { preview_ref: "e".repeat(64), confirmed: true });
   }
   assert.equal(t.c.getSnapshot().receipts.get(id).operationId, 1);
   assert.equal(t.c.blocked(), false);
+});
+test("a rotated login preserves the uncertain shuffle, stops retry and guards only that playlist", async () => {
+  let calls = 0;
+  const t = setup(async () => {
+    if (++calls === 1) throw Error("reply lost");
+    return Response.json({
+      success: false, category: "error", message: "Check Activity.", retryable: false,
+      error_code: "shuffle_scope_changed",
+    }, { status: 409 });
+  });
+  await t.c.load();
+  const id = await t.c.begin("alice-mix", "shuffle");
+  await wait();
+  await t.c.dispatch(id);
+  await t.c.dispatch(id, true);
+  const receipt = t.c.getSnapshot().receipts.get(id);
+  assert.equal(receipt.status, "unknown");
+  assert.equal(receipt.key, "b".repeat(64));
+  assert.match(receipt.error, /Activity/);
+  assert.equal(t.c.blocked("alice-mix"), true);
+  assert.equal(t.c.blocked("other"), false);
+  await t.c.dispatch(id, true);
+  assert.equal(calls, 2);
+});
+test("only proven non-admission after expiry releases a lost shuffle request", async () => {
+  let attempts = 0;
+  const t = setup(async () => {
+    if (++attempts === 1) throw Error("dropped on the way to the server");
+    return Response.json({
+      success: false, category: "error", message: "Review again.", retryable: false,
+      error_code: attempts === 2 ? "session_changed" : "shuffle_not_admitted",
+    }, { status: 409 });
+  });
+  await t.c.load();
+  const id = await t.c.begin("alice-mix", "shuffle");
+  await wait();
+  await t.c.dispatch(id);
+  await t.c.dispatch(id, true);
+  assert.equal(t.c.getSnapshot().receipts.get(id).status, "unknown");
+  assert.equal(t.c.blocked(), true);
+  await t.c.dispatch(id, true);
+  assert.equal(t.c.getSnapshot().receipts.get(id).status, "refused");
+  assert.equal(t.c.blocked(), false);
+  assert.equal(attempts, 3);
 });
 test("synchronous duplicate dispatch guard allows one command, accepted work survives panel closure", async () => {
   let release;

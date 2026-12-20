@@ -463,6 +463,7 @@ def test_api_authentication_errors_are_not_cached(auth_client):
 @pytest.mark.parametrize("path,send", [
     ("shuffle", {"query_string": {"reviewed_scope": DIGEST}, "data": {"algorithm": "BasicShuffle"}}),
     ("shuffle", {"json": {"algorithm": "BasicShuffle", "reviewed_scope": DIGEST}}),
+    ("shuffle", {"query_string": {"reviewed_scope": DIGEST}, "json": {"preview_ref": DIGEST, "confirmed": True}}),
     ("undo", {"json": {"reviewed_scope": DIGEST, "reviewed_history": DIGEST, "reviewed_before_order": DIGEST}}),
     ("undo", {"query_string": {"reviewed_history": DIGEST}}),
 ])

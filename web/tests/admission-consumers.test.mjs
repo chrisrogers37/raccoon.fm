@@ -147,7 +147,8 @@ test("actor change disables original exact retry while Bob has an isolated claim
   assert.equal(t.calls.filter((c) => c.path.includes("/shuffle/")).length, 1);
   const alice = getAdmissionRegistry(t.api, "alice", t.operations),
     bob = getAdmissionRegistry(t.api, "bob", t.operations);
-  assert.equal(alice.getSnapshot().get("library-key").status, "unknown");
+  const key = t.library.getSnapshot().receipts.get(id).review.action.order.request_key;
+  assert.equal(alice.getSnapshot().get(key).status, "unknown");
   assert.equal(bob.getSnapshot().size, 0);
   assert.equal(bob.conflict(spotifyResources("alice-mix")), null);
 });
