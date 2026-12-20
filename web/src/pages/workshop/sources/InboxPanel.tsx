@@ -224,13 +224,13 @@ export function InboxPanel(context: WorkshopToolContext) {
                     <Button
                       variant="secondary"
                       aria-disabled={!canSelect}
-                      onClick={(e) => {
+                      onClick={async (e) => {
                         const back = rowReturn.after(
                           e.currentTarget,
                           "data-pending-id",
                           "button",
                         );
-                        if (t.stagePending([track.id])) back();
+                        if (await t.stagePending([track.id])) back();
                       }}
                     >
                       Add to draft
@@ -262,8 +262,8 @@ export function InboxPanel(context: WorkshopToolContext) {
           <div className="sh-sources-actions">
             <Button
               aria-disabled={!canSelect}
-              onClick={() => {
-                if (t.stagePending(pending.map((x) => x.id)))
+              onClick={async () => {
+                if (await t.stagePending(pending.map((x) => x.id)))
                   rowReturn.fallback.current?.focus();
               }}
             >
