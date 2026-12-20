@@ -9,6 +9,7 @@ export const workshopScenarios = [
   "workshop-hold",
   "workshop-empty",
   "workshop-long",
+  "workshop-overview",
   "workshop-read-error",
   "workshop-not-found",
   "workshop-lost",
@@ -45,10 +46,71 @@ export function workshopTrack(
     track_url: `https://open.spotify.com/track/${String(n).padStart(22, "0")}`,
   };
 }
+
+const overviewTrackCount = 555;
+
+function workshopOverviewTracks(): WorkshopTrack[] {
+  const artists = [
+    "Mara Vale", "Glassline", "Aster Field", "Mica Lane", "Fern Atlas",
+    "North Ferry", "Sable Current", "Juniper Relay", "Threadbare Blue",
+    "Selene March", "Dove Street", "Violet Coast", "Kestrel Hours",
+  ];
+  const descriptors = [
+    "Soft", "Late", "Silver", "Quiet", "Paper", "Northern", "Warm", "Lost",
+    "Open", "Blue", "Distant", "Slow", "Golden", "Hidden", "Wild", "Early",
+    "Empty", "Summer", "Broken", "Faded", "Night", "Small", "Amber", "Clear",
+  ];
+  const subjects = [
+    "Signal", "Windows", "Harbor", "Echoes", "Water", "Sunday", "Horizon",
+    "Static", "Roads", "Skies", "Tides", "Weather", "Trains", "Bridges",
+    "River", "Rooms", "Orbit", "Gardens", "Lines", "Radio", "Bloom",
+    "Mirrors", "Letters", "Dunes",
+  ];
+  const titles: Record<number, string> = {
+    40: "Dawn",
+    41: "First Light",
+    417: "Reprise",
+    418: "First Light",
+    510: "First Light",
+  };
+  const credits: Record<number, (string | null)[]> = {
+    41: ["Still Harbor"],
+    247: ["Kestrel Hours", "Lumen"],
+    248: ["Lumen"],
+    249: ["Lumen", "Fern Atlas"],
+    250: ["Lumen"],
+    251: ["Mica Lane", "Lumen"],
+    352: [null, "Mara Vale"],
+    353: [""],
+    418: ["Still Harbor"],
+    510: ["Orchard Glass"],
+  };
+
+  return Array.from({ length: overviewTrackCount }, (_, index) => {
+    const position = index + 1;
+    const track =
+      position === 418
+        ? workshopTrack(41, "2026-02-01T12:00:00Z")
+        : workshopTrack(position);
+    const trackArtists = credits[position] ?? [artists[index % artists.length]!];
+    const descriptor = descriptors[index % descriptors.length];
+    const subject =
+      subjects[(index + Math.floor(index / descriptors.length)) % subjects.length];
+    return {
+      ...track,
+      name: titles[position] ?? `${descriptor} ${subject}`,
+      artists: trackArtists,
+      artist_urls: trackArtists.map(() => null),
+    };
+  });
+}
+
 export function workshopContext(
   id = "target",
   scenario = "workshop-happy",
 ): WorkshopContext {
+  const overviewTracks =
+    scenario === "workshop-overview" ? workshopOverviewTracks() : null;
   return {
     success: true,
     playlist: {
@@ -56,11 +118,13 @@ export function workshopContext(
       name: id === "target" ? "Evening Collection" : "Morning Collection",
       owner_id: "alice",
       description: "A place for the next arrangement.",
-      total_tracks: scenario === "workshop-empty" ? 0 : 3,
+      total_tracks:
+        overviewTracks?.length ?? (scenario === "workshop-empty" ? 0 : 3),
       public: false,
     },
     tracks:
-      scenario === "workshop-empty"
+      overviewTracks ??
+      (scenario === "workshop-empty"
         ? []
         : scenario === "workshop-long"
           ? Array.from({ length: 60 }, (_, i) => workshopTrack(i + 1))
@@ -68,7 +132,7 @@ export function workshopContext(
               workshopTrack(1),
               workshopTrack(2),
               workshopTrack(1, "2026-02-01T12:00:00Z"),
-            ],
+            ]),
     algorithms: [],
     upstream_sources: {},
     previous:
@@ -229,14 +293,14 @@ export function createWorkshopFixtures(scenario: string) {
             id: "target",
             name: "Evening Collection",
             image_url: "https://i.scdn.co/image/target",
-            track_count: 3,
+            track_count: scenario === "workshop-overview" ? overviewTrackCount : 3,
             spotify_url: "https://open.spotify.com/playlist/target",
           },
           {
             id: "morning",
             name: "Morning Collection",
             image_url: "https://i.scdn.co/image/morning",
-            track_count: 3,
+            track_count: scenario === "workshop-overview" ? overviewTrackCount : 3,
             spotify_url: "https://open.spotify.com/playlist/morning",
           },
         ],
@@ -269,19 +333,22 @@ export function createWorkshopFixtures(scenario: string) {
           "upstream_unavailable",
           "The current order could not be read.",
         );
-      const order =
-        desired ?? workshopContext("target", scenario).tracks.map((t) => t.uri);
+      const original = desired === null
+        ? workshopContext(url.split("/")[3], scenario).tracks
+        : [];
+      const order = desired ?? original.map((track) => track.uri);
+      const observed =
+        scenario === "workshop-overview" && desired === null
+          ? original
+          : order.map((uri) => workshopTrack(Number(uri.split(":")[2])));
       return json({
         success: true,
         representable: true,
         current_track_uris: order,
-        current_tracks: order.map((uri) => {
-          const { artist_urls: _urls, ...track } = workshopTrack(
-            Number(uri.split(":")[2]),
-          );
-          return track;
-        }),
-        loaded_at: "2026-01-01T12:02:00Z",
+        current_tracks: observed.map(({ artist_urls: _urls, ...track }) => track),
+        loaded_at: scenario === "workshop-overview"
+          ? "2026-02-02T12:02:00Z"
+          : "2026-01-01T12:02:00Z",
       });
     }
     if (url.endsWith("/commit") && method === "POST") {

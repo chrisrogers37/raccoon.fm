@@ -121,6 +121,7 @@ export function createSourcesController(
   let syncActionClaims = () => {};
   // Keep successful evidence when a later refresh is in progress or fails.
   let confirmedPending: readonly PendingTrack[] | null = null;
+  // Each input edit has its own identity, even when the user types the same value again.
   let dripDraft: { value: string } | null = null;
   const candidate = (patch: Partial<SourceState>) => {
     const next = { ...state, ...patch };
@@ -398,17 +399,10 @@ export function createSourcesController(
   }
   function acceptPending(value: PendingTrack[]) {
     const staged = state.stagedPending;
-    const before = confirmedPending;
-    let changed = false;
-    if (staged.length) {
-      if (before) {
-        const prior = new Map(before.map((row) => [row.id, row.track_uri]));
-        const current = new Map(value.map((row) => [row.id, row.track_uri]));
-        changed = staged.some(({ id }) => prior.get(id) !== current.get(id));
-      } else {
-        changed = mismatches(value, staged).length > 0;
-      }
-    }
+    const prior = new Map((confirmedPending ?? staged).map((row) => [row.id, row.track_uri]));
+    const current = new Map(value.map((row) => [row.id, row.track_uri]));
+    const changed = c.inboxReleaseChanged(current) ||
+      staged.some(({ id }) => prior.get(id) !== current.get(id));
     confirmedPending = value;
     const lost = mismatches(value, state.pendingSelection ?? []);
     // Compare confirmed identities. Loading and failed reads clear the visible warning only.
@@ -420,6 +414,17 @@ export function createSourcesController(
         error: `Pending finds changed: #${lost.join(", #")}. Review the remaining checks again.`,
       }),
     });
+  }
+  function confirmPendingEvidence(value: PendingTrack[], staged: readonly PendingIdentity[]) {
+    const returned = confirmedPending && mismatches(confirmedPending, staged).length;
+    const released = c.inboxReleaseChanged(new Map(value.map((row) => [row.id, row.track_uri])));
+    if (returned || released) {
+      acceptPending(value);
+      throw Error(returned
+        ? "Previously missing finds returned. Review the draft again."
+        : "Released Inbox finds changed. Review the draft again.");
+    }
+    confirmedPending = value;
   }
   function setSelection(pendingSelection: readonly PendingIdentity[] | null) {
     if (c.isPublishingInbox()) return;
@@ -563,11 +568,7 @@ export function createSourcesController(
         acceptPending(pending);
         throw Error("Earlier staged finds changed. Review their Inbox links before staging more.");
       }
-      if (confirmedPending && mismatches(confirmedPending, state.stagedPending).length) {
-        acceptPending(pending);
-        throw Error("Previously missing finds returned. Review the draft again.");
-      }
-      confirmedPending = pending;
+      confirmPendingEvidence(pending, state.stagedPending);
       if (links) {
         checkSources?.();
         reviewJointStaging(scope, links, finds, restores);
@@ -632,6 +633,9 @@ export function createSourcesController(
     if (edit.kind === "Inbox group") {
       const added = edit.next.stagedPending.slice(edit.previous.stagedPending.length);
       if (!matchPendingRows(state.pending.value, added) || added.some((row) => held.has(row.id))) return null;
+    } else {
+      const current = (confirmedPending ?? state.pending.value).find((row) => row.id === edit.findId);
+      if (held.has(edit.findId) || (current?.track_uri ?? null) !== edit.observedUri) return null;
     }
     const next = candidate({ ...target, error: "", message: "" });
     return {
@@ -918,11 +922,7 @@ export function createSourcesController(
         acceptPending(pending);
         throw Error(`Pending finds changed: #${missing.join(", #")}. Open Inbox to review their links.`);
       }
-      if (confirmedPending && mismatches(confirmedPending, raid.pending_rows).length) {
-        acceptPending(pending);
-        throw Error("Previously missing finds returned. Review the draft again.");
-      }
-      confirmedPending = pending;
+      confirmPendingEvidence(pending, raid.pending_rows);
     }
     return prepareTasks(input.staging, input.desired, input.sourceContext, key);
   }

@@ -51,6 +51,8 @@ export function inboxEdit(
     const stagedPending = previous.stagedPending.filter((row) => row.id !== action.release);
     return {
       ...common, kind: "Inbox release", after: before,
+      findId: action.release,
+      observedUri: state.pending.value.find((row) => row.id === action.release)?.track_uri ?? null,
       next: { ...previous, stagedPending, pendingSource: stagedPending.length ? previous.pendingSource : null },
     };
   }
