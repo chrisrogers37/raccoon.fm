@@ -351,24 +351,37 @@ def test_pre_upgrade_history_cursor_finishes_in_original_id_order(agent):
     assert fresh["items"][0]["accepted_at"] == agent_read.utc_text(rows[0].started_at)
 
 
-def test_latest_retains_every_known_skip_for_grandfathered_routines(agent, cli, monkeypatch):
+@pytest.mark.parametrize("skipped,count", [(True, 100), (False, 130)])
+def test_latest_retains_original_budget_for_grandfathered_routines(agent, cli, monkeypatch, skipped, count):
     token = _token(agent)
     due = datetime(2026, 1, 2, 23, tzinfo=timezone.utc)
-    for _ in range(100):
+    for _ in range(count):
         routine = _friday(agent)
+        receipt = ({"status": "skipped", "result_json": {
+            "schedule_skip_code": "misfire", "metadata": {"triggered_by": "scheduler"},
+        }} if skipped else {
+            "kind": "schedule_run", "status": "success", "state": "succeeded",
+            "admitted_at": due, "payload": {"command": {"triggered_by": "manual"}},
+        })
         db.session.add(JobExecution(
-            workspace_id=routine.workspace_id, schedule_id=routine.id, status="skipped", started_at=due,
-            completed_at=due, result_json={"schedule_skip_code": "misfire", "metadata": {"triggered_by": "scheduler"}},
+            workspace_id=routine.workspace_id, schedule_id=routine.id, started_at=due, completed_at=due, **receipt,
         ))
     db.session.commit()
     listing = call(agent.queued.app, token, "list_routine_latest", {})["data"]
-    assert listing == cli("routine", "latest") and len(listing["items"]) == 100
-    assert all(row["latest"]["scheduled_skip"]["reason"] for row in listing["items"])
-    # Even with the skip details removed the original response must still fit.
+    assert listing == cli("routine", "latest") and len(listing["items"]) == count
+    if skipped:
+        assert all(row["latest"]["scheduled_skip"]["reason"] for row in listing["items"])
+    else:
+        assert all(row["latest"]["run_ref"] and row["latest"]["outcome"] == "succeeded" for row in listing["items"])
+    # The pre-upgrade projection must still fit its original budget, down to the last byte.
     original = deepcopy(listing)
     for row in original["items"]:
         del row["latest"]["scheduled_skip"]
+        del row["latest"]["outcome"]
     encoded = json.dumps({"ok": True, "data": original}, separators=(",", ":"))
+    assert len(encoded) <= agent_read.MAX_RESPONSE_BYTES
+    monkeypatch.setattr(agent_read, "MAX_RESPONSE_BYTES", len(encoded))
+    assert call(agent.queued.app, token, "list_routine_latest", {})["data"] == listing
     monkeypatch.setattr(agent_read, "MAX_RESPONSE_BYTES", len(encoded) - 1)
     assert call(agent.queued.app, token, "list_routine_latest", {})["error"]["code"] == "unavailable"
 

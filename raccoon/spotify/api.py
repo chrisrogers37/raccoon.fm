@@ -73,11 +73,11 @@ def unsupported_item(raw):
 
 
 def external_gap(entry):
-    """Workshop cannot import a missing, local or non-track slot. Keep its position without offering a choice."""
+    """An unavailable external occurrence occupies a position but cannot be offered as a choice."""
     if not isinstance(entry, dict) or not ("item" in entry or "track" in entry):
         return False  # Leave malformed pages to the strict reader.
     track = entry.get("item", entry.get("track"))
-    return track is None or entry.get("is_local") is True or (
+    return track is None or entry.get("is_local") is True or unsupported_item(entry) or unsupported_item(track) or (
         isinstance(track, dict) and (
             track.get("is_local") is True or track.get("type") == "episode" or not track.get("id")
         )
@@ -149,8 +149,8 @@ def import_tracks(api, playlist_id, metadata, viewer):
             if external_gap(item):
                 continue
             track = item.get("item", item.get("track")) if isinstance(item, dict) else None
-            if (not isinstance(track, dict) or unsupported_item(item) or unsupported_item(track)
-                    or track.get("type", "track") != "track" or not isinstance(track.get("uri"), str)
+            if (not isinstance(track, dict) or track.get("type", "track") != "track"
+                    or not isinstance(track.get("uri"), str)
                     or not _TRACK_URI.fullmatch(track["uri"]) or track["uri"] != f"spotify:track:{track['id']}"):
                 raise UnsupportedImport()
             tracks.append({**track, "source_position": position, "added_at": item.get("added_at")})
