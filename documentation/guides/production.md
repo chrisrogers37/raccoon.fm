@@ -383,8 +383,33 @@ with earlier records.
 python3 -m scripts.release_evidence "$ledger" "$evidence"
 ```
 
-[The synthetic evidence file](../../tests/fixtures/releases/390-evidence.json)
-matches a replay through observation 10 with `--now 2026-12-15T14:26:00Z`.
+To try [the synthetic evidence file](../../tests/fixtures/releases/390-evidence.json),
+continue the replay above from ledger revision 1.
+
+```sh
+python3 - "$replay_dir" <<'PYTHON'
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+fixture = json.loads(Path("tests/fixtures/releases/390.json").read_text())
+replay_dir = Path(sys.argv[1])
+observation = replay_dir / "next.json"
+for revision, entry in enumerate(fixture["timeline"][1:10], start=1):
+    observation.write_text(json.dumps(entry["observation"]))
+    subprocess.run([
+        sys.executable, "-m", "scripts.release_status", "observe",
+        str(replay_dir / "ledger.json"), str(observation),
+        "--expect-revision", str(revision), "--now", fixture["now"],
+    ], check=True, stdout=subprocess.DEVNULL)
+PYTHON
+python3 -m scripts.release_evidence "$replay_dir/ledger.json" \
+  tests/fixtures/releases/390-evidence.json --now 2026-12-15T14:26:00Z
+```
+
+The companion reports `MATCHED` with one retained hold.
+
 Use the full suite's actual checkout and run IDs. The tested merge and selected
 candidate must be the same commit, even if another commit has the same tree.
 Trace each role through its build ID, digest and deployment. Include the
