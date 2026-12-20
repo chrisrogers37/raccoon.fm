@@ -176,7 +176,7 @@ def _api_ready(api, serving, database, web_artifact):
 def _worker_ready(worker, serving, database_id, observed_at, now):
     status._fields(worker, (
         *_BOOT_KEYS, "database_id", "booted", "commands_compatible", "backlog_compatible", "queue_healthy",
-        "last_queue_success_at", "scheduler",
+        "boot_started_at", "last_queue_success_at", "last_queue_success_boot_id", "scheduler",
     ))
     _require(_same_fields(worker, serving, _BOOT_KEYS), "worker proof is for a different serving boot")
     _require(worker["database_id"] == database_id, "worker queue is connected to a different database")
@@ -186,10 +186,13 @@ def _worker_ready(worker, serving, database_id, observed_at, now):
         )),
         "worker startup, command and backlog compatibility or queue health is unverified",
     )
+    boot_started = _timestamp(worker["boot_started_at"])
     queue_success = _timestamp(worker["last_queue_success_at"])
     _require(
-        queue_success <= _timestamp(observed_at) and now - queue_success <= status.MAX_AGE,
-        "the worker queue success is stale or later than the observation",
+        worker["last_queue_success_boot_id"] == serving["boot_id"]
+        and boot_started <= queue_success <= _timestamp(observed_at)
+        and now - queue_success <= status.MAX_AGE,
+        "the queue success must be recent and occur during the current serving boot",
     )
     scheduler = worker["scheduler"]
     status._fields(scheduler, (

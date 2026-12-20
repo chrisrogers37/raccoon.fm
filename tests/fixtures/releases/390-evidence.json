@@ -99,7 +99,9 @@
     "commands_compatible": true,
     "backlog_compatible": true,
     "queue_healthy": true,
+    "boot_started_at": "2026-12-15T14:25:07.500000Z",
     "last_queue_success_at": "2026-12-15T14:25:09Z",
+    "last_queue_success_boot_id": "fixture-worker-boot",
     "scheduler": {
       "database_id": "fixture-db",
       "leader_deployment_id": "worker-candidate",
