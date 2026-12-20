@@ -146,8 +146,88 @@ import {
   encodeDraft,
   restoreDraft,
 } from "../src/pages/workshop/core/draft-identity.ts";
-import { commitSources, occurrences } from "../src/pages/workshop/core/occurrences.ts";
+import { commitSources, occurrences, planMove } from "../src/pages/workshop/core/occurrences.ts";
 import { describeEdits } from "../src/pages/workshop/core/review-diff.ts";
+
+test("a twelve-track move places the exact copies at 251–262 in playlist order", () => {
+  const rows = Object.freeze(occurrences(
+    Array.from({ length: 555 }, (_, index) => track(index === 23 ? 5 : index + 1)),
+  ));
+  const moved = [...rows.slice(19, 30), rows[89]];
+  const keys = moved.map((row) => row.key);
+  const holds = Object.freeze({ [rows[149].key]: true, [rows[499].key]: true });
+  const forward = planMove(rows, keys, 251, holds);
+  const reverse = planMove(rows, Object.freeze([...keys].reverse()), 251, holds);
+  assert.ok(!("error" in forward));
+  assert.deepEqual(reverse, forward);
+  assert.deepEqual(forward.moved, moved);
+  assert.equal(forward.start, 251);
+  assert.equal(forward.end, 262);
+  assert.equal(forward.before, rows[261]);
+  assert.equal(forward.after, rows[262]);
+  assert.equal(forward.rows[4], rows[4]);
+  assert.equal(forward.rows[254], rows[23]);
+  assert.equal(forward.rows[4].uri, forward.rows[254].uri);
+  assert.equal(forward.rows[137], rows[149]);
+  assert.equal(forward.rows[499], rows[499]);
+  assert.equal(forward.shiftedHolds, 1);
+  assert.equal(forward.changed, true);
+  const remaining = rows.filter((row) => !keys.includes(row.key));
+  assert.deepEqual(forward.rows, [...remaining.slice(0, 250), ...moved, ...remaining.slice(250)]);
+
+  const first = planMove(rows, keys, 1, {});
+  const last = planMove(rows, keys, 544, {});
+  assert.ok(!("error" in first) && !("error" in last));
+  assert.equal(first.before, null);
+  assert.equal(first.after, rows[0]);
+  assert.equal(last.before, rows[554]);
+  assert.equal(last.after, null);
+  assert.equal(last.end, 555);
+  for (const start of [0, 545]) {
+    assert.match(planMove(rows, keys, start, {}).error, /1 to 544/);
+  }
+  for (const held of [rows[250], rows[254], rows[261]]) {
+    assert.match(planMove(rows, keys, 251, { [held.key]: true }).error, /destination/);
+  }
+});
+
+test("a move plan supports upward and overlapping placements and an accepted no-op", () => {
+  const rows = occurrences([track(1), track(2), track(3), track(4), track(5)]);
+  const [a, b, c, d, e] = rows;
+  const up = planMove(rows, [e.key, c.key], 1, {});
+  assert.deepEqual(up.rows, [c, e, a, b, d]);
+  assert.equal(up.before, null);
+  assert.equal(up.after, a);
+  assert.deepEqual(planMove(rows, [d.key, b.key], 2, {}).rows, [a, b, d, c, e]);
+
+  const unchanged = planMove(rows, [c.key, b.key], 2, {});
+  assert.equal(unchanged.rows, rows);
+  assert.equal(unchanged.changed, false);
+  assert.equal(unchanged.before, a);
+  assert.equal(unchanged.after, d);
+  const all = planMove(rows, rows.map((row) => row.key).reverse(), 1, {});
+  assert.equal(all.rows, rows);
+  assert.equal(all.changed, false);
+  assert.equal(all.before, null);
+  assert.equal(all.after, null);
+});
+
+test("a move plan rejects stale or ambiguous identities, invalid numbers and held sources", () => {
+  const rows = Object.freeze(occurrences([track(1), track(2), track(1)]));
+  const [a, b, c] = rows;
+  assert.match(planMove(rows, [], 1, {}).error, /Select at least one/);
+  assert.match(planMove(rows, [a.key, a.key], 1, {}).error, /repeated/);
+  assert.match(planMove(rows, [a.uri], 1, {}).error, /changed/);
+  assert.match(planMove(rows, [a.key, "missing"], 1, {}).error, /changed/);
+  assert.match(planMove([a, b, a], [b.key], 1, {}).error, /identified/);
+  assert.match(planMove([a, { ...b, key: "" }, c], [a.key], 1, {}).error, /identified/);
+  for (const start of [NaN, Infinity, 1.5, "1"]) {
+    assert.match(planMove(rows, [a.key], start, {}).error, /whole playlist position/);
+  }
+  assert.match(planMove(rows, [b.key], 2, { [b.key]: true }).error, /moved directly/);
+  assert.match(planMove(rows, [a.key, c.key], 2, { [a.key]: true }).error, /moved directly/);
+});
+
 test("a fresh editor restores the actual surviving copy and keeps added copies new", async () => {
   const tracks = [track(1), track(2), track(1, "2026-02-01T00:00:00Z")];
   const rows = occurrences(tracks),

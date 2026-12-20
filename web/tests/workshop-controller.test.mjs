@@ -1171,3 +1171,178 @@ test("terminal admissions settle exactly once, including replay after loss", asy
     }
   }
 });
+
+async function longDraft() {
+  const playlist = context();
+  playlist.tracks = Array.from({ length: 555 }, (_, i) => track(i === 23 ? 5 : i + 1));
+  playlist.playlist.total_tracks = playlist.tracks.length;
+  return harness((path) => path === "/api/workshop/target" ? json(playlist) : null);
+}
+
+test("one group edit preserves copy identity, selection and source projection through history", async () => {
+  const { c, calls } = await longDraft();
+  const before = c.getSnapshot().working;
+  const key = (n) => before[n - 1].key;
+  const effects = [];
+  const stage = [{
+    kind: "raid_promotion", source_playlist_id: null,
+    pending_rows: [{ id: 7, track_uri: uri(5) }],
+  }];
+  c.registerSourceCoordinator({
+    snapshot: () => stage,
+    subscribe: () => () => {},
+    discard: () => effects.push("discard"),
+    manualDraftMutation: () => effects.push("mutation"),
+  });
+  const { staging, revision, sourceRevision } = c.getSnapshot();
+  assert.deepEqual(staging, stage);
+  const reads = calls.length;
+  assert.equal(c.beginSelection(key(90)), true);
+  assert.equal(c.toggleTrack(key(24)), true);
+  assert.equal(c.toggleTrack(key(20)), true);
+  assert.equal(c.toggleTrack(key(30), true), true);
+  const selected = c.getSnapshot().selection;
+  assert.deepEqual(selected.keys, [...before.slice(19, 30).map((r) => r.key), key(90)]);
+  assert.ok(Object.isFrozen(selected.keys));
+  const plan = c.previewMove(251);
+  assert.ok(Object.isFrozen(plan.rows));
+  assert.equal(plan.before.key, key(262));
+  assert.equal(plan.after.key, key(263));
+  const frames = [];
+  const off = c.subscribe(() => frames.push(c.getSnapshot()));
+  assert.equal(c.moveSelection(plan), true);
+  off();
+  const moved = c.getSnapshot();
+  assert.deepEqual(frames, [moved]);
+  assert.equal(moved.revision, revision + 1);
+  assert.equal(moved.working[4].key, key(5));
+  assert.equal(moved.working[254].key, key(24));
+  assert.equal(moved.working[4].uri, moved.working[254].uri);
+  assert.deepEqual(moved.selection, { keys: selected.keys, anchor: key(20), active: key(20) });
+  assert.equal(c.moveSelection(plan), false);
+  assert.equal(c.moveSelection(c.previewMove(251)), false);
+  c.clearSelection();
+  assert.equal(c.undoOrder(), true);
+  assert.deepEqual(c.getSnapshot().working, before);
+  assert.deepEqual(c.getSnapshot().selection, selected);
+  assert.equal(c.undoOrder(), false);
+  assert.equal(c.moveSelection(c.previewMove(545)), false);
+  assert.equal(c.redoOrder(), true);
+  assert.deepEqual(c.getSnapshot().working, moved.working);
+  assert.deepEqual(c.getSnapshot().selection, moved.selection);
+  assert.equal(c.undoOrder(), true);
+  assert.equal(c.moveSelection(c.previewMove(1)), true);
+  assert.equal(c.redoOrder(), false);
+  assert.equal(c.getSnapshot().staging, staging);
+  assert.equal(c.getSnapshot().sourceRevision, sourceRevision);
+  assert.deepEqual(effects, []);
+  assert.equal(calls.length, reads);
+});
+
+test("a held range or destination rejects the whole group, crossing leaves the hold intact", async () => {
+  const { c } = await longDraft();
+  const before = c.getSnapshot().working;
+  const key = (n) => before[n - 1].key;
+  c.setLocks({ [key(150)]: true, [key(255)]: true });
+  assert.equal(c.beginSelection(key(150)), false);
+  assert.equal(c.beginSelection(key(20)), true);
+  assert.equal(c.toggleTrack(key(31), true), true);
+  const selected = c.getSnapshot().selection;
+  assert.equal(c.toggleTrack(key(150)), false);
+  assert.equal(c.toggleTrack(key(152), true), false);
+  assert.equal(c.toggleTrack("absent"), false);
+  assert.equal(c.getSnapshot().selection, selected);
+  assert.match(c.previewMove(251).error, /held/);
+  assert.equal(c.moveSelection(c.previewMove(251)), false);
+  assert.equal(c.canUndoOrder(), false);
+  const crossing = c.previewMove(200);
+  assert.equal(crossing.shiftedHolds, 1);
+  assert.equal(c.moveSelection(crossing), true);
+  assert.equal(c.getSnapshot().working[137].key, key(150));
+  assert.equal(c.getSnapshot().locks[key(150)], true);
+  assert.equal(c.undoOrder(), true);
+  assert.deepEqual(c.getSnapshot().working, before);
+  c.setLocks({ [key(20)]: true });
+  assert.deepEqual(c.getSnapshot().selection.keys, selected.keys.slice(1));
+  assert.equal(c.getSnapshot().selection.anchor, null);
+  assert.equal(c.canRedoOrder(), false);
+});
+
+test("group placement rejects stale checks, drafts, permissions, holds and source work without a partial edit", async () => {
+  for (const change of [
+    (c) => c.clearSelection(),
+    (c, key) => { c.toggleTrack(key); c.toggleTrack(key); },
+    (c) => c.setLocks({}),
+    (c) => c.configurationChanged(),
+    (c) => c.invalidateBaselineSnapshot(c.getSnapshot().baseline),
+    (c, key) => c.moveOccurrence(key, 1),
+    (c) => c.claim({ owner: "busy", resource: "tracks:target", access: "write", reason: "Busy" })(),
+    (c) => c.registerSourceCoordinator({
+      snapshot: () => [{
+        kind: "raid_promotion", source_playlist_id: null,
+        pending_rows: [{ id: 7, track_uri: uri(1) }],
+      }],
+      subscribe: () => () => {},
+      discard: () => {},
+    }),
+    (_, __, changeActor) => changeActor("another"),
+  ]) {
+    const { c, calls, changeActor } = await harness();
+    const [a, b] = c.getSnapshot().working;
+    c.beginSelection(a.key);
+    const plan = c.previewMove(2);
+    assert.equal(plan.changed, true);
+    await change(c, b.key, changeActor);
+    const before = c.getSnapshot(), size = calls.length;
+    assert.equal(c.isMoveCurrent(plan), false);
+    assert.equal(c.moveSelection(plan), false);
+    assert.equal(c.getSnapshot(), before);
+    assert.equal(calls.length, size);
+  }
+});
+
+test("a group move clears its old review and isolates throwing and reentrant observers", async (t) => {
+  const { c } = await harness();
+  const [a, b] = c.getSnapshot().working;
+  c.moveOccurrence(b.key, 1);
+  const review = await c.prepareReview();
+  assert.ok(review);
+  c.beginSelection(a.key);
+  const plan = c.previewMove(1);
+  const log = t.mock.method(console, "error", () => {});
+  const attempts = [];
+  c.subscribe(() => { throw Error("view"); });
+  c.subscribe(() => attempts.push(c.undoOrder(), c.moveOccurrence(b.key, 2), c.discardLocal()));
+  assert.equal(c.moveSelection(plan), true);
+  assert.equal(c.getSnapshot().review, null);
+  assert.deepEqual(c.getSnapshot().working, plan.rows);
+  assert.equal(c.undoOrder(), true);
+  assert.deepEqual(attempts, [false, false, false, false, false, false]);
+  assert.equal(log.mock.callCount(), 2);
+});
+
+test("shuffle and move history restore their own checks even after a new selection", async () => {
+  const { c, calls } = await harness();
+  const [a, b, d] = c.getSnapshot().working;
+  c.beginSelection(d.key);
+  assert.equal(c.moveSelection(c.previewMove(1)), true);
+  const group = c.getSnapshot().selection;
+  c.toggleTrack(b.key);
+  const shuffle = c.getSnapshot().selection;
+  const preview = c.getPreviewInput();
+  assert.equal(c.applyPreview(preview, [b.uri, a.uri, d.uri], [2, 1, 0]), true);
+  const size = calls.length;
+  c.clearSelection();
+  c.beginSelection(a.key);
+  assert.equal(c.undoOrder(), true);
+  assert.deepEqual(c.getSnapshot().selection, shuffle);
+  assert.deepEqual(c.getSnapshot().working, [d, a, b]);
+  assert.equal(c.undoOrder(), true);
+  assert.deepEqual(c.getSnapshot().working, [a, b, d]);
+  assert.equal(c.redoOrder(), true);
+  assert.deepEqual(c.getSnapshot().selection, group);
+  assert.equal(c.redoOrder(), true);
+  assert.deepEqual(c.getSnapshot().selection, shuffle);
+  assert.deepEqual(c.getSnapshot().working, [b, a, d]);
+  assert.equal(calls.length, size);
+});

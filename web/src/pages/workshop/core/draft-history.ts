@@ -1,4 +1,4 @@
-import type { Occurrence, RemovalUndo } from "./types.ts";
+import type { Occurrence, RemovalUndo, TrackSelection } from "./types.ts";
 import type { InboxEdit } from "./source-types.ts";
 
 const limit = 20;
@@ -7,6 +7,8 @@ type Reorder = {
   readonly kind: "move" | "shuffle";
   readonly before: Rows;
   readonly after: Rows;
+  readonly beforeSelection: TrackSelection | null;
+  readonly afterSelection: TrackSelection | null;
 };
 
 // A removal may also stage source work. Its Undo is valid once and must
@@ -25,12 +27,12 @@ export const emptyHistory: DraftHistory = { edits: [], cursor: 0 };
 
 // A failed subscriber cannot roll back an installed edit or deprive the
 // other view of its notification.
-export function notifyInboxListeners(listeners: Set<() => void>) {
+export function notifyInboxListeners(listeners: Set<() => void>, label = "Inbox") {
   for (const notify of listeners) {
     try {
       notify();
     } catch (error) {
-      console.error("Workshop Inbox subscriber failed", error);
+      console.error(`Workshop ${label} subscriber failed`, error);
     }
   }
 }
