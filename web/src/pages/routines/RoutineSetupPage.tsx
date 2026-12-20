@@ -4,7 +4,7 @@ import type { IntervalTiming, JobType, RoutineRow } from "../../api/contracts";
 import { useServices, useSession } from "../../auth/SessionProvider";
 import { isOutcomeUnknown } from "../../api/errors";
 import { useAnnouncer } from "../../a11y/Announcer";
-import { ROUTINE_CONTINUATION_KEY as CONTINUATION_KEY } from "../../auth/browser-storage";
+import { readRoutineStorage, ROUTINE_CONTINUATION_KEY, writeRoutineStorage } from "../../auth/browser-storage";
 import {
   Button,
   Field,
@@ -36,7 +36,6 @@ import type {
   RoutineReview,
 } from "./model";
 import "./routines.css";
-export { CONTINUATION_KEY };
 // Every interval the routine contract allows, in menu order, with its label.
 const intervals: Record<IntervalTiming["interval"], string> = {
   every_6h: "Every 6 hours",
@@ -124,7 +123,7 @@ export function RoutineSetupPage() {
         let continuation = null;
         try {
           continuation = readContinuation(
-            sessionStorage.getItem(CONTINUATION_KEY),
+            readRoutineStorage(ROUTINE_CONTINUATION_KEY),
             actor,
             playlistId,
           );
@@ -150,7 +149,7 @@ export function RoutineSetupPage() {
             "Playlist settings may have changed. Review the routine again before saving.",
           );
           try {
-            sessionStorage.removeItem(CONTINUATION_KEY);
+            writeRoutineStorage(ROUTINE_CONTINUATION_KEY, null);
           } catch {
             /* Optional storage. */
           }
@@ -296,8 +295,8 @@ export function RoutineSetupPage() {
   function setup() {
     if (!navigation) return;
     try {
-      sessionStorage.setItem(
-        CONTINUATION_KEY,
+      writeRoutineStorage(
+        ROUTINE_CONTINUATION_KEY,
         JSON.stringify(
           makeContinuation(
             actor,

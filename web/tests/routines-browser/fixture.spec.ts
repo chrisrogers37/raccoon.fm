@@ -147,7 +147,7 @@ test("when storage is unavailable the starter works in memory with no draft in a
   await page.addInitScript(() => {
     const setItem = Storage.prototype.setItem;
     Storage.prototype.setItem = function (key, value) {
-      if (key.startsWith("shuffify:starter-")) throw new DOMException("Storage disabled", "SecurityError");
+      if (key.startsWith("raccoon:starter-")) throw new DOMException("Storage disabled", "SecurityError");
       return setItem.call(this, key, value);
     };
   });

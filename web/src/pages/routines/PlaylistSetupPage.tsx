@@ -17,6 +17,7 @@ import {
 } from "../../api/contracts";
 import { isOutcomeUnknown, retryDeadline } from "../../api/errors";
 import { record } from "../../api/guards";
+import { readRoutineStorage, ROUTINE_CONTINUATION_KEY } from "../../auth/browser-storage";
 import { useServices, useSession } from "../../auth/SessionProvider";
 import { useAnnouncer } from "../../a11y/Announcer";
 import {
@@ -39,7 +40,6 @@ import {
   stageChange,
 } from "./model";
 import type { SetupChange, SetupContext, SetupReview } from "./model";
-import { CONTINUATION_KEY } from "./RoutineSetupPage";
 import { OperationView } from "./OperationView";
 import "./routines.css";
 type Purpose = "collection" | "archive";
@@ -468,7 +468,7 @@ export function PlaylistSetupPage() {
     let continuation = null;
     try {
       continuation = readContinuation(
-        sessionStorage.getItem(CONTINUATION_KEY),
+        readRoutineStorage(ROUTINE_CONTINUATION_KEY),
         actor,
         playlistId,
       );
