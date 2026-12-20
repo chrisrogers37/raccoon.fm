@@ -168,11 +168,13 @@ function Finder({
 export function TrackList({
   controller: c,
   renderActions,
+  rowReturn,
   children,
 }: {
   children: ReactNode;
   controller: WorkshopController;
   renderActions?: (row: Occurrence) => ReactNode;
+  rowReturn?: { key: string; content: ReactNode } | undefined;
 }) {
   const s = useWorkshop(c),
     dock = useRef<HTMLElement>(null),
@@ -500,6 +502,7 @@ export function TrackList({
               active={(group ? group.active : active) === row.key}
               marked={group ? checked.has(row.key) : undefined}
               copy={copies[i]!}
+              returnAction={rowReturn?.key === row.key ? rowReturn.content : undefined}
               permitted={group ? selectable : permitted}
               onCheck={(extend) => check(row.key, extend)}
               onOpen={() => {
@@ -639,10 +642,12 @@ function TrackRow({
   permitted,
   onOpen,
   onClose,
+  returnAction,
 }: TrackProps & {
   active: boolean;
   marked: boolean | undefined;
   copy: string;
+  returnAction?: ReactNode;
   onCheck: (extend: boolean) => void;
   onOpen: () => void;
 }) {
@@ -744,6 +749,7 @@ function TrackRow({
           Actions
         </Button>
       </div>
+      {returnAction}
     </li>
   );
 }
