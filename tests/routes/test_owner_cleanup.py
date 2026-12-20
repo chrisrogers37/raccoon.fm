@@ -2,12 +2,14 @@
 
 from datetime import timedelta
 
-from raccoon.models.db import JobExecution, db
+import pytest
+
+from raccoon.models.db import JobExecution, RaidPlaylistLink, db
 from raccoon.services.operations.retention import cleanup_page
 from tests.routes.test_agent_routine_run import _dispatch
 from tests.routes.test_mcp_read_tools import call
 from tests.routes.test_mcp_writes import worker as worker
-from tests.routes.test_owner_draft_commit import _confirm, _stage
+from tests.routes.test_owner_draft_commit import COMMIT, _confirm, _stage
 from tests.routes.test_owner_drafts import _which
 from tests.routes.test_owner_inbox import _pending
 from tests.routes.test_owner_routines import browser as browser
@@ -20,6 +22,73 @@ def _data(app, token, name, args):
     response = call(app, token, name, args)
     assert response["ok"], (name, response)
     return response["data"]
+
+
+def test_pending_collection_cannot_change_from_listing_through_save(agent, worker):
+    app, token, ref, args = _stage(agent, [])
+    workspace = agent.queued.workspace.id
+    pending = _pending(workspace, 95, PLAYLIST)
+    db.session.add(pending)
+    db.session.commit()
+    original = _data(app, token, "get_inbox", {"playlist_ref": ref})
+    staged = _data(app, token, "stage_pending", {**args, "inbox_revision": original["revision"], "all": True})
+    db.session.add(RaidPlaylistLink(workspace_id=workspace, target_playlist_id=PLAYLIST, raid_playlist_id="other"))
+    db.session.commit()
+    fresh = _data(app, token, "get_inbox", {"playlist_ref": ref})
+    assert fresh["revision"] != original["revision"]
+    newer = _which(staged)
+    stale = call(app, token, "stage_pending", {**newer, "inbox_revision": original["revision"], "all": True})
+    assert stale["error"]["code"] == "review_changed"
+    assert call(app, token, COMMIT, newer)["error"]["code"] == "review_changed"
+    assert not JobExecution.query.count() and not agent.queued.world.requests
+
+
+@pytest.mark.parametrize("unknown_date", [False, True])
+def test_pending_song_already_in_draft_retains_its_task_without_another_copy(agent, worker, unknown_date):
+    worker.update(workshop_review_version=1, cleanup_review_version=1)
+    if unknown_date:
+        agent.queued.world.stamps[0] = None
+    app, token, ref, args = _stage(agent, [])
+    world = agent.queued.world
+    before = world.rows()
+    pending = _pending(agent.queued.workspace.id, 95, PLAYLIST)
+    pending.track_uri = world.uris[0]
+    db.session.add(pending)
+    db.session.commit()
+    inbox = _data(app, token, "get_inbox", {"playlist_ref": ref})
+    draft = _data(app, token, "stage_pending", {**args, "inbox_revision": inbox["revision"], "all": True})
+    assert draft["pending_count"] == 1 and draft["track_count"] == len(before)
+    assert all(row["source"] == "live" for row in draft["items"])
+    review, approval = _confirm(app, token, _which(draft))
+    assert review["order_method"] == "unchanged" and not review["changes_spotify"]
+    assert review["source_tasks"][0]["selected_count"] == 1
+    receipt = _data(app, token, "apply_preview", approval)
+    assert _dispatch(agent, JobExecution.query.one().id).state == "succeeded"
+    assert world.rows() == before and not world.requests and pending.status == "pending"
+    task, = _data(app, token, "list_cleanup", {"run_ref": receipt["run_ref"]})["items"]
+    inspect = _data(app, token, "inspect_cleanup", {"task_ref": task["task_ref"]})
+    assert inspect["kind"] == "promote" and inspect["retry_allowed"]
+
+
+def test_pending_overlap_follows_the_song_until_its_last_copy_is_removed(agent, worker):
+    app, token, ref, args = _stage(agent, [])
+    world = agent.queued.world
+    saved = _pending(agent.queued.workspace.id, 95, PLAYLIST)
+    saved.track_uri = world.uris[1]
+    missing = _pending(agent.queued.workspace.id, 96, PLAYLIST)
+    db.session.add_all([saved, missing])
+    db.session.commit()
+    inbox = _data(app, token, "get_inbox", {"playlist_ref": ref})
+    draft = _data(app, token, "stage_pending", {**args, "inbox_revision": inbox["revision"], "all": True})
+    assert draft["pending_count"] == 2 and draft["track_count"] == len(world.uris) + 1
+    indexes = [i for i, uri in enumerate(world.uris, 1) if uri == saved.track_uri]
+    assert len(indexes) > 1
+    for i, index in enumerate(reversed(indexes), 1):
+        draft = _data(app, token, "stage_draft", {
+            **_which(draft), "playlist_ref": ref, "edits": [{"op": "remove", "position": index}],
+        })
+        assert draft["pending_count"] == (2 if i < len(indexes) else 1)
+    assert saved.status == missing.status == "pending" and not world.requests
 
 
 def _source(agent, worker):

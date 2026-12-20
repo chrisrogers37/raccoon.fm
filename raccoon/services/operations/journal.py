@@ -117,7 +117,7 @@ class DurableJournal:
     """Persist through injected fenced checkpoints; never hold a transaction over I/O."""
 
     def __init__(self, get_journal, checkpoint, read_resource, dispatch, settle_resource=None, read_metadata=None,
-                 read_snapshot=None, *, diagnose=None):
+                 read_snapshot=None, *, diagnose=None, authorize_batch=None):
         self.get_journal = get_journal
         self.checkpoint = checkpoint
         self.read_resource = read_resource
@@ -125,6 +125,7 @@ class DurableJournal:
         self.settle_resource = settle_resource
         self.read_metadata = read_metadata
         self.read_snapshot = read_snapshot
+        self.authorize_batch = authorize_batch
         self.diagnose = diagnose
         self.active_batch = None
         self._prior_dispatch = None
@@ -993,6 +994,9 @@ class DurableJournal:
                 batch_key = self._read_key("batch", step["id"], position)
                 resource = step["resource"]
                 if resource is not None:
+                    # Membership may require several pages. Check the playlist revision last.
+                    if self.authorize_batch is not None:
+                        self._read_call(self.authorize_batch, resource, key=self._read_key("access", resource))
                     before, observed = self._before_batch(step, item)
                     if self._verdict(resource, observed, before) != CURRENT:
                         return self._attention("external_edit", {resource: observed})

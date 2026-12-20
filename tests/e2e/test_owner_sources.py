@@ -25,13 +25,15 @@ def stage_in_browser(browser, alice, title, before, selected):
         _panel(page).get_by_role("button", name="Add all to draft", exact=True).click()
         _close_tool(page)
         expect(_rows(page)).to_have_count(len(before) + len(selected))
-        assert sorted(_uris(page)) == sorted(before + selected)
+        assert _uris(page) == before + selected
         assert not view.problems
     finally:
         view.close()
 
 
 def _check_staged(owner, page, previous_count, source, count):
+    # Archive displays its newest (last) entry first. Inbox is already newest first.
+    positions = range(count, 0, -1) if source == "archive" else range(1, count + 1)
     rows = list(page["items"])
     while page["next_cursor"]:
         page = owner("draft get", draft_ref=page["draft_ref"], cursor=page["next_cursor"])
@@ -39,7 +41,7 @@ def _check_staged(owner, page, previous_count, source, count):
         rows.extend(page["items"])
         assert len(rows) <= previous_count + count
     assert [(row["source"], row["source_position"]) for row in rows] == [
-        *[("live", i + 1) for i in range(previous_count)], *[(source, i + 1) for i in range(count)]
+        *[("live", i + 1) for i in range(previous_count)], *[(source, pos) for pos in positions]
     ]
     ordered = owner("draft shuffle", **_draft_version(page), algorithm_name="NewestFirstShuffle",
                     algorithm_params={"jitter": 1})
@@ -51,7 +53,7 @@ def _check_staged(owner, page, previous_count, source, count):
         assert len(tail) <= len(rows)
     assert len(tail) == len(rows)
     assert [(row["source"], row["source_position"]) for row in tail[-count:]] == [
-        (source, i + 1) for i in range(count)
+        (source, pos) for pos in positions
     ]
 
 
@@ -99,7 +101,8 @@ def test_inbox(alice, fake, owner, surface, request, record_property):
         assert group["target_playlist_id"] == TARGET and group["pending_count"] == len(tracks)
         assert [row["id"] for row in group["tracks"]] == [row["id"] for row in tracks[:3]]
         assert alice.ok("get", pending)["tracks"] == tracks
-        stage_in_browser(request.getfixturevalue("browser"), alice, "Inbox", before, collected)
+        stage_in_browser(request.getfixturevalue("browser"), alice, "Inbox", before,
+                         [track["track_uri"] for track in tracks])
     else:
         group, = owner("inbox list")["items"]
         assert group["pending_count"] == len(tracks) and len(group["newest"]) == 3
@@ -116,7 +119,15 @@ def test_inbox(alice, fake, owner, surface, request, record_property):
     for journey in ("S17", "S18", "S20"):
         record_property("owner." + journey, "verified_result")
     if web:
-        complete(alice, "/api" + pending + "/dismiss", key="dismiss", json={"track_ids": [tracks[0]["id"]]})
+        link = alice.ok("get", BASE + "/raid-status")["raid_status"]["raid_link"]
+        path = "/api" + pending + "/dismiss"
+        review = {"track_uris": [tracks[0]["track_uri"]], "collection": {"id": link["id"], "playlist_id": collection}}
+        body = {"track_ids": [tracks[0]["id"]], "reviewed_selection": review}
+        previous = _executions()
+        stale = {**body, "reviewed_selection": {**review, "track_uris": [tracks[1]["track_uri"]]}}
+        assert alice.post(path, headers={"Idempotency-Key": "stale"}, json=stale).status_code == 409
+        assert _executions() == previous and alice.ok("get", pending)["tracks"] == tracks
+        complete(alice, path, key="dismiss", json=body)
         assert alice.ok("get", pending)["tracks"] == tracks[1:]
     else:
         chosen = [rows[0]["pending_ref"]]
@@ -168,12 +179,12 @@ def test_archive(alice, fake, owner, surface, request, record_property):
     if web:
         archived = alice.ok("get", BASE + "/pair/archive-tracks")
         assert archived["total"] == 3 and [t["uri"] for t in archived["tracks"]] == source
-        stage_in_browser(request.getfixturevalue("browser"), alice, "Archive", before, source)
+        stage_in_browser(request.getfixturevalue("browser"), alice, "Archive", before, source[::-1])
     else:
         ref = owner.playlist(TARGET)
         page = owner("archive list", playlist_ref=ref)
         assert page["total"] == 3 and [i["position"] for i in page["items"]] == [1, 2, 3]
-        staged = stage_archive(owner, ref, page, 3)
+        staged = owner("archive stage", **draft(owner, ref), archive_revision=page["revision"], all=True)
         assert staged["archive_count"] == 3 and staged["track_count"] == len(before) + 3
         _check_staged(owner, staged, len(before), "archive", 3)
     assert fake.uris(TARGET) == before and fake.uris(ARCHIVE) == source

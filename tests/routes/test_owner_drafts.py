@@ -6,7 +6,8 @@ import pytest
 
 from raccoon.models.agent_preview import AgentPreview
 from raccoon.models.db import WorkshopSession
-from tests.routes.test_owner_selections import EXTERNAL, QUERY, _pair, _read
+from tests.routes.test_mcp_writes import worker as worker
+from tests.routes.test_owner_selections import ARCHIVE, EXTERNAL, QUERY, _pair, _read
 from tests.routes.test_owner_selections import choices as choices
 
 
@@ -50,20 +51,254 @@ def test_catalog_external_and_archive_picks_are_resolved_by_the_server(choices):
     assert [r["source"] for r in added["items"]] == ["catalog", "live", "live", "live", "external"]
     _pair(choices)
     archive = _read(choices, "list_archived_tracks", playlist_ref=choices.target)
-    selected = [archive["items"][0]["occurrence_ref"]]
+    selected = [archive["items"][1]["occurrence_ref"]]
     page = _read(choices, "stage_archived", **_which(added), archive_revision=archive["revision"],
                  occurrence_refs=selected)
-    assert page["archive_count"] == 1 and page["items"][-1]["source_position"] == 7
+    assert page["archive_count"] == 1 and page["items"][-1]["source_position"] == 8
     ordered = _read(choices, "shuffle_draft", **_which(page), algorithm_name="NewestFirstShuffle",
                     algorithm_params={"jitter": 1})
     assert [(r["source"], r["source_position"]) for r in ordered["items"]] == [
-        ("live", 3), ("live", 1), ("live", 2), ("external", 2), ("catalog", 5), ("archive", 7),
+        ("live", 3), ("live", 1), ("live", 2), ("external", 2), ("catalog", 5), ("archive", 8),
     ]
     assert "added_at" not in json.dumps(ordered)
     _read(choices, "stage_archived", **_which(ordered), archive_revision=archive["revision"],
           occurrence_refs=selected, error="invalid_input")
     _read(choices, "stage_draft", **_which(ordered), playlist_ref=choices.target,
           edits=[{"op": "add", "catalog": catalog, "occurrence_refs": selected}], error="not_found")
+
+
+@pytest.mark.parametrize("source", ["archive", "inbox"])
+@pytest.mark.parametrize("remove_source", [True, False])
+def test_catalog_copy_does_not_inherit_a_removed_source_task(choices, source, remove_source):
+    from raccoon.models.db import db
+    from tests.routes.test_owner_inbox import _pending
+    from tests.routes.test_owner_selections import _entry
+
+    draft = _stage(choices)
+    if source == "archive":
+        _pair(choices)
+        choices.api.rows[ARCHIVE] = [_entry(6)]
+        page = _read(choices, "list_archived_tracks", playlist_ref=choices.target)
+        draft = _read(choices, "stage_archived", **_which(draft), archive_revision=page["revision"],
+                      occurrence_refs=[page["items"][0]["occurrence_ref"]])
+    else:
+        with choices.app.app_context():
+            db.session.add(_pending(choices.workspace, 6))
+            db.session.commit()
+        page = _read(choices, "get_inbox", playlist_ref=choices.target)
+        draft = _read(choices, "stage_pending", **_which(draft), inbox_revision=page["revision"], all=True)
+    pick = _read(choices, "search_tracks", query=QUERY)["items"][6]
+    with_copy = _read(choices, "stage_draft", **_which(draft), playlist_ref=choices.target,
+                      edits=[{"op": "add", "catalog": {"query": QUERY}, "occurrence_refs": [pick["occurrence_ref"]]}])
+    assert with_copy["items"][-1]["duplicate_of"] == 4
+    if source == "archive":
+        _read(choices, "stage_draft", **_which(with_copy), playlist_ref=choices.target,
+              edits=[{"op": "remove", "position": 4 if remove_source else 5}], error="unsupported_change")
+        assert _read(choices, "get_draft", draft_ref=with_copy["draft_ref"]) == with_copy
+        return
+    edited = _read(choices, "stage_draft", **_which(with_copy), playlist_ref=choices.target,
+                   edits=[{"op": "remove", "position": 4 if remove_source else 5}])
+    assert edited["items"][-1]["source"] == ("catalog" if remove_source else source)
+    assert edited["archive_count"] == 0
+    assert edited["pending_count"] == int(source == "inbox" and not remove_source)
+
+
+def test_inbox_bulk_skips_staged_picks_but_repeated_individual_pick_is_invalid(choices):
+    from raccoon.models.db import db
+    from tests.routes.test_owner_inbox import _pending
+
+    with choices.app.app_context():
+        db.session.add_all([_pending(choices.workspace, i) for i in (6, 7, 8)])
+        db.session.commit()
+    inbox = _read(choices, "get_inbox", playlist_ref=choices.target)
+    one = dict(inbox_revision=inbox["revision"], pending_refs=[inbox["items"][1]["pending_ref"]])
+    first = _read(choices, "stage_pending", **_which(_stage(choices)), **one)
+    _read(choices, "stage_pending", **_which(first), **one, error="invalid_input")
+    bulk = _read(choices, "stage_pending", **_which(first), inbox_revision=inbox["revision"], all=True)
+    assert bulk["pending_count"] == 3
+    assert [r["source_position"] for r in bulk["items"][3:]] == [2, 1, 3]
+
+
+@pytest.mark.parametrize("inbox_first", [True, False])
+def test_shared_source_allows_only_local_promotion_with_an_archive_return(choices, inbox_first, monkeypatch):
+    from raccoon.models.db import RaidPlaylistLink, db
+    from tests.routes.test_owner_inbox import _pending
+    from tests.routes.test_owner_selections import _entry
+
+    _pair(choices)
+    with choices.app.app_context():
+        db.session.add_all([_pending(choices.workspace, 6),
+                            RaidPlaylistLink(workspace_id=choices.workspace, target_playlist_id="target",
+                                             raid_playlist_id=ARCHIVE)])
+        db.session.commit()
+    choices.api.rows[ARCHIVE] = [_entry(i) for i in range(6, 32)]
+
+    def stage(draft, inbox, **kwargs):
+        if inbox:
+            page = _read(choices, "get_inbox", playlist_ref=choices.target)
+            return _read(choices, "stage_pending", **_which(draft), inbox_revision=page["revision"],
+                         all=True, **kwargs)
+        page = _read(choices, "list_archived_tracks", playlist_ref=choices.target)
+        return _read(choices, "stage_archived", **_which(draft), archive_revision=page["revision"],
+                     occurrence_refs=[page["items"][0]["occurrence_ref"]], **kwargs)
+
+    first = stage(_stage(choices), inbox_first)
+    stage(first, not inbox_first, error="unsupported_change")
+    assert _read(choices, "get_draft", draft_ref=first["draft_ref"]) == first
+    choices.api.rows[ARCHIVE].pop(0)
+    first = stage(_stage(choices), inbox_first)
+    from raccoon.services import agent_grants, agent_playlist_targets
+
+    locked = False
+    lock = agent_grants.lock_current_grant
+    fetch = choices.api.get_playlist_items_raw
+
+    def fence(*args, **kwargs):
+        nonlocal locked
+        locked = True
+        return lock(*args, **kwargs)
+
+    def fetch_before_fence(*args, **kwargs):
+        if locked:
+            pytest.fail("a second provider session would contend with our workspace lock")
+        return fetch(*args, **kwargs)
+
+    if inbox_first:
+        page = _read(choices, "list_archived_tracks", playlist_ref=choices.target)
+        tool = "stage_archived"
+        options = dict(archive_revision=page["revision"], occurrence_refs=[page["items"][0]["occurrence_ref"]])
+    else:
+        page = _read(choices, "get_inbox", playlist_ref=choices.target)
+        tool, options = "stage_pending", dict(inbox_revision=page["revision"], all=True)
+    monkeypatch.setattr(agent_grants, "lock_current_grant", fence)
+    monkeypatch.setattr(agent_playlist_targets, "lock_current_grant", fence)
+    monkeypatch.setattr(choices.api, "get_playlist_items_raw", fetch_before_fence)
+    both = _read(choices, tool, **_which(first), **options)
+    assert locked
+    assert both["archive_count"] == both["pending_count"] == 1
+
+
+@pytest.mark.parametrize("inbox_first", [True, False])
+@pytest.mark.parametrize("linked", [False, True])
+def test_distinct_inbox_overlap_checks_the_entire_archive_before_staging(choices, inbox_first, linked):
+    from raccoon.models.db import RaidPlaylistLink, db
+    from tests.routes.test_owner_inbox import _pending
+    from tests.routes.test_owner_selections import _entry
+
+    _pair(choices)
+    with choices.app.app_context():
+        db.session.add(_pending(choices.workspace, 6))
+        if linked:
+            db.session.add(RaidPlaylistLink(workspace_id=choices.workspace, target_playlist_id="target",
+                                           raid_playlist_id=EXTERNAL))
+            choices.api.foreign.discard(EXTERNAL)
+        db.session.commit()
+    choices.api.rows[ARCHIVE] = [_entry(6)] + [_entry(i) for i in range(7, 31)] + [_entry(6)]
+    choices.api.rows[EXTERNAL] = [_entry(6)]
+    page = _read(choices, "list_archived_tracks", playlist_ref=choices.target)
+    inbox = _read(choices, "get_inbox", playlist_ref=choices.target)
+    calls = [
+        ("stage_pending", dict(inbox_revision=inbox["revision"], all=True)),
+        ("stage_archived", dict(archive_revision=page["revision"], all=True)),
+    ]
+    if not inbox_first:
+        calls.reverse()
+    draft = _read(choices, calls[0][0], **_which(_stage(choices)), **calls[0][1])
+
+    def pages():
+        page = _read(choices, "get_draft", draft_ref=draft["draft_ref"])
+        while cursor := page.pop("next_cursor"):
+            yield page
+            page = _read(choices, "get_draft", draft_ref=draft["draft_ref"], cursor=cursor)
+        yield page
+
+    before = list(pages())
+    _read(choices, calls[1][0], **_which(draft), **calls[1][1], error="unsupported_change")
+    assert list(pages()) == before
+
+
+@pytest.mark.parametrize("change", ["pair", "revision", "during_read", "split_shared_source"])
+def test_inbox_overlap_cannot_rebind_an_earlier_archive_pick(choices, monkeypatch, change):
+    from raccoon.models.db import PlaylistPair, RaidPlaylistLink, db
+    from tests.routes.test_owner_inbox import _pending
+    from tests.routes.test_owner_selections import OTHER, _entry
+
+    _pair(choices)
+    choices.api.foreign.discard(OTHER)
+    for playlist in (ARCHIVE, OTHER):
+        choices.api.rows[playlist] = [_entry(6)]
+    with choices.app.app_context():
+        if change == "split_shared_source":
+            db.session.add(RaidPlaylistLink(workspace_id=choices.workspace, target_playlist_id="target",
+                                            raid_playlist_id=ARCHIVE))
+            db.session.add(_pending(choices.workspace, 7))
+        else:
+            db.session.add(_pending(choices.workspace, 6))
+        db.session.commit()
+    inbox = _read(choices, "get_inbox", playlist_ref=choices.target)
+    archive = _read(choices, "list_archived_tracks", playlist_ref=choices.target)
+    first = _read(choices, "stage_archived", **_which(_stage(choices)), archive_revision=archive["revision"], all=True)
+
+    def relink():
+        with choices.app.app_context():
+            PlaylistPair.query.one().archive_playlist_id = OTHER
+            db.session.commit()
+
+    if change in ("pair", "split_shared_source"):
+        relink()
+    elif change == "revision":
+        choices.api.rows[ARCHIVE] = [_entry(6), _entry(7)]
+    else:
+        get = choices.api.get_playlist_items_raw
+
+        def move_during_read(playlist, **kwargs):
+            if playlist == ARCHIVE:
+                relink()
+            return get(playlist, **kwargs)
+
+        monkeypatch.setattr(choices.api, "get_playlist_items_raw", move_during_read)
+    _read(choices, "stage_pending", **_which(first), inbox_revision=inbox["revision"], all=True, error="review_changed")
+    assert _read(choices, "get_draft", draft_ref=first["draft_ref"]) == first
+
+
+def test_archive_bulk_uses_all_25_visible_positions_and_accepts_a_paged_pick(choices):
+    from tests.routes.test_owner_selections import _entry
+
+    _pair(choices)
+    choices.api.rows[ARCHIVE] = [_entry(i) for i in range(30, 56)]
+    args = {"playlist_ref": choices.target}
+    first = _read(choices, "list_archived_tracks", **args, limit=20)
+    last = _read(choices, "list_archived_tracks", **args, cursor=first["next_cursor"])
+    assert [r["position"] for r in last["items"]] == [22, 23, 24, 25, 26]
+    pick = last["items"][-1]["occurrence_ref"]
+    selected = _read(choices, "stage_archived", **_which(_stage(choices)), archive_revision=first["revision"],
+                     occurrence_refs=[pick])
+    assert selected["items"][-1]["source_position"] == 26
+    draft = _read(choices, "stage_archived", **_which(_stage(choices)), archive_revision=first["revision"], all=True)
+    tail = _read(choices, "get_draft", draft_ref=draft["draft_ref"], cursor=draft["next_cursor"])
+    assert draft["archive_count"] == 25 and draft["track_count"] == 28
+    assert [r["source_position"] for r in draft["items"][3:] + tail["items"]] == list(range(26, 1, -1))
+
+
+def test_archive_staging_refuses_ambiguous_or_already_present_individual_picks(choices):
+    _pair(choices)
+    draft = _stage(choices)
+    page = _read(choices, "list_archived_tracks", playlist_ref=choices.target)
+    assert page["items"][-1]["duplicate_of"] == page["items"][0]["position"]
+    for selected in (page["items"][0], page["items"][-1]):
+        _read(choices, "stage_archived", **_which(draft), archive_revision=page["revision"],
+              occurrence_refs=[selected["occurrence_ref"]], error="unsupported_change")
+    choices.api.rows[ARCHIVE] = [choices.api.rows["target"][0]]
+    fresh = _read(choices, "list_archived_tracks", playlist_ref=choices.target)
+    _read(choices, "stage_archived", **_which(draft), archive_revision=fresh["revision"],
+          occurrence_refs=[fresh["items"][0]["occurrence_ref"]], error="unsupported_change")
+    assert _read(choices, "get_draft", draft_ref=draft["draft_ref"]) == draft
+    both = {"all": True, "occurrence_refs": [fresh["items"][0]["occurrence_ref"]]}
+    for invalid in ({}, {"all": False}, {"all": 1}, both):
+        _read(choices, "stage_archived", **_which(draft), archive_revision=fresh["revision"],
+              error="invalid_input", **invalid)
+    bulk = _read(choices, "stage_archived", **_which(draft), archive_revision=fresh["revision"], all=True)
+    assert bulk["items"] == draft["items"] and bulk["archive_count"] == 1
 
 
 def test_newest_first_keeps_undated_catalog_additions_after_dated_copies(choices):
@@ -76,6 +311,133 @@ def test_newest_first_keeps_undated_catalog_additions_after_dated_copies(choices
     assert [(r["source"], r["source_position"]) for r in result["items"]] == [
         ("live", 3), ("live", 1), ("live", 2), ("catalog", 4), ("catalog", 5),
     ]
+
+
+def test_inbox_preserves_structured_primary_artist_and_rejects_ambiguous_legacy_label(choices, monkeypatch):
+    from raccoon.models.db import PendingRaidTrack, db
+    from raccoon.services.operations.executors.collect_storage import stage_pending
+    from raccoon.shuffle_algorithms.artist_spacing import ArtistSpacingShuffle
+    from tests.routes.test_owner_selections import _track
+
+    names = ["Private, Artist", "Guest"]
+    with choices.app.app_context():
+        stage_pending(db.session, choices.workspace, "target", [{**_track(8), "artists": names, "name": "Track"}])
+        db.session.commit()
+        pending = PendingRaidTrack.query.one()
+        assert pending.to_dict()["track_artists"] == ", ".join(names)
+        assert pending.to_dict()["track_artist_names"] == names
+
+    def stage():
+        page = _read(choices, "get_inbox", playlist_ref=choices.target)
+        return _read(choices, "stage_pending", **_which(_stage(choices)), inbox_revision=page["revision"], all=True)
+
+    choices.api.rows["target"][0]["item"]["artists"] = [{"name": names[0]}]
+    original = ArtistSpacingShuffle.shuffle_indices
+
+    def check(algorithm, tracks, **kwargs):
+        assert tracks[0]["artists"] == tracks[-1]["artists"]
+        assert names[0] not in json.dumps(tracks)
+        return original(algorithm, tracks, **kwargs)
+
+    monkeypatch.setattr(ArtistSpacingShuffle, "shuffle_indices", check)
+    _read(choices, "shuffle_draft", **_which(stage()), algorithm_name="ArtistSpacingShuffle")
+    with choices.app.app_context():
+        PendingRaidTrack.query.one().track_artist_names = None
+        db.session.commit()
+    old = stage()
+    _read(choices, "shuffle_draft", **_which(old), algorithm_name="ArtistSpacingShuffle", error="unsupported_order")
+    assert _read(choices, "get_draft", draft_ref=old["draft_ref"]) == old
+
+
+def test_album_sequence_joins_imports_to_matching_live_groups_privately(choices, monkeypatch):
+    from raccoon.models.db import db
+    from tests.routes.test_owner_inbox import _pending
+    from tests.routes.test_owner_selections import SECRET, _entry
+
+    # Freeze only the album permutation. Album grouping still runs in the real sampler.
+    monkeypatch.setattr("raccoon.shuffle_algorithms.album_sequence.random.shuffle", lambda _: None)
+    first = {"name": SECRET}
+    for i in (0, 2):
+        choices.api.rows["target"][i]["item"]["album"] = first
+    choices.api.hits[4]["album"] = first
+    choices.api.rows[EXTERNAL] = [_entry(50)]
+    choices.api.rows[ARCHIVE] = [_entry(51)]
+    choices.api.rows[ARCHIVE][0]["item"]["album"] = first
+    _pair(choices)
+    with choices.app.app_context():
+        pending = _pending(choices.workspace, 52)
+        pending.track_album = SECRET
+        pending.track_artists = SECRET
+        db.session.add(pending)
+        db.session.commit()
+    item = _read(choices, "search_tracks", query=QUERY)["items"][4]
+    src = _read(choices, "find_external_playlist", url=EXTERNAL)["tracks"]["items"][0]
+    added = _stage(choices, [
+        {"op": "add", "external": {"url": EXTERNAL}, "occurrence_refs": [src["occurrence_ref"]]},
+        {"op": "add", "catalog": {"query": QUERY}, "occurrence_refs": [item["occurrence_ref"]]},
+    ])
+    archive = _read(choices, "list_archived_tracks", playlist_ref=choices.target)
+    archived = _read(choices, "stage_archived", **_which(added), archive_revision=archive["revision"],
+                     occurrence_refs=[archive["items"][0]["occurrence_ref"]])
+    inbox = _read(choices, "get_inbox", playlist_ref=choices.target)
+    staged = _read(choices, "stage_pending", **_which(archived), inbox_revision=inbox["revision"], all=True)
+    grouped = _read(choices, "shuffle_draft", **_which(staged), algorithm_name="AlbumSequenceShuffle")
+    assert [(r["source"], r["source_position"]) for r in grouped["items"]] == [
+        ("live", 1), ("live", 3), ("catalog", 5), ("archive", 1), ("inbox", 1),
+        ("live", 2), ("external", 1),
+    ]
+    assert "album" not in json.dumps(grouped)
+
+    # Every addition shares the live primary artist in this fixture, across all four selection paths.
+    from raccoon.shuffle_algorithms.artist_spacing import ArtistSpacingShuffle
+
+    original = ArtistSpacingShuffle.shuffle_indices
+    checked = []
+
+    def observe(self, tracks, **kwargs):
+        checked.append([self._get_artist_name(t) for t in tracks])
+        return original(self, tracks, **kwargs)
+
+    monkeypatch.setattr(ArtistSpacingShuffle, "shuffle_indices", observe)
+    spaced = _read(choices, "shuffle_draft", **_which(grouped), algorithm_name="ArtistSpacingShuffle")
+    assert len(checked) == 1 and len(checked[0]) == 7 and len(set(checked[0])) == 1
+    assert SECRET not in checked[0] and "Unknown" not in checked[0]
+    assert SECRET not in json.dumps(spaced) and "artist_group" not in json.dumps(spaced)
+
+
+@pytest.mark.parametrize("algorithm", ["NewestFirstShuffle", "ArtistSpacingShuffle", "AlbumSequenceShuffle"])
+def test_order_only_saved_additions_require_fresh_details_for_sorting(choices, algorithm):
+    _grant(choices)
+    choice = _read(choices, "search_tracks", query=QUERY)["items"][5]
+    draft = _stage(choices, [{"op": "add", "catalog": {"query": QUERY}, "occurrence_refs": [choice["occurrence_ref"]]}])
+    saved = _apply(choices, _write(choices, "preview_saved_draft", **_which(draft), name="Private"))
+    edit = {"op": "load", "session_ref": saved["session_ref"], "expected_revision": saved["revision"]}
+    loaded = _stage(choices, [edit])
+    _read(choices, "shuffle_draft", **_which(loaded), algorithm_name=algorithm, error="unsupported_order")
+    _read(choices, "shuffle_draft", **_which(loaded), algorithm_name="BasicShuffle")
+
+
+def test_saved_addition_with_exact_primary_artist_can_be_spaced_after_reload(choices):
+    from raccoon.models.db import db
+    from raccoon.services.workshop_draft_identity import valid_map
+
+    _grant(choices)
+    choice = _read(choices, "search_tracks", query=QUERY)["items"][5]
+    draft = _stage(choices, [{"op": "add", "catalog": {"query": QUERY}, "occurrence_refs": [choice["occurrence_ref"]]}])
+    saved = _apply(choices, _write(choices, "preview_saved_draft", **_which(draft), name="Private"))
+    session = WorkshopSession.query.one()
+    label = {"name": "Private track", "artists": ["Private artist"], "primary_exact": True}
+    mapping = {**session.occurrence_map, "additions": {"3": label}}
+    uris = json.loads(session.track_uris_json)
+    assert valid_map(mapping, uris)
+    assert not valid_map({**mapping, "additions": {"3": {**label, "artists": []}}}, uris)
+    session.occurrence_map = mapping
+    db.session.commit()
+    ref = saved["session_ref"]
+    revision = _read(choices, "get_saved_draft", session_ref=ref)["revision"]
+    loaded = _stage(choices, [{"op": "load", "session_ref": ref, "expected_revision": revision}])
+    spaced = _read(choices, "shuffle_draft", **_which(loaded), algorithm_name="ArtistSpacingShuffle")
+    assert len(spaced["items"]) == 4 and "Private" not in json.dumps(spaced)
 
 
 def test_shuffle_uses_original_positions_and_rejects_live_drift(choices):
@@ -216,6 +578,40 @@ def test_editable_picker_rechecks_collaboration_for_live_workshop_and_each_edit(
     visible.clear()
     _read(choices, "get_workshop", playlist_ref=playlist, error="not_found")
     _read(choices, "stage_draft", playlist_ref=playlist, **_which(draft), edits=[], error="not_found")
+
+
+@pytest.mark.parametrize("draft_source", [False, True])
+def test_snapshot_of_editable_collaboration_rechecks_membership_before_provider_access(choices, draft_source, worker):
+    _grant(choices)
+    api = choices.api
+    visible = [api.get_playlist_summary(EXTERNAL)]
+    api.get_current_user_playlists = lambda: visible
+    api.get_playlist = lambda target, **kwargs: api.get_playlist_summary(target, include_revision=True)
+    playlist = _read(choices, "list_playlists")["items"][0]["playlist_ref"]
+    args = {"playlist_ref": playlist}
+    assert _read(choices, "list_snapshots", **args)["items"] == []
+    if draft_source:
+        current = _read(choices, "get_workshop", **args)
+        draft = _read(choices, "stage_draft", **args, expected_revision=current["revision"],
+                      edits=[{"op": "remove", "position": 3}])
+        args.update(_which(draft))
+    create = _write(choices, "preview_snapshot_create", **args)
+    visible.clear()
+    _read(choices, "apply_preview", preview_ref=create["preview_ref"], confirmed=True, error="not_found")
+    visible.append(api.get_playlist_summary(EXTERNAL))
+    saved = _apply(choices, create)
+    assert saved["track_count"] == (2 if draft_source else 3)
+    assert len(_read(choices, "list_snapshots", playlist_ref=playlist)["items"]) == 1
+    selection = {"snapshot_ref": saved["snapshot_ref"], "expected_revision": saved["revision"]}
+    assert _read(choices, "list_snapshot_tracks", snapshot_ref=saved["snapshot_ref"])["total"] == saved["track_count"]
+    api.rows[EXTERNAL] = api.rows[EXTERNAL][:1]
+    restore = _write(choices, "preview_snapshot_restore", **selection)
+    assert restore["changes_spotify"]
+    visible.clear()
+    _read(choices, "apply_preview", preview_ref=restore["preview_ref"], confirmed=True, error="not_found")
+    _read(choices, "preview_snapshot_restore", **selection, error="not_found")
+    # The saved copy belongs to the workspace even after losing editor access.
+    assert _apply(choices, _write(choices, "preview_snapshot_delete", **selection))["deleted_count"] == 1
 
 
 def test_late_picker_draft_has_its_own_expiry(choices, monkeypatch):

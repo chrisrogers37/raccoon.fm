@@ -107,6 +107,15 @@ class LivePlaylistService:
 
         propagate_control(error)
 
+    def _check_restore_access(self, runtime, playlist_id, metadata, owner):
+        from raccoon.services.workshop_commit_service import require_library_access
+
+        # Preserve the journal's ability to reconcile earlier sends. The runtime
+        # separately authorizes each outstanding batch before marking it dispatched.
+        if not any(batch.get("state") in ("dispatched", "acknowledged")
+                   for step in runtime.journal.doc.get("plans", []) for batch in step.get("batches", [])):
+            require_library_access(self.api, playlist_id, metadata, owner)
+
     def _execute(self, kind, playlist_id, workspace, session, select, runtime, *, algorithm=None):
         """Freeze original observations once; replay only the journaled target effect."""
         from raccoon.services.state_service import UndoSelection
@@ -130,6 +139,8 @@ class LivePlaylistService:
 
             prepared = runtime.prepare("direct.action.v1", prepare)
             metadata, desired = prepared["metadata"], prepared["desired"]
+            if kind == "snapshot_restore":
+                self._check_restore_access(runtime, playlist_id, metadata, workspace.spotify_connection.spotify_id)
             raw = prepared["before"]
             before = ObservedPlaylist(raw["name"], tuple(raw["track_uris"]), tuple(raw["tracks"]),
                                       raw["loaded_at"], raw["snapshot_id"])

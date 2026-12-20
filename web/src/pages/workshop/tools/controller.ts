@@ -399,9 +399,16 @@ export function createToolsController(
         (a) => a.class_name === state.algorithm.selected,
       );
     if (!a) return false;
+    if (a.class_name === "ArtistSpacingShuffle" && core.getSnapshot().working.some(row => row.track.ambiguousPrimary)) {
+      update("algorithm", {
+        error: "An older Inbox find has no verified primary artist. Add it from search to use Artist Spacing.",
+        message: "",
+      });
+      return false;
+    }
     const needsDetails = core.getSnapshot().working.some(row => row.restoredAddition && (
       a.class_name === "NewestFirstShuffle" || a.class_name === "AlbumSequenceShuffle" ||
-      (a.class_name === "ArtistSpacingShuffle" && !row.track.artists[0]?.trim())
+      (a.class_name === "ArtistSpacingShuffle" && !row.exactPrimary)
     ));
     if (needsDetails) {
       update("algorithm", {
@@ -420,7 +427,7 @@ export function createToolsController(
       revision = algorithmRevision;
     const body = {
       algorithm: a.class_name,
-      tracks: core.getSnapshot().working.map((o) => o.track),
+      tracks: core.getSnapshot().working.map(({ track: { ambiguousPrimary: _local, ...track } }) => track),
       ...state.algorithm.values,
       ...(Object.keys(input.locked_positions).length
         ? { locked_positions: input.locked_positions }

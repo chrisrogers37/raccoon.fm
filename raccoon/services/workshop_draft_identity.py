@@ -25,9 +25,11 @@ def _valid_draft_additions(additions, sources):
         index = int(position)
         if index >= len(sources) or sources[index] is not None:
             return False
-        if not isinstance(track, dict) or set(track) != {"name", "artists"}:
+        if not isinstance(track, dict) or set(track).difference({"primary_exact"}) != {"name", "artists"}:
             return False
         name, artists = track["name"], track["artists"]
+        if "primary_exact" in track and (track["primary_exact"] is not True or not artists):
+            return False
         if not _valid_draft_label(name, 256):
             return False
         if not isinstance(artists, list) or len(artists) > 5 or any(

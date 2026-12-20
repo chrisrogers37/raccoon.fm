@@ -111,8 +111,18 @@ def restore_rows(context, edit, playlist, observed):
     if row.occurrence_map is not None:
         if not matches_map(row.occurrence_map, playlist, observed, desired):
             raise ToolError("review_changed")
-        return [drafts._row("live", source + 1, uri) if source is not None else drafts._row("saved", i, uri)
-                for i, (uri, source) in enumerate(zip(desired, row.occurrence_map["sources"], strict=True), 1)]
+        additions = row.occurrence_map.get("additions", {})
+        restored = []
+        for i, (uri, source) in enumerate(zip(desired, row.occurrence_map["sources"], strict=True)):
+            if source is not None:
+                restored.append(drafts._row("live", source + 1, uri))
+                continue
+            saved = drafts._row("saved", i + 1, uri)
+            label = additions.get(str(i), {})
+            if label.get("primary_exact") is True:
+                saved["artist_group"] = selections.artist_group(label["artists"])
+            restored.append(saved)
+        return restored
     # Historical sessions contain URIs, no proof of which identical copy was meant.
     current, wanted = Counter(observed.track_uris), Counter(desired)
     if any(current[uri] > 1 or wanted[uri] > 1 for uri in current.keys() & wanted.keys()):
@@ -136,7 +146,7 @@ def _plan(context, tool, args, *, lock=False):
         draft, body = drafts.load(context, request.draft_ref, expected, lock=lock, binding=binding)
         if session is not None and session.playlist_id != body["playlist"]:
             raise ToolError("invalid_input")
-        if any(item["source"] in ("archive", "inbox") for item in body["rows"]):
+        if drafts.staged_sources(body):
             raise ToolError("unsupported_change")
         uris = [item["uri"] for item in body["rows"]]
         playlist = body["playlist"]

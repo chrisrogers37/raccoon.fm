@@ -56,8 +56,8 @@ def prepare(context, args):
     if not set(request.occurrence_refs) <= choices.keys():
         raise ToolError("not_found")
     chosen = [choices[ref] for ref in request.occurrence_refs]
-    uris = [positions[position] for position in chosen]
-    if any(before[archive]["track_uris"][position - 1] != positions[position] for position in positions):
+    uris = [positions[position].uri for position in chosen]
+    if any(before[archive]["track_uris"][position - 1] != positions[position].uri for position in positions):
         raise ToolError("review_changed")
     command, summary = _review(context, target, pair, before, chosen, uris)
     plan = {

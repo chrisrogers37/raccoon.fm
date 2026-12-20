@@ -246,6 +246,7 @@ class LiveActionContextService:
             # The review compares against fresh Spotify contents, never a local working draft.
             observed = WorkshopCommitService(self.api).read_complete(
                 playlist_id, workspace.spotify_connection.spotify_id, require_owner=require_owner,
+                require_membership=True,
             )
         except Exception as error:
             return failure_rejected(kind, read_failure(error))
