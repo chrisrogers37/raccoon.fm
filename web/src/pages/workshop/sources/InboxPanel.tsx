@@ -5,6 +5,7 @@ import { Button, Field, Input, Toggle } from "../../../components/ui/controls";
 import { useConfirm } from "../../../components/tasks/ConfirmDialog";
 import { useTasks } from "../../../components/tasks/TaskPanel";
 import type { WorkshopToolContext } from "../workspace";
+import { PendingFindChoices, useSelectedFindsReview } from "./SelectedFinds";
 import { SourceSetupPanel } from "./SourceSetupPanel";
 import {
   SourceActor,
@@ -24,14 +25,18 @@ export function InboxPanel(context: WorkshopToolContext) {
     confirm = useConfirm(),
     rowReturn = useRowReturn(),
     run = useOpenRun(context),
+    reviewSelected = useSelectedFindsReview(c, t),
     pending = t.visiblePending(),
     staged = state.stagedPending.length > 0,
     awaitingUpdate = workshop.retainedSourceWork.some((work) => work.kind === "raid_promotion"),
     reviewed = staged || awaitingUpdate,
     showActionHelp = !reviewed || pending.length > 0,
+    selection = state.pendingSelection,
+    selectedCount = selection?.length ?? 0,
     link = state.status.value?.raid_link,
     drip = state.status.value?.drip_count_range,
-    canDraft = c.permission("draft");
+    canDraft = c.permission("draft"),
+    canSelect = t.canEditInbox();
   useEffect(() => {
     if (t.getSnapshot().pending.phase === "idle") void t.loadPending();
     if (t.getSnapshot().status.phase === "idle") void t.loadStatus();
@@ -74,10 +79,18 @@ export function InboxPanel(context: WorkshopToolContext) {
         <h3 id="pending-heading" ref={rowReturn.fallback} tabIndex={-1}>
           {reviewed ? "Left to review" : "Pending tracks"} ({pending.length})
         </h3>
-        <div>
+        <div className="sh-selected-finds">
+          <p>
+            Destination{" "}
+            <strong>
+              {workshop.context?.playlist.name.trim() || c.playlistId}
+            </strong>
+          </p>
           <p role="status">
             {staged && (
-              <strong>{describePendingDraft(state.stagedPending, workshop.working)}</strong>
+              <strong>
+                {describePendingDraft(state.stagedPending, workshop.working)}
+              </strong>
             )}
           </p>
           <p>
@@ -86,10 +99,43 @@ export function InboxPanel(context: WorkshopToolContext) {
               : showActionHelp && "Add to draft is local until Review & save."}
             {awaitingUpdate &&
               " Workshop hasn’t confirmed the Inbox update. See Saved source work below."}
-            {showActionHelp &&
+            {!selection && showActionHelp &&
               " Dismiss now confirms inbox removal first, then attempts cleanup of its captured collection."}
           </p>
         </div>
+        {state.missingPending.length > 0 && (
+          <div className="sh-sources-warning">
+            <h4>Staged finds no longer in the Inbox</h4>
+            <p>
+              Release a missing find’s Inbox link to keep its song in the draft.
+              You can undo this in Workshop.
+            </p>
+            <ul className="sh-sources-list">
+              {state.missingPending.map((id) => (
+                <li
+                  key={id}
+                  className="sh-sources-actions"
+                  data-missing-pending-id={id}
+                >
+                  <Button
+                    variant="secondary"
+                    aria-disabled={!canSelect}
+                    onClick={(event) => {
+                      const back = rowReturn.after(
+                        event.currentTarget,
+                        "data-missing-pending-id",
+                        "button",
+                      );
+                      if (t.releasePending(id)) back();
+                    }}
+                  >
+                    Keep song and release pending #{id}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         <Button
           variant="secondary"
           busy={state.pending.phase === "loading"}
@@ -106,77 +152,118 @@ export function InboxPanel(context: WorkshopToolContext) {
           },
           "pending tracks",
         )}
+        {(pending.length > 0 || selection) && (
+          <div className="sh-sources-actions">
+            <Button
+              variant="secondary"
+              aria-disabled={!selection && !canSelect}
+              onClick={() => {
+                if (selection) t.endSelection();
+                else t.startSelection();
+              }}
+            >
+              {selection ? "Done" : "Select finds"}
+            </Button>
+            {selection && (
+              <>
+                <Button
+                  variant="secondary"
+                  aria-disabled={!selectedCount}
+                  onClick={() => t.clearSelection()}
+                >
+                  Clear
+                </Button>
+                <Button
+                  aria-disabled={!selectedCount || !canSelect}
+                  onClick={(event) => {
+                    void reviewSelected(
+                      event.currentTarget,
+                      rowReturn.fallback.current,
+                    );
+                  }}
+                >
+                  Review {selectedCount} {selectedCount === 1 ? "find" : "finds"}
+                </Button>
+              </>
+            )}
+          </div>
+        )}
         {!pending.length && !reviewed && state.pending.phase === "ready" && (
           <p>
             No pending tracks. Collect for review checks your watched sources.
           </p>
         )}
-        <ul className="sh-sources-list">
-          {pending.map((track) => (
-            <li
-              className="sh-sources-track"
-              key={track.id}
-              data-pending-id={track.id}
-            >
-              <Artwork
-                name={track.track_name}
-                src={track.track_image_url}
-                spotifyUrl={`https://open.spotify.com/track/${track.track_uri.split(":").pop()}`}
-              />
-              <div>
-                <h4>{track.track_name}</h4>
-                <p>{track.track_artists ?? "Artist unavailable"}</p>
-                <p className="sh-sources-muted">
-                  From {track.source_name ?? "Unknown source"} · Pending #
-                  {track.id}
-                </p>
-                <div className="sh-sources-actions">
-                  <Button
-                    variant="secondary"
-                    aria-disabled={
-                      !canDraft.allowed || state.status.phase !== "ready"
-                    }
-                    onClick={(e) => {
-                      const back = rowReturn.after(
-                        e.currentTarget,
-                        "data-pending-id",
-                        "button",
-                      );
-                      if (t.stagePending([track.id])) back();
-                    }}
-                  >
-                    Add to draft
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    aria-disabled={
-                      !c.permission("collect").allowed ||
-                      state.status.phase !== "ready"
-                    }
-                    onClick={(e) => {
-                      const back = rowReturn.after(
-                        e.currentTarget,
-                        "data-pending-id",
-                        "button",
-                      );
-                      void t.dismiss([track.id]).then(back);
-                    }}
-                  >
-                    Dismiss now
-                  </Button>
+        {selection ? (
+          <PendingFindChoices
+            pending={pending}
+            checked={selection}
+            disabled={!canSelect}
+            onToggle={(id) => t.togglePending(id)}
+          />
+        ) : (
+          <ul className="sh-sources-list">
+            {pending.map((track) => (
+              <li
+                className="sh-sources-track"
+                key={track.id}
+                data-pending-id={track.id}
+              >
+                <Artwork
+                  name={track.track_name}
+                  src={track.track_image_url}
+                  spotifyUrl={`https://open.spotify.com/track/${track.track_uri.split(":").pop()}`}
+                />
+                <div>
+                  <h4>{track.track_name}</h4>
+                  <p>{track.track_artists ?? "Artist unavailable"}</p>
+                  <p className="sh-sources-muted">
+                    From {track.source_name?.trim() || "Unknown source"} · Pending #
+                    {track.id}
+                  </p>
+                  <div className="sh-sources-actions">
+                    <Button
+                      variant="secondary"
+                      aria-disabled={!canSelect}
+                      onClick={async (e) => {
+                        const back = rowReturn.after(
+                          e.currentTarget,
+                          "data-pending-id",
+                          "button",
+                        );
+                        if (await t.stagePending([track.id])) back();
+                      }}
+                    >
+                      Add to draft
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      aria-disabled={
+                        !c.permission("collect").allowed ||
+                        state.status.phase !== "ready"
+                      }
+                      onClick={(e) => {
+                        const back = rowReturn.after(
+                          e.currentTarget,
+                          "data-pending-id",
+                          "button",
+                        );
+                        void t.dismiss([track.id]).then(back);
+                      }}
+                    >
+                      Dismiss now
+                    </Button>
+                  </div>
                 </div>
-              </div>
-            </li>
-          ))}
-        </ul>
-        {pending.length > 0 && (
+              </li>
+            ))}
+          </ul>
+        )}
+        {!selection && pending.length > 0 && (
           <div className="sh-sources-actions">
             <Button
-              aria-disabled={
-                !canDraft.allowed || state.status.phase !== "ready"
-              }
-              onClick={() => {
-                if (t.stagePending(pending.map((x) => x.id)))
+              aria-disabled={!canSelect}
+              onClick={async () => {
+                if (await t.stagePending(pending.map((x) => x.id)))
                   rowReturn.fallback.current?.focus();
               }}
             >

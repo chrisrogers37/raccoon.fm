@@ -37,9 +37,15 @@ def close_tool(page):
         expect(stack).to_have_count(depth - 1)
 
 
-def remove_draft_row(page, index=0):
+def choose_remove_from_draft(page, index=0):
+    """Choose removal and return the exact row while any confirmation is open."""
     rows = draft_rows(page)
     occurrence = rows.nth(index).evaluate("row => CSS.escape(row.dataset.occurrence)")
     row = rows.and_(page.locator(f"[data-occurrence={occurrence}]"))
     row.get_by_role("button", name=re.compile("^Actions for ")).click()
     page.locator("#workshop-selection").get_by_role("button", name="Remove from draft", exact=True).click()
+    return row
+
+
+def remove_draft_row(page, index=0):
+    expect(choose_remove_from_draft(page, index)).to_have_count(0)

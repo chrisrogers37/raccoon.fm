@@ -1,8 +1,131 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { checks, start, open, close, panel } from "./helpers";
 import { workshopContext, workshopTrack } from "../../src/fixtures/workshop";
+import { createWorkshopSourcesFixtures } from "../../src/fixtures/workshop-sources";
 import signed from "../../fixtures/valid/session-signed-in.json" with { type: "json" };
 checks();
+async function confirmArchive(page: Page) {
+  const dialog = page.getByRole("dialog", { name: /^Remove #/ });
+  await expect(dialog).toContainText("Saving will add 1 song to Evening archive.");
+  await dialog.getByRole("button", { name: "Remove and archive", exact: true }).click();
+  await expect(page.locator("[data-occurrence]")).toHaveCount(2);
+}
+
+for (const automatic of [true, false]) {
+  test(`single removal reviews the exact copy and keeps Archive automatic=${automatic} local until Save`, async ({ page }) => {
+    const calls = await start(page);
+    if (!automatic) {
+      await page.route("**/api/playlist/target/pair", (route) =>
+        route.request().method() === "GET" ? route.fulfill({ json: {
+          success: true, paired: true, pair: {
+            id: 9, production_playlist_id: "target", archive_playlist_id: "archive",
+            archive_playlist_name: "Evening archive", auto_archive_on_remove: false,
+          },
+        } }) : route.fallback(),
+      );
+      await page.reload();
+    }
+    const rows = page.locator("[data-occurrence]");
+    const keys = () => rows.evaluateAll((items) => items.map((item) => item.getAttribute("data-occurrence")));
+    await expect(rows).toHaveCount(3);
+    const original = await keys();
+    await rows.last().locator("[data-row-actions]").click();
+    const remove = page.getByRole("button", { name: "Remove from draft", exact: true });
+    await remove.click();
+    const dialog = page.getByRole("dialog", { name: "Remove #3 · First Light?" });
+    const cancel = dialog.getByRole("button", { name: "Cancel" });
+    const only = dialog.getByRole("button", { name: "Remove only" });
+    const archive = dialog.getByRole("button", { name: "Remove and archive" });
+    await expect(cancel).toBeFocused();
+    await expect(dialog).toContainText("Evening archive");
+    await expect(dialog).toContainText("1 song");
+    await expect(dialog).toContainText("Changes stay in this draft until you save.");
+    await expect(only).toHaveCount(automatic ? 0 : 1);
+    await page.keyboard.press("Shift+Tab");
+    await expect(archive).toBeFocused();
+    if (automatic) await page.keyboard.press("Escape");
+    else await cancel.click();
+    await expect(remove).toBeFocused();
+    expect(await keys()).toEqual(original);
+    const undo = page.getByRole("button", { name: "Undo removal" });
+    await expect(undo).toHaveCount(0);
+    if (!automatic) {
+      await remove.click();
+      await only.click();
+      await expect(rows).toHaveCount(2);
+      await open(page, "Archive");
+      await expect(panel(page)).not.toContainText("queued for the next save");
+      await close(page);
+      await undo.click();
+      await expect(rows).toHaveCount(3);
+      await rows.last().locator("[data-row-actions]").click();
+    }
+    await remove.click();
+    await archive.click();
+    await expect(rows).toHaveCount(2);
+    expect(await keys()).toEqual(original.slice(0, 2));
+    await expect(rows.last().locator("[data-row-actions]")).toBeFocused();
+    await open(page, "Archive");
+    await expect(panel(page)).toContainText("1 removed copy queued for the next save.");
+    await close(page);
+    await undo.click();
+    await expect(rows).toHaveCount(3);
+    expect(await keys()).toEqual(original);
+    await open(page, "Archive");
+    await expect(panel(page)).not.toContainText("queued for the next save");
+    expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
+  });
+}
+
+test("removing an unsaved restore explains zero eligible songs and Undo reinstates the restore", async ({ page }) => {
+  const calls = await start(page);
+  await open(page, "Archive");
+  await panel(page).getByRole("button", { name: "Add to draft", exact: true }).first().click();
+  await close(page);
+  const rows = page.locator("[data-occurrence]");
+  await expect(rows).toHaveCount(4);
+  await rows.last().locator("[data-row-actions]").click();
+  await page.getByRole("button", { name: "Remove from draft" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("0 songs are eligible for Evening archive.");
+  await expect(dialog).toContainText("cancels its staged restore");
+  await expect(dialog.getByRole("button", { name: "Remove and archive" })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Remove only" }).click();
+  await expect(rows).toHaveCount(3);
+  await page.getByRole("button", { name: "Undo removal" }).click();
+  await expect(rows).toHaveCount(4);
+  await open(page, "Archive");
+  await expect(panel(page)).toContainText("staged for restoration");
+  await expect(panel(page)).not.toContainText("queued for the next save");
+  expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
+});
+
+test("unlinked removal skips the prompt and a newly linked Archive stops a stale removal", async ({ page }) => {
+  const calls = await start(page, "workshop-sources-unlinked");
+  const rows = page.locator("[data-occurrence]");
+  const remove = page.getByRole("button", { name: "Remove from draft" });
+  await rows.first().locator("[data-row-actions]").click();
+  await remove.click();
+  await expect(rows).toHaveCount(2);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo removal" }).click();
+  await expect(rows).toHaveCount(3);
+  await page.route("**/api/playlist/target/pair", (route) =>
+    route.fulfill({ json: { success: true, paired: true, pair: {
+      id: 11, production_playlist_id: "target", archive_playlist_id: "new",
+      archive_playlist_name: "New archive", auto_archive_on_remove: true,
+    } } }),
+  );
+  await rows.first().locator("[data-row-actions]").click();
+  await remove.click();
+  await expect(page.getByRole("alert")).toContainText("Archive or its settings changed");
+  await expect(rows).toHaveCount(3);
+  await remove.click();
+  await expect(page.getByRole("dialog")).toContainText("New archive");
+  await page.keyboard.press("Escape");
+  expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
+});
+
 test("one common Save freezes source review and finishes target before its exact pending cleanup", async ({
   page,
 }) => {
@@ -90,6 +213,7 @@ test("explicit Finish review replaces only the failed source key and releases it
   await row.getByRole("button", { name: /^Actions for / }).click();
   await page.locator("#workshop-selection").getByRole("button", { name: "Remove from draft", exact: true })
     .click();
+  await confirmArchive(page);
   await open(page, "Archive");
   await panel(page)
     .getByRole("button", { name: "Add to draft", exact: true })
@@ -286,6 +410,7 @@ test("unknown archive append keeps its saved target and separate inspection neve
   await row.getByRole("button", { name: /^Actions/ }).click();
   await page.locator("#workshop-selection").getByRole("button", { name: "Remove from draft", exact: true })
     .click();
+  await confirmArchive(page);
   await page
     .getByRole("button", { name: "Review changes", exact: true })
     .click();
@@ -1024,6 +1149,7 @@ for (const source of ["Archive", "Inbox"] as const) {
     if (archive) {
       await page.locator("[data-occurrence]").first().locator("[data-row-actions]").click();
       await page.getByRole("button", { name: "Remove from draft", exact: true }).click();
+      await confirmArchive(page);
     } else {
       await open(page, "Inbox");
       await panel(page).locator('[data-pending-id="11"]')
@@ -1085,6 +1211,7 @@ test("delayed review cannot replace a newer playlist search", async ({ page }) =
   const calls = await start(page);
   await page.locator("[data-occurrence]").first().locator("[data-row-actions]").click();
   await page.getByRole("button", { name: "Remove from draft", exact: true }).click();
+  await confirmArchive(page);
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   await page.route("**/api/workshop/target/source-context?*", async route => {
@@ -1130,4 +1257,344 @@ test("direct archive return reviews every matching copy and confirms only its or
   expect(calls.some((c) => c.path.endsWith("/commit") || c.path.endsWith("/pair/unarchive"))).toBe(false);
   await close(page);
   await expect(page.locator("[data-occurrence]")).toHaveCount(4);
+});
+
+test.describe("selected Inbox group", () => {
+  test.use({ hasTouch: true });
+
+  for (const [mode, inboxFirst] of [
+    ["shared", true], ["shared", false],
+    ["distinct", true], ["distinct", false],
+    ["unlinked Inbox", true], ["unlinked Inbox", false],
+  ] as const) {
+    test(`overlapping sources refuse the second staged removal, ${mode}, Inbox first=${inboxFirst}`, async ({ page }) => {
+      const shared = mode === "shared";
+      const calls = await start(page, "workshop-sources-selection", "/workshop/target?tool=inbox");
+      const button = (name: string) => page.getByRole("button", { name, exact: true });
+      const song = workshopTrack(103);
+      const source = {
+        id: "collection", name: "Collected discoveries", snapshot_id: "shared-1",
+        baseline_track_uris: [song.uri],
+      };
+      const archiveTracks = shared ? [song] : [song, ...Array.from({ length: 24 }, (_, i) => workshopTrack(200 + i))];
+      const archive = shared ? source : {
+        id: "archive", name: "Evening archive", snapshot_id: "archive-1",
+        baseline_track_uris: [...archiveTracks.map((track) => track.uri), song.uri],
+      };
+      const read = (path: string, json: object) => page.route(path, (route) => {
+        expect(route.request().method()).toBe("GET");
+        return route.fulfill({ json });
+      });
+      await read("**/api/playlist/target/pair", {
+        success: true, paired: true, pair: {
+          id: 9, production_playlist_id: "target", archive_playlist_id: archive.id,
+          archive_playlist_name: archive.name, auto_archive_on_remove: true,
+        },
+      });
+      await read("**/api/playlist/target/pair/archive-tracks", {
+        success: true, tracks: archiveTracks, total: archive.baseline_track_uris.length,
+      });
+      if (mode === "unlinked Inbox")
+        await read("**/api/playlist/target/raid-status", {
+          success: true, raid_status: {
+            sources: [], raid_link: null, source_count: 0, max_sources: 10,
+            raid_count_range: [1, 100], drip_count_range: [1, 50],
+          },
+        });
+      await read("**/api/workshop/target/source-context?*", {
+        success: true, target: workshopContext().playlist, raid: mode === "unlinked Inbox" ? null : source, archive,
+      });
+      await page.reload();
+      await expect(button("Select finds")).toBeVisible();
+      const pick = async () => {
+        await button("Select finds").click();
+        await panel(page).locator('[data-pending-id="3"] input').check();
+        await button("Review 1 find").click();
+      };
+      const blocked = shared
+        ? /Inbox and Archive are linked to the same playlist.*Save each source change separately/
+        : /Evening archive has multiple copies of a selected track/;
+      const rows = page.locator("[data-occurrence]");
+      const keys = () => rows.evaluateAll((items) => items.map((item) => item.getAttribute("data-occurrence")));
+      if (inboxFirst) {
+        await pick();
+        await button("Stage 1 find").click();
+        await expect(panel(page)).toContainText("1 find reviewed");
+        await close(page);
+        await expect(rows).toHaveCount(4);
+        const staged = await keys();
+        await open(page, "Archive");
+        await button("Add all to draft").click();
+        await expect(panel(page)).toContainText(blocked);
+        await close(page);
+        expect(await keys()).toEqual(staged);
+        await button("Undo Inbox group").click();
+        await expect(rows).toHaveCount(3);
+      } else {
+        await close(page);
+        await open(page, "Archive");
+        await button("Add all to draft").click();
+        await expect(panel(page)).toContainText(`${archiveTracks.length} archive rows staged for restoration.`);
+        await close(page);
+        await expect(rows).toHaveCount(3 + archiveTracks.length);
+        const staged = await keys();
+        await open(page, "Inbox");
+        await pick();
+        await button("Stage 1 with no new tracks").click();
+        await expect(panel(page)).toContainText(blocked);
+        await expect(panel(page).locator('[data-pending-id="3"] input')).toBeChecked();
+        await close(page);
+        expect(await keys()).toEqual(staged);
+      }
+      expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
+    });
+  }
+
+  for (const removeBeforeRefresh of [true, false]) {
+    test(`a confirmed missing find ${removeBeforeRefresh ? "blocks removal Undo" : "changes the removal prompt"}`, async ({ page }) => {
+      const scenario = "workshop-sources-selection";
+      const calls = await start(page, scenario, "/workshop/target?tool=inbox");
+      const button = (name: string) => page.getByRole("button", { name, exact: true });
+      const checkbox = (id: number) => panel(page).locator(`[data-pending-id="${id}"] input`);
+      const rows = page.locator("[data-occurrence]");
+      const keys = () => rows.evaluateAll((items) => items.map((item) => item.getAttribute("data-occurrence")));
+      const initial = await keys();
+      await button("Select finds").click();
+      await checkbox(3).check();
+      await button("Review 1 find").click();
+      await button("Stage 1 find").click();
+      await expect(panel(page)).toContainText("1 find reviewed");
+      const requestRemoval = async () => {
+        await rows.last().locator("[data-row-actions]").click();
+        await button("Remove from draft").click();
+        return page.getByRole("dialog", { name: "Remove #4 · Parallel Signals?" });
+      };
+      if (removeBeforeRefresh) {
+        await close(page);
+        const dialog = await requestRemoval();
+        await expect(dialog).toContainText("One find was pending at the last Inbox check.");
+        await dialog.getByRole("button", { name: "Remove only" }).click();
+        await expect(rows).toHaveCount(3);
+        await open(page, "Inbox");
+        await button("Select finds").click();
+        await checkbox(3).check();
+        await checkbox(9).check();
+      }
+
+      const pending = await createWorkshopSourcesFixtures(scenario)("/api/playlist/target/pending-raids", "GET");
+      const { tracks } = await pending!.json();
+      await page.route("**/api/playlist/target/pending-raids", async (route) => {
+        expect(route.request().method()).toBe("GET");
+        await route.fulfill({ json: { success: true, tracks: tracks.filter((row: { id: number }) => row.id !== 3) } });
+      });
+      await button("Refresh pending tracks").click();
+      if (removeBeforeRefresh) {
+        await expect(checkbox(3)).toHaveCount(0);
+        await expect(checkbox(9)).toBeChecked();
+        await expect(button("Review 1 find")).toBeVisible();
+        await close(page);
+        await button("Undo removal").click();
+        await expect(page.locator(".sh-workshop-notice")).toContainText(/Cannot undo the removal.*#3.*missing or changed/);
+        expect(await keys()).toEqual(initial);
+        await open(page, "Inbox");
+        await expect(checkbox(3)).toHaveCount(0);
+        await expect(checkbox(9)).toBeChecked();
+        await expect(button("Review 1 find")).toBeVisible();
+        await expect(panel(page)).not.toContainText("1 find reviewed");
+      } else {
+        await expect(panel(page).getByRole("heading", { name: "Staged finds no longer in the Inbox" })).toBeVisible();
+        await close(page);
+        const dialog = await requestRemoval();
+        await expect(dialog).toContainText("missing or changed");
+        await expect(dialog).not.toContainText("was pending at the last Inbox check");
+        await dialog.getByRole("button", { name: "Remove only" }).click();
+        await expect(rows).toHaveCount(3);
+        expect(await keys()).toEqual(initial);
+        await open(page, "Inbox");
+        await expect(panel(page).locator('[data-pending-id="3"]')).toHaveCount(0);
+        await expect(panel(page)).not.toContainText("1 find reviewed");
+      }
+      expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
+    });
+  }
+
+  test("Undo removal restores the exact staged find and leaves other checks available", async ({ page }, info) => {
+    const calls = await start(page, "workshop-sources-selection", "/workshop/target?tool=inbox");
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    const checkbox = (id: number) => panel(page).locator(`[data-pending-id="${id}"] input`);
+    const rows = page.locator("[data-occurrence]");
+    const keys = () => rows.evaluateAll((items) => items.map((item) => item.getAttribute("data-occurrence")));
+    await button("Select finds").click();
+    // Same title, different finds and song URIs.
+    await checkbox(3).check();
+    await checkbox(4).check();
+    await button("Review 2 finds").click();
+    await button("Stage 2 finds").click();
+    await expect(panel(page)).toContainText("2 finds reviewed · 2 songs added to draft");
+    await close(page);
+    await expect(rows).toHaveCount(5);
+    const staged = await keys();
+    await rows.nth(3).locator("[data-row-actions]").click();
+    await button("Remove from draft").click();
+    const dialog = page.getByRole("dialog", { name: "Remove #4 · Parallel Signals?" });
+    await expect(dialog).toContainText("0 songs are eligible for Evening archive.");
+    await expect(dialog).toContainText("One find was pending at the last Inbox check.");
+    await page.screenshot({ path: info.outputPath("selected-removal.png") });
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    expect(await keys()).toEqual(staged);
+    await button("Remove from draft").click();
+    await dialog.getByRole("button", { name: "Remove only" }).click();
+    await expect(rows).toHaveCount(4);
+    expect(await keys()).toEqual(staged.filter((key) => key !== staged[3]));
+    await open(page, "Inbox");
+    await expect(panel(page)).toContainText("1 find reviewed · 1 song added to draft");
+    await button("Select finds").click();
+    await expect(checkbox(4)).toHaveCount(0);
+    await checkbox(3).check();
+    await checkbox(9).check();
+    await close(page);
+    await button("Undo removal").click();
+    expect(await keys()).toEqual(staged);
+    await open(page, "Inbox");
+    await expect(panel(page)).toContainText("2 finds reviewed · 2 songs added to draft");
+    await expect(checkbox(3)).toHaveCount(0);
+    await expect(checkbox(4)).toHaveCount(0);
+    await expect(checkbox(9)).toBeChecked();
+    await expect(button("Review 1 find")).toBeVisible();
+    expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
+  });
+
+  test("cancelling during the pending recheck leaves the group available for a fresh review", async ({ page }) => {
+    const calls = await start(page, "workshop-sources-selection", "/workshop/target?tool=inbox");
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    await button("Select finds").click();
+    await panel(page).locator('[data-pending-id="3"] input').check();
+    await button("Review 1 find").click();
+    let release!: () => void;
+    const delayed = new Promise<void>((resolve) => { release = resolve; });
+    await page.route("**/api/playlist/target/pending-raids", async (route) => {
+      await delayed;
+      await route.fallback();
+    }, { times: 1 });
+    const read = page.waitForRequest("**/api/playlist/target/pending-raids");
+    const response = page.waitForResponse("**/api/playlist/target/pending-raids");
+    try {
+      await button("Stage 1 find").click();
+      await read;
+      await button("Cancel").click();
+      await expect(button("Review 1 find")).toBeFocused();
+    } finally {
+      release();
+    }
+    await response;
+    await expect(panel(page).getByRole("checkbox", { checked: true })).toHaveCount(1);
+    await button("Done").click();
+    await expect(button("Add all to draft")).toBeVisible();
+    await expect(panel(page).locator("[data-pending-id]")).toHaveCount(50);
+    await button("Select finds").click();
+    await expect(panel(page).getByRole("checkbox", { checked: true })).toHaveCount(0);
+    await expect(button("Review 0 finds")).toBeDisabled();
+    await button("Done").click();
+    await close(page);
+    await expect(page.locator("[data-occurrence]")).toHaveCount(3);
+    await expect(button("Review changes")).toBeDisabled();
+    expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
+  });
+
+  test("review seven of fifty, cancel and reopen, then undo and redo the same six new copies", async ({ page }) => {
+    const calls = await start(page, "workshop-sources-selection", "/workshop/target?tool=inbox");
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    const checkbox = (id: number) =>
+      panel(page).locator(`[data-pending-id="${id}"]`).getByRole("checkbox");
+    const rows = page.locator("[data-occurrence]");
+    const keys = () => rows.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-occurrence")));
+    const initial = await keys();
+    const narrow = page.viewportSize()!.width === 360;
+    await button("Select finds").click();
+    await expect(button("Done")).toBeFocused();
+    await expect(button("Dismiss all now")).toHaveCount(0);
+    await expect(button("Add all to draft")).toHaveCount(0);
+    await expect(checkbox(3)).toHaveAccessibleName("Parallel Signals Night Artist");
+    await expect(checkbox(3)).toHaveAccessibleDescription(/Pending #3/);
+    await expect(checkbox(9)).toHaveAccessibleDescription(/Unknown source/);
+    await checkbox(4).tap();
+    await button("Clear").click();
+    await expect(checkbox(4)).not.toBeChecked();
+    for (const id of [13, 11, 9, 7, 5, 3]) await checkbox(id).tap();
+    await checkbox(1).press("Space");
+    await expect(checkbox(4)).not.toBeChecked();
+    await expect(checkbox(3)).toBeChecked();
+    expect(await panel(page).locator("label.sh-selected-find").evaluateAll((labels) =>
+      labels.every((node) => node.clientHeight >= 44 && node.clientWidth >= 44))).toBe(true);
+    await button("Review 7 finds").press("Enter");
+    await expect(panel(page).getByRole("heading", { name: "Review selected finds" })).toBeFocused();
+    await expect(panel(page)).toContainText("Evening Collection");
+    await expect(panel(page)).toContainText("Collected discoveries");
+    const checked = panel(page).getByRole("list", { name: "Checked tracks" }).getByRole("listitem");
+    await expect(checked).toHaveText([1, 3, 5, 7, 9, 11, 13].map((id) => new RegExp(`Pending #${id} `)));
+    if (narrow) {
+      const join = panel(page).getByRole("region", { name: "End of draft" });
+      await expect(join.getByRole("listitem")).toHaveText([/Night Drive/, /First Light/, /Parallel Signals.*First new track/]);
+    } else {
+      await expect(rows.nth(2)).toBeInViewport();
+      await expect(rows.nth(1)).toBeInViewport();
+    }
+    expect(await panel(page).evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(button("Review 7 finds")).toBeFocused();
+    await close(page);
+    expect(await keys()).toEqual(initial);
+    await expect(button("Review changes")).toBeDisabled();
+    await open(page, "Inbox");
+    await expect(panel(page).getByRole("checkbox", { checked: true })).toHaveCount(7);
+    await button("Review 7 finds").click();
+    await button("Stage 7 finds").tap();
+    await expect(panel(page)).toContainText("7 finds reviewed · 6 songs added to draft · 1 already present");
+    await expect(panel(page).locator("[data-pending-id]")).toHaveCount(43);
+    await expect(button("Select finds")).toBeVisible();
+    await close(page);
+    const staged = await keys();
+    expect(staged).toHaveLength(9);
+    expect(staged.slice(0, 3)).toEqual(initial);
+    for (const [index, id] of [3, 5, 7, 9, 11, 13].entries()) {
+      const url = workshopTrack(100 + id).track_url;
+      await expect(rows.nth(3 + index).locator('a[href^="https://open.spotify.com/track/"]').first()).toHaveAttribute("href", url!);
+    }
+    await button("Undo Inbox group").click();
+    expect(await keys()).toEqual(initial);
+    await open(page, "Inbox");
+    await expect(panel(page).locator("[data-pending-id]")).toHaveCount(50);
+    await close(page);
+    await button("Redo Inbox group").click();
+    expect(await keys()).toEqual(staged);
+    await button("Review changes").click();
+    const sources = page.getByRole("region", { name: "Source changes after target save" });
+    await expect(sources).toContainText("All 7 stay pending");
+    await expect(sources).toContainText("7 tracks will be removed from Collected discoveries.");
+    await close(page);
+    await open(page, "Inbox");
+    const pending = await createWorkshopSourcesFixtures("workshop-sources-selection")("/api/playlist/target/pending-raids", "GET");
+    const { tracks } = await pending!.json();
+    await page.route("**/api/playlist/target/pending-raids", (route) => {
+      expect(route.request().method()).toBe("GET");
+      return route.fulfill({ json: { success: true, tracks: tracks.filter((row: { id: number }) => ![5, 7].includes(row.id)) } });
+    });
+    const refresh = async () => {
+      const response = page.waitForResponse("**/api/playlist/target/pending-raids");
+      await button("Refresh pending tracks").click();
+      await response;
+      await expect(button("Keep song and release pending #7")).toBeEnabled();
+    };
+    await refresh();
+    await button("Keep song and release pending #5").click();
+    await expect(button("Keep song and release pending #5")).toHaveCount(0);
+    await refresh();
+    await close(page);
+    await button("Undo Inbox release").click();
+    expect(await keys()).toEqual(staged);
+    await open(page, "Inbox");
+    await expect(button("Keep song and release pending #5")).toBeVisible();
+    await expect(button("Keep song and release pending #7")).toBeVisible();
+    expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
+  });
 });

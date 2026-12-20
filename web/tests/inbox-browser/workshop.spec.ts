@@ -148,6 +148,7 @@ test("same-target history handoff refreshes a surviving controller and preserves
   const draft = page.getByRole("list", { name: "Draft tracks" });
   await draft.getByRole("button", { name: /Actions for Night Drive/ }).click();
   await page.locator("#workshop-selection").getByRole("button", { name: "Remove from draft" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Remove and archive" }).click();
   await expect(draft.getByText("Night Drive", { exact: true })).toHaveCount(0);
 
   const overview = await context.newPage();
@@ -178,8 +179,8 @@ test("same-target history handoff refreshes a surviving controller and preserves
   await expect(draft.getByText("Night Drive", { exact: true })).toHaveCount(0);
 });
 
-for (const added of [6, 0]) {
-  test(`review keeps seven finds pending with ${added} draft additions and separate collection cleanup`, async ({
+for (const { added, selected } of [{ added: 6 }, { added: 0 }, { added: 0, selected: true }]) {
+  test(`${selected ? "selected " : ""}review keeps seven finds pending with ${added} draft additions and separate collection cleanup`, async ({
     page,
     backend,
   }) => {
@@ -208,7 +209,15 @@ for (const added of [6, 0]) {
     );
     await page.goto("/workshop/target?tool=inbox");
     const panel = inboxPanel(page);
-    await panel.getByRole("button", { name: "Add all to draft" }).click();
+    if (selected) {
+      await panel.getByRole("button", { name: "Select finds" }).click();
+      for (const id of songs)
+        await panel.locator(`[data-pending-id="${id}"]`).getByRole("checkbox").check();
+      await panel.getByRole("button", { name: "Review 7 finds" }).click();
+      await page.getByRole("button", { name: "Stage 7 with no new tracks" }).click();
+    } else {
+      await panel.getByRole("button", { name: "Add all to draft" }).click();
+    }
     const counts = `7 finds reviewed · ${added} songs added to draft · ${7 - added} already present`;
     await expect(panel).toContainText(counts);
     await expect(panel.getByRole("heading", { name: "Left to review (0)" })).toBeVisible();
@@ -216,6 +225,12 @@ for (const added of [6, 0]) {
     await expect(panel.locator("[data-pending-id]")).toHaveCount(0);
     await closeInbox(page);
     await expect(page.locator("[data-occurrence]")).toHaveCount(9);
+    if (selected) {
+      await page.getByRole("button", { name: "Undo Inbox group" }).click();
+      await expect(page.getByRole("button", { name: "Review changes" })).toBeDisabled();
+      await expect(page.locator("[data-occurrence]")).toHaveCount(9);
+      await page.getByRole("button", { name: "Redo Inbox group" }).click();
+    }
     await page.getByRole("button", { name: "Review changes", exact: true }).click();
     const sources = page.getByRole("region", { name: "Source changes after target save" });
     await expect(sources).toContainText(counts);
@@ -334,6 +349,8 @@ for (const timing of [
       .click();
     const before = pendingReads(backend.calls, "morning");
     await page.locator("#workshop-selection").getByRole("button", { name: "Remove from draft" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Remove and archive" }).click();
+    await expect(draft.getByText("Night Drive", { exact: true })).toHaveCount(0);
     if (timing === "after row focus returns") {
       await expect(
         draft.getByRole("button", {

@@ -84,8 +84,9 @@ export async function start(
     });
   });
   await page.goto(path);
+  const params = new URL(path, "http://fixture.invalid").searchParams;
   await expect(
-    new URL(path, "http://fixture.invalid").searchParams.has("setup")
+    params.has("setup") || params.get("tool") === "inbox"
       ? page
           .locator("section.sh-task-panel:not([hidden])")
           .getByRole("heading", { level: 2 })

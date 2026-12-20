@@ -11,6 +11,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from tests.e2e.conftest import APP, pid
 from tests.e2e.test_pages import CHROMIUM_ARGS, CHROMIUM_SANDBOX, Visit
+from tests.e2e.workshop_actions import choose_remove_from_draft
 from tests.paths import api_path
 from tests.routine_flow import add_playlist_source
 
@@ -209,7 +210,18 @@ def _start(visit, width=1440, *, archive=True):
     return page
 
 
-def _save_review(page):
+def _remove_and_archive(page):
+    row = choose_remove_from_draft(page)
+    dialog = page.get_by_role("dialog")
+    expect(dialog).to_contain_text("Morning Mix [Archive]")
+    expect(_ui()._rows(page)).to_have_count(40)
+    expect(row).to_have_count(1)
+    dialog.get_by_role("button", name="Remove and archive", exact=True).click()
+    expect(row).to_have_count(0)
+    expect(_ui()._rows(page)).to_have_count(39)
+
+
+def _save_review(page, *, already_applied=False):
     with page.expect_response(
         lambda response: (
             response.url == APP + api_path(f"/workshop/{TARGET}/commit") and response.request.method == "POST"
@@ -218,7 +230,7 @@ def _save_review(page):
         _ui()._panel(page).get_by_role("button", name="Save to Spotify", exact=True).click()
     assert reply.value.status == 202, reply.value.text()
     expect(page.get_by_role("region", name="Retained operation")).to_contain_text(
-        "Playlist saved to Spotify!", timeout=45000
+        "This order is already on Spotify." if already_applied else "Playlist saved to Spotify!", timeout=45000
     )
     _ui()._close_tool(page)
     return reply.value.json()
@@ -263,7 +275,7 @@ def test_named_source_recovery_is_reviewed_and_retried_in_browser(alice, fake, r
     )
     try:
         page = _start(visit, width)
-        _ui()._remove_row(page)
+        _remove_and_archive(page)
         review = _ui()._review(page)
         assert "Morning Mix" in review and "Morning Mix [Archive]" in review
         assert fake.uris(TARGET) == original
@@ -325,7 +337,7 @@ def test_unknown_archive_browser_result_only_inspects_actual_saved_occurrence(
     try:
         page.route(archive_url, lose_first_acknowledgement)
         _start(visit, width)
-        _ui()._remove_row(page)
+        _remove_and_archive(page)
         _ui()._review(page)
         _save_review(page)
         card = _source_task(page)
@@ -402,7 +414,7 @@ def test_shared_collection_archive_browser_orders_all_source_effects(alice, fake
     visit.page.on("request", lambda req: posts.append(req.url) if req.method == "POST" else None)
     try:
         page = _start(visit)
-        _ui()._remove_row(page)
+        _remove_and_archive(page)
         _ui()._open_inbox(page)
         expect(_ui()._panel(page).locator("[data-pending-id]")).to_have_count(5)
         _ui()._panel(page).get_by_role("button", name="Add all to draft", exact=True).click()
@@ -451,6 +463,74 @@ def test_shared_collection_archive_browser_orders_all_source_effects(alice, fake
         assert posts.count(APP + api_path(f"/workshop/{TARGET}/commit")) == 1
         assert posts.count(APP + api_path(f"/playlist/{TARGET}/pair/archive")) == 1
         assert alice.ok("get", f"/playlist/{TARGET}/pending-raids")["tracks"] == []
+        assert visit.problems == []
+    finally:
+        visit.close()
+
+
+@pytest.mark.parametrize("added", [6, 0], ids=["six-additions", "all-already-present"])
+def test_selected_inbox_review_in_browser(alice, fake, recovery_browser, added):
+    """Seven reviewed identities, including a track already present as two copies."""
+    alice.write(f"/playlist/{TARGET}/raid-link", json={"create_new": False, "raid_playlist_id": ARCHIVE})
+    source = add_playlist_source(alice, TARGET, pid("alice-long-haul"))
+    alice.ok("put", f"/playlist/{TARGET}/raid-source-count", json={"source_id": source["id"], "raid_count": 50})
+    alice.write(f"/playlist/{TARGET}/raid-now", json={})
+    ledger = f"/playlist/{TARGET}/pending-raids"
+    pending = alice.ok("get", ledger)["tracks"]
+    assert len(pending) == 50
+    picks = pending[:14:2]
+    chosen = {row["id"]: row["track_uri"] for row in picks}
+    original = fake.uris(TARGET)
+    present = [picks[0]["track_uri"], *list(chosen.values())[:7 - added]]
+    baseline = present + original[len(present):]
+    _save(alice, TARGET, original, baseline)
+    collection = fake.uris(ARCHIVE)
+    visit = RecoveryVisit(recovery_browser, "desktop")
+    posts = []
+    try:
+        page = _start(visit, archive=False)
+        page.on("request", lambda req: posts.append(req) if req.method == "POST" else None)
+        cursor = len(fake.calls())
+        _ui()._open_inbox(page)
+        panel = _ui()._panel(page)
+        panel.get_by_role("button", name="Select finds", exact=True).click()
+        rows = panel.locator("[data-pending-id]")
+        expect(rows).to_have_count(50)
+        displayed = rows.evaluate_all("rows => rows.map(row => Number(row.dataset.pendingId))")
+        ordered = [row_id for row_id in displayed if row_id in chosen]
+        assert len(ordered) == 7
+        for row_id in reversed(ordered):
+            panel.locator(f'[data-pending-id="{row_id}"]').get_by_role("checkbox").check()
+        panel.get_by_role("button", name="Review 7 finds", exact=True).click()
+        confirm = "Stage 7 finds" if added else "Stage 7 with no new tracks"
+        panel.get_by_role("button", name=confirm, exact=True).click()
+        expect(rows).to_have_count(43)
+        _ui()._close_tool(page)
+        desired = baseline + [chosen[row_id] for row_id in ordered if chosen[row_id] not in baseline]
+        assert len(desired) == len(baseline) + added
+        assert _ui()._uris(page) == desired
+        page.get_by_role("button", name="Undo Inbox group", exact=True).click()
+        assert _ui()._uris(page) == baseline
+        page.get_by_role("button", name="Redo Inbox group", exact=True).click()
+        assert _ui()._uris(page) == desired
+        _ui()._review(page)
+        assert len(alice.ok("get", ledger)["tracks"]) == 50
+        assert not posts
+        assert not [call for call in fake.calls()[cursor:] if not call["operation"].startswith("GET ")]
+
+        _save_review(page, already_applied=added == 0)
+        card = _source_task(page, "Finish pending tracks", "Inbox")
+        expect(card).to_contain_text("7 selected · complete", timeout=45000)
+        assert [req.url for req in posts] == [
+            APP + api_path(f"/workshop/{TARGET}/commit"), APP + api_path(ledger + "/finalize"),
+        ]
+        assert posts[1].post_data_json["track_ids"] == ordered
+        remaining = alice.ok("get", ledger)["tracks"]
+        assert {row["id"] for row in remaining} == {row["id"] for row in pending} - set(chosen)
+        assert fake.uris(TARGET) == desired
+        assert fake.uris(ARCHIVE) == [uri for uri in collection if uri not in chosen.values()]
+        mutations = [call["playlist_id"] for call in fake.calls()[cursor:] if "attempt_id" in call]
+        assert mutations == ([TARGET] if added else []) + [ARCHIVE]
         assert visit.problems == []
     finally:
         visit.close()
@@ -652,7 +732,7 @@ def test_security_rejection_keeps_archive_retry_known_unchanged(alice, fake, rec
     visit.page.on("request", lambda req: requests.append(req.url) if req.method == "POST" else None)
     try:
         page = _start(visit)
-        _ui()._remove_row(page)
+        _remove_and_archive(page)
         _ui()._review(page)
         fake.arm(operation="POST /playlists/{playlist_id}/items", kind="quota", playlist_id=ARCHIVE)
         _save_review(page)
@@ -776,7 +856,7 @@ def test_reload_recovers_unsent_archive_step_after_lost_target_reply(
         target_before, archive_before = snapshots()
         original = target_before["uris"]
         assert len(original) == 40 and archive_before["uris"] == []
-        _ui()._remove_row(page)
+        _remove_and_archive(page)
         _ui()._review(page)
         assert not posts
         observe("review", fake.calls(), [], snapshots(), (target_before, archive_before))

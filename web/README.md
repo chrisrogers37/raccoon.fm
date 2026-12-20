@@ -81,9 +81,13 @@ Landing copy, five fictional sample tracks and the Raid/Drip/Rotate/Schedules wa
 
 Find in playlist matches song, artist or album. Use #555 for a position and Return to matches after a jump.
 
-Undo and Redo in the shared editing bar remember the last 20 moves and applied shuffles while this Workshop stays open. Redo uses the exact same copies and shuffle order without requesting another preview. An applied edit after Undo replaces the remaining Redo steps. Opening Review keeps history. Submitting a playlist save clears it immediately, even if the request fails.
+Undo and Redo in the shared editing bar remember the last 20 moves, applied shuffles, Inbox groups and released Inbox links while this Workshop stays open. Redo uses the exact same copies, pending links and shuffle order without requesting another preview. An applied edit after Undo replaces the remaining Redo steps. Opening Review keeps history. Submitting a playlist save clears it immediately, even if the request fails.
 
-Adding or removing tracks, changing source staging or locks, replacing or discarding the draft, losing access, or leaving Workshop ends that sequence. A removal still has its own single Undo, including any associated local Archive staging. Source changes and removals cannot be replayed with Redo. These controls make no Spotify writes and do not restore saved versions.
+Other additions, removals, Archive staging, lock changes, replacing or discarding the draft, losing access or leaving Workshop end that sequence. Refreshing an unchanged Inbox keeps edit history. Source-dependent history ends when a collection or Archive link changes, a staged find disappears, changes songs, or returns, or a released find changes songs or returns. A removal still has its own single Undo, including any associated local Archive staging. These controls make no Spotify writes and do not restore saved versions.
+
+In the destination Workshop, open Inbox and choose Select finds. Check songs, then review the destination, any linked collection, and which songs will be added. Cancel keeps the checks. Done clears them. Confirming checks the pending IDs and collection again, then stages one local group in Inbox order. Seven reviewed finds can add six songs or even none. Undo returns all seven to the available list and removes only the added copies. Dismissal is a separate action.
+
+Review changes checks the staged IDs again before saving. If a find is gone or changed, return to Inbox to release just that unsent link and keep its song. The release is undoable. Saving the playlist and completing any required cleanup resolves the reviewed finds. Checks and the local edit history stay in memory. Try `/workshop/target?scenario=workshop-sources-selection&tool=inbox` in fixture mode with pending IDs 1, 3, 5, 7, 9, 11 and 13.
 
 The Workshop picker searches names locally. Switching reuses summaries for this account and workspace. The hub rechecks on entry and Refresh playlists requests a fresh list. A failed refresh labels the previous list.
 

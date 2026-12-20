@@ -193,3 +193,51 @@
 .sh-archive-return fieldset {
   min-width: 0;
 }
+
+.sh-archive-removal .sh-panel-header {
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  max-height: 30dvh;
+}
+@media (width < 600px) {
+  .sh-archive-removal .sh-panel-footer button {
+    flex-grow: 1;
+  }
+}
+
+.sh-selected-finds,
+.sh-selected-list {
+  overflow-wrap: anywhere;
+}
+.sh-selected-list {
+  gap: 0;
+}
+.sh-selected-list > li {
+  border-block-start: 1px solid var(--sh-border);
+  padding-block: var(--sh-space-2);
+}
+.sh-selected-find {
+  min-height: 44px;
+}
+.sh-selected-find > span {
+  min-width: 0;
+}
+.sh-selected-find > span > * {
+  display: block;
+}
+.sh-selected-join {
+  padding: var(--sh-space-3);
+  border: 1px solid var(--sh-border);
+  border-radius: var(--sh-radius-panel);
+}
+.sh-selected-join ol {
+  list-style: decimal;
+  margin: var(--sh-space-2) 0 0;
+  padding-inline-start: 2.5em;
+}
+.sh-selected-join li {
+  padding-block: var(--sh-space-1);
+}
+.sh-selected-join-new {
+  border-block-start: 1px solid var(--sh-border);
+}
