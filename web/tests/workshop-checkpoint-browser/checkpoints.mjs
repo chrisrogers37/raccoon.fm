@@ -329,6 +329,31 @@ test("Delete now discards a corrupt checkpoint only at the current version and f
   assert.equal((await a.evaluate(() => dump())).orders[0].order, null);
 });
 
+test("clock rollback blocks recovery and writes while allowing conditional deletion", async t => {
+  const a = await tab(await isolated(t));
+  const initial = await optIn(a);
+  const saved = await a.evaluate(version => write(version), initial);
+  const reply = await a.evaluate(async () => {
+    const original = crypto.subtle.digest;
+    crypto.subtle.digest = async function (algorithm, bytes) {
+      // Let the index lookups finish before correcting the clock during
+      // occurrence verification, immediately before the final slot check.
+      const output = await original.call(this, algorithm, bytes);
+      if (!new TextDecoder().decode(bytes).includes("workshop-checkpoint-storage")) time -= 1000;
+      return output;
+    };
+    try { return await read(); }
+    finally { crypto.subtle.digest = original; }
+  });
+  assert.deepEqual(reply, { kind: "unverified", version: saved.version });
+  assert.deepEqual(await a.evaluate(() => read()), reply);
+  assert.equal((await a.evaluate(v => store.deleteNow("fixture-target", v), initial)).kind, "conflict");
+  assert.equal((await a.evaluate(v => write(v), reply.version)).kind, "invalid");
+  assert.equal((await a.evaluate(v => store.deleteNow("fixture-target", v), reply.version)).kind, "committed");
+  assert.equal((await a.evaluate(v => write(v), reply.version)).kind, "conflict");
+  assert.equal((await a.evaluate(() => read())).kind, "empty");
+});
+
 test("aborting checkpoint 14 keeps checkpoint 13, and missing storage or locks never falls back", async t => {
   const context = await isolated(t);
   const a = await tab(context);
