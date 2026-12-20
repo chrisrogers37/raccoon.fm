@@ -16,7 +16,9 @@ def context(alice):
 
 def save(alice, owner, *changes):
     if owner.surface == "web":
+        previous = context(alice)["configuration_revision"]
         save_setup(alice, TARGET, list(changes))
+        assert context(alice)["configuration_revision"] != previous
         return
     view = owner("setup get", playlist_ref=owner.playlist(TARGET))
     preview = owner("setup save", playlist_ref=view["playlist_ref"], expected_revision=view["revision"],
@@ -61,7 +63,7 @@ def test_sources(alice, fake, owner, surface, record_property):
         owner.apply(preview)
     watched = context(alice)
     source, = watched["sources"]
-    assert source["playlist_id"] == SOURCE and not watched["routines"]
+    assert source["playlist_id"] == SOURCE and not watched["routines"] and not watched["routine_only_sources"]
     record_property("owner.S06", "verified_result")
     if web:
         selector, count = {"source_id": source["id"]}, {"raid_count": 8}
@@ -108,6 +110,13 @@ def test_assets(alice, fake, owner, surface, record_property):
         created, = {p["id"] for p in fake.playlists()} - old
         asset = fake.playlist(created)
         assert not asset["public"] and asset["owner"] == target["owner"]
+        if not web:
+            expected = owner("workshop get", playlist_ref=owner.playlist(created))
+            assert expected["status"] == "ready" and expected["revision"]
+            assert owner("workshop get", playlist_ref=result["asset_ref"]) == expected
+            if not standalone:
+                linked = owner("setup get", playlist_ref=ref)[kind]["asset_ref"]
+                assert owner("workshop get", playlist_ref=linked) == expected
         if standalone:
             assert asset["name"] == body["name"]
         assert fake.playlist(TARGET) == target
@@ -128,6 +137,9 @@ def test_assets(alice, fake, owner, surface, record_property):
     flag = "value" if web else "auto_archive_on_remove"
     save(alice, owner, {"op": "set_auto_archive", flag: False},
          {"op": "set_drip", "drip_enabled": True, "drip_count": 5})
+    interim = context(alice)
+    assert interim["archive"]["auto_archive_on_remove"] is False
+    assert interim["collection"]["drip_enabled"] and interim["collection"]["drip_count"] == 5
     save(alice, owner, {"op": "set_drip", "drip_count": 7})
     saved = context(alice)
     assert saved["collection"]["drip_enabled"] and saved["collection"]["drip_count"] == 7

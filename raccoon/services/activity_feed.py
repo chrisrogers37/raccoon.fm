@@ -20,7 +20,7 @@ from raccoon.models.db import (
 )
 from raccoon.models.workspace_control import WorkspaceControl
 from raccoon.services.connection_incidents import opening_reason
-from raccoon.services.execution_result_service import SCHEDULE_SKIP_REASONS, serialize_execution_detail
+from raccoon.services.execution_result_service import scheduled_skip, serialize_execution_detail
 from raccoon.services.page_context_service import add_starter_context
 
 FEED_TYPES = {
@@ -193,9 +193,8 @@ def _run_dto(row):
         "schedule_name": row.target_playlist_name, "job_type": row.job_type if row.job_type in JobType else "unknown",
         "triggered_by": row.origin,
     }
-    code = evidence.get("schedule_skip_code")
-    if run.status == "skipped" and isinstance(code, str) and code in SCHEDULE_SKIP_REASONS:
-        value["scheduled_skip"] = {"scheduled_for": value["started_at"], "reason": SCHEDULE_SKIP_REASONS[code]}
+    if skip := scheduled_skip(run.status, evidence.get("schedule_skip_code"), value["started_at"]):
+        value["scheduled_skip"] = skip
     return add_starter_context(value, run, row.starter_attribution)
 
 

@@ -154,7 +154,16 @@ def test_shared_named_draft_lifecycle(alice, fake, connection, owner_cli, monkey
             base = call("get_workshop", playlist_ref=mcp_ref)
             loaded = call("stage_draft", playlist_ref=mcp_ref, expected_revision=base["revision"], edits=load)
         assert not detail["removed_identity"] and detail["revision"] == summary["revision"]
-        assert [row["source_position"] for row in loaded["items"][:3]] == [3, 1, 2]
+        items = list(loaded["items"])
+        while loaded["next_cursor"]:
+            if kind == "cli":
+                loaded = owner_cli("draft", "get", "--draft-ref", loaded["draft_ref"],
+                                   "--cursor", loaded["next_cursor"])
+            else:
+                loaded = call("get_draft", draft_ref=loaded["draft_ref"], cursor=loaded["next_cursor"])
+            items.extend(loaded["items"])
+            assert len(items) <= len(sources)
+        assert [row["source_position"] for row in items] == [index + 1 for index in sources]
     record_property("owner.W09", "verified_result")
 
     if surface == "web":

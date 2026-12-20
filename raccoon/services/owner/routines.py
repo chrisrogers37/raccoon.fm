@@ -9,7 +9,7 @@ from zoneinfo import available_timezones
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from pydantic import ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import func, select, tuple_
 
 from raccoon.enums import JOB_STEPS, JobType
 from raccoon.models.db import JobExecution, db
@@ -31,10 +31,11 @@ from raccoon.schemas.owner.routines import (
 )
 from raccoon.services import agent_playlist_targets as targets
 from raccoon.services import agent_read, signed_digest
+from raccoon.services.execution_result_service import scheduled_skip
 from raccoon.services.live_review_bindings import fingerprint
 from raccoon.services.routine_activation_service import schedule_payloads
 from raccoon.services.routine_policy import check_timing
-from raccoon.services.scheduler_service import SchedulerService
+from raccoon.services.scheduler_service import EXECUTION_ORDER, EXECUTION_TIME, SchedulerService
 from raccoon.services.workspace_control import read_control
 from raccoon.shuffle_algorithms.registry import ShuffleRegistry
 
@@ -176,9 +177,12 @@ def _trigger(scheduled_for, origin):
     return "manual" if origin == "manual" else "unknown"
 
 
-def _history_item(workspace_id, row, origin):
+def _history_item(workspace_id, row, origin, skip_code, recorded_origin):
     state = row.state or agent_read._legacy_state(row.status)
+    if row.status == "skipped" and not row.kind and recorded_origin == "scheduler":
+        origin = "scheduler"
     return HistoryItem(
+        scheduled_skip=scheduled_skip(row.status, skip_code, agent_read.utc_text(row.started_at)),
         run_ref=agent_read.make_ref("run", workspace_id, row.id) if row.kind and row.state else None,
         state=state if state in agent_read.STATES else "unknown", trigger=_trigger(row.scheduled_for, origin),
         accepted_at=agent_read.utc_text(row.admitted_at or row.started_at),
@@ -194,8 +198,12 @@ def list_routine_latest(context, arguments):
     target = _playlist_filter(context, query)
 
     def project(row):
-        command = (row.payload or {}).get("command") or {}
-        return _history_item(workspace.id, row, command.get("triggered_by")).model_dump()
+        command = row.payload.get("command") if isinstance(row.payload, dict) else None
+        origin = command.get("triggered_by") if isinstance(command, dict) else None
+        result = row.result_json if isinstance(row.result_json, dict) else {}
+        metadata = result.get("metadata")
+        return _history_item(workspace.id, row, origin, result.get("schedule_skip_code"),
+                             metadata.get("triggered_by") if isinstance(metadata, dict) else None).model_dump()
 
     rows = SchedulerService.get_latest_executions(workspace.id, target, project=project)
     return LatestResults(items=[
@@ -209,7 +217,7 @@ def list_routine_history(context, arguments):
     item = get_routine(context, {"routine_ref": query.routine_ref})
     workspace = agent_read._workspace(context.workspace_id)
     control = read_control(db.session, context.workspace_id)
-    key = _page_key(context, query, control)
+    key = _page_key(context, query, control) + b":execution-time"
     filters = [JobExecution.workspace_id == context.workspace_id, JobExecution.schedule_id == item["schedule_id"]]
     if not agent_read._spotify_visible(workspace):
         filters.append(agent_read._reduced_visible())
@@ -217,14 +225,20 @@ def list_routine_history(context, arguments):
         JobExecution.id, JobExecution.kind, JobExecution.status, JobExecution.state, JobExecution.started_at,
         JobExecution.admitted_at, JobExecution.completed_at, JobExecution.scheduled_for,
         agent_read._COMMAND_ORIGIN.label("origin"),
+        JobExecution.result_json["schedule_skip_code"].as_string().label("skip_code"),
+        JobExecution.result_json["metadata"]["triggered_by"].as_string().label("recorded_origin"),
     ).where(*filters)
     highest = db.session.scalar(select(func.max(JobExecution.id)).where(*filters)) or 0
     before, maximum = _page_bounds(query, key, highest)
     if before:
-        statement = statement.where(JobExecution.id < before)
+        boundary = db.session.scalar(select(EXECUTION_TIME).where(*filters, JobExecution.id == before))
+        if boundary is None:
+            raise agent_read.ToolError("invalid_cursor")
+        statement = statement.where(tuple_(EXECUTION_TIME, JobExecution.id) < (boundary, before))
     rows = db.session.execute(statement.where(JobExecution.id <= maximum)
-                              .order_by(JobExecution.id.desc()).limit(query.limit + 1)).all()
-    items = [_history_item(workspace.id, row, row.origin) for row in rows[:query.limit]]
+                              .order_by(*EXECUTION_ORDER).limit(query.limit + 1)).all()
+    items = [_history_item(workspace.id, row, row.origin, row.skip_code, row.recorded_origin)
+             for row in rows[:query.limit]]
     cursor = _next_cursor(key, rows[query.limit - 1].id, maximum) if len(rows) > query.limit else None
     return HistoryPage(items=items, next_cursor=cursor).model_dump(mode="json")
 

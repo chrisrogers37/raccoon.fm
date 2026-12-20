@@ -4,6 +4,7 @@ import io
 import json
 import sys
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -110,6 +111,80 @@ def test_generated_artifacts_and_closed_requests_match_the_server():
         jsonschema.Draft202012Validator.check_schema(spec["request"])
         jsonschema.Draft202012Validator.check_schema(spec["result"])
         assert not spec["request"]["additionalProperties"]
+
+
+def test_late_skip_preserves_due_order_and_safe_reason_across_clients(agent, browser, cli):
+    from raccoon.services.execution_result_service import SCHEDULE_SKIP_REASONS
+
+    token = _token(agent)
+    routine = _friday(agent)
+    ref = _args(routine)["routine_ref"]
+    due = datetime(2026, 1, 2, 23, tzinfo=timezone.utc)
+
+    def skip(at, code):
+        row = JobExecution(workspace_id=routine.workspace_id, schedule_id=routine.id, status="skipped",
+                           started_at=at, completed_at=due + timedelta(hours=1), error_message="PRIVATE",
+                           result_json={"schedule_skip_code": code, "metadata": {"triggered_by": "scheduler"}})
+        db.session.add(row)
+        db.session.commit()
+        return row
+
+    first = skip(due, "busy")
+    newest = skip(due, "misfire")
+    old = skip(due - timedelta(days=7), "PRIVATE")
+    with serving(agent.queued.api):
+        web = browser.get(f"/api/schedules/{routine.id}/history").json["history"]
+        latest = browser.get("/api/schedules/latest-results").json["results"]
+    assert [item["id"] for item in web] == [newest.id, first.id, old.id]
+    assert latest[str(routine.id)] == web[0]
+    args = ("routine", "history", "--routine-ref", ref)
+    history = cli(*args)
+    assert history == call(agent.queued.app, token, "list_routine_history", {"routine_ref": ref})["data"]
+    assert "PRIVATE" not in json.dumps(history)
+    items = history["items"]
+    assert [item["trigger"] for item in items] == ["scheduler"] * 3
+    assert [item["scheduled_skip"]["reason"] for item in items[:2]] == [
+        SCHEDULE_SKIP_REASONS["misfire"], SCHEDULE_SKIP_REASONS["busy"],
+    ]
+    assert items[0]["scheduled_skip"]["scheduled_for"] == agent_read.utc_text(due)
+    assert items[2].get("scheduled_skip") is None
+    assert cli("routine", "latest")["items"][0]["latest"] == items[0]
+    page = cli(*args, "--limit", "1")
+    assert page["items"] == items[:1]
+    skip(due - timedelta(days=1), "busy")
+    assert cli(*args, "--cursor", page["next_cursor"]) == {"items": items[1:], "next_cursor": None}
+
+
+def test_claiming_an_older_manual_run_does_not_change_history_or_its_cursor(agent, browser, cli):
+    _token(agent)
+    routine = _friday(agent)
+    ref = _args(routine)["routine_ref"]
+    due = datetime(2026, 1, 2, 23, tzinfo=timezone.utc)
+    manual = JobExecution(workspace_id=routine.workspace_id, schedule_id=routine.id, status="running",
+                          kind="schedule_run", state="queued", admitted_at=due, started_at=due,
+                          payload={"command": {"triggered_by": "manual"}},
+                          result_json={"schedule_skip_code": "busy", "metadata": {"triggered_by": "scheduler"}})
+    late = JobExecution(workspace_id=routine.workspace_id, schedule_id=routine.id, status="skipped",
+                        started_at=due + timedelta(minutes=1), result_json={"metadata": ["PRIVATE"]})
+    db.session.add_all([manual, late])
+    db.session.commit()
+    args = ("routine", "history", "--routine-ref", ref)
+    page = cli(*args, "--limit", "1")
+    assert page["items"][0]["trigger"] == "unknown"
+    manual.started_at = due + timedelta(minutes=2)
+    manual.state = "running"
+    db.session.commit()
+    with serving(agent.queued.api):
+        web = browser.get(f"/api/schedules/{routine.id}/history").json["history"]
+        latest = browser.get("/api/schedules/latest-results").json["results"]
+    assert [item["id"] for item in web] == [late.id, manual.id]
+    assert latest[str(routine.id)] == web[0]
+    assert cli("routine", "latest")["items"][0]["latest"] == page["items"][0]
+    second = cli(*args, "--cursor", page["next_cursor"])
+    item, = second["items"]
+    assert item["state"] == "running" and item["trigger"] == "manual"
+    assert item["accepted_at"] == agent_read.utc_text(due) and item.get("scheduled_skip") is None
+    assert not second["next_cursor"] and "PRIVATE" not in json.dumps(page)
 
 
 def test_friday_selection_is_identical_and_never_picks_a_first_match(agent, browser, cli):

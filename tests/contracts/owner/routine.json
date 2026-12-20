@@ -647,6 +647,29 @@
             }
           ]
         },
+        "scheduled_skip": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "reason": {
+                  "type": "string"
+                },
+                "scheduled_for": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "scheduled_for",
+                "reason"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "state": {
           "enum": [
             "queued",
@@ -890,6 +913,29 @@
                   }
                 ]
               },
+              "scheduled_skip": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "reason": {
+                        "type": "string"
+                      },
+                      "scheduled_for": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "scheduled_for",
+                      "reason"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "state": {
                 "enum": [
                   "queued",
@@ -993,6 +1039,29 @@
                           {
                             "pattern": "^[A-Za-z0-9_-]{32}$",
                             "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "scheduled_skip": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "reason": {
+                                "type": "string"
+                              },
+                              "scheduled_for": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "scheduled_for",
+                              "reason"
+                            ],
+                            "type": "object"
                           },
                           {
                             "type": "null"

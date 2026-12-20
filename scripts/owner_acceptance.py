@@ -8,6 +8,22 @@ from xml.etree import ElementTree
 
 CLIENTS = {"claude-desktop", "claude-code", "codex-desktop", "codex-cli", "raccoon-cli"}
 SURFACES = ("web", "cli", "mcp")
+REPORTS = {"owner-journeys.xml", "owner-results.xml", "owner-starter.xml", "owner-mail.xml"}
+# The isolated suites prove worker behavior that carries no owner.* marker.
+DEDICATED_CASES = {
+    "owner-starter.xml": {
+        ("tests.e2e.test_starter_acceptance", "test_verified_due_shuffle_survives_browser_exit_and_matches_the_cohort"),
+    },
+    "owner-mail.xml": {
+        ("tests.e2e.activity_mail_gate", "test_activity_opt_in_mail_gate"),
+        ("tests.e2e.activity_mail_gate", "test_activity_opt_in_mail_gate_alternate_uses_worker_transport"),
+    },
+}
+
+
+def _check_report_names(reports):
+    if not reports or len(reports) != len(REPORTS) or {report.name for report in reports} != REPORTS:
+        raise ValueError("Owner release requires all four harness reports")
 
 
 def candidate_revision(root):
@@ -41,8 +57,7 @@ def _passing_cases(report, revision):
 
 def check_harness(rows, reports, revision):
     """Correlate exactly one executed assertion per declared journey and surface."""
-    if not reports:
-        raise ValueError("Missing owner harness results")
+    _check_report_names(reports)
     expected = {}
     for journey, row in rows.items():
         if not row.get("case"):
@@ -56,8 +71,10 @@ def check_harness(rows, reports, revision):
         raise ValueError("Owner harness has no declared cases")
     seen = set()
     for report in reports:
+        required = set(DEDICATED_CASES.get(report.name, ()))
         for case in _passing_cases(report, revision):
             node = case.get("classname"), case.get("name")
+            required.discard(node)
             if node in seen:
                 raise ValueError(f"Duplicate owner harness result {node}")
             seen.add(node)
@@ -65,9 +82,13 @@ def check_harness(rows, reports, revision):
                 name = prop.get("name", "")
                 if not name.startswith("owner."):
                     continue
+                if report.name != "owner-journeys.xml":
+                    raise ValueError(f"Owner assertion outside owner-journeys.xml: {name}")
                 key = (*node, name)
                 if key not in expected or expected.pop(key) != prop.get("value"):
                     raise ValueError(f"Unexpected owner assertion {key}")
+        if required:
+            raise ValueError(f"Missing dedicated acceptance case in {report.name}: {sorted(required)}")
     if expected:
         raise ValueError(f"Missing passing owner assertion {next(iter(expected))}")
 
@@ -86,9 +107,7 @@ def check_review(rows, review, revision):
 
 def report_hashes(reports):
     """Bind the private review to the exact four reports, regardless of their argument order."""
-    names = {"owner-journeys.xml", "owner-results.xml", "owner-starter.xml", "owner-mail.xml"}
-    if len(reports) != len(names) or {report.name for report in reports} != names:
-        raise ValueError("Owner release requires all four harness reports")
+    _check_report_names(reports)
     return {report.name: hashlib.sha256(report.read_bytes()).hexdigest() for report in reports}
 
 

@@ -271,8 +271,12 @@ def shuffle_draft(context, arguments):
     })
     rows = body["rows"]
     tracks = [observed.tracks[r["position"] - 1] if r["source"] == "live" else {"uri": r["uri"]} for r in rows]
-    if not tracks or (request.algorithm_name in ("NewestFirstShuffle", "AlbumSequenceShuffle")
-                      and any(row["source"] != "live" for row in rows)):
+    # A catalog addition has no playlist add date. Newest First places these
+    # after dated rows, in draft order. Don't guess missing source metadata.
+    if not tracks or (request.algorithm_name == "NewestFirstShuffle"
+                      and any(row["source"] not in ("live", "catalog") for row in rows)):
+        raise ToolError("unsupported_order")
+    if request.algorithm_name == "AlbumSequenceShuffle" and any(row["source"] != "live" for row in rows):
         raise ToolError("unsupported_order")
     locks = {pos - 1: rows[pos - 1]["uri"] for pos in body["pins"]}
     try:

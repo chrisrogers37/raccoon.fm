@@ -409,6 +409,15 @@ class OperationRepository:
                 )
             return self._detach(session, row)
 
+    def playlist_blocked_reason(self, session, workspace_id, playlist_id):
+        """Protect recovery options while a target is held or actively changing."""
+        targets = [playlist_id]
+        if self._unresolved_attention(session, workspace_id, targets) is not None:
+            return "check_playlist"
+        if self._admission_blocker(session, self._target_overlap(targets), targets, workspace_id) is not None:
+            return "playlist_busy"
+        return None
+
     def _target_overlap(self, targets):
         if self._postgres:
             return cast(JobExecution.targets, JSONB).has_any(cast(list(targets), ARRAY(Text)))

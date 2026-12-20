@@ -241,8 +241,10 @@ def test_create_rechecks_retention_and_permission(db_app):
 
 
 def test_holds_and_busy_operations_do_not_allow_snapshot_changes(db_app):
-    with connected(db_app) as (_, workspace, token, world, playlist):
-        save(workspace)
+    from tests.routes.live_review_helpers import serving
+
+    with connected(db_app) as (owner, workspace, token, world, playlist):
+        snapshot_id = save(workspace)
         choice = selected(db_app, token, playlist)
         repository = OperationRepository()
         accepted = repository.enqueue(kind="shuffle", workspace_id=workspace, targets=["target"], payload={})
@@ -253,4 +255,11 @@ def test_holds_and_busy_operations_do_not_allow_snapshot_changes(db_app):
             for tool, args in (("preview_snapshot_delete", choice), ("preview_snapshot_restore", choice),
                                ("preview_snapshot_create", {"playlist_ref": playlist})):
                 assert call(db_app, token, tool, args)["error"]["code"] == expected
+            with serving(api_for(world)):
+                create_response = owner.post("/api/playlist/target/snapshots", json={
+                    "playlist_name": PLAYLIST, "track_uris": CURRENT,
+                })
+                delete_response = owner.delete(f"/api/snapshots/{snapshot_id}")
+            for response in (create_response, delete_response):
+                assert response.status_code == 409 and response.json["error_code"] == expected
         assert PlaylistSnapshot.query.one().track_uris == DESIRED and not world.writes

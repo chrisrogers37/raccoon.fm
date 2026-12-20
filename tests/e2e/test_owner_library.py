@@ -20,10 +20,14 @@ def target(read):
 def test_library_preferences(alice, fake, owner, surface, record_property):
     original = sections(alice)
     untouched = fake.playlist(TARGET)
+    inventory = [fake.playlist(key) for key in original["playlists"]]
+    sizes = [len(item["uris"]) for item in inventory]
+    assert len(sizes) == len(set(sizes))  # Each fixture playlist has a distinct size.
     assert original["playlists"][0] == TARGET and not original["hidden"]
     for read in (owner.mcp, owner.cli):
         page = read("library list", section="all", refresh=True)
         assert len(page["items"]) == len(original["playlists"]) and not page["next_cursor"]
+        assert [item["track_count"] for item in page["items"]] == sizes
         assert all(item["preferences"]["section"] == "playlists" for item in page["items"])
         assert read("settings get")["default_algorithm"] is None
     record_property("owner.L01", "verified_result")
@@ -36,7 +40,11 @@ def test_library_preferences(alice, fake, owner, surface, record_property):
         shared, = [row for row in options if not row["owned"]]
         assert shared["collaborative"] and shared["blocked_reason"] == "owner_required"
         assert read("playlist get", playlist_ref=shared["playlist_ref"])["setup"] is None
-        assert all(row["owned"] for row in read("playlist list", access="owned")["items"])
+        owned = read("playlist list", access="owned")
+        assert not owned["next_cursor"] and owned["items"] and all(row["owned"] for row in owned["items"])
+        assert [row["track_count"] for row in owned["items"]] == [
+            len(row["uris"]) for row in inventory if row["owner"] == untouched["owner"]
+        ]
     record_property("owner.L02", "verified_result")
     chosen, = [row for row in editable if row["name"] == untouched["name"]]
     assert chosen["id"] == TARGET

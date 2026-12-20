@@ -939,7 +939,7 @@ class JobExecution(db.Model):
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialize the JobExecution to a dictionary."""
-        from raccoon.services.execution_result_service import SCHEDULE_SKIP_REASONS, serialize_execution_detail
+        from raccoon.services.execution_result_service import scheduled_skip, serialize_execution_detail
 
         value = {
             "id": self.id,
@@ -955,12 +955,9 @@ class JobExecution(db.Model):
             "result_detail": serialize_execution_detail(self.result_json),
         }
 
-        if self.status == "skipped" and isinstance(self.result_json, dict):
-            code = self.result_json.get("schedule_skip_code")
-            if isinstance(code, str) and code in SCHEDULE_SKIP_REASONS and self.started_at:
-                value["scheduled_skip"] = {
-                    "scheduled_for": self.started_at.isoformat(), "reason": SCHEDULE_SKIP_REASONS[code],
-                }
+        code = self.result_json.get("schedule_skip_code") if isinstance(self.result_json, dict) else None
+        if skip := scheduled_skip(self.status, code, value["started_at"]):
+            value["scheduled_skip"] = skip
         return value
 
     def __repr__(self) -> str:

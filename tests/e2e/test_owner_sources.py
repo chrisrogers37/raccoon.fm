@@ -31,6 +31,18 @@ def stage_in_browser(browser, alice, title, before, selected):
         view.close()
 
 
+def _check_staged(owner, page, previous_count, source, count):
+    rows = list(page["items"])
+    while page["next_cursor"]:
+        page = owner("draft get", draft_ref=page["draft_ref"], cursor=page["next_cursor"])
+        assert page["items"]
+        rows.extend(page["items"])
+        assert len(rows) <= previous_count + count
+    assert [(row["source"], row["source_position"]) for row in rows] == [
+        *[("live", i + 1) for i in range(previous_count)], *[(source, i + 1) for i in range(count)]
+    ]
+
+
 def draft(call, ref):
     initial = call("workshop get", playlist_ref=ref)
     staged = call("draft stage", playlist_ref=ref, expected_revision=initial["revision"], edits=[])
@@ -73,6 +85,7 @@ def test_inbox(alice, fake, owner, surface, request, record_property):
     if web:
         group, = alice.ok("get", "/inbox")["destinations"]
         assert group["target_playlist_id"] == TARGET and group["pending_count"] == len(tracks)
+        assert [row["id"] for row in group["tracks"]] == [row["id"] for row in tracks[:3]]
         assert alice.ok("get", pending)["tracks"] == tracks
         stage_in_browser(request.getfixturevalue("browser"), alice, "Inbox", before, collected)
     else:
@@ -82,8 +95,10 @@ def test_inbox(alice, fake, owner, surface, request, record_property):
         page = owner("inbox get", **args, limit=2)
         rows = page["items"] + owner("inbox get", **args, cursor=page["next_cursor"])["items"]
         assert len(rows) == 5 and owner("inbox get", playlist_ref=ref)["items"] == rows
+        assert group["newest"] == rows[:3] and len({row["pending_ref"] for row in rows}) == len(tracks)
         stage = owner("inbox stage", **draft(owner, ref), inbox_revision=page["revision"], all=True)
         assert stage["pending_count"] == 5 and stage["track_count"] == len(before) + 5
+        _check_staged(owner, stage, len(before), "inbox", 5)
     assert alice.ok("get", pending)["tracks"] == tracks
     assert fake.uris(TARGET) == before and fake.uris(collection) == collected
     for journey in ("S17", "S18", "S20"):
@@ -98,7 +113,7 @@ def test_inbox(alice, fake, owner, surface, request, record_property):
         owner.execute(alice, review)
         assert owner("inbox get", **args)["items"] == rows[1:]
     remaining = alice.ok("get", pending)["tracks"]
-    assert len(remaining) == 4 and fake.uris(TARGET) == before
+    assert remaining == tracks[1:] and fake.uris(TARGET) == before
     assert sorted(fake.uris(collection)) == sorted(t["track_uri"] for t in remaining)
     record_property("owner.S19", "verified_effect")
     for action, endpoint in (("add", "drip-now"), ("collect_and_add", "raid-and-drip")):
@@ -148,6 +163,7 @@ def test_archive(alice, fake, owner, surface, request, record_property):
         assert page["total"] == 3 and [i["position"] for i in page["items"]] == [1, 2, 3]
         staged = stage_archive(owner, ref, page, 3)
         assert staged["archive_count"] == 3 and staged["track_count"] == len(before) + 3
+        _check_staged(owner, staged, len(before), "archive", 3)
     assert fake.uris(TARGET) == before and fake.uris(ARCHIVE) == source
     record_property("owner.S21", "verified_result")
     record_property("owner.S22", "verified_result")

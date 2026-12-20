@@ -81,13 +81,22 @@ def test_one_unrelated_fixture_cannot_verify_every_journey():
     "absent", "wrong_sha", "skipped", "unrelated", "duplicate", "failed", "queued", "red_suite", "orphan", None,
 ])
 def test_release_requires_effect_for_each_exact_case(tmp_path, fault):
-    from xml.etree.ElementTree import Element, ElementTree, SubElement
-
     from scripts.owner_acceptance import check_harness
+
+    reports = _write_reports(tmp_path, fault)
+    rows = {"R03": contract.inventory()["R03"]}
+    if fault:
+        with pytest.raises(ValueError):
+            check_harness(rows, reports, "head")
+    else:
+        check_harness(rows, reports, "head")
+
+
+def _write_reports(tmp_path, fault=None):
+    from xml.etree.ElementTree import Element, ElementTree, SubElement
 
     suite = Element("testsuites")
     run = SubElement(suite, "testsuite", name="owner-" + ("old" if fault == "wrong_sha" else "head"))
-    row = contract.inventory()["R03"]
     for surface in ("web", "cli", "mcp"):
         issue = fault if surface == "cli" else None
         if issue == "absent":
@@ -103,13 +112,57 @@ def test_release_requires_effect_for_each_exact_case(tmp_path, fault):
     run.attrib.update(tests=str(len(run)), skipped="0", errors="0", failures="1" if fault == "red_suite" else "0")
     if fault == "orphan":
         SubElement(run[0].find("properties"), "property", name="owner.W13", value="verified_effect")
-    report = tmp_path / "report.xml"
+    report = tmp_path / "owner-journeys.xml"
     ElementTree(suite).write(report)
-    if fault:
-        with pytest.raises(ValueError):
-            check_harness({"R03": row}, [report], "head")
+    return [report, *_supporting_reports(tmp_path)]
+
+
+def _supporting_reports(tmp_path):
+    from xml.etree.ElementTree import Element, ElementTree, SubElement
+
+    for name, module, names in [
+        ("results", "test_behavior", ["test_general"]),
+        ("starter", "test_starter_acceptance",
+         ["test_verified_due_shuffle_survives_browser_exit_and_matches_the_cohort"]),
+        ("mail", "activity_mail_gate", ["test_activity_opt_in_mail_gate",
+                                        "test_activity_opt_in_mail_gate_alternate_uses_worker_transport"]),
+    ]:
+        root = Element("testsuites")
+        suite = SubElement(root, "testsuite", name="owner-head", tests=str(len(names)),
+                           errors="0", failures="0", skipped="0")
+        for case in names:
+            SubElement(suite, "testcase", classname="tests.e2e." + module, name=case)
+        report = tmp_path / f"owner-{name}.xml"
+        ElementTree(root).write(report)
+        yield report
+
+
+@pytest.mark.parametrize("fault", ["mail", "alternate", "starter", "swapped", "journeys", "missing"])
+def test_dedicated_acceptance_cases_must_run_in_their_own_suites(tmp_path, fault):
+    from xml.etree.ElementTree import parse
+
+    from scripts.owner_acceptance import check_harness
+
+    reports = _write_reports(tmp_path)
+    mail, starter = tmp_path / "owner-mail.xml", tmp_path / "owner-starter.xml"
+    if fault == "missing":
+        reports.remove(mail)
+    elif fault == "journeys":
+        journeys, results = reports[:2]
+        one, two = journeys.read_bytes(), results.read_bytes()
+        journeys.write_bytes(two)
+        results.write_bytes(one)
+    elif fault == "swapped":
+        one, two = mail.read_bytes(), starter.read_bytes()
+        mail.write_bytes(two)
+        starter.write_bytes(one)
     else:
-        check_harness({"R03": row}, [report], "head")
+        target = starter if fault == "starter" else mail
+        xml = parse(target)
+        xml.findall("./testsuite/testcase")[int(fault == "alternate")].set("name", "test_unrelated")
+        xml.write(target)
+    with pytest.raises(ValueError, match="four harness reports|Missing dedicated|outside owner-journeys"):
+        check_harness({"R03": contract.inventory()["R03"]}, reports, "head")
 
 
 def test_private_review_requires_current_revision_and_each_client_and_journey():

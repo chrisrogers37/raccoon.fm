@@ -927,6 +927,9 @@ test("manual snapshot preserves an empty draft rather than substituting Spotify 
   await expect(panel(page).locator('[data-snapshot-id="32"]')).toContainText(
     "0 tracks",
   );
+  const empty = panel(page).locator('[data-snapshot-id="32"]');
+  await expect(empty.getByRole("button", { name: "Restore now" })).toBeDisabled();
+  await expect(empty).toContainText("Empty snapshots can’t be restored.");
   expect(
     JSON.parse(
       calls.find((c) => c.method === "POST" && c.path.endsWith("/snapshots"))!

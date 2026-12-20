@@ -138,7 +138,7 @@ def test_starter(alice, fake, owner, surface, record_property):
         assert datetime.fromisoformat(preview["first_due_at"]) == due
         receipt = owner.apply(preview)
         sid = receipt["schedule_id"]
-    assert _registration(sid)
+    assert datetime.fromisoformat(_registration(sid)["next_run_at"]) == due
     card, = alice.ok("get", "/routines")["routines"]
     assert card["schedule_id"] == sid and card["starter_progress"]["state"] == "waiting"
     if not web:

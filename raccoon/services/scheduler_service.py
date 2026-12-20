@@ -35,6 +35,12 @@ DELETE_PURPOSE = "shuffify.routine.delete.v1"
 DELETE_AGE_S = 10 * 60
 
 
+# Claims rewrite started_at. Use the original admission instant for queued runs
+# and the due instant for history-only skips, including skips recorded late.
+EXECUTION_TIME = func.coalesce(JobExecution.admitted_at, JobExecution.started_at)
+EXECUTION_ORDER = (EXECUTION_TIME.desc(), JobExecution.id.desc())
+
+
 class ScheduleError(Exception):
     """Base exception for schedule operations."""
 
@@ -372,7 +378,7 @@ class SchedulerService:
             JobExecution.query.filter_by(
                 schedule_id=schedule_id, workspace_id=workspace_id
             )
-            .order_by(JobExecution.started_at.desc())
+            .order_by(*EXECUTION_ORDER)
             .limit(limit)
             .all()
         )
@@ -401,7 +407,7 @@ class SchedulerService:
                 JobExecution.schedule_id.label("schedule_id"),
                 func.row_number().over(
                     partition_by=JobExecution.schedule_id,
-                    order_by=(JobExecution.started_at.desc(), JobExecution.id.desc()),
+                    order_by=EXECUTION_ORDER,
                 ).label("position"),
             )
             .where(JobExecution.schedule_id.in_(schedule_ids), JobExecution.workspace_id == workspace_id)

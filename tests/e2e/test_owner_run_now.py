@@ -73,6 +73,10 @@ def test_saved_friday_run_keeps_registration(alice, fake, owner, surface, record
             receipt = decision()
             assert _executions().keys() - previous.keys() == {operation_id} and writes(fake) == settled_writes
             run = _read_back(alice, owner, saved["routine_ref"], history, operation_id, receipt, effect)
+            browser_history = alice.ok("get", f"/schedules/{sid}/history")["history"]
+            latest = alice.ok("get", "/schedules/latest-results")["results"][str(sid)]
+            assert len(browser_history) == len(history)
+            assert latest == browser_history[0] and latest["id"] == operation_id
             _check_activity(alice, owner.run, owner.call, run, operation_id, len(history))
             assert _registration(sid) == timer
             assert owner.mcp("routine get", routine_ref=saved["routine_ref"]) == saved
@@ -168,6 +172,9 @@ def _browser(alice, path, **fields):
 def _check_activity(alice, cli, call, run, operation_id, count):
     feed = alice.ok("get", "/activity/feed")
     web = alice.ok("get", f"/activity/feed/run/{operation_id}")["entry"]
+    filtered = alice.ok("get", "/activity/feed?origin=manual&type=schedule_run")
+    assert not filtered["next_cursor"] and len(filtered["entries"]) == count
+    assert web in filtered["entries"] and alice.ok("get", f"/activity/feed/{web['id']}")["entry"] == web
     recent = call("list_recent_activity")
     assert recent == cli("activity", "recent")
     item, = [item for item in recent["items"] if item["run_ref"] == run]
@@ -181,6 +188,7 @@ def _check_activity(alice, cli, call, run, operation_id, count):
     assert event["origin"] == "manual" and not page["next_cursor"]
     assert any(row["id"] == web["id"] for row in feed["entries"])
     assert call("get_activity", run_ref=run) == cli("activity", "get", "--entry-ref", event["entry_ref"]) == event
+    assert call("get_activity", entry_ref=event["entry_ref"]) == cli("activity", "get", "--run-ref", run) == event
     assert alice.ok("get", f"/activity/runs/{run}")["operation"]["id"] == operation_id
     summary = call("get_activity_summary")
     assert summary == cli("activity", "summary") == {"history_visible": True, **feed["stats"]}
@@ -191,6 +199,7 @@ def _check_activity(alice, cli, call, run, operation_id, count):
 def test_reopen_and_cancel_run(alice, fake, owner, surface, request, record_property):
     sid = create_routine(alice, TARGET, algorithm_name="NewestFirstShuffle", algorithm_params={"jitter": 1})["id"]
     before, previous, timer = fake.uris(TARGET), _executions(), _registration(sid)
+    mutations = writes(fake)
     if surface == "web":
         view = Visit(request.getfixturevalue("browser"), "desktop")
         try:
@@ -206,7 +215,8 @@ def test_reopen_and_cancel_run(alice, fake, owner, surface, request, record_prop
                 button.wait_for()
                 page.keyboard.press("Escape")
                 button.wait_for(state="hidden")
-            assert reviews[0]["track_count"] == reviews[1]["track_count"] == len(before)
+            assert all(review.pop("expires_at") for review in reviews)
+            assert reviews[0] == reviews[1] and reviews[0]["track_count"] == len(before)
             assert not view.problems
         finally:
             view.close()
@@ -218,5 +228,6 @@ def test_reopen_and_cancel_run(alice, fake, owner, surface, request, record_prop
         assert owner("preview cancel", **args) == {"status": "cancelled"}
         assert owner("preview get", **args) == {"status": "cancelled"}
     assert _executions() == previous and fake.uris(TARGET) == before and _registration(sid) == timer
+    assert writes(fake) == mutations
     record_property("owner.R06", "verified_result")
     record_property("owner.R08", "verified_result")

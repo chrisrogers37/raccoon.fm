@@ -3,6 +3,7 @@
 import json
 import re
 
+import pytest
 from playwright.sync_api import expect
 
 from tests.e2e.conftest import APP, pid
@@ -54,24 +55,35 @@ def _draft_version(draft):
 def test_private_draft(alice, fake, owner, surface, request, record_property):
     before = fake.uris(DUP)
     assert len(before) == 10 and before[1] == before[6]
-    assert alice.ok("get", PATH + "/current-state")["current_track_uris"] == before
+    state = alice.ok("get", PATH + "/current-state")
+    assert state["current_track_uris"] == before
     picks = {"query": "Velvet", "limit": 3}
     web_tracks = alice.ok("post", "/workshop/search", json=picks)["tracks"]
+    web_more = alice.ok("post", "/workshop/search", json={**picks, "offset": 3})
+    assert web_more["offset"] == 3 and len(web_more["tracks"]) == 3
+    assert web_more["tracks"][0]["uri"] != web_tracks[0]["uri"]
+    mixed = alice.ok("post", PATH + "/preview-shuffle", json={
+        "algorithm": "NewestFirstShuffle", "jitter": 1, "tracks": [web_tracks[0], *state["current_tracks"]],
+    })
+    assert mixed["shuffled_sources"] == list(range(10, -1, -1))
+    assert mixed["shuffled_uris"] == [*reversed(before), web_tracks[0]["uri"]]
     external = alice.ok("post", "/workshop/load-external-playlist", json={"url": URL})
     assert [row["uri"] for row in external["tracks"]] == before
+    copies = [before.index(uri) + 1 if uri in before[:i] else None for i, uri in enumerate(before)]
     for read in (owner.cli, owner.mcp):
         ref = read("playlist resolve", url=URL)["playlist_ref"]
         live = read("workshop get", playlist_ref=ref)
         assert live["total"] == len(before)
-        assert live["items"][6]["duplicate_of"] == 2
+        assert [row["duplicate_of"] for row in live["items"]] == copies
         assert live["items"][6]["occurrence_ref"] != live["items"][1]["occurrence_ref"]
         assert not read("pin list", playlist_ref=ref)["active_pin_count"]
         results = read("track search", **picks)
         assert len(results["items"]) == len(web_tracks) == 3 and results["next_offset"] == 3
         more = read("track search", **picks, offset=results["next_offset"])
-        assert more["items"] and more["items"][0]["occurrence_ref"] != results["items"][0]["occurrence_ref"]
+        assert [row["position"] for row in more["items"]] == [4, 5, 6]
+        assert more["items"][0]["occurrence_ref"] != results["items"][0]["occurrence_ref"]
         page = read("playlist external", url=URL)["tracks"]
-        assert page["total"] == len(before) and page["items"][6]["duplicate_of"] == 2
+        assert page["total"] == len(before) and [row["duplicate_of"] for row in page["items"]] == copies
         assert "spotify:track:" not in json.dumps([page, live, results, more])
     for journey in ("W01", "W02", "W03"):
         record_property("owner." + journey, "verified_result")
@@ -91,6 +103,23 @@ def test_private_draft(alice, fake, owner, surface, request, record_property):
                         algorithm_params={"jitter": 1})
         assert [row["source_position"] for row in preview["items"]] == list(range(10, 0, -1))
         assert owner("draft discard", **_draft_version(preview)) == {"status": "discarded"}
+        if surface == "cli":
+            from raccoon_cli.client import Problem
+
+            with pytest.raises(Problem, match="^not_found$"):
+                owner("draft get", draft_ref=preview["draft_ref"])
+        else:
+            owner("draft get", draft_ref=preview["draft_ref"], expected_error="not_found")
+        pick = owner("track search", **picks)["items"][0]
+        added = owner("draft stage", **start, edits=[
+            {"op": "add", "position": 1, "catalog": picks, "occurrence_refs": [pick["occurrence_ref"]]},
+        ])
+        ordered = owner("draft shuffle", **_draft_version(added), algorithm_name="NewestFirstShuffle",
+                        algorithm_params={"jitter": 1})
+        assert [(row["source"], row["source_position"]) for row in ordered["items"]] == [
+            *(("live", i) for i in range(10, 0, -1)), ("catalog", 1),
+        ]
+        assert owner("draft discard", **_draft_version(ordered)) == {"status": "discarded"}
         assert owner("draft get", draft_ref=first["draft_ref"]) == first
     assert fake.uris(DUP) == before and not _executions() and not alice.ok("get", PATH + "/sessions")["sessions"]
     for journey in ("W04", "W05", "W06", "W07"):

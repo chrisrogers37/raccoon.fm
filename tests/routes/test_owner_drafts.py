@@ -60,6 +60,18 @@ def test_catalog_external_and_archive_picks_are_resolved_by_the_server(choices):
           edits=[{"op": "add", "catalog": catalog, "occurrence_refs": selected}], error="not_found")
 
 
+def test_newest_first_keeps_undated_catalog_additions_after_dated_copies(choices):
+    catalog = {"query": QUERY}
+    picks = _read(choices, "search_tracks", **catalog)["items"][3:5]
+    draft = _stage(choices, [{"op": "add", "catalog": catalog, "position": 1,
+                              "occurrence_refs": [p["occurrence_ref"] for p in picks]}])
+    result = _read(choices, "shuffle_draft", **_which(draft), algorithm_name="NewestFirstShuffle",
+                   algorithm_params={"jitter": 1})
+    assert [(r["source"], r["source_position"]) for r in result["items"]] == [
+        ("live", 3), ("live", 1), ("live", 2), ("catalog", 4), ("catalog", 5),
+    ]
+
+
 def test_shuffle_uses_original_positions_and_rejects_live_drift(choices):
     opened = _stage(choices)
     result = _read(choices, "shuffle_draft", **_which(opened), algorithm_name="NewestFirstShuffle",
