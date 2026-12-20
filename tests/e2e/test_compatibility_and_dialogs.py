@@ -11,6 +11,7 @@ from tests.e2e.conftest import APP, pid
 from tests.e2e.test_direct_live_actions import direct_browser as direct_browser
 from tests.e2e.test_live_operation_outcomes import _collection, _create_schedule
 from tests.e2e.test_pages import Visit
+from tests.e2e.workshop_actions import remove_draft_row
 from tests.paths import api_path
 from tests.routine_flow import list_schedules
 
@@ -130,10 +131,8 @@ def _row_actions(page, uri=None):
 
 
 def _remove_row(page, index=0):
-    from tests.e2e.test_playlist_workspace import _remove_row as remove_row
-
     _close_all_panels(page)
-    remove_row(page, index)
+    remove_draft_row(page, index)
 
 
 def _described(locator):
