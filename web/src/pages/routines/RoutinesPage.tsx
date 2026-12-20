@@ -21,7 +21,7 @@ import type {
 } from "../../api/contracts";
 import { ApiRequestError } from "../../api/errors";
 import { weekdays } from "./starter-state";
-import { formatNextRun, legacyTimingNote, NextRunTime, timingLine } from "./timingDisplay";
+import { formatNextRun, legacyTimingNote, NextRunTime, scheduledShufflesPaused, timingLine } from "./timingDisplay";
 import { useServices, useSession } from "../../auth/SessionProvider";
 import type { useProofReadAuthority } from "../../auth/useProofReadAuthority";
 import { useAnnouncer } from "../../a11y/Announcer";
@@ -866,7 +866,7 @@ export function RoutinesPage({ authority, owner }: {
                           <Link to="/settings">Workspace settings</Link>
                         </p>
                       ) : bound && starterTiming && starterPaused && row.schedule.is_enabled ? (
-                        <p className="sh-caption">Scheduled shuffle runs are paused for everyone.</p>
+                        <p className="sh-caption">{scheduledShufflesPaused}</p>
                       ) : bound && row.graph?.role !== "linked" && !row.graph?.reason &&
                         (!starterProgress || row.registration.next_run_at || row.state === "paused") && (
                         <NextRunTime row={row} stale={!!read?.stale} className="sh-caption" />

@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { checks, start, open, close, panel } from "./helpers";
 import { workshopContext, workshopTrack } from "../../src/fixtures/workshop";
+import signed from "../../fixtures/valid/session-signed-in.json" with { type: "json" };
 checks();
 test("one common Save freezes source review and finishes target before its exact pending cleanup", async ({
   page,
@@ -569,10 +570,12 @@ test("routine panel names the zone once and explains legacy timing plainly", asy
 test.describe("weekly Basic shuffle in Workshop", () => {
   test.use({ locale: "en-US", timezoneId: "America/Los_Angeles" });
 
-  test("refresh shows the registered Friday in both zones without changing adjacent songs", async ({ page }) => {
+  test("refresh shows the registered Friday in both zones without changing adjacent songs", async ({ page }, testInfo) => {
     await page.clock.setFixedTime(new Date("2026-12-15T12:00:00Z"));
     let slot = "2026-12-11T14:00:00Z";
-    const calls = await start(page, "workshop-sources", "/workshop/target", ({ routines: [row, child] }) => {
+    let anchorDeleted = false;
+    const calls = await start(page, "workshop-sources", "/workshop/target", (body) => {
+      const [row, child, anchor] = body.routines;
       const friday = { schedule_type: "cron", schedule_value: "0 9 * * fri", timezone: "America/New_York" };
       Object.assign(row.schedule, friday);
       Object.assign(row.definition, friday);
@@ -581,12 +584,31 @@ test.describe("weekly Basic shuffle in Workshop", () => {
         text: "Every Friday at 09:00 America/New_York", legacy: false, explanation: null,
       };
       row.registration = { status: "registered", next_run_at: slot, effective_timezone: friday.timezone };
-      child.graph = { role: "linked", anchor_id: 3, upstream_ids: [3], reason: null, reason_label: null };
+      child.schedule.is_enabled = true;
+      child.registration.status = anchorDeleted ? "needs_attention" : "registered";
+      child.state = anchorDeleted ? "needs_attention" : "active";
+      child.graph = {
+        role: "linked", anchor_id: 3, upstream_ids: anchorDeleted ? [] : [3],
+        reason: anchorDeleted ? "member_removed" : null,
+        reason_label: anchorDeleted ? "A routine in this graph was deleted." : null,
+      };
+      if (anchorDeleted) {
+        body.routines = [row, child];
+      } else {
+        anchor.state = "active";
+        anchor.registration.status = "registered";
+        anchor.registration.next_run_at = "2026-12-21T09:30:00Z";
+        anchor.graph = { role: "anchor", anchor_id: 3, upstream_ids: [], reason: null, reason_label: null };
+      }
     });
     const songs = page.locator("[data-occurrence] h3");
     const order = await songs.allTextContents();
     expect(order.length).toBeGreaterThan(1);
     await open(page, "Routines");
+    if (testInfo.project.name === "sources-desktop") {
+      await expect(songs.nth(1)).toBeInViewport();
+      await expect(songs).toHaveText(order);
+    }
     const row = panel(page).locator('[data-routine-id="1"]');
     await expect(row).toContainText("Time passed.");
     const child = panel(page).locator('[data-routine-id="2"]');
@@ -594,14 +616,34 @@ test.describe("weekly Basic shuffle in Workshop", () => {
     await expect(child).not.toContainText(/Planned:|Next run:/);
     const refresh = panel(page).getByRole("button", { name: "Refresh routines" });
     slot = "2026-12-18T14:00:00Z";
+    anchorDeleted = true;
     await refresh.click();
     await expect(row.getByText(/^Next run:/)).toHaveText(/Dec 18, 2026, 9:00 AM EST\nYour time: Dec 18, 2026, 6:00 AM PST/);
+    await expect(child).toContainText("A routine in this graph was deleted.");
+    await expect(child).not.toContainText(/Planned:|Next run:|Runs on the schedule/);
     await expect(refresh).toBeFocused();
     expect(calls.filter((call) => call.path === "/api/playlist/target/routines/context?from=playlist")).toHaveLength(2);
     expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
     await close(page);
     await expect(songs).toHaveText(order);
   });
+});
+test("routine panel distinguishes a global starter pause from pending registration", async ({ page }) => {
+  await start(page, "workshop-sources", "/workshop/target", ({ routines: [row] }) => {
+    row.state = "needs_attention";
+    row.registration = {
+      status: "unavailable", next_run_at: null, effective_timezone: "UTC",
+      starter_timing: { state: "pending", scheduled_for: null },
+    };
+  });
+  await page.route("**/api/session", (route) => route.fulfill({
+    json: { ...signed, setup: { ...signed.setup, routine_starter_enabled: false } },
+  }));
+  await page.reload();
+  await open(page, "Routines");
+  const row = panel(page).locator('[data-routine-id="1"]');
+  await expect(row).toContainText("Scheduled shuffle runs are paused for everyone.");
+  await expect(row).not.toContainText(/Next run:|Waiting for scheduler registration/);
 });
 test("a proved unstarted source refusal retains its facts and needs fresh exact review before a new key", async ({
   page,

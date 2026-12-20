@@ -3,6 +3,8 @@ import type { RoutineRow } from "../../api/contracts";
 
 type Timing = RoutineRow["timing"];
 
+export const scheduledShufflesPaused = "Scheduled shuffle runs are paused for everyone.";
+
 /** The timing text with its zone, naming the zone only once. */
 export function timingLine(timing: Timing, missingZone?: string): string {
   const zone = timing.effective_timezone ?? missingZone;
