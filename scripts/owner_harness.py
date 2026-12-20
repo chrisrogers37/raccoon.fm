@@ -8,8 +8,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-from scripts.check_owner_contract import ROOT
-from scripts.owner_acceptance import candidate_revision, report_hashes
+from scripts.check_owner_contract import ROOT, check, check_generated, inventory
+from scripts.owner_acceptance import candidate_revision, check_harness
 
 # Keep the same selection, restarts and mail isolation as the Harness job.
 SUITES = {
@@ -58,12 +58,14 @@ def collect(parent):
                 raise ValueError(f"{failure}\nHarness teardown also failed: {cleanup}") from cleanup
             raise
 
-    subprocess.run([sys.executable, "-m", "scripts.check_owner_contract", "--harness-results", *reports],
-                   cwd=ROOT, check=True)
+    rows = inventory()
+    check(rows)
+    check_generated()
+    hashes = check_harness(rows, reports, revision)
     if candidate_revision(ROOT) != revision:
         raise ValueError("Candidate changed during the owner harness run")
     # Only after every wrapper (including its post-pytest checks) and verification succeeded.
-    receipt = {"revision": revision, "harness": report_hashes(reports)}
+    receipt = {"revision": revision, "harness": hashes}
     (folder / "harness.json").write_text(json.dumps(receipt, indent=2) + "\n")
     return folder
 

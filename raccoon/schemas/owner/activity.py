@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import ConfigDict, model_validator
 
-from raccoon.schemas.owner.routines import Cursor, Limit, PublicModel, Ref, Revision
+from raccoon.schemas.owner.routines import Cursor, Limit, PublicModel, Ref, Revision, ScheduledSkip
 from raccoon.services.activity_feed import FEED_TYPES
 
 Kind = Literal[*FEED_TYPES]
@@ -41,6 +41,7 @@ class ActivityReview(PublicModel):
 
 class ActivityEntry(PublicModel):
     rollback_scope: Literal["track_order_only"] | None = None
+    scheduled_skip: ScheduledSkip | None = None
     entry_ref: Ref
     type: Kind
     occurred_at: str

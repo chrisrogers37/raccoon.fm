@@ -62,13 +62,15 @@ def test_private_draft(alice, fake, owner, surface, request, record_property):
     web_more = alice.ok("post", "/workshop/search", json={**picks, "offset": 3})
     assert web_more["offset"] == 3 and len(web_more["tracks"]) == 3
     assert web_more["tracks"][0]["uri"] != web_tracks[0]["uri"]
-    mixed = alice.ok("post", PATH + "/preview-shuffle", json={
-        "algorithm": "NewestFirstShuffle", "jitter": 1, "tracks": [web_tracks[0], *state["current_tracks"]],
-    })
-    assert mixed["shuffled_sources"] == list(range(10, -1, -1))
-    assert mixed["shuffled_uris"] == [*reversed(before), web_tracks[0]["uri"]]
     external = alice.ok("post", "/workshop/load-external-playlist", json={"url": URL})
     assert [row["uri"] for row in external["tracks"]] == before
+    # The external copy ties the newest live occurrence. The catalog pick has no date.
+    mixed = alice.ok("post", PATH + "/preview-shuffle", json={
+        "algorithm": "NewestFirstShuffle", "jitter": 1,
+        "tracks": [web_tracks[0], external["tracks"][-1], *state["current_tracks"]],
+    })
+    assert mixed["shuffled_sources"] == [1, *range(11, 1, -1), 0]
+    assert mixed["shuffled_uris"] == [before[-1], *reversed(before), web_tracks[0]["uri"]]
     copies = [before.index(uri) + 1 if uri in before[:i] else None for i, uri in enumerate(before)]
     for read in (owner.cli, owner.mcp):
         ref = read("playlist resolve", url=URL)["playlist_ref"]
@@ -111,13 +113,15 @@ def test_private_draft(alice, fake, owner, surface, request, record_property):
         else:
             owner("draft get", draft_ref=preview["draft_ref"], expected_error="not_found")
         pick = owner("track search", **picks)["items"][0]
+        copy = owner("playlist external", url=URL)["tracks"]["items"][-1]
         added = owner("draft stage", **start, edits=[
             {"op": "add", "position": 1, "catalog": picks, "occurrence_refs": [pick["occurrence_ref"]]},
+            {"op": "add", "position": 2, "external": {"url": URL}, "occurrence_refs": [copy["occurrence_ref"]]},
         ])
         ordered = owner("draft shuffle", **_draft_version(added), algorithm_name="NewestFirstShuffle",
                         algorithm_params={"jitter": 1})
         assert [(row["source"], row["source_position"]) for row in ordered["items"]] == [
-            *(("live", i) for i in range(10, 0, -1)), ("catalog", 1),
+            ("external", 10), *(("live", i) for i in range(10, 0, -1)), ("catalog", 1),
         ]
         assert owner("draft discard", **_draft_version(ordered)) == {"status": "discarded"}
         assert owner("draft get", draft_ref=first["draft_ref"]) == first

@@ -54,8 +54,10 @@ def _snapshot_failure(error, message):
     return json_error(message, 500)
 
 
-def _snapshot_blocker(workspace_id, playlist_id):
-    reason = OperationRepository().playlist_blocked_reason(db.session, workspace_id, playlist_id)
+def _snapshot_blocker(workspace_id, playlist_id, *, deleting=None):
+    reason = OperationRepository().playlist_blocked_reason(
+        db.session, workspace_id, playlist_id, local=True, deleting=deleting, lock=True,
+    )
     if reason:
         message = ("Review this playlist in Activity before changing its snapshots." if reason == "check_playlist"
                    else "Wait for the current playlist operation to finish before changing its snapshots.")
@@ -212,7 +214,7 @@ def delete_snapshot(
     """Delete a snapshot."""
     try:
         snapshot = PlaylistSnapshotService.get_snapshot(snapshot_id, workspace.id)
-        if blocked := _snapshot_blocker(workspace.id, snapshot.playlist_id):
+        if blocked := _snapshot_blocker(workspace.id, snapshot.playlist_id, deleting=snapshot_id):
             return blocked
         PlaylistSnapshotService.delete_snapshot(
             snapshot_id, workspace.id

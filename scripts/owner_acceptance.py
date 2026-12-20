@@ -36,9 +36,9 @@ def candidate_revision(root):
     return git("rev-parse", "HEAD")
 
 
-def _passing_cases(report, revision):
+def _passing_cases(content, revision):
     try:
-        xml = ElementTree.parse(report)
+        xml = ElementTree.fromstring(content)
     except ElementTree.ParseError as exc:
         raise ValueError("Invalid owner harness results") from exc
     suites = xml.findall("./testsuite")
@@ -55,8 +55,8 @@ def _passing_cases(report, revision):
         yield case
 
 
-def check_harness(rows, reports, revision):
-    """Correlate exactly one executed assertion per declared journey and surface."""
+def check_harness(rows, reports, revision, *, review=None):
+    """Correlate every declared assertion and hash the same bytes that passed validation."""
     _check_report_names(reports)
     expected = {}
     for journey, row in rows.items():
@@ -70,9 +70,12 @@ def check_harness(rows, reports, revision):
     if not expected:
         raise ValueError("Owner harness has no declared cases")
     seen = set()
+    hashes = {}
     for report in reports:
         required = set(DEDICATED_CASES.get(report.name, ()))
-        for case in _passing_cases(report, revision):
+        content = report.read_bytes()
+        hashes[report.name] = hashlib.sha256(content).hexdigest()
+        for case in _passing_cases(content, revision):
             node = case.get("classname"), case.get("name")
             required.discard(node)
             if node in seen:
@@ -91,6 +94,9 @@ def check_harness(rows, reports, revision):
             raise ValueError(f"Missing dedicated acceptance case in {report.name}: {sorted(required)}")
     if expected:
         raise ValueError(f"Missing passing owner assertion {next(iter(expected))}")
+    if review is not None:
+        _check_release_reports(review, reports, hashes)
+    return hashes
 
 
 def check_review(rows, review, revision):
@@ -105,14 +111,7 @@ def check_review(rows, review, revision):
             raise ValueError(f"Incomplete private review for {field}")
 
 
-def report_hashes(reports):
-    """Bind the private review to the exact four reports, regardless of their argument order."""
-    _check_report_names(reports)
-    return {report.name: hashlib.sha256(report.read_bytes()).hexdigest() for report in reports}
-
-
-def check_release_reports(review, reports):
-    hashes = report_hashes(reports)
+def _check_release_reports(review, reports, hashes):
     if review.get("harness") != hashes:
         raise ValueError("Harness reports differ from the private review")
     folders = {report.resolve().parent for report in reports}

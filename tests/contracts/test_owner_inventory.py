@@ -189,34 +189,47 @@ def test_every_review_binding_projects_public_lifecycle_and_retains_field_help()
     assert "email update" in setting["description"]
 
 
-def test_release_review_is_bound_to_all_four_actual_reports(tmp_path):
+def test_release_review_is_bound_to_all_four_actual_reports(tmp_path, monkeypatch):
+    import hashlib
     import json
+    from pathlib import Path
 
-    from scripts.owner_acceptance import check_release_reports, report_hashes
+    from scripts.owner_acceptance import check_harness
 
-    reports = [tmp_path / f"owner-{name}.xml" for name in ("journeys", "results", "starter", "mail")]
-    for report in reports:
-        report.write_text(report.name)
-    review = {"revision": "head", "harness": report_hashes(reports)}
+    reports = _write_reports(tmp_path)
+    rows = {"R03": contract.inventory()["R03"]}
+    hashes = {report.name: hashlib.sha256(report.read_bytes()).hexdigest() for report in reports}
+    review = {"revision": "head", "harness": hashes}
     receipt = tmp_path / "harness.json"
     with pytest.raises(ValueError, match="Missing successful"):
-        check_release_reports(review, reports)
+        check_harness(rows, reports, "head", review=review)
     receipt.write_text(json.dumps({**review, "revision": "previous"}))
     with pytest.raises(ValueError, match="receipt differs"):
-        check_release_reports(review, reports)
+        check_harness(rows, reports, "head", review=review)
     receipt.write_text(json.dumps(review))
-    check_release_reports(review, reports[::-1])
+    read = Path.read_bytes
+    reads = []
+
+    def once(path):
+        reads.append(path)
+        return read(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_bytes", once)
+        assert check_harness(rows, reports[::-1], "head", review=review) == hashes
+        assert sorted(reads) == sorted(reports)
     with pytest.raises(ValueError, match="four harness reports"):
-        check_release_reports(review, reports[:1])
+        check_harness(rows, reports[:1], "head", review=review)
     with pytest.raises(ValueError, match="four harness reports"):
-        check_release_reports(review, [*reports[:-1], reports[0]])
-    reports[-1].write_text("different run")
+        check_harness(rows, [*reports[:-1], reports[0]], "head", review=review)
+    reports[-1].write_bytes(reports[-1].read_bytes() + b"\n")
     with pytest.raises(ValueError, match="differ"):
-        check_release_reports(review, reports)
+        check_harness(rows, reports, "head", review=review)
 
 
-@pytest.mark.parametrize("failure", ["post_pytest", "final_down", "both", "changed_head", None])
+@pytest.mark.parametrize("failure", ["post_pytest", "final_down", "both", "changed_head", "invalid_reports", None])
 def test_private_harness_receipt_requires_every_wrapper_and_stable_revision(tmp_path, monkeypatch, failure):
+    import hashlib
     import json
     import subprocess
     from pathlib import Path
@@ -225,15 +238,16 @@ def test_private_harness_receipt_requires_every_wrapper_and_stable_revision(tmp_
 
     revisions = iter(["head", "other" if failure == "changed_head" else "head"])
     monkeypatch.setattr(owner_harness, "candidate_revision", lambda root: next(revisions))
+    rows = {"R03": contract.inventory()["R03"]}
+    monkeypatch.setattr(owner_harness, "inventory", lambda: rows)
+    monkeypatch.setattr(owner_harness, "check", lambda loaded: loaded is rows or pytest.fail("Wrong inventory"))
     monkeypatch.setenv("HARNESS_ACTIVITY_MAIL_PORT", "8123")
     monkeypatch.setenv("PYTEST_ADDOPTS", "-k nothing")
     calls = []
 
     def run(command, *, cwd, check, env=None):
         assert check and cwd == contract.ROOT
-        if command[0] != "scripts/harness.sh":
-            assert command[1:4] == ["-m", "scripts.check_owner_contract", "--harness-results"]
-            return
+        assert command[0] == "scripts/harness.sh"
         assert env["HARNESS_SERVICES"] == "local" and "PYTEST_ADDOPTS" not in env
         calls.append((command[1], env.get("HARNESS_ACTIVITY_MAIL_PORT")))
         if failure in ("final_down", "both") and calls[-1] == ("down", "8925"):
@@ -241,13 +255,15 @@ def test_private_harness_receipt_requires_every_wrapper_and_stable_revision(tmp_
         if command[1] == "e2e":
             report, = [Path(arg.split("=", 1)[1]) for arg in command if arg.startswith("--junitxml=")]
             assert "--fail-on-skip" in command and "junit_suite_name=owner-head" in command
-            report.write_text(report.name)
+            if report.name == "owner-mail.xml":
+                _write_reports(report.parent, fault="queued" if failure == "invalid_reports" else None)
             if failure in ("post_pytest", "both") and report.name == "owner-mail.xml":
                 raise subprocess.CalledProcessError(1, command)
 
     monkeypatch.setattr(owner_harness.subprocess, "run", run)
     if failure:
-        expected = ValueError if failure in ("changed_head", "both") else subprocess.CalledProcessError
+        validation_failed = failure in ("changed_head", "both", "invalid_reports")
+        expected = ValueError if validation_failed else subprocess.CalledProcessError
         with pytest.raises(expected) as exc:
             owner_harness.collect(tmp_path)
         if failure == "both":
@@ -257,7 +273,7 @@ def test_private_harness_receipt_requires_every_wrapper_and_stable_revision(tmp_
         folder = owner_harness.collect(tmp_path)
         receipt = json.loads((folder / "harness.json").read_text())
         assert receipt["revision"] == "head"
-        assert receipt["harness"] == owner_harness.report_hashes(list(folder.glob("*.xml")))
+        assert receipt["harness"] == {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in folder.glob("*.xml")}
     assert calls == [
         ("setup", None), ("e2e", None), ("e2e", None), ("setup", None), ("e2e", None),
         ("down", None), ("setup", "8925"), ("e2e", "8925"), ("down", "8925"),

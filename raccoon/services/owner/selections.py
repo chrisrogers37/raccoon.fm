@@ -243,7 +243,9 @@ def _inspect(context, binding, api, request, playlist, owner, *, archive=None, s
         return _unavailable(source, "restricted")
     uris = [uri for uri, _ in rows]
     if selected is not None:
-        selected.update({start + i + 1: value for i, value in enumerate(uris)})
+        # External draft additions keep their source dates privately. Archive returns
+        # are new additions, just like the rows the browser stages from its archive.
+        selected.update(enumerate(uris if archive else rows, start + 1))
     if archive:
         revision = _revision(context, binding, source, version, rows)
         return _page(context, request, source, revision, uris, offset=start)

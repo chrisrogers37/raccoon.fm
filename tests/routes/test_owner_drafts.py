@@ -54,9 +54,15 @@ def test_catalog_external_and_archive_picks_are_resolved_by_the_server(choices):
     page = _read(choices, "stage_archived", **_which(added), archive_revision=archive["revision"],
                  occurrence_refs=selected)
     assert page["archive_count"] == 1 and page["items"][-1]["source_position"] == 7
-    _read(choices, "stage_archived", **_which(page), archive_revision=archive["revision"],
+    ordered = _read(choices, "shuffle_draft", **_which(page), algorithm_name="NewestFirstShuffle",
+                    algorithm_params={"jitter": 1})
+    assert [(r["source"], r["source_position"]) for r in ordered["items"]] == [
+        ("live", 3), ("live", 1), ("live", 2), ("external", 2), ("catalog", 5), ("archive", 7),
+    ]
+    assert "added_at" not in json.dumps(ordered)
+    _read(choices, "stage_archived", **_which(ordered), archive_revision=archive["revision"],
           occurrence_refs=selected, error="invalid_input")
-    _read(choices, "stage_draft", **_which(page), playlist_ref=choices.target,
+    _read(choices, "stage_draft", **_which(ordered), playlist_ref=choices.target,
           edits=[{"op": "add", "catalog": catalog, "occurrence_refs": selected}], error="not_found")
 
 

@@ -41,6 +41,17 @@ def _check_staged(owner, page, previous_count, source, count):
     assert [(row["source"], row["source_position"]) for row in rows] == [
         *[("live", i + 1) for i in range(previous_count)], *[(source, i + 1) for i in range(count)]
     ]
+    ordered = owner("draft shuffle", **_draft_version(page), algorithm_name="NewestFirstShuffle",
+                    algorithm_params={"jitter": 1})
+    tail = list(ordered["items"])
+    while ordered["next_cursor"]:
+        ordered = owner("draft get", draft_ref=ordered["draft_ref"], cursor=ordered["next_cursor"])
+        tail.extend(ordered["items"])
+        assert len(tail) <= len(rows)
+    assert len(tail) == len(rows)
+    assert [(row["source"], row["source_position"]) for row in tail[-count:]] == [
+        (source, i + 1) for i in range(count)
+    ]
 
 
 def draft(call, ref):

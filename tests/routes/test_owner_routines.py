@@ -152,6 +152,9 @@ def test_late_skip_preserves_due_order_and_safe_reason_across_clients(agent, bro
     page = cli(*args, "--limit", "1")
     assert page["items"] == items[:1]
     skip(due - timedelta(days=1), "busy")
+    # Retention may prune the boundary skip between pages.
+    db.session.delete(newest)
+    db.session.commit()
     assert cli(*args, "--cursor", page["next_cursor"]) == {"items": items[1:], "next_cursor": None}
 
 

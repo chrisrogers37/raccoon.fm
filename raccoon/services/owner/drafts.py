@@ -170,7 +170,15 @@ def _from_page(page, positions, refs, source):
     choices = {item["occurrence_ref"]: item["position"] for item in page["items"]}
     if not set(refs) <= choices.keys():
         raise ToolError("not_found")
-    return [_row(source, choices[ref], positions[choices[ref]], ref=ref) for ref in refs]
+    rows = []
+    for ref in refs:
+        position = choices[ref]
+        if source == "external":
+            uri, added_at = positions[position]
+            rows.append(_row(source, position, uri, ref=ref, added_at=added_at))
+        else:
+            rows.append(_row(source, position, positions[position], ref=ref))
+    return rows
 
 
 def _selected(context, edit, pages, api):
@@ -270,12 +278,13 @@ def shuffle_draft(context, arguments):
         "algorithm_params": request.algorithm_params.model_dump(exclude_unset=True),
     })
     rows = body["rows"]
-    tracks = [observed.tracks[r["position"] - 1] if r["source"] == "live" else {"uri": r["uri"]} for r in rows]
-    # A catalog addition has no playlist add date. Newest First places these
-    # after dated rows, in draft order. Don't guess missing source metadata.
-    if not tracks or (request.algorithm_name == "NewestFirstShuffle"
-                      and any(row["source"] not in ("live", "catalog") for row in rows)):
+    # As in Workshop, catalog, Inbox and Archive additions have no playlist date.
+    # Older external drafts predate source-date capture. Do not guess their order.
+    if not rows or (request.algorithm_name == "NewestFirstShuffle"
+                    and any(row["source"] == "external" and "added_at" not in row for row in rows)):
         raise ToolError("unsupported_order")
+    tracks = [observed.tracks[r["position"] - 1] if r["source"] == "live"
+              else {"uri": r["uri"], "added_at": r.get("added_at")} for r in rows]
     if request.algorithm_name == "AlbumSequenceShuffle" and any(row["source"] != "live" for row in rows):
         raise ToolError("unsupported_order")
     locks = {pos - 1: rows[pos - 1]["uri"] for pos in body["pins"]}

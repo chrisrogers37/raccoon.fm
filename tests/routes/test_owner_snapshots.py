@@ -240,6 +240,50 @@ def test_create_rechecks_retention_and_permission(db_app):
         assert PlaylistSnapshot.query.one().track_uris == DESIRED and not world.writes
 
 
+def test_local_snapshot_storage_does_not_reveal_foreign_writes_or_attention(db_app):
+    from tests.routes.live_review_helpers import serving
+
+    with connected(db_app) as (owner, workspace, token, world, playlist):
+        _, foreign, _ = sign_in(db_app, "foreign")
+        repo = OperationRepository()
+        job = repo.enqueue(kind="shuffle", workspace_id=foreign, targets=["target"], payload={})
+        lease = repo.claim(operation_id=job.id)
+        repo.checkpoint(lease, {"plans": [{"resource": "target", "batches": [{"last_http_status": 204}]}]})
+        with serving(api_for(world)):
+            for reason in ("playlist_busy", "check_playlist"):
+                assert repo.playlist_blocked_reason(db.session, workspace, "target") == reason
+                created = owner.post("/api/playlist/target/snapshots", json={
+                    "playlist_name": PLAYLIST, "track_uris": CURRENT,
+                })
+                assert created.status_code == 200
+                snapshot_id = created.json["snapshot"]["id"]
+                assert owner.delete(f"/api/snapshots/{snapshot_id}").status_code == 200
+                if reason == "playlist_busy":
+                    repo.finish(lease, "needs_attention")
+        assert not world.writes
+
+
+def test_only_the_snapshot_captured_by_a_queued_restore_can_be_deleted(db_app):
+    with connected(db_app) as (_, workspace, token, world, playlist):
+        keep = save(workspace, CURRENT)
+        other = selected(db_app, token, playlist)
+        save(workspace)
+        choice = selected(db_app, token, playlist)
+        restore = reviewed(db_app, token, "preview_snapshot_restore", choice)
+        receipt = call(db_app, token, "apply_preview", restore)["data"]
+        assert receipt["status"] == "accepted"
+        assert call(db_app, token, "preview_snapshot_delete", other)["error"]["code"] == "playlist_busy"
+        delete = reviewed(db_app, token, "preview_snapshot_delete", choice)
+        assert call(db_app, token, "apply_preview", delete)["data"]["deleted_count"] == 1
+        assert PlaylistSnapshot.query.one().id == keep and not world.writes
+        job_id = JobExecution.query.one().id
+        db.session.rollback()
+        assert worker_for(db_app, OperationRepository(), world).run_once(job_id)
+        assert world.playlists["target"]["track_uris"] == DESIRED and len(world.writes) == 1
+        assert call(db_app, token, "apply_preview", restore)["data"] == receipt
+        assert JobExecution.query.count() == 1 and len(world.writes) == 1
+
+
 def test_holds_and_busy_operations_do_not_allow_snapshot_changes(db_app):
     from tests.routes.live_review_helpers import serving
 

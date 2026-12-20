@@ -198,7 +198,7 @@ def _run_dto(row):
     return add_starter_context(value, run, row.starter_attribution)
 
 
-def _entry(row, show_spotify):
+def _entry(row, show_spotify, *, queue_refs=False):
     event, activity = row.WorkspaceFeedEvent, row.ActivityLog
     show_spotify = show_spotify and row.history_visible
     title = FEED_TYPES.get(event.type, FEED_TYPES["workspace_activity"])
@@ -276,6 +276,16 @@ def _entry(row, show_spotify):
         }
         if activity.playlist_id:
             value["href"] = "/workshop/" + quote(activity.playlist_id, safe="")
+    if queue_refs:
+        # The browser can open legacy history by execution ID. Only a queued
+        # operation has a receipt that can be used for an owner get_run call.
+        operation = row.JobExecution
+        if show_spotify and operation is not None and operation.kind and operation.state and (
+            value["run"] or "operation_id" in value
+        ):
+            value["operation_id"] = operation.id
+        else:
+            value.pop("operation_id", None)
     return value
 
 
@@ -293,7 +303,7 @@ def _cursor(value):
 
 
 def list_entries(storage, workspace_id, *, show_spotify, activity_type=None, state=None, origin=None,
-                 cursor=None, limit=25):
+                 cursor=None, limit=25, queue_refs=False):
     if type(limit) is not int or not 1 <= limit <= MAX_PAGE:
         raise ValueError("Invalid page size")
     query = _event_rows(workspace_id, show_spotify).where(Event.root_id.is_(None))
@@ -313,7 +323,7 @@ def list_entries(storage, workspace_id, *, show_spotify, activity_type=None, sta
     if cursor is not None:
         query = query.where(tuple_(Event.occurred_at, Event.id) < _cursor(cursor))
     rows = storage.execute(query.order_by(Event.occurred_at.desc(), Event.id.desc()).limit(limit + 1)).all()
-    entries = [_entry(row, show_spotify) for row in rows[:limit]]
+    entries = [_entry(row, show_spotify, queue_refs=queue_refs) for row in rows[:limit]]
     next_cursor = None
     if len(rows) > limit:
         last = entries[-1]
@@ -321,7 +331,7 @@ def list_entries(storage, workspace_id, *, show_spotify, activity_type=None, sta
     return {"entries": entries, "next_cursor": next_cursor, "types": type_options()}
 
 
-def lookup_entry(storage, workspace_id, *, show_spotify, entry_id=None, run_id=None):
+def lookup_entry(storage, workspace_id, *, show_spotify, entry_id=None, run_id=None, queue_refs=False):
     if (entry_id is None) == (run_id is None):
         raise ValueError("Choose exactly one feed target")
     base = _event_rows(workspace_id, show_spotify)
@@ -343,7 +353,7 @@ def lookup_entry(storage, workspace_id, *, show_spotify, entry_id=None, run_id=N
         )).one_or_none()
         if row is None:
             return None
-    entry = _entry(row, show_spotify)
+    entry = _entry(row, show_spotify, queue_refs=queue_refs)
     if entry["state"] is not None:
         rows = storage.execute(base.with_only_columns(Event.occurred_at, Event.transition).where(
             Event.root_id == entry["id"], Event.transition.in_(TRANSITIONS),

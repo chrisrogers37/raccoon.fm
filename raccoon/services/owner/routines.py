@@ -2,7 +2,7 @@
 
 import secrets
 import struct
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import cache
 from zoneinfo import available_timezones
 
@@ -64,20 +64,25 @@ def _page_key(context, query, control):
     }).encode()
 
 
-def _page_bounds(query, key, maximum):
+def _page_bounds(query, key, maximum, *, timed=False):
     if query.cursor is None:
-        return 0, maximum
+        return (0, maximum, None) if timed else (0, maximum)
     try:
         raw = agent_read._unb64(query.cursor)
         body = AESGCM(signed_digest.key(_CURSOR)).decrypt(raw[:12], raw[12:], key)
+        if timed:
+            last, maximum, micros = struct.unpack(">QQq", body)
+            return last, maximum, agent_read._EPOCH + timedelta(microseconds=micros)
         return struct.unpack(">QQ", body)
-    except (InvalidTag, ValueError, struct.error):
+    except (InvalidTag, ValueError, OverflowError, struct.error):
         raise agent_read.ToolError("invalid_cursor") from None
 
 
-def _next_cursor(key, last, maximum):
+def _next_cursor(key, last, maximum, *, at=None):
     nonce = secrets.token_bytes(12)
     body = struct.pack(">QQ", last, maximum)
+    if at is not None:
+        body += struct.pack(">q", agent_read._micros(at))
     return agent_read._b64(nonce + AESGCM(signed_digest.key(_CURSOR)).encrypt(nonce, body, key))
 
 
@@ -229,17 +234,18 @@ def list_routine_history(context, arguments):
         JobExecution.result_json["metadata"]["triggered_by"].as_string().label("recorded_origin"),
     ).where(*filters)
     highest = db.session.scalar(select(func.max(JobExecution.id)).where(*filters)) or 0
-    before, maximum = _page_bounds(query, key, highest)
+    # A history-only skip may be pruned before the next page is requested.
+    before, maximum, boundary = _page_bounds(query, key, highest, timed=True)
     if before:
-        boundary = db.session.scalar(select(EXECUTION_TIME).where(*filters, JobExecution.id == before))
-        if boundary is None:
-            raise agent_read.ToolError("invalid_cursor")
         statement = statement.where(tuple_(EXECUTION_TIME, JobExecution.id) < (boundary, before))
     rows = db.session.execute(statement.where(JobExecution.id <= maximum)
                               .order_by(*EXECUTION_ORDER).limit(query.limit + 1)).all()
     items = [_history_item(workspace.id, row, row.origin, row.skip_code, row.recorded_origin)
              for row in rows[:query.limit]]
-    cursor = _next_cursor(key, rows[query.limit - 1].id, maximum) if len(rows) > query.limit else None
+    cursor = None
+    if len(rows) > query.limit:
+        last = rows[query.limit - 1]
+        cursor = _next_cursor(key, last.id, maximum, at=last.admitted_at or last.started_at)
     return HistoryPage(items=items, next_cursor=cursor).model_dump(mode="json")
 
 

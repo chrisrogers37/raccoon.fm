@@ -1,5 +1,7 @@
 """Two decisions on one saved Friday routine through each HTTP surface against the disposable harness."""
 
+from datetime import datetime
+
 import pytest
 
 from tests.e2e.conftest import APP
@@ -215,7 +217,9 @@ def test_reopen_and_cancel_run(alice, fake, owner, surface, request, record_prop
                 button.wait_for()
                 page.keyboard.press("Escape")
                 button.wait_for(state="hidden")
-            assert all(review.pop("expires_at") for review in reviews)
+            for review in reviews:
+                started = datetime.fromisoformat(review.pop("request_started_at"))
+                assert started < datetime.fromisoformat(review.pop("expires_at"))
             assert reviews[0] == reviews[1] and reviews[0]["track_count"] == len(before)
             assert not view.problems
         finally:

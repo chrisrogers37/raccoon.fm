@@ -40,7 +40,8 @@ def _checked(context, snapshot, data):
 
 def _project(access, value):
     kind = value["type"] if value["type"] in activity_feed.FEED_TYPES else "workspace_activity"
-    run_id = value.get("operation_id") or (value["run"] or {}).get("id")
+    # A history-only scheduled skip has an execution ID but no queue receipt.
+    run_id = value.get("operation_id")
     visible = access.history_visible
     fields = {
         "entry_ref": make_ref("activity", access.id, value["id"]), "type": kind,
@@ -51,6 +52,10 @@ def _project(access, value):
     }
     if visible and value.get("rollback_scope") == "track_order_only":
         fields["rollback_scope"] = "track_order_only"
+    if visible and (skip := (value["run"] or {}).get("scheduled_skip")):
+        fields["scheduled_skip"] = {
+            "reason": skip["reason"], "scheduled_for": utc_text(datetime.fromisoformat(skip["scheduled_for"])),
+        }
     return ActivityEntry(**fields, revision=fingerprint({"entry": fields, "access": list(access)}))
 
 
@@ -67,7 +72,7 @@ def list_activity(context, args):
         cursor = f"{(agent_read._EPOCH + timedelta(microseconds=micros)).isoformat()}|{row_id}"
     result = activity_feed.list_entries(
         db.session, access.id, show_spotify=access.history_visible, activity_type=query.type,
-        origin=query.origin, state=query.state, limit=query.limit, cursor=cursor,
+        origin=query.origin, state=query.state, limit=query.limit, cursor=cursor, queue_refs=True,
     )
     more = None
     if result["next_cursor"]:
@@ -87,7 +92,8 @@ def get_activity(context, args):
     if source_id is None:
         raise ToolError("not_found")
     selector = {"run_id" if run else "entry_id": source_id}
-    item = activity_feed.lookup_entry(db.session, access.id, show_spotify=access.history_visible, **selector)
+    item = activity_feed.lookup_entry(db.session, access.id, show_spotify=access.history_visible,
+                                      queue_refs=True, **selector)
     if item is None:
         raise ToolError("not_found")
     return _checked(context, access, _project(access, item))

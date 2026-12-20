@@ -138,7 +138,7 @@ def _creation(context, playlist_id, workspace, owner, binding, *, options=None, 
     except ValidationError:
         raise ToolError("unsupported_order") from None
     provider_version = observed.snapshot_id
-    check_available(context, playlist_id)
+    check_available(context, playlist_id, lock=prior_receipt is not None)
     limit, expiring = _retention(context.workspace_id, playlist_id)
     scope = targets.binding_bytes(context, binding, "snapshot_create").hex()
     digest = fingerprint([scope, playlist_id, provider_version,
@@ -180,7 +180,7 @@ def prepare(context, tool, args):
     row, version = resolve_snapshot(context, binding, request.snapshot_ref)
     if version != request.expected_revision:
         raise ToolError("review_changed")
-    check_available(context, row.playlist_id)
+    check_available(context, row.playlist_id, deleting=row.id)
     plan = {"tool": DELETE, "id": row.id, "revision": version}
     return plan, {
         "action": "snapshot.delete", "permanent": True, "changes_spotify": False,
@@ -212,7 +212,7 @@ def apply(context, plan, *, prior_receipt=None):
         row = PlaylistSnapshotService.get_snapshot(plan["id"], context.workspace_id)
         if revision(context, targets.current_binding(context)[2], row) != plan["revision"]:
             raise ToolError("review_changed")
-        check_available(context, row.playlist_id)
+        check_available(context, row.playlist_id, deleting=row.id, lock=True)
         PlaylistSnapshotService.delete_snapshot(row.id, context.workspace_id, commit=False)
     except PlaylistSnapshotNotFoundError:
         raise ToolError("review_changed") from None
