@@ -35,6 +35,10 @@ def test_sources(alice, fake, owner, surface, record_property):
     web = surface == "web"
     proposal = {"routine": GRAPH, "changes": [{"op": "add_search_source", "query": "quiet"}],
                 "pin": {"position": 1, "action": "pin"}}
+    single = {"trigger": GRAPH["trigger"], "steps": [{"action": "shuffle", "method": "newest_first"}]}
+    for command, body in (("graph draft", GRAPH), ("routine draft", single)):
+        plan = (alice.ok("post", "/routines/draft", json=body)["routine"] if web else owner(command, **body))
+        assert plan["safety"]["draft_only"] and plan["execution"]["support"] == "supported"
     if web:
         review = alice.ok("post", BASE + "/routines/graph/review", json=proposal)
         assert "approval" not in review
@@ -102,7 +106,11 @@ def test_assets(alice, fake, owner, surface, record_property):
             assert result["outcome"] == "created" and result["privacy_confirmed"]
             assert result["asset_ref"] and result["linked"] is not standalone
         created, = {p["id"] for p in fake.playlists()} - old
-        assert not fake.playlist(created)["public"] and fake.playlist(TARGET) == target
+        asset = fake.playlist(created)
+        assert not asset["public"] and asset["owner"] == target["owner"]
+        if standalone:
+            assert asset["name"] == body["name"]
+        assert fake.playlist(TARGET) == target
         current = context(alice)
         if standalone:
             assert not current["collection"] and not current["archive"]
@@ -126,7 +134,10 @@ def test_assets(alice, fake, owner, surface, record_property):
     assert saved["archive"]["auto_archive_on_remove"] is False
     record_property("owner.S10", "verified_result")
     record_property("owner.S14", "verified_result")
-    save(alice, owner, {"op": "unlink_collection"}, {"op": "unpair_archive"})
+    save(alice, owner, {"op": "unlink_collection"})
+    unlinked = context(alice)
+    assert unlinked["collection"] is None and unlinked["archive"] == saved["archive"]
+    save(alice, owner, {"op": "unpair_archive"})
     final = context(alice)
     assert final["collection"] is None and final["archive"] is None
     assert {separate, collection, archive} <= {p["id"] for p in fake.playlists()}

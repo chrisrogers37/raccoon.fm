@@ -83,3 +83,30 @@ def test_visibility_uses_metadata_even_if_order_is_unsupported(db_app):
             assert checked["public"] is public and checked["track_count"] is None
             assert checked["run"]["state"] == "needs_attention"
         assert not fixture.writes
+
+
+def test_workshop_inspection_requires_single_verified_saved_order(db_app):
+    with world(db_app) as (_, workspace, token, fixture, ref):
+        saved = {"success": True, "target_status": "saved", "saved_track_uris": DESIRED, "current_track_uris": DESIRED}
+
+        def inspect(result, *, targets=None, kind="workshop_commit", state="succeeded"):
+            identifier = add_run(workspace, kind=kind, state=state, journal={"result": result})
+            row = db.session.get(JobExecution, identifier)
+            row.targets = targets or ["target"]
+            db.session.commit()
+            run = agent_read.make_ref("run", workspace, identifier)
+            observed = call(db_app, token, "inspect_playlist", {"playlist_ref": ref, "run_ref": run})["data"]
+            private(observed)
+            return observed["comparison"]
+
+        assert inspect(saved) == "mismatch"
+        fixture.playlists["target"]["track_uris"] = DESIRED
+        assert inspect({**saved, "target_status": "already_applied"}) == "match"
+        assert inspect(saved, targets=["target", "other"]) == "intent_unavailable"
+        assert inspect(saved, kind="shuffle") == "intent_unavailable"
+        assert inspect(saved, state="failed") == "intent_unavailable"
+        assert inspect({**saved, "current_track_uris": CURRENT}) == "intent_unavailable"
+        for malformed in (None, "bad", [1], [""]):
+            bad = {**saved, "saved_track_uris": malformed, "current_track_uris": malformed}
+            assert inspect(bad) == "intent_unavailable"
+        assert not fixture.writes

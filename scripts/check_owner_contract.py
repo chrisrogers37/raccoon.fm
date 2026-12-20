@@ -10,7 +10,7 @@ from pathlib import Path
 from cli.src.raccoon_cli.arguments import LOCAL
 from raccoon.services import agent_read, agent_writes
 from raccoon.services.owner.bindings import BINDINGS
-from scripts.owner_acceptance import candidate_revision, check_harness, check_review
+from scripts.owner_acceptance import candidate_revision, check_harness, check_release_reports, check_review
 from scripts.owner_contracts import ROOT, generated
 
 INVENTORY = ROOT / "tests/contracts/owner/coverage.json"
@@ -103,6 +103,7 @@ def check(rows, *, release=False, report=None, review=None):
         check_harness(rows, report, revision)
         if release:
             check_review(rows, review, revision)
+            check_release_reports(review, report)
     return dict(sorted(counts.items()))
 
 
@@ -113,6 +114,9 @@ def main():
     parser.add_argument("--review", type=Path, help="Private native client and journey review for release")
     args = parser.parse_args()
     try:
+        private = [*(args.harness_results or []), args.review] if args.release else [args.review]
+        if any(path and path.resolve().is_relative_to(ROOT) for path in private):
+            raise ValueError("Keep private owner evidence outside the checkout")
         review = json.loads(args.review.read_text(), object_pairs_hook=_unique) if args.review else None
         counts = check(inventory(), release=args.release, report=args.harness_results, review=review)
         for name, data in generated():

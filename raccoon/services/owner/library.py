@@ -23,6 +23,7 @@ from raccoon.schemas.owner.library import (
 from raccoon.schemas.owner.routines import RunStatus
 from raccoon.schemas.playlist_preference_requests import SaveOrderRequest
 from raccoon.schemas.playlist_setup_requests import is_playlist_id
+from raccoon.schemas.requests import TRACK_URI_RE
 from raccoon.services import agent_grants, agent_read, signed_digest
 from raccoon.services import agent_playlist_match as match
 from raccoon.services import agent_playlist_targets as targets
@@ -211,6 +212,15 @@ def _retained(workspace, playlist_id, run_ref):
         raise agent_read.ToolError("not_found")
     run = RunStatus(**status, web_url=agent_read.web_url(agent_read.run_path(run_ref)))
     result = operation.get("result")
+    if operation["kind"] == "workshop_commit":
+        # Direct delegated orders use Workshop's single-target receipt. A fresh
+        # observation cannot substitute for a missing or inconsistent saved order.
+        saved = result.get("saved_track_uris") if isinstance(result, dict) else None
+        if (run.effect == "target_verified" and operation["targets"] == [playlist_id]
+                and isinstance(saved, list) and saved == result.get("current_track_uris")
+                and all(isinstance(uri, str) and TRACK_URI_RE.fullmatch(uri) for uri in saved)):
+            return run, "tracks", saved
+        return run, "tracks", None
     detail = result.get("operation") if isinstance(result, dict) else None
     resources = detail.get("resources") if isinstance(detail, dict) else None
     visibility = operation["kind"] == "visibility"

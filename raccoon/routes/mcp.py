@@ -7,6 +7,7 @@ does not apply here (the route is exempt in ``create_app``), so a request that
 carries a browser ``Origin`` other than the public one is refused instead.
 """
 
+import gzip
 import json
 import logging
 
@@ -97,7 +98,19 @@ def _dispatch(message, grant):
     if method == "tools/list":
         if (params or {}).get("cursor") is not None:
             return _fail(id_, -32602, "Invalid params.")
-        return _rpc(id_, result={"tools": agent_read.tool_definitions(grant)})
+        # Only the schema catalog is compressible. Keep tool results and credentials out of it.
+        accepted = request.accept_encodings
+        encoding = accepted.best_match(["gzip", "identity"])
+        # Identity is allowed by default, unless explicitly excluded or covered by *;q=0.
+        if encoding is None and "identity" in accepted and accepted["identity"] == 0:
+            response = Response(status=406)
+        else:
+            response = _rpc(id_, result={"tools": agent_read.tool_definitions(grant)})
+        response.vary.add("Accept-Encoding")
+        if encoding == "gzip":
+            response.set_data(gzip.compress(response.get_data(), compresslevel=4, mtime=0))
+            response.headers["Content-Encoding"] = "gzip"
+        return response
     if method == "tools/call":
         result = _call(grant, params or {})
         if result is None:
@@ -144,5 +157,5 @@ def mcp():
 def _private(response):
     if request.endpoint == "site.mcp":
         response.headers["Cache-Control"] = "private, no-store"
-        response.headers["Vary"] = "Authorization, Origin"
+        response.vary.update(("Authorization", "Origin"))
     return response

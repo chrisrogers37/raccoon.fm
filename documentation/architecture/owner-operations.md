@@ -38,7 +38,28 @@ Both web deletion controls require a reviewed schedule version, graph membership
 
 Open rows lack an implementation. Partial rows cover part of a journey. A candidate links to local implementations and fixtures. All three states block `python -m scripts.check_owner_contract --release`. Each implemented journey, including every candidate, requires an explicit `case` such as `tests/e2e/test_owner_run_now.py::test_saved_friday_run_keeps_registration`. Declare it among the row's fixtures. Run it with the surface parameter web, cli and mcp (cli alone for local-only rows). After checking the final effect, call `record_property("owner.R03", "verified_effect")` with the matching journey ID. Durable actions require `verified_effect`, private continuations require `owner_handoff` and other cases require `verified_result`. Queue admission cannot satisfy an effect assertion.
 
-The Linux CI job checks declared cases against the owner, behavior, scheduled starter and mail JUnit reports. Supply all four paths after `--harness-results` when checking these suites together. From a clean release checkout, run the same harness with `--junitxml="$report" -o junit_family=xunit1 -o junit_suite_name="owner-$(git rev-parse HEAD)"`, then `python -m scripts.check_owner_contract --release --harness-results "$report" --review "$review"`. Store both files outside the checkout. Use a trusted report from this exact revision. A private review JSON object contains `revision` (commit SHA), `journeys` (each ID mapped to a reviewed evidence reference) and `clients` (claude-desktop, claude-code, codex-desktop, codex-cli and raccoon-cli each mapped to a reviewed evidence reference). The checker verifies completeness and correlation. A human reviewer must verify provenance and actual client behavior. Never include owner data or credentials in these references.
+### Private release review
+
+CI checks four JUnit reports in the runner's temporary directory. It does not retain a release packet. To reproduce those reports privately, use a fresh, clean Linux checkout with the [harness prerequisites](../guides/testing-harness.md), the locked development dependencies and Playwright Chromium installed in the active Python environment. Use a disposable machine with the local harness ports free. The collector starts and stops its own local services and resets their application data. Keep the output outside Git.
+
+```sh
+umask 077
+private=$(mktemp -d)
+python -m scripts.owner_harness "$private"
+```
+
+The command prints the new directory. Set `packet` to that directory. It contains `owner-journeys.xml`, `owner-results.xml`, `owner-starter.xml` and `owner-mail.xml`. Use a packet only when the command succeeds. The collector writes `harness.json` after the four wrapper invocations (including network and provider checks), teardown, assertion correlation and a final clean revision check. A green pytest report alone can precede a failed wrapper check.
+
+1. Inspect the shared cases and each recorded assertion. Review the supporting fixtures for related bindings, negative cases and alternate paths. Keep a row at candidate until its evidence has been reviewed. Commit any reviewed state changes separately. A commit changes the revision, so collect a fresh packet and review the resulting revision before release.
+2. A human reviewer checks the provenance of the reports, actual client behavior and separately authorized live effects against that revision. Reconcile the installed CLI and serving builds with the reviewed source. Record the actual limitations of any narrower check. A browser handoff shows where the owner can act. It does not prove that the owner completed the action.
+3. In a private `review.json`, retain the receipt's `revision` and `harness` (filenames mapped to SHA-256 digests). Add `journeys` mapping every ID to a reviewed evidence reference and `clients` mapping each of `claude-desktop`, `claude-code`, `codex-desktop`, `codex-cli` and `raccoon-cli` to its own reviewed reference. Leave out credentials, personal playlist data and private provider identifiers. Hashes bind the reviewed files. They cannot authenticate who ran or reviewed them.
+
+```sh
+python -m scripts.check_owner_contract --release \
+  --harness-results "$packet"/owner-*.xml --review "$packet/review.json"
+```
+
+The collector never marks inventory rows verified or writes a review. CI can still check fixture coverage using `--harness-results` without a release decision.
 
 Run the [Linux harness](../guides/testing-harness.md) for changes affecting sign-in, playlist writes, scheduling, Activity or email. The Friday test uses the real harness API and worker with fake providers. It exercises CLI sign-in against the harness, with a temporary profile, an isolated credential store and a loopback HTTP transport. Check the installed wheel and real browser consent separately.
 
