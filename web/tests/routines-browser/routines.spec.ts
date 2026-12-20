@@ -644,7 +644,7 @@ test("routine draft survives setup handoff without activation or an invented ret
     state.calls.filter((value) => value.path.endsWith("/activate")),
   ).toHaveLength(0);
   const raw = await page.evaluate(() =>
-    sessionStorage.getItem("raccoon:react-routine-continuation:v1"),
+    sessionStorage.getItem("shuffify:react-routine-continuation:v1"),
   );
   expect(raw).toBeNull();
 });
@@ -1290,7 +1290,7 @@ test("returning after a new login hides the old preview even if it was still loa
   await expect.poll(() => rechecked).toBe(true);
   await expect(chooser).toHaveValue("");
   await expect(page.locator('meta[name="stale-preview-rendered"]')).not.toHaveAttribute("content", "yes");
-  expect(await page.evaluate(() => sessionStorage.getItem("raccoon:starter-draft:v1"))).toBeNull();
+  expect(await page.evaluate(() => sessionStorage.getItem("shuffify:starter-draft:v1"))).toBeNull();
   await login.close();
 });
 

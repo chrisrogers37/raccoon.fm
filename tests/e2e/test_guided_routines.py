@@ -19,7 +19,7 @@ TASK_PATH = f"/playlist/{TARGET}/routines/new"
 TASK = f"{APP}{TASK_PATH}"
 ACTIVATE = api_path(f"/playlist/{TARGET}/routines/activate")
 REVIEW = api_path(f"/playlist/{TARGET}/routines/review")
-CONTINUATION = "raccoon:react-routine-continuation:v1"
+CONTINUATION = "shuffify:react-routine-continuation:v1"
 
 
 def _capture(page, path):

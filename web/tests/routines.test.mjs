@@ -22,43 +22,10 @@ import { createApiClient } from "../src/api/client.ts";
 import { createRoutineClient } from "../src/pages/routines/client.ts";
 import {
   clearRoutineContinuation,
-  readRoutineStorage,
-  ROUTINE_CONTINUATION_KEY,
   STARTER_DRAFT_KEY,
   STARTER_PENDING_KEY,
   starterStorageFallback,
-  writeRoutineStorage,
 } from "../src/auth/browser-storage.ts";
-
-test("existing tab data survives the rename and is cleared under both versions on sign-out", (t) => {
-  const records = new Map([
-    ["shuffify:react-routine-continuation:v1", "previous choices"],
-    ["shuffify:starter-draft:v1", "previous draft"],
-    ["shuffify:starter-pending:v1", "previous pending"],
-    ["unrelated", "other data"],
-  ]);
-  const savedWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
-  Object.defineProperty(globalThis, "window", {
-    configurable: true,
-    value: { sessionStorage: {
-      getItem: key => records.get(key) ?? null,
-      setItem: (key, value) => records.set(key, value),
-      removeItem: key => records.delete(key),
-    } },
-  });
-  t.after(() => {
-    if (savedWindow) Object.defineProperty(globalThis, "window", savedWindow);
-    else delete globalThis.window;
-  });
-
-  assert.equal(readRoutineStorage(ROUTINE_CONTINUATION_KEY), "previous choices");
-  assert.equal(readRoutineStorage(STARTER_PENDING_KEY), "previous pending");
-  writeRoutineStorage(ROUTINE_CONTINUATION_KEY, "updated choices");
-  assert.equal(records.has("shuffify:react-routine-continuation:v1"), false);
-  assert.equal(records.get(ROUTINE_CONTINUATION_KEY), "updated choices");
-  clearRoutineContinuation();
-  assert.deepEqual([...records], [["unrelated", "other data"]]);
-});
 
 test("sign-out clears both in-document starter records when storage is blocked", (t) => {
   const savedWindow = Object.getOwnPropertyDescriptor(globalThis, "window");

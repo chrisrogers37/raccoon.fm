@@ -1,10 +1,8 @@
 import { record } from "../../api/guards";
 import {
-  readRoutineStorage,
   STARTER_DRAFT_KEY,
   STARTER_PENDING_KEY,
   starterStorageFallback,
-  writeRoutineStorage,
 } from "../../auth/browser-storage";
 
 export const weekdays = [
@@ -88,23 +86,22 @@ export function starterScheduleLabel(timing: StarterSchedule) {
   return `${cadence} at ${timing.time || "—"} · ${timing.timezone || "Select a time zone"}`;
 }
 
-type StarterStorageKey = typeof STARTER_DRAFT_KEY | typeof STARTER_PENDING_KEY;
-
-function read(key: StarterStorageKey): unknown {
+function read(key: string): unknown {
   try {
     const raw = starterStorageFallback.has(key)
       ? starterStorageFallback.get(key)
-      : readRoutineStorage(key);
+      : window.sessionStorage.getItem(key);
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
   }
 }
 
-function write(key: StarterStorageKey, value: StarterDraft | PendingStarter | null) {
+function write(key: string, value: StarterDraft | PendingStarter | null) {
   const raw = value === null ? null : JSON.stringify(value);
   try {
-    writeRoutineStorage(key, raw);
+    if (raw === null) window.sessionStorage.removeItem(key);
+    else window.sessionStorage.setItem(key, raw);
     starterStorageFallback.delete(key);
     return true;
   } catch {

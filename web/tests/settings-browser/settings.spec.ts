@@ -410,7 +410,7 @@ test("native signout posts only root logout and CSRF; dirty draft can cancel fir
     });
   });
   await page.evaluate(() => {
-    sessionStorage.setItem("raccoon:react-routine-continuation:v1", "retained routine choices");
+    sessionStorage.setItem("shuffify:react-routine-continuation:v1", "retained routine choices");
     sessionStorage.setItem("unrelated-test", "keep");
   });
   await limit(page).fill("17");
@@ -419,12 +419,12 @@ test("native signout posts only root logout and CSRF; dirty draft can cancel fir
   await page.getByRole("button", { name: "Stay", exact: true }).click();
   await expect(logout).toBeFocused();
   expect(logouts).toHaveLength(0);
-  expect(await page.evaluate(() => sessionStorage.getItem("raccoon:react-routine-continuation:v1"))).toBe("retained routine choices");
+  expect(await page.evaluate(() => sessionStorage.getItem("shuffify:react-routine-continuation:v1"))).toBe("retained routine choices");
   await logout.click();
   await page.keyboard.press("Escape");
   await expect(logout).toBeFocused();
   expect(logouts).toHaveLength(0);
-  expect(await page.evaluate(() => sessionStorage.getItem("raccoon:react-routine-continuation:v1"))).toBe("retained routine choices");
+  expect(await page.evaluate(() => sessionStorage.getItem("shuffify:react-routine-continuation:v1"))).toBe("retained routine choices");
   await logout.click();
   await page.getByRole("button", { name: "Leave page", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Signed out" })).toBeVisible();
@@ -432,7 +432,7 @@ test("native signout posts only root logout and CSRF; dirty draft can cancel fir
     { method: "POST", body: `csrf_token=${signedIn.csrf_token}` },
   ]);
   expect(state.posts).toHaveLength(0);
-  expect(await page.evaluate(() => sessionStorage.getItem("raccoon:react-routine-continuation:v1"))).toBeNull();
+  expect(await page.evaluate(() => sessionStorage.getItem("shuffify:react-routine-continuation:v1"))).toBeNull();
   expect(await page.evaluate(() => sessionStorage.getItem("unrelated-test"))).toBe("keep");
 });
 test("authentication loss retains draft, reconnect check refreshes CSRF, and never replays failed save", async ({
@@ -507,7 +507,7 @@ test("clean signout uses native POST without a confirmation dialog", async ({
 }) => {
   const state = await setup(page);
   await page.evaluate(() => {
-    sessionStorage.setItem("raccoon:react-routine-continuation:v1", "retained routine choices");
+    sessionStorage.setItem("shuffify:react-routine-continuation:v1", "retained routine choices");
     sessionStorage.setItem("unrelated-test", "keep");
   });
   const calls: string[] = [];
@@ -523,7 +523,7 @@ test("clean signout uses native POST without a confirmation dialog", async ({
   expect(calls).toEqual(["POST"]);
   expect(state.posts).toHaveLength(0);
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  expect(await page.evaluate(() => sessionStorage.getItem("raccoon:react-routine-continuation:v1"))).toBeNull();
+  expect(await page.evaluate(() => sessionStorage.getItem("shuffify:react-routine-continuation:v1"))).toBeNull();
   expect(await page.evaluate(() => sessionStorage.getItem("unrelated-test"))).toBe("keep");
 });
 test("repeated successful saves produce distinct accessible announcement events", async ({

@@ -76,7 +76,8 @@ export default defineRailway((rawContext) => {
   const worker = service("worker", {
     source,
     build: { builder: "DOCKERFILE", dockerfilePath: "Dockerfile" },
-    start: "python -m raccoon.worker",
+    // The renamed source also serves this command while pre-cutover images remain rollback candidates.
+    start: "python -m shuffify.worker",
     replicas: 1,
     healthcheck: "/health",
     healthcheckTimeout: 120,

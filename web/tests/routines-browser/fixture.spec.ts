@@ -105,6 +105,40 @@ test("starter preview keeps the exact existing routine choice and allows another
   await expect(page.getByRole("button", { name: "Review", exact: true })).toBeVisible();
 });
 
+test("a starter draft survives rollback edits and native signout clears the shared tab keys", async ({ page }) => {
+  await page.goto("/routines/starter?scenario=starter-journey");
+  const picker = page.getByRole("region", { name: "Choose a playlist" }).getByLabel("Playlist", { exact: true });
+  await picker.selectOption("target2");
+  await page.getByRole("button", { name: "Edit schedule" }).click();
+  await page.getByLabel("Time", { exact: true }).fill("14:20");
+
+  const beforeRollback = await page.evaluate(() => {
+    const key = "shuffify:starter-draft:v1";
+    const draft = JSON.parse(sessionStorage.getItem(key) ?? "null");
+    if (draft) sessionStorage.setItem(key, JSON.stringify({ ...draft, timing: { ...draft.timing, time: "16:40" } }));
+    return draft;
+  });
+  expect(beforeRollback).toMatchObject({ target: "target2", timing: { time: "14:20" } });
+
+  await page.reload();
+  await expect(picker).toHaveValue("target2");
+  await page.getByRole("button", { name: "Edit schedule" }).click();
+  await expect(page.getByLabel("Time", { exact: true })).toHaveValue("16:40");
+
+  await page.goto("/settings");
+  await page.route("**/logout", (route) => route.fulfill({
+    contentType: "text/html",
+    body: '<!doctype html><html lang="en"><title>Signed out</title><h1>Signed out</h1></html>',
+  }));
+  await page.evaluate(() => {
+    sessionStorage.setItem("shuffify:starter-pending:v1", "pending request");
+    sessionStorage.setItem("shuffify:react-routine-continuation:v1", "routine choices");
+  });
+  await page.getByRole("button", { name: "Log out", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Signed out" })).toBeVisible();
+  expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.startsWith("shuffify:")))).toEqual([]);
+});
+
 test("an unviable owned playlist still opens its exact existing shuffle", async ({ page }) => {
   await page.goto("/routines/starter?scenario=starter-existing-unviable");
   await page.getByRole("region", { name: "Choose a playlist" })
@@ -147,7 +181,7 @@ test("when storage is unavailable the starter works in memory with no draft in a
   await page.addInitScript(() => {
     const setItem = Storage.prototype.setItem;
     Storage.prototype.setItem = function (key, value) {
-      if (key.startsWith("raccoon:starter-")) throw new DOMException("Storage disabled", "SecurityError");
+      if (key.startsWith("shuffify:starter-")) throw new DOMException("Storage disabled", "SecurityError");
       return setItem.call(this, key, value);
     };
   });
