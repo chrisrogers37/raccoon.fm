@@ -37,6 +37,7 @@ import {
 import { NamedDrafts } from "./NamedDrafts";
 import { HoldReviewLink, PlaylistHold } from "./PlaylistHold";
 import { PlaylistPicker } from "./PlaylistPicker";
+import { CheckpointRecovery, useCheckpointView } from "./CheckpointRecovery";
 import { useDraftDecision } from "./DraftDecision";
 import "./workshop.css";
 const noTools: readonly WorkshopTool[] = [];
@@ -102,11 +103,14 @@ export function WorkshopPage({
   controller: c,
   tools = noTools,
   children,
+  checkpointReady = true,
 }: {
   controller: WorkshopController;
   tools?: readonly WorkshopTool[];
   children?: ReactNode;
+  checkpointReady?: boolean;
 }) {
+  const checkpointView = useCheckpointView(c);
   const s = useWorkshop(c),
     now = useClock(s.retryUntil),
     tasks = useTasks(),
@@ -354,11 +358,13 @@ export function WorkshopPage({
       if (choice === "review") handlers.current.openResults();
       return choice === "discard";
     }
+    if (c.checkpoints.getSnapshot().covered === c.getSnapshot().revision) return true;
     return resolveDraft("leave this playlist");
   }, [c, resolveDraft]);
   useNavigationBlocker(
     `workshop-${c.identityKey}`,
-    accessConfirmed && c.hasRetainedWork(),
+    accessConfirmed && c.hasRetainedWork() &&
+      (checkpointView.covered !== s.revision || c.hasUnresolvedReceipt() || c.hasRetainedSourceWork()),
     "This Workshop has a local draft or an operation needing review.",
     navigateDecision,
   );
@@ -628,6 +634,7 @@ export function WorkshopPage({
                       {s.notice}
                     </p>
                   )}
+                  {c.grant && <CheckpointRecovery c={c} ready={checkpointReady} />}
                   <TrackList
                     controller={c}
                     renderActions={(row) =>

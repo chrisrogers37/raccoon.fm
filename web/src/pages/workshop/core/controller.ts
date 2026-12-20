@@ -1,3 +1,5 @@
+import { createCheckpointSession } from "./checkpoint-session.ts";
+import type { CheckpointSubmission, CheckpointVersion } from "./checkpoint-store.ts";
 import { pendingSave, sourcePlan } from "./recovery.ts";
 import {
   emptyHistory,
@@ -25,6 +27,7 @@ import {
   getAdmissionRegistry,
   spotifyResources,
   admissionUnknown,
+  refusedBeforePlaylistWrite,
 } from "../../../operations/admissions.ts";
 import type { AdmissionRequest } from "../../../operations/admissions.ts";
 import type { ApiClient } from "../../../api/client.ts";
@@ -88,6 +91,13 @@ type BaselineReplacementListener = (
 
 let reviewIssued = 0,
   observationIssued = 0;
+function spotifyGrant(session: SessionStore) {
+  const snapshot = session.getSnapshot();
+  return snapshot.status === "ready" && snapshot.session.signed_in &&
+    snapshot.session.setup.spotify_connected
+    ? snapshot.session.setup.spotify_grant_scope ?? undefined : undefined;
+}
+
 const asError = (e: unknown) =>
   e instanceof Error ? e : Error("This action could not be completed.");
 export function createWorkshopController(
@@ -95,8 +105,9 @@ export function createWorkshopController(
   session: SessionStore,
   actor: string,
   playlistId: string,
-  options: { operations?: OperationStore; key?: () => string } = {},
+  options: { operations?: OperationStore; key?: () => string; checkpoint?: boolean } = {},
 ) {
+  const grant = options.checkpoint ? spotifyGrant(session) : undefined;
   const workspaceId = confirmedWorkspace(session.getSnapshot(), actor),
     client = createWorkshopClient(api, playlistId),
     operations = options.operations ?? getOperationStore(api, actor),
@@ -143,6 +154,10 @@ export function createWorkshopController(
     draftsUnknown: pendingDraft !== null,
     draftsError: "",
   };
+  const checkpoints = createCheckpointSession(playlistId, () => state);
+  let checkpointDispatch = false;
+  const captureOrder = (key?: string, unsupported = false) =>
+    checkpoints.capture(!hasDraft(), key, unsupported);
   let loading: Promise<boolean> | null = null,
     loadGeneration = 0,
     currentReadGeneration = 0,
@@ -245,7 +260,8 @@ export function createWorkshopController(
   }
   const authenticated = () =>
     workspaceId !== null &&
-    confirmedWorkspace(session.getSnapshot(), actor) === workspaceId;
+    confirmedWorkspace(session.getSnapshot(), actor) === workspaceId &&
+    (!options.checkpoint || spotifyGrant(session) === grant);
   const accessConfirmed = () => state.phase === "ready" && authenticated();
   function hasSourceWork(view: WorkshopState) {
     return !!view.sourceHandoff || !!view.sourceError ||
@@ -381,6 +397,7 @@ export function createWorkshopController(
       prepared.install();
       prepared.notify();
     }));
+    captureOrder(undefined, true);
     return true;
   }
   function commitInbox(owner: SourceCoordinator, edit: InboxEdit) {
@@ -405,6 +422,7 @@ export function createWorkshopController(
         removal.sourceUndo?.restore();
         update({ review: null, notice: "Removed song restored to its original position." });
       });
+      captureOrder(removal.before.find(row => !state.baseline.includes(row))?.key);
       return true;
     }
     const undo = direction === "undo";
@@ -436,6 +454,7 @@ export function createWorkshopController(
     });
     if (edit.beforeSelection || edit.afterSelection) publish("move", install);
     else install();
+    captureOrder(state.selection?.active ?? state.working.find((row, i) => row.key !== (undo ? edit.after : edit.before)[i]?.key)?.key);
     return true;
   }
   function changed(
@@ -513,21 +532,22 @@ export function createWorkshopController(
     publish("move", () => changed(plan.rows, "move", {
       keys: plan.moved.map((row) => row.key), active: first, anchor: first,
     }));
+    captureOrder(first);
     return true;
   }
   function refreshStaging() {
     const staging = source
       ? structuredClone(source.snapshot())
       : [...state.staging];
+    const changed = JSON.stringify(staging) !== JSON.stringify(state.staging);
     update({
       staging,
-      sourceRevision:
-        state.sourceRevision +
-        +(JSON.stringify(staging) !== JSON.stringify(state.staging)),
+      sourceRevision: state.sourceRevision + Number(changed),
       retainedSourceWork: source?.retainedWork
         ? structuredClone(source.retainedWork())
         : [...state.retainedSourceWork],
     });
+    if (changed && staging.length && !atomicDepth && accessConfirmed()) captureOrder(undefined, true);
   }
   function manualChange(
     rows: readonly Occurrence[],
@@ -567,7 +587,7 @@ export function createWorkshopController(
     update({ phase: "loading", error: null });
     loading = (async () => {
       try {
-        const context = await client.context();
+        const context = await client.context(grant);
         if (generation !== loadGeneration) return false;
         if (!authenticated()) throw Error("The signed-in workspace changed.");
         const pending = !hasRetainedWork() && source ? pendingSave(context, playlistId) : null;
@@ -634,7 +654,10 @@ export function createWorkshopController(
       return false;
     }
     const next = moveOccurrence(rows, key, position);
-    if (!sameRows(rows, next)) changed(next, "move");
+    if (!sameRows(rows, next)) {
+      changed(next, "move");
+      captureOrder(key);
+    }
     return true;
   }
   async function requestRemoval(key: string, ask: RemovalPrompt, signal?: AbortSignal) {
@@ -668,6 +691,8 @@ export function createWorkshopController(
       if (!state.sourceError && (!source?.manualDraftMutation || sourceUndo))
         update({}, { kind: "remove", before, ...(sourceUndo && { sourceUndo }) });
     });
+    const slot = before.indexOf(removed);
+    captureOrder((state.working[slot] ?? state.working[slot - 1])?.key, archive);
     return true;
   }
   function replace(
@@ -730,6 +755,7 @@ export function createWorkshopController(
       beforeRevision: state.revision,
       afterRevision: state.revision + 1,
     });
+    captureOrder(added.at(-1)?.key, args.origin === "archive");
     return true;
   }
   function getPreviewInput(): PreviewInput {
@@ -804,11 +830,12 @@ export function createWorkshopController(
       rows.push(row);
     }
     if (sameRows(current, rows)) return true;
-    return atomic(() => {
+    atomic(() => {
       changed(rows, "shuffle");
       warnAboutShuffle("Shuffle preview applied to this draft.");
-      return true;
     });
+    captureOrder(rows.find((row, i) => row.key !== current[i]?.key)?.key);
+    return true;
   }
   function warnAboutShuffle(action: string) {
     const preflight = getCommitPreflight();
@@ -1041,7 +1068,7 @@ export function createWorkshopController(
     }
   }
   async function dispatch(review: ReviewedAction, exactRetry = false) {
-    update({
+    const begin = () => update({
       receipt: {
         review,
         status: "submitting",
@@ -1068,6 +1095,7 @@ export function createWorkshopController(
             ? []
             : review.staging.map((s) => s.source_playlist_id),
         ),
+        ...(review.kind === "commit" && grant && { workshopGrant: grant }),
         expected: {
           kind:
             review.kind === "commit"
@@ -1114,6 +1142,19 @@ export function createWorkshopController(
                   },
         },
       };
+      if (!exactRetry && review.kind === "commit" && grant && request.body.encoding === "json") {
+        const captured = state;
+        const valid = () => state.review === review && stillCurrent(captured) &&
+          validateReview(review) && permission("save").allowed &&
+          (!review.staging.some(step => step.kind === "raid_promotion") || permission("collect").allowed);
+        if (!await checkpoints.fence(review.key, request.body.value, valid) || !valid()) {
+          // No admission call has run. Release only this exact marker.
+          checkpoints.resolve(review.key, false);
+          update({ notice: "This save was not sent. Check the browser order and review the draft again." });
+          return false;
+        }
+      }
+      begin();
       const accepted = exactRetry
         ? await admissions.retry(review.key, authenticated() ? actor : null)
         : review.kind === "commit" && review.sourceReview.tasks.length
@@ -1184,11 +1225,13 @@ export function createWorkshopController(
         },
       });
       if (busy) operations.observe(busy);
+      if (!unknown) checkpoints.resolve(review.key, false);
     }
+    return true;
   }
   async function submitReviewed(id: number) {
     const r = state.review;
-    if (state.reviewing || !r || r.id !== id) return false;
+    if (checkpointDispatch || state.reviewing || !r || r.id !== id) return false;
     if (refuse(r.kind === "privacy" ? "metadata" : "save")) return false;
     if (r.kind === "commit" && r.staging.some((s) => s.kind === "raid_promotion") &&
         refuse("collect")) return false;
@@ -1202,8 +1245,12 @@ export function createWorkshopController(
       update({ notice: r.preflight.message });
       return false;
     }
-    await dispatch(r);
-    return true;
+    checkpointDispatch = true;
+    try {
+      return await dispatch(r);
+    } finally {
+      checkpointDispatch = false;
+    }
   }
   async function retryExactRequest() {
     const r = state.receipt;
@@ -1426,6 +1473,11 @@ export function createWorkshopController(
           });
       }
     });
+    if (commitSaved && !hasRetainedSourceWork() && !receipt.review.staging.length) {
+      checkpoints.resolve(receipt.review.key, true);
+    } else if (refusedBeforePlaylistWrite(op)) {
+      checkpoints.resolve(receipt.review.key, false);
+    }
   }
   operations.subscribe(reconcileReceipt);
   async function checkCurrent() {
@@ -1464,6 +1516,56 @@ export function createWorkshopController(
       update({ checking: false });
     }
   }
+  async function restoreCheckpoint(expected: CheckpointVersion, signal: AbortSignal, earlier: boolean) {
+    const captured = state;
+    const valid = () => !!grant && !signal.aborted && stillCurrent(captured) &&
+      captured.configRevision === state.configRevision &&
+      !hasRetainedWork() && !state.reviewing && permission("draft").allowed &&
+      permission("review").allowed;
+    if (!valid()) return { message: "Finish the current draft or save result before resuming." };
+    try {
+      const current = await client.current(grant, signal);
+      if (!valid()) return { message: "Workshop changed while checking the order. Try again." };
+      if (current.recovery_blocked !== false)
+        return { message: "Review any open save results or playlist holds before resuming." };
+      if (!sameObservedRows(current.tracks, captured.baseline) ||
+          (captured.baselineSnapshotId !== undefined &&
+            captured.baselineSnapshotId !== current.snapshot_id))
+        return { message: "Spotify’s order changed. The browser order is still kept for inspection." };
+      const entry = await checkpoints.verify(expected);
+      if (!valid() || entry?.kind !== "order" || (entry.coverage === "incomplete" && !earlier))
+        return { message: "The saved browser order changed or could not be verified. Check it again." };
+      if (captured.baseline.some((row, i) => captured.locks[row.key] && entry.rows[i]?.key !== row.key))
+        return { message: "The browser order moves a pinned copy. Review pinned tracks before continuing." };
+      update({
+        working: entry.rows,
+        selection: null,
+        revision: state.revision + 1,
+        review: null,
+        notice: "Browser order resumed. Review changes before saving to Spotify.",
+      });
+      checkpoints.adopt(entry, state.revision);
+      return { focus: entry.focusSlot === undefined ? null : entry.rows[entry.focusSlot]?.key ?? null };
+    } catch (error) {
+      if (!signal.aborted) update({ retryUntil: retryHint(error) });
+      return { message: "Spotify’s current order or access could not be verified. Try again." };
+    }
+  }
+  async function checkCheckpointSubmission(submission: CheckpointSubmission, signal: AbortSignal) {
+    if (!grant || !accessConfirmed() || signal.aborted || cooling()) return null;
+    try {
+      const id = await client.requestStatus(grant, submission, signal);
+      if (!id || signal.aborted || !accessConfirmed()) return null;
+      const operation = await api.getOperation(id);
+      if (signal.aborted || !accessConfirmed() || operation.kind !== "workshop_commit" ||
+          !operation.targets.includes(playlistId)) return null;
+      if (refusedBeforePlaylistWrite(operation)) checkpoints.resolve(submission.key, false);
+      return operation;
+    } catch (error) {
+      if (!signal.aborted) update({ retryUntil: retryHint(error) });
+      return null;
+    }
+  }
   function invalidateBaselineSnapshot(baseline: WorkshopState["baseline"]) {
     if (baseline !== state.baseline) return;
     currentReadGeneration++;
@@ -1488,6 +1590,7 @@ export function createWorkshopController(
         "reload",
       );
     });
+    checkpoints.retire();
     return true;
   }
   function discardLocal() {
@@ -1513,6 +1616,7 @@ export function createWorkshopController(
       notice: "Local draft changes discarded.",
       sourceError: state.sourceHandoff ? state.sourceError : "",
     });
+    checkpoints.retire();
     return true;
   }
   function stillCurrent(captured: WorkshopState) {
@@ -1733,11 +1837,13 @@ export function createWorkshopController(
           discardStaging: true,
           rows,
         });
-        if (applied)
+        if (applied) {
+          checkpoints.retire();
           update({
             review: null,
             notice: `Draft “${saved.session_name}” loaded. Review the order before saving to Spotify.`,
           });
+        }
         return applied;
       });
     } catch (e) {
@@ -1781,7 +1887,11 @@ export function createWorkshopController(
     actor,
     playlistId,
     workspaceId,
-    identityKey: JSON.stringify([actor, workspaceId, playlistId]),
+    identityKey: JSON.stringify([actor, workspaceId, playlistId, grant]),
+    grant,
+    checkpoints,
+    restoreCheckpoint,
+    checkCheckpointSubmission,
     accessConfirmed,
     hasRetainedWork,
     hasUnresolvedReceipt,
@@ -1875,10 +1985,11 @@ export function getWorkshopController(
     actor,
     confirmedWorkspace(session.getSnapshot(), actor),
     playlistId,
+    spotifyGrant(session),
   ]);
   let c = cache.get(key);
   if (!c) {
-    c = createWorkshopController(api, session, actor, playlistId);
+    c = createWorkshopController(api, session, actor, playlistId, { checkpoint: true });
     cache.set(key, c);
   }
   return c;

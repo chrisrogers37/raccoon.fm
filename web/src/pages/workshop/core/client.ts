@@ -1,3 +1,5 @@
+import { spotifyGrantHeaders } from "../../../api/client.ts";
+import type { CheckpointSubmission } from "./checkpoint-store.ts";
 import { parseSourceContext } from "./source-review.ts";
 import { isDraftMap } from "./draft-identity.ts";
 import { loadReview } from "../../library/api.ts";
@@ -11,7 +13,7 @@ import type {
   WorkshopTrack,
 } from "../../../api/contracts.ts";
 import { ProtocolError } from "../../../api/errors.ts";
-import { count, digest, record, trackURI } from "../../../api/guards.ts";
+import { count, digest, id, record, trackURI } from "../../../api/guards.ts";
 import type {
   CommitBody,
   CurrentObservation,
@@ -103,6 +105,7 @@ export function parseCurrent(v: unknown): Omit<CurrentObservation, "id"> {
     ...spotifySnapshot(v.snapshot_id),
     loaded_at: v.loaded_at,
     representable: true,
+    ...(typeof v.recovery_blocked === "boolean" && { recovery_blocked: v.recovery_blocked }),
   };
 }
 export function targetResult(facts: JsonRecord | null): TargetResult | null {
@@ -283,8 +286,24 @@ export function createWorkshopClient(api: ApiClient, target: string) {
     return r.operation;
   };
   return {
-    context: async () => parseContext(await completed(base), target),
-    current: async () => parseCurrent(await completed(`${base}/current-state`)),
+    context: async (grant?: string) =>
+      parseContext(await completed(base, { headers: spotifyGrantHeaders(grant) }), target),
+    current: async (grant?: string, signal?: AbortSignal) =>
+      parseCurrent(await completed(`${base}/current-state`, {
+        headers: spotifyGrantHeaders(grant), signal: signal ?? null,
+      })),
+    requestStatus: async (grant: string, submission: CheckpointSubmission, signal: AbortSignal) => {
+      const status = await completed<unknown>(`${base}/request-status?kind=workshop_commit`, {
+        signal,
+        headers: {
+          ...spotifyGrantHeaders(grant),
+          "Idempotency-Key": submission.key,
+          "X-Workshop-Request-Digest": submission.digest,
+        },
+      });
+      if (!record(status) || status.status !== "accepted" || !id(status.operation_id)) return null;
+      return status.operation_id;
+    },
     sourceContext: async (raid: boolean, archive: boolean) =>
       parseSourceContext(
         await completed(`${base}/source-context?raid=${+raid}&archive=${+archive}`),

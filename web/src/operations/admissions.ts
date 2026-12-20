@@ -35,6 +35,7 @@ export interface AdmissionRequest {
   readonly starterSessionScope?: string;
   /** Checked browser scope that owns this admission. */
   readonly browserScope?: string;
+  readonly workshopGrant?: string;
   readonly resources: readonly AdmissionResource[];
   readonly path: string;
   readonly body:
@@ -465,6 +466,7 @@ export function createAdmissionRegistry(
         method: "POST",
         headers: {
           "Idempotency-Key": r.key,
+          ...(r.workshopGrant && { "X-Spotify-Grant-Scope": r.workshopGrant }),
           ...(a.continuation && { "X-Workshop-Parent": a.continuation.parentKey }),
         },
         ...(body ? { body } : { json: r.body.value }),

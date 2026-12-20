@@ -200,6 +200,7 @@ export interface CurrentObservation {
   readonly snapshot_id?: string;
   readonly loaded_at: string;
   readonly representable: true;
+  readonly recovery_blocked?: boolean;
 }
 export interface TargetResult {
   target_status:

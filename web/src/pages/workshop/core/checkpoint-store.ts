@@ -15,28 +15,33 @@ const lifetime = 7 * 24 * 60 * 60 * 1000;
 // A failed durable fence still suspends this document, including rebuilt adapters.
 const suspendedEpochs = new Map<string, number>();
 
-// The caller supplies fresh, verified login and independent consent evidence.
-// Local opt-in cannot supply this authority. No production caller is connected.
+// The caller supplies fresh login and grant evidence independently of local opt-in.
 export type BrowserProof = Omit<CheckpointScope, "playlistId"> & {
   readonly consentEpoch: number;
 };
 
 type Consent = { epoch: number; activation: string | null };
-type Version = { readonly activation: string; readonly playlist: string; readonly revision: number };
+export type CheckpointVersion = { readonly activation: string; readonly playlist: string; readonly revision: number };
+export type CheckpointSubmission = { readonly key: string; readonly digest: string };
+type Version = CheckpointVersion;
 type Slot = {
   revision: number;
   order: StoredOrder | null;
   incomplete: boolean;
   editedAt?: number;
+  submission?: CheckpointSubmission;
 };
 type UnverifiedSlot = { revision: number; unverified: true };
 type Failure = { kind: "off" | "conflict" | "invalid" | "unavailable" | "incomplete" };
 type WriteResult = Failure | { kind: "committed"; version: Version };
-type ReadResult = Failure | { kind: "empty" | "staged-only" | "unverified"; version: Version } | {
+export type CheckpointRead = Failure |
+  { kind: "empty" | "staged-only" | "unverified"; version: Version } |
+  { kind: "submission"; version: Version; submission: CheckpointSubmission } | {
   kind: "order";
   version: Version;
   rows: Occurrence[];
   editedAt: number;
+  focusSlot: number | undefined;
   coverage: "incomplete" | "complete";
 };
 
@@ -55,16 +60,23 @@ function consent(value: unknown): Consent | null {
   return { epoch: value.epoch, activation: value.activation };
 }
 
+function isSubmission(value: unknown): value is CheckpointSubmission {
+  return record(value) && Object.keys(value).length === 2 &&
+    typeof value.key === "string" && !!value.key.trim() && value.key.length <= 128 &&
+    digest(value.digest);
+}
+
 const empty = (revision: number): Slot => ({ revision, order: null, incomplete: false });
 
 function readSlot(value: unknown): Slot | UnverifiedSlot {
   if (value === undefined) return empty(0);
   if (!record(value) || !id(value.revision)) throw new Error("Invalid local order revision");
   if (typeof value.incomplete !== "boolean" ||
+      (value.submission !== undefined && !isSubmission(value.submission)) ||
       (value.order === null
         ? (value.incomplete ? !count(value.editedAt) : value.editedAt !== undefined)
         : !isStoredOrder(value.order) || !count(value.editedAt) ||
-          value.order.generation !== value.revision - Number(value.incomplete)))
+          value.order.generation > value.revision))
     return { revision: value.revision, unverified: true };
   return value as Slot;
 }
@@ -90,7 +102,9 @@ async function sweep(orders: IDBObjectStore, now: number) {
 type Change =
   | { kind: "delete"; version: Version }
   | { kind: "stage"; version: Version }
-  | { kind: "write"; version: Version; order: StoredOrder; editedAt: number };
+  | { kind: "fence"; version: Version; submission: CheckpointSubmission }
+  | { kind: "resolved"; version: Version; saved: boolean }
+  | { kind: "write"; version: Version; order: StoredOrder; editedAt: number; replaceIncomplete: boolean };
 
 export function checkpointStore(
   proof: BrowserProof | null,
@@ -187,9 +201,17 @@ export function checkpointStore(
         if (expected.activation !== activation || expected.playlist !== playlist ||
             expected.revision !== slot.revision) return "conflict";
         const revision = nextRevision(slot);
-        if (change.kind === "delete") slot = empty(revision);
+        if (change.kind === "resolved") {
+          if ("unverified" in slot || !slot.submission) return "invalid";
+          const { submission: _, ...retained } = slot;
+          slot = change.saved ? empty(revision) : { ...retained, revision };
+        } else if ("submission" in slot) return "conflict";
+        else if (change.kind === "delete") slot = empty(revision);
         else if ("unverified" in slot) return "invalid";
-        else if (slot.incomplete) return "incomplete";
+        else if (change.kind === "fence") {
+          if (!isSubmission(change.submission) || slot.editedAt === undefined) return "invalid";
+          slot = { ...slot, revision, submission: change.submission };
+        } else if (slot.incomplete && (change.kind !== "write" || !change.replaceIncomplete)) return "incomplete";
         else if (change.kind === "stage") {
           slot = { revision, order: slot.order, incomplete: true, editedAt: slot.editedAt ?? time };
         } else {
@@ -210,13 +232,14 @@ export function checkpointStore(
     playlistId: string,
     baseline: readonly Occurrence[],
     snapshot?: string,
-  ): Promise<ReadResult> {
+  ): Promise<CheckpointRead> {
     try {
       const entry = await access(playlistId);
       if (entry.kind !== "slot") return entry;
       if (!current()) return { kind: "off" };
       const { slot, version } = entry;
       if ("unverified" in slot) return { kind: "unverified", version };
+      if (slot.submission) return { kind: "submission", version, submission: slot.submission };
       if (!slot.order) return { kind: slot.incomplete ? "staged-only" : "empty", version };
       const rows = await restoreStoredOrder(slot.order, {
         scope: { ...owner!, playlistId }, baseline, snapshot, generation: slot.order.generation,
@@ -234,7 +257,7 @@ export function checkpointStore(
       if (time < editedAt) return { kind: "unverified", version };
       if (time - editedAt >= lifetime) return { kind: "conflict" };
       return {
-        kind: "order", rows, version, editedAt,
+        kind: "order", rows, version, editedAt, focusSlot: slot.order.focusSlot,
         coverage: slot.incomplete ? "incomplete" : "complete",
       };
     } catch {
@@ -251,14 +274,14 @@ export function checkpointStore(
     }
   }
 
-  async function write(playlistId: string, version: Version, edit: CheckpointEdit): Promise<WriteResult> {
+  async function write(playlistId: string, version: Version, edit: CheckpointEdit, replaceIncomplete = false): Promise<WriteResult> {
     try {
       if (!owner || !current()) return { kind: "off" };
       const editedAt = now();
       const expected = { ...version };
       const order = await encodeStoredOrder({ ...owner, playlistId }, expected.revision + 1, edit);
       if (!order) return { kind: "invalid" };
-      return update(playlistId, { kind: "write", version: expected, order, editedAt });
+      return update(playlistId, { kind: "write", version: expected, order, editedAt, replaceIncomplete });
     } catch {
       return { kind: "unavailable" };
     }
@@ -271,6 +294,10 @@ export function checkpointStore(
     read,
     write,
     markIncomplete: (playlistId: string, version: Version) => update(playlistId, { kind: "stage", version }),
+    fence: (playlistId: string, version: Version, submission: CheckpointSubmission) =>
+      update(playlistId, { kind: "fence", version, submission }),
+    resolveSubmission: (playlistId: string, version: Version, saved: boolean) =>
+      update(playlistId, { kind: "resolved", version, saved }),
     deleteNow: (playlistId: string, version: Version) => update(playlistId, { kind: "delete", version }),
   };
 }

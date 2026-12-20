@@ -1,0 +1,30 @@
+.sh-checkpoint {
+  margin-block: .5rem 1rem;
+  padding-block: .5rem;
+  border-block-end: 1px solid var(--sh-border, #444);
+  font-size: .875rem;
+}
+.sh-checkpoint:empty {
+  display: none;
+}
+.sh-checkpoint p {
+  margin-block: .35rem;
+}
+.sh-checkpoint-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .25rem .75rem;
+}
+.sh-checkpoint summary {
+  display: list-item;
+  align-content: center;
+  min-height: 44px;
+  width: fit-content;
+  cursor: pointer;
+}
+.sh-checkpoint-order {
+  max-height: 12rem;
+  overflow: auto;
+  padding-inline-start: 2rem;
+}

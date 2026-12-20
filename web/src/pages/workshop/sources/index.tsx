@@ -139,21 +139,25 @@ function CombinedPage({
   useWorkshop(c);
   const accessConfirmed = c.accessConfirmed();
   const [source, setSource] = useState<SourcesController | null>(null),
-    [query] = useSearchParams(),
-    initialized = useRef(false);
+    [sourceReady, setSourceReady] = useState(false),
+    [query] = useSearchParams();
   useEffect(() => {
-    if (initialized.current) return;
-    initialized.current = true;
     const value = getSourcesController(c);
-    void value.initialize({ inboxHandoff: inbox });
     setSource(value);
+    const syncReady = () => {
+      const { pair, status, pending } = value.getSnapshot();
+      setSourceReady([pair.phase, status.phase, pending.phase].every(phase => phase === "ready"));
+    };
+    const unsubscribe = value.subscribe(syncReady);
+    void value.initialize({ inboxHandoff: inbox }).then(syncReady);
+    return () => { unsubscribe(); };
   }, [c, inbox]);
   const setup = query.get("setup");
   return source ? (
     <>
       {accessConfirmed && <SourceAnnouncements controller={c} />}
       {accessConfirmed && <SourceBootstrap controller={c} />}
-      <ToolsWorkshopPage controller={c} tools={allWorkshopTools}>
+      <ToolsWorkshopPage controller={c} tools={allWorkshopTools} checkpointReady={sourceReady}>
         {accessConfirmed && <RetainedRestorationTasks />}
         {inbox && <InboxDeepLink />}
         {!inbox && setup && ["raids", "archive", "rotation"].includes(setup) && (

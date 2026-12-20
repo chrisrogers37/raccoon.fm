@@ -1,0 +1,239 @@
+import {
+  checkpointStore, type BrowserProof, type CheckpointRead, type CheckpointSubmission,
+  type CheckpointVersion,
+} from "./checkpoint-store.ts";
+import type { WorkshopState } from "./types.ts";
+
+type Store = ReturnType<typeof checkpointStore>;
+type Entry = Extract<CheckpointRead, { version: CheckpointVersion }>;
+type View = {
+  mode: "checking" | "off" | "ready" | "kept" | "offer" | "review" | "warning";
+  message?: string;
+  entry?: Entry;
+  covered?: number;
+};
+const checking: View = { mode: "checking" };
+
+export const sameCheckpoint = (a: CheckpointVersion, b: CheckpointVersion) =>
+  a.activation === b.activation && a.playlist === b.playlist && a.revision === b.revision;
+
+export function createCheckpointSession(playlist: string, state: () => WorkshopState) {
+  const listeners = new Set<() => void>();
+  let view = checking;
+  let store: Store | null = null;
+  let version: CheckpointVersion | null = null;
+  let ownsVersion = false;
+  let retained = false;
+  let incomplete = false;
+  let replaceEarlier = false;
+  let queue = Promise.resolve();
+  let submission: { key: string; version: CheckpointVersion } | null = null;
+
+  const set = (next: View) => {
+    view = next;
+    listeners.forEach(fn => fn());
+  };
+  function warn(message: string) {
+    set({ mode: "warning", message, ...(view.entry && { entry: view.entry }) });
+  }
+  function afterWrites<T>(run: () => Promise<T>) {
+    const result = queue.then(run);
+    queue = result.then(() => {}, () => {});
+    return result;
+  }
+  function install(entry: Entry) {
+    version = entry.version;
+    retained = entry.kind !== "empty";
+    incomplete = entry.kind === "staged-only" ||
+      (entry.kind === "order" && entry.coverage === "incomplete");
+    if (entry.kind === "empty") {
+      ownsVersion = true;
+      set({ mode: "ready" });
+    } else {
+      ownsVersion = false;
+      set({ mode: entry.kind === "submission" ? "review" : "offer", entry });
+    }
+  }
+  async function read(active: Store, baseline = state().baseline, snapshot = state().baselineSnapshotId) {
+    return active.read(playlist, baseline, snapshot);
+  }
+  async function open(active: Store, enable = false) {
+    await afterWrites(async () => {
+      if (store !== active) return;
+      const consent = await (enable ? active.optIn() : active.visit());
+      if (store !== active) return;
+      if (consent.kind === "off") {
+        version = null;
+        ownsVersion = retained = incomplete = replaceEarlier = false;
+        set({ mode: "off" });
+        return;
+      }
+      if (consent.kind !== "enabled") {
+        warn("Browser storage is unavailable. Keep this tab open to retain your edits.");
+        return;
+      }
+      const entry = await read(active);
+      if (store !== active) return;
+      if (!("version" in entry)) {
+        warn("The saved browser order could not be checked. Check it again before saving.");
+        return;
+      }
+      if (ownsVersion && version && sameCheckpoint(version, entry.version)) {
+        if (submission || entry.kind === "submission") set({ mode: "review", entry });
+        else if (incomplete) warn("Only the earlier order is kept. Source changes stay in this tab.");
+        else if (retained) set({ mode: "kept", entry, ...(view.covered !== undefined && { covered: view.covered }) });
+        else set({ mode: "ready" });
+        return;
+      }
+      install(entry);
+    });
+  }
+  function connect(proof: BrowserProof, current: () => BrowserProof | null) {
+    const active = checkpointStore(proof, current);
+    store = active;
+    void open(active);
+    return () => {
+      if (store === active) store = null;
+    };
+  }
+  function enable() {
+    if (store) return open(store, true);
+  }
+  function recheck() {
+    if (store) return open(store);
+  }
+  function capture(clean: boolean, key?: string, unsupported = false) {
+    const active = store;
+    if (!active || !version || !ownsVersion || view.mode === "review") return;
+    const { baseline, working, baselineSnapshotId, staging, revision, sourceError } = state();
+    const mixed = unsupported || !!sourceError || staging.length > 0;
+    const focusSlot = key === undefined ? -1 : working.findIndex(row => row.key === key);
+    if (mixed) warn("Only the earlier order can be kept. Inbox and Archive changes stay in this tab.");
+    else if (!incomplete || replaceEarlier) set({ mode: "checking" });
+    void afterWrites(async () => {
+      if (store !== active || !version || !ownsVersion || (incomplete && !replaceEarlier)) return;
+      const result = clean && !mixed
+        ? await active.deleteNow(playlist, version)
+        : mixed ? await active.markIncomplete(playlist, version)
+          : await active.write(playlist, version, {
+            baseline, working, snapshot: baselineSnapshotId, staging, coverage: "complete",
+            ...(focusSlot >= 0 && { focusSlot }),
+          }, replaceEarlier);
+      if (result.kind === "committed") {
+        version = result.version;
+        retained = !clean || mixed;
+        incomplete = mixed;
+        replaceEarlier = false;
+        if (store !== active) return;
+        if (mixed) warn("Only the earlier order can be kept. Inbox and Archive changes stay in this tab.");
+        else if (clean) set({ mode: "ready" });
+        else set({ mode: "kept", covered: revision });
+        return;
+      }
+      if (result.kind === "invalid" && !mixed) {
+        const marked = await active.markIncomplete(playlist, version);
+        if (marked.kind === "committed") {
+          version = marked.version;
+          retained = incomplete = true;
+          replaceEarlier = false;
+          warn("These tracks could not be kept. The earlier browser order is preserved.");
+          return;
+        }
+      }
+      ownsVersion = false;
+      warn(result.kind === "conflict"
+        ? "Another tab changed the browser order. Your current changes are still in this tab."
+        : "This edit could not be kept on this browser. Your current changes are still in this tab.");
+    });
+  }
+  async function remove(expected: CheckpointVersion) {
+    const active = store;
+    return afterWrites(async () => {
+      if (!active || active !== store || !version || !sameCheckpoint(expected, version)) {
+        warn("The browser order changed. Check it again before deleting.");
+        return false;
+      }
+      const result = await active.deleteNow(playlist, expected);
+      if (active !== store) return false;
+      if (result.kind !== "committed") {
+        warn("The browser order could not be deleted. Check it again before deleting.");
+        return false;
+      }
+      install({ kind: "empty", version: result.version });
+      replaceEarlier = false;
+      return true;
+    });
+  }
+  function retire() {
+    const active = store;
+    void afterWrites(async () => {
+      if (!active || store !== active || !ownsVersion || !version || !retained || submission) return;
+      const result = await active.deleteNow(playlist, version);
+      if (result.kind === "committed") install({ kind: "empty", version: result.version });
+      else warn("The earlier browser order could not be removed.");
+    });
+  }
+  function adopt(entry: Extract<Entry, { kind: "order" }>, revision: number) {
+    ownsVersion = true;
+    replaceEarlier = entry.coverage === "incomplete";
+    set({ mode: "kept", entry, covered: revision });
+  }
+  async function verify(expected: CheckpointVersion) {
+    const active = store;
+    return afterWrites(async () => {
+      if (!active || store !== active || !version || !sameCheckpoint(expected, version)) return null;
+      const entry = await read(active);
+      return store === active && "version" in entry && sameCheckpoint(expected, entry.version) ? entry : null;
+    });
+  }
+  async function fence(key: string, body: unknown, valid: () => boolean) {
+    return afterWrites(async () => {
+      if (!valid()) return false;
+      if (view.mode === "off") return true;
+      const active = store;
+      if (!active || !version || !ownsVersion || submission) return false;
+      if (!retained) return true;
+      const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(body)));
+      if (!valid() || active !== store) return false;
+      const digest = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
+      const request = { key, digest };
+      const result = await active.fence(playlist, version, request);
+      if (result.kind !== "committed") {
+        warn("The browser order could not be protected. Check it before saving.");
+        return false;
+      }
+      version = result.version;
+      submission = { key: request.key, version };
+      set({ mode: "review", entry: { kind: "submission", version, submission: request } });
+      return true;
+    });
+  }
+  function resolve(key: string, saved: boolean) {
+    const active = store;
+    void afterWrites(async () => {
+      if (!active || active !== store) return;
+      const pending = submission ?? (view.entry?.kind === "submission"
+        ? { key: view.entry.submission.key, version: view.entry.version } : null);
+      if (pending?.key !== key) return;
+      const result = await active.resolveSubmission(playlist, pending.version, saved);
+      if (result.kind !== "committed") return;
+      submission = null;
+      version = result.version;
+      if (saved) install({ kind: "empty", version });
+      else {
+        const entry = await read(active);
+        if (active === store && "version" in entry) install(entry);
+      }
+    });
+  }
+  return {
+    connect, enable, recheck, capture, remove, retire, adopt, verify, fence, resolve,
+    deleteVersion: () => retained && view.entry?.kind !== "submission" ? version : null,
+    current: () => store !== null,
+    getSnapshot: () => view,
+    subscribe(fn: () => void) {
+      listeners.add(fn);
+      return () => { listeners.delete(fn); };
+    },
+  };
+}

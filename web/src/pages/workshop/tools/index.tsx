@@ -74,10 +74,12 @@ export function ToolsWorkshopPage({
   controller,
   tools = workshopTools,
   children,
+  checkpointReady,
 }: {
   controller: WorkshopController;
   tools?: readonly WorkshopTool[];
-  children?:ReactNode;
+  children?: ReactNode;
+  checkpointReady?: boolean | undefined;
 }) {
   const failed = useWorkshop(controller).phase === "error";
   useEffect(() => {
@@ -87,7 +89,7 @@ export function ToolsWorkshopPage({
   return (
     <>
       <LockBootstrapNotice controller={controller} />
-      <WorkshopPage controller={controller} tools={tools}>{children}</WorkshopPage>
+      <WorkshopPage controller={controller} tools={tools} checkpointReady={checkpointReady ?? true}>{children}</WorkshopPage>
     </>
   );
 }

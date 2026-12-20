@@ -591,6 +591,7 @@ export function createWorkshopSourcesFixtures(scenario: string) {
         success: true,
         representable: true,
         current_track_uris: current,
+        recovery_blocked: false,
         current_tracks: current.map((x) =>
           workshopTrack(Number(x.split(":")[2])),
         ),
