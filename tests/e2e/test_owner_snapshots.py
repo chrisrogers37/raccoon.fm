@@ -22,10 +22,10 @@ def test_snapshot_history(alice, fake, owner, surface, record_property):
         owner.apply(owner("snapshot create", playlist_ref=ref, description=description))
     saved, = alice.ok("get", PATH)["snapshots"]
     assert saved["trigger_description"] == description and saved["track_count"] == len(before)
-    record_property("owner.A12", "verified_result")
     path = f"/snapshots/{saved['id']}"
     viewed = alice.ok("get", path)["snapshot"]
     assert viewed["track_uris"] == before and viewed["snapshot_type"] == "manual"
+    record_property("owner.A12", "verified_result")
     if not web:
         row, = owner("snapshot list", playlist_ref=ref)["items"]
         assert row["track_count"] == len(before) and row["snapshot_type"] == "manual"

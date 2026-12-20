@@ -34,6 +34,8 @@ def test_sources(alice, fake, owner, surface, record_property):
     before = fake.playlists()
     initial = context(alice)
     assert not initial["sources"] and not initial["routines"] and not initial["collection"]
+    pins = f"/workshop/{TARGET}/locks"
+    assert alice.ok("get", pins)["locks"] == []
     web = surface == "web"
     proposal = {"routine": GRAPH, "changes": [{"op": "add_search_source", "query": "quiet"}],
                 "pin": {"position": 1, "action": "pin"}}
@@ -53,6 +55,7 @@ def test_sources(alice, fake, owner, surface, record_property):
     record_property("owner.S01", "verified_result")
     assert draft["proposed"]["saved_source_count"] == draft["proposed"]["active_pin_count"] == 1
     assert "link_collection" in draft["missing"] and context(alice) == initial
+    assert alice.ok("get", pins)["locks"] == []
     record_property("owner.S02", "verified_result")
     if web:
         save(alice, owner, {"op": "add_playlist_source", "playlist_id": SOURCE})
@@ -111,7 +114,9 @@ def test_assets(alice, fake, owner, surface, record_property):
         created, = {p["id"] for p in fake.playlists()} - old
         asset = fake.playlist(created)
         assert not asset["public"] and asset["owner"] == target["owner"]
-        if not web:
+        if web:
+            assert response["result"]["playlist"]["id"] == created
+        else:
             expected = owner("workshop get", playlist_ref=owner.playlist(created))
             assert expected["status"] == "ready" and expected["revision"]
             assert owner("workshop get", playlist_ref=result["asset_ref"]) == expected
@@ -136,8 +141,12 @@ def test_assets(alice, fake, owner, surface, record_property):
     assert view["archive"]["auto_archive_on_remove"] and not view["collection"]["drip_enabled"]
     record_property("owner.S12", "verified_result")
     flag = "value" if web else "auto_archive_on_remove"
-    save(alice, owner, {"op": "set_auto_archive", flag: False},
-         {"op": "set_drip", "drip_enabled": True, "drip_count": 5}, playlist_ref=ref)
+    previous = context(alice)["collection"]
+    save(alice, owner, {"op": "set_auto_archive", flag: False}, playlist_ref=ref)
+    changed = context(alice)
+    assert changed["archive"]["auto_archive_on_remove"] is False and changed["collection"] == previous
+    record_property("owner.S14", "verified_result")
+    save(alice, owner, {"op": "set_drip", "drip_enabled": True, "drip_count": 5}, playlist_ref=ref)
     interim = context(alice)
     assert interim["archive"]["auto_archive_on_remove"] is False
     assert interim["collection"]["drip_enabled"] and interim["collection"]["drip_count"] == 5
@@ -146,7 +155,6 @@ def test_assets(alice, fake, owner, surface, record_property):
     assert saved["collection"]["drip_enabled"] and saved["collection"]["drip_count"] == 7
     assert saved["archive"]["auto_archive_on_remove"] is False
     record_property("owner.S10", "verified_result")
-    record_property("owner.S14", "verified_result")
     save(alice, owner, {"op": "unlink_collection"}, playlist_ref=ref)
     unlinked = context(alice)
     assert unlinked["collection"] is None and unlinked["archive"] == saved["archive"]

@@ -119,7 +119,7 @@ def test_generated_artifacts_and_closed_requests_match_the_server():
 @pytest.mark.parametrize("surface, resource, at_lock", [
     (surface, resource, at_lock)
     for surface in ("web", "cli", "mcp")
-    for resource in ("history", "latest", "activity", "recent", "run", "status")
+    for resource in ("history", "latest", "activity", "recent", "run", "status", "graph")
     if (surface, resource) != ("cli", "status")  # The CLI only exposes the expanded run projection.
     for at_lock in ([False] if surface == "web" else [False, True])
 ])
@@ -143,7 +143,21 @@ def test_withdrawal_committed_during_history_read(postgres_app, surface, resourc
         engine = db.engine
         routine = saved(db.session.get(Workspace, wid), TARGET)
         sid, ref = routine.id, _args(routine)["routine_ref"]
-        if receipt:
+        if resource == "graph":
+            from raccoon.models.routine_graph import RoutineGraphNodeRun, RoutineGraphRun
+            from tests.services.test_routine_graph_activation import NOW, accept, diamond
+
+            ws = db.session.get(Workspace, wid)
+            plan, bindings, _ = diamond(ws)
+            graph = accept(ws, plan, bindings)
+            args = {"graph_ref": agent_read.make_ref("graph", wid, graph.id)}
+            slot = RoutineGraphRun(graph_id=graph.id, scheduled_for=NOW, state="blocked")
+            db.session.add(slot)
+            db.session.flush()
+            marker = "upstream_failed"
+            db.session.add(RoutineGraphNodeRun(run_id=slot.id, node_id=2, state="blocked", reason=marker))
+            db.session.commit()
+        elif receipt:
             operation_id = add_run(wid, kind="schedule_run", schedule_id=sid, origin="manual")
             run_ref = agent_read.make_ref("run", wid, operation_id)
             marker = "SENTINELID" if surface == "web" else run_ref
@@ -167,17 +181,20 @@ def test_withdrawal_committed_during_history_read(postgres_app, surface, resourc
 
     def read():
         if surface == "web":
+            if resource == "graph":
+                return browser.post("/api/owner/web/v1/graphs/history", json=args).json
             with serving(SetupSpotify(owner="owner-a")):
                 return browser.get(f"/api/{web_path}").json
         if surface == "cli":
             path = {"activity": "activity/list", "recent": "activity/recent",
-                    "run": "operations/get"}.get(resource, f"routines/{resource}")
+                    "run": "operations/get", "graph": "graphs/history"}.get(resource, f"routines/{resource}")
             return postgres_app.test_client().post(
                 f"/api/owner/v1/{path}", json=args,
                 headers={"Authorization": f"Bearer {auth['access_token']}"},
             ).json
-        name = {"activity": "list_activity", "recent": "list_recent_activity", "run": "get_run",
-                "status": "get_operation_status"}.get(resource, f"list_routine_{resource}")
+        names = {"activity": "list_activity", "recent": "list_recent_activity", "run": "get_run",
+                 "status": "get_operation_status", "graph": "list_graph_history"}
+        name = names.get(resource, f"list_routine_{resource}")
         return call(postgres_app, token, name, args)
 
     assert marker in json.dumps(read())
@@ -193,7 +210,9 @@ def test_withdrawal_committed_during_history_read(postgres_app, surface, resourc
 
     def before_query(conn, cursor, statement, *args):
         column = "journal" if receipt else "result_json"
-        if statement.lstrip().startswith("SELECT") and "job_executions" in statement and column in statement:
+        target = ("routine_graph_node_runs" in statement if resource == "graph"
+                  else "job_executions" in statement and column in statement)
+        if statement.lstrip().startswith("SELECT") and target:
             withdraw()
 
     if at_lock:
@@ -213,7 +232,7 @@ def test_withdrawal_committed_during_history_read(postgres_app, surface, resourc
         finally:
             event.remove(engine, "before_cursor_execute", before_query)
     assert withdrawn and marker not in json.dumps(result)
-    if surface == "web":
+    if surface == "web" and resource != "graph":
         assert result["error_code"] == "session_changed"
     else:
         assert result["error"] == {"code": "unavailable", "retryable": True}

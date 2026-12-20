@@ -218,6 +218,7 @@ def test_cleanup(alice, fake, owner, surface, connection, owner_cli, monkeypatch
     path = f"/operations/{operation}/cleanup"
     saved = fake.playlist(TARGET)
     archive = fake.playlist(ARCHIVE)
+    old = _executions()
     if web:
         task, = alice.ok("get", path)["items"]
     else:
@@ -229,7 +230,6 @@ def test_cleanup(alice, fake, owner, surface, connection, owner_cli, monkeypatch
             return alice.ok("post", path + "/review", json=lookup)["review"]
         return owner("cleanup inspect", **lookup)
 
-    old = _executions()
     view = inspect()
     assert view["kind"] == "return" and view["matching_source_count"] == 1
     assert view["status"] == "ready" and view["retry_allowed"] and not view["target_write"]

@@ -11,6 +11,7 @@ from playwright.sync_api import expect
 from tests.e2e.conftest import APP, App
 from tests.e2e.owner_clients import SURFACES, authorize
 from tests.e2e.test_agent_writes import TARGET
+from tests.e2e.test_live_operation_outcomes import _registration
 from tests.e2e.test_pages import Visit
 from tests.e2e.test_pages import browser as browser
 from tests.e2e.test_queued_routine_operations import _executions
@@ -137,9 +138,11 @@ def test_settings_and_email(owner, alice, surface, record_property):
 @SURFACES
 def test_pause_retains_schedule(owner, alice, surface, record_property):
     sid = create_routine(alice, TARGET)["id"]
+    timer = _registration(sid)
     before = owner.cli("routine get", schedule_id=sid)
     original, = alice.ok("get", "/routines")["routines"]
-    assert before["enabled"]
+    assert before["enabled"] and before["next_run_at"]
+    assert datetime.fromisoformat(before["next_run_at"]) == datetime.fromisoformat(timer["next_run_at"])
     for desired in (True, False):
         state = owner.mcp("account get")
         if surface == "web":
@@ -155,8 +158,11 @@ def test_pause_retains_schedule(owner, alice, surface, record_property):
         row, = alice.ok("get", "/routines")["routines"]
         assert row["schedule"]["is_enabled"] and row["schedule_id"] == sid
         assert row["definition"] == original["definition"] and row["definition"]["schedule_value"] == "daily"
+        if not desired:
+            assert _registration(sid) == timer
         current = owner.cli("routine get", schedule_id=sid)
         assert current == owner.mcp("routine get", schedule_id=sid)
+        assert current["next_run_at"] == (None if desired else before["next_run_at"])
         assert current["revision"] == before["revision"] and current["timing"] == before["timing"]
     assert owner.cli("routine get", schedule_id=sid)["enabled"]
     assert not _executions()
@@ -278,7 +284,7 @@ def test_private_settings_decisions(owner, alice, fake, connection, surface, rec
         assert review["command"] == command and review["source"] == source and review["options"] == options
         if "grant_ref" in options:
             assert review["audience"] == ("cli" if journey == "C23" else "mcp")
-        if journey != "C22":
+        if journey not in ("C22", "C25"):
             record_property("owner." + journey, "owner_handoff")
 
     restore = (owner.mcp("account change", action="restore") if surface == "web"
@@ -307,6 +313,7 @@ def test_private_settings_decisions(owner, alice, fake, connection, surface, rec
     after = alice.ok("get", "/activity/email")
     assert after["recipient"] == address and after["pending"] == email["pending"]
     assert not _executions()
+    record_property("owner.C25", "owner_handoff")
 
     if review_page:
         review_page.goto(permission_url)
