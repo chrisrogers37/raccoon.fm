@@ -1826,6 +1826,7 @@ test("numeric group exits an armed range when its anchor becomes held", async ({
   await fresh;
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
+  await expect(button("Playlist tools")).toBeFocused();
   await button("Cancel").focus();
   await expect(button("Cancel")).toBeFocused();
   releaseLocks();
