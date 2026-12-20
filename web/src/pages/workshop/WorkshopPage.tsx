@@ -129,6 +129,7 @@ export function WorkshopPage({
     return () => { panelStack.current = null; };
   }, [tasks.stack]);
   const switchDestination = useRef<PlaylistDestination | null>(null);
+  const parkedRevision = useRef<number | null>(null);
   const reviewedDestination = useRef<{
     reviewId: number;
     playlist: PlaylistDestination;
@@ -158,6 +159,9 @@ export function WorkshopPage({
   useEffect(() => {
     if (c.getSnapshot().phase === "idle") void c.load();
     return () => {
+      const revision = parkedRevision.current;
+      parkedRevision.current = null;
+      if (revision !== null) c.parkCoveredDraft(revision);
       c.clearSelection();
       c.clearOrderUndo();
     };
@@ -344,13 +348,18 @@ export function WorkshopPage({
   const navigateDecision = useCallback(async () => {
     const destination = switchDestination.current ?? undefined;
     switchDestination.current = null;
+    parkedRevision.current = null;
     if (!c.accessConfirmed()) return true;
     if (c.hasUnresolvedReceipt() || c.hasRetainedSourceWork()) {
       const choice = await handlers.current.ask("leave this playlist", true);
       if (choice === "review") handlers.current.openResults();
       return choice === "discard";
     }
-    if (await c.checkpoints.canLeave(c.getSnapshot().revision)) return true;
+    const revision = c.getSnapshot().revision;
+    if (await c.checkpoints.canLeave(revision)) {
+      parkedRevision.current = revision;
+      return true;
+    }
     return resolveDraft(destination ? "switch playlists" : "leave this playlist", destination);
   }, [c, resolveDraft]);
   useNavigationBlocker(

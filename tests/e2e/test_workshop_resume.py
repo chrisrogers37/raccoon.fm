@@ -423,9 +423,13 @@ def test_workshop_switch_keeps_a_covered_browser_draft(fake, recovery_browser, r
         page.locator(f".sh-picker-choice a[href='/workshop/{OTHER_PLAYLIST}']").click()
         expect(page).to_have_url(f"{APP}/workshop/{OTHER_PLAYLIST}")
 
-        page = visit.context.new_page()
-        page.goto(WORKSHOP)
-        page.get_by_role("button", name="Resume draft", exact=True).click()
+        page.go_back()
+        expect(page).to_have_url(WORKSHOP)
+        resume = page.get_by_role("button", name="Resume draft", exact=True)
+        expect(resume).to_be_enabled()
+        assert _uris(page) == baseline
+        with page.expect_response(lambda response: response.url == APP + CURRENT):
+            resume.click()
         expect(draft_rows(page).first.locator("[data-row-actions]")).to_be_focused()
         assert _uris(page) == desired and fake.uris(TARGET) == baseline
         record_property("fake_spotify_write_attempts", len(_writes(fake, cursor)))

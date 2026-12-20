@@ -1656,6 +1656,20 @@ export function createWorkshopController(
     checkpoints.retire();
     return true;
   }
+  function parkCoveredDraft(revision: number) {
+    if (publishing || !accessConfirmed() || state.revision !== revision || state.staging.length ||
+        hasUnresolvedReceipt() || hasRetainedSourceWork()) return;
+    currentReadGeneration++;
+    checkpoints.releaseEditor();
+    update({
+      phase: "idle",
+      working: state.baseline,
+      revision: revision + 1,
+      review: null,
+      observation: null,
+      notice: "",
+    });
+  }
   function discardLocal() {
     if (publishing || !authenticated()) return false;
     if (
@@ -2014,6 +2028,7 @@ export function createWorkshopController(
     invalidateBaselineSnapshot,
     adoptCurrent,
     discardLocal,
+    parkCoveredDraft,
     registerSourceCoordinator,
     claim,
     loadDrafts,

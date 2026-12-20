@@ -83,6 +83,10 @@ export function createCheckpointSession(
   function warn(message: string, preferenceOnly = false) {
     set({ mode: "warning", message, preferenceOnly, ...(view.entry && { entry: view.entry }) });
   }
+  function storageUnavailable() {
+    set({ mode: "warning", message: "Browser storage is unavailable. Keep this tab open to retain your edits.",
+      preferenceOnly: !holdsDraft(), storageUnavailable: true });
+  }
   function afterWrites<T>(run: () => Promise<T>) {
     const result = queue.then(run);
     queue = result.then(() => {}, () => {});
@@ -146,8 +150,7 @@ export function createCheckpointSession(
       }
       if (consent.kind !== "enabled") {
         setAuthorityPending(false);
-        set({ mode: "warning", message: "Browser storage is unavailable. Keep this tab open to retain your edits.",
-          preferenceOnly: !holdsDraft(), storageUnavailable: true });
+        storageUnavailable();
         return;
       }
       enabled = true;
@@ -271,6 +274,10 @@ export function createCheckpointSession(
       return true;
     });
   }
+  function releaseEditor() {
+    ownsVersion = replaceEarlier = false;
+    set(checking);
+  }
   function retire() {
     const active = store;
     void afterWrites(async () => {
@@ -301,9 +308,15 @@ export function createCheckpointSession(
       if (!valid()) return false;
       if (authorityPending) return false;
       const active = store;
-      const verifyWithoutStorage = async (probe: Store) =>
-        !holdsDraft() && await verifySave("unavailable-storage") &&
-        valid() && !authorityPending && probe === (store ?? consentProbe);
+      const verifyWithoutStorage = async (probe: Store) => {
+        if (holdsDraft()) return false;
+        if (!view.storageUnavailable) {
+          storageUnavailable();
+          return false;
+        }
+        return await verifySave("unavailable-storage") &&
+          valid() && !authorityPending && probe === (store ?? consentProbe);
+      };
       // Another tab may have enabled recovery since this editor checked.
       // Broadcast is only a view notification, never proof that a slot is empty.
       if (!enabled) {
@@ -410,7 +423,7 @@ export function createCheckpointSession(
     });
   }
   return {
-    connect, suspendAuthority, inspectUnverifiedAuthority, enable, recheck, capture, remove, retire, adopt, verify, fence, resolve,
+    connect, suspendAuthority, inspectUnverifiedAuthority, enable, recheck, capture, remove, retire, releaseEditor, adopt, verify, fence, resolve,
     awaitingAuthority: () => editsPaused,
     deleteVersion: () => retained && view.entry?.kind !== "submission" &&
       (ownsVersion || view.mode === "offer") ? version : null,

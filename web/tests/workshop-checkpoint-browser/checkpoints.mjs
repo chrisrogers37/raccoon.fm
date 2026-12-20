@@ -603,12 +603,12 @@ test("storage loss after consent protects a witnessed copy and allows a witnesse
     assert.deepEqual(await page.evaluate(async () => {
       Object.defineProperty(window, "indexedDB", { value: undefined });
       const calls = [];
-      const allowed = await fenceEditor("probe", async reason => {
-        calls.push(reason);
-        return true;
-      });
-      return { allowed, calls };
-    }), { allowed: !kept, calls: kept ? [] : ["unavailable-storage"] });
+      const verify = async reason => { calls.push(reason); return true; };
+      const first = await fenceEditor("first-probe", verify);
+      const warned = editor.getSnapshot().storageUnavailable === true;
+      const retry = await fenceEditor("retry-probe", verify);
+      return { first, warned, retry, calls };
+    }), { first: false, warned: !kept, retry: !kept, calls: kept ? [] : ["unavailable-storage"] });
   }
 });
 
