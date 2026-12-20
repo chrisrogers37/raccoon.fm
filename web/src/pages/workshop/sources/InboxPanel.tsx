@@ -28,6 +28,7 @@ export function InboxPanel(context: WorkshopToolContext) {
     staged = state.stagedPending.length > 0,
     awaitingUpdate = workshop.retainedSourceWork.some((work) => work.kind === "raid_promotion"),
     reviewed = staged || awaitingUpdate,
+    showActionHelp = !reviewed || pending.length > 0,
     link = state.status.value?.raid_link,
     drip = state.status.value?.drip_count_range,
     canDraft = c.permission("draft");
@@ -82,10 +83,10 @@ export function InboxPanel(context: WorkshopToolContext) {
           <p>
             {staged
               ? "Reviewed finds stay pending until Workshop saves the playlist, finishes any collection cleanup and updates the Inbox."
-              : (!awaitingUpdate || pending.length > 0) && "Add to draft is local until Review & save."}
+              : showActionHelp && "Add to draft is local until Review & save."}
             {awaitingUpdate &&
               " Workshop hasn’t confirmed the Inbox update. See Saved source work below."}
-            {(!reviewed || pending.length > 0) &&
+            {showActionHelp &&
               " Dismiss now confirms inbox removal first, then attempts cleanup of its captured collection."}
           </p>
         </div>

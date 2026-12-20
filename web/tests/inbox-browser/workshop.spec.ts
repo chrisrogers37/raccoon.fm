@@ -13,7 +13,7 @@ import {
   test,
 } from "./fixtures";
 import type { Page } from "@playwright/test";
-import { workshopContext, workshopTrack } from "../../src/fixtures/workshop";
+import { createWorkshopFixtures, workshopContext, workshopTrack } from "../../src/fixtures/workshop";
 
 const heading = (page: Page, name: string) =>
   page.getByRole("heading", { name, exact: true });
@@ -227,23 +227,23 @@ for (const added of [6, 0]) {
   });
 }
 
-for (const interrupted of ["a lost reply", "an unknown Inbox update"]) {
+for (const [interrupted, linked] of [
+  ["a lost reply", false],
+  ["an unknown Inbox update", true],
+] as const) {
   test(`retained finds stay separate from the review count after ${interrupted}`, async ({
     page, backend,
   }) => {
     backend.rows = [pending("target", 1, "First Light")];
-    const linked = interrupted === "an unknown Inbox update";
     const raid = linked ? {
       id: "collection", name: "Collected discoveries",
       snapshot_id: "collection-1", baseline_track_uris: [workshopTrack(1).uri],
     } : null;
     if (!linked) {
-      await page.route("**/api/playlist/target/raid-status", (route) => route.fulfill({
-        json: { success: true, raid_status: {
-          sources: [], raid_link: null, source_count: 0, max_sources: 10,
-          raid_count_range: [1, 100], drip_count_range: [1, 50],
-        } },
-      }));
+      const unlinked = createWorkshopFixtures("workshop-happy");
+      await page.route("**/api/playlist/target/raid-status", async (route) =>
+        fulfill(route, (await unlinked("/api/playlist/target/raid-status", "GET"))!),
+      );
     }
     await page.route("**/api/workshop/target/source-context?*", (route) => route.fulfill({
       json: { success: true, target: { id: "target", name: evening }, raid, archive: null },
