@@ -84,7 +84,7 @@ Through 100 tracks the worker uses in-place moves or verifies that nothing needs
 
 ## Workshop, receipts and source recovery
 
-Catalog and external playlist results identify individual occurrences. **Add to draft** and **Add missing tracks to draft** skip tracks already present. **Add another copy** explicitly stages one more occurrence, matching a selected `add` edit in a CLI or MCP draft. An imported occurrence carries its source date for draft sorting even when its URI matches a live track. Saving a membership change still requires a separate review.
+Catalog and external playlist results identify individual occurrences. **Add to draft** and **Add missing tracks to draft** skip tracks already present. **Add another copy** explicitly stages one more occurrence, matching a selected `add` edit in a CLI or MCP draft. An imported occurrence carries its source date for draft sorting even when its URI matches a live track. A single import rechecks the selected slot against the source revision. Bulk imports recheck the listing. Resuming an order-only copy cannot recover all source details. The browser asks the owner to add those tracks again before sorting by date or album. Artist Spacing can use the primary artist if a named draft retained it. Saving a membership change still requires a separate review.
 
 An external playlist page counts provider slots. Missing, restricted, relinked or unplayable tracks, local files and episodes leave gaps in the returned positions. Follow `next_cursor` even if a page contains no selectable tracks. Staging rechecks the chosen position, track and date. Live playlist orders and archive returns still require a complete supported window.
 

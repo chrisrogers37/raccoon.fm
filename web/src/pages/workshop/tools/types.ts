@@ -36,13 +36,14 @@ export interface PlaylistChoice {
   image_url: string | null;
   total_tracks: number | null;
 }
-export type ExternalIntent = { url: string } | { query: string };
+export type ExternalIntent = { url: string; source_position?: number; source_revision?: string } | { query: string };
 export type ExternalResult =
   | {
       mode: "tracks";
       playlist: ExternalPlaylist;
       tracks: WorkshopTrack[];
       sourcePositions?: (number | null)[];
+      sourceRevision?: string;
     }
   | {
       mode: "restricted";

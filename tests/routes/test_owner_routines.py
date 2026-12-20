@@ -351,7 +351,7 @@ def test_pre_upgrade_history_cursor_finishes_in_original_id_order(agent):
     assert fresh["items"][0]["accepted_at"] == agent_read.utc_text(rows[0].started_at)
 
 
-@pytest.mark.parametrize("skipped,count", [(True, 100), (False, 130)])
+@pytest.mark.parametrize("skipped,count", [(True, 160), (False, 130)])
 def test_latest_retains_original_budget_for_grandfathered_routines(agent, cli, monkeypatch, skipped, count):
     token = _token(agent)
     due = datetime(2026, 1, 2, 23, tzinfo=timezone.utc)
@@ -376,6 +376,9 @@ def test_latest_retains_original_budget_for_grandfathered_routines(agent, cli, m
     # The pre-upgrade projection must still fit its original budget, down to the last byte.
     original = deepcopy(listing)
     for row in original["items"]:
+        if skipped:
+            assert row["latest"]["trigger"] == "scheduler"
+            row["latest"]["trigger"] = "unknown"  # History-only skips originally had no recognized origin.
         del row["latest"]["scheduled_skip"]
         del row["latest"]["outcome"]
     encoded = json.dumps({"ok": True, "data": original}, separators=(",", ":"))
@@ -383,6 +386,43 @@ def test_latest_retains_original_budget_for_grandfathered_routines(agent, cli, m
     monkeypatch.setattr(agent_read, "MAX_RESPONSE_BYTES", len(encoded))
     assert call(agent.queued.app, token, "list_routine_latest", {})["data"] == listing
     monkeypatch.setattr(agent_read, "MAX_RESPONSE_BYTES", len(encoded) - 1)
+    assert call(agent.queued.app, token, "list_routine_latest", {})["error"]["code"] == "unavailable"
+
+
+def test_latest_mixed_legacy_projection_at_the_original_limit(agent, cli, monkeypatch):
+    token = _token(agent)
+    due = datetime(2026, 1, 2, 23, tzinfo=timezone.utc)
+    for kind in ["manual"] * 135 + ["skip"] * 3 + ["none"] * 3 + ["rollback"]:
+        routine = _friday(agent)
+        if kind == "none":
+            continue
+        facts = {
+            "manual": {"kind": "schedule_run", "state": "succeeded", "status": "success",
+                       "admitted_at": due, "payload": {"command": {"triggered_by": "manual"}}},
+            "skip": {"status": "skipped", "result_json": {"metadata": {"triggered_by": "scheduler"}}},
+            "rollback": {"status": "failed_rolled_back"},
+        }[kind]
+        db.session.add(JobExecution(
+            workspace_id=routine.workspace_id, schedule_id=routine.id, started_at=due, completed_at=due, **facts,
+        ))
+    db.session.commit()
+    listing = call(agent.queued.app, token, "list_routine_latest", {})["data"]
+    assert listing == cli("routine", "latest") and len(listing["items"]) == 142
+    assert listing["items"][-1]["latest"]["state"] == "rolled_back"
+    original = deepcopy(listing)
+    for row in original["items"]:
+        if not (item := row["latest"]):
+            continue
+        del item["scheduled_skip"], item["outcome"]
+        if not item["run_ref"]:
+            item["trigger"] = "unknown"
+            if item["state"] == "rolled_back":
+                item["state"] = "unknown"
+    size = len(json.dumps({"ok": True, "data": original}, separators=(",", ":")))
+    assert size <= agent_read.MAX_RESPONSE_BYTES
+    monkeypatch.setattr(agent_read, "MAX_RESPONSE_BYTES", size)
+    assert call(agent.queued.app, token, "list_routine_latest", {})["data"] == listing
+    monkeypatch.setattr(agent_read, "MAX_RESPONSE_BYTES", size - 1)
     assert call(agent.queued.app, token, "list_routine_latest", {})["error"]["code"] == "unavailable"
 
 

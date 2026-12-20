@@ -304,6 +304,9 @@ class WorkshopSearchRequest(BaseModel):
 class ExternalPlaylistRequest(BaseModel):
     """Schema for loading an external playlist by URL or search query."""
 
+    source_position: int | None = Field(default=None, strict=True, ge=1, le=MAX_PLAYLIST_TRACKS)
+    source_revision: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
     url: Optional[str] = Field(
         default=None,
         description="Spotify playlist URL, URI, or ID",
@@ -336,6 +339,9 @@ class ExternalPlaylistRequest(BaseModel):
 
     def model_post_init(self, __context) -> None:
         """Ensure exactly one of url or query is provided."""
+        if self.source_position is not None or self.source_revision is not None:
+            if not self.url or not self.source_position or not self.source_revision:
+                raise ValueError("Recheck a source position with its playlist and revision.")
         if not self.url and not self.query:
             raise ValueError("Either 'url' or 'query' must be provided")
         if self.url and self.query:

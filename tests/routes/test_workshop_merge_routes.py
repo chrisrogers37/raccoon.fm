@@ -280,7 +280,7 @@ class TestSourcePlaylistLoading:
         mock_auth.assert_called_once_with()
         mock_get_db_workspace.assert_called_once_with()
         mock_playlist_svc.assert_called_once_with(mock_auth.return_value)
-        mock_ps_instance.get_playlist.assert_called_once_with(source_id, import_for="user123")
+        mock_ps_instance.get_playlist.assert_called_once_with(source_id, import_for="user123", source_position=None)
 
         data = response.get_json()
         assert data["success"] is True

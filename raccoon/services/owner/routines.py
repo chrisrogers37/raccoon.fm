@@ -194,6 +194,14 @@ def _history_item(workspace_id, row, origin, skip_code):
     )
 
 
+class LatestPage(dict):
+    """Track the exact increase in existing fields without adding private facts to the wire."""
+
+    def __init__(self, data, projection_growth):
+        super().__init__(data)
+        self.projection_growth = projection_growth
+
+
 def list_routine_latest(context, arguments):
     query = parse(LatestRequest, arguments)
     access = history_access.snapshot(context)
@@ -201,14 +209,26 @@ def list_routine_latest(context, arguments):
         raise agent_read.ToolError("unavailable")
     target = _playlist_filter(context, query)
 
+    growth = 0
+
     def project(row):
-        return _history_item(access.id, row, *routine_history_facts(row)).model_dump()
+        nonlocal growth
+        current = _history_item(access.id, row, *routine_history_facts(row)).model_dump()
+        # Before the new history projection, origin came solely from admission.
+        # A history-only rollback had no known state. Other fields retain their wire sizes.
+        command = row.payload.get("command") if isinstance(row.payload, dict) else None
+        admitted = command.get("triggered_by") if isinstance(command, dict) else None
+        previous_trigger = routine_origin(row, admitted) or "unknown"
+        previous_state = ("unknown" if not row.state and row.status == "failed_rolled_back" else current["state"])
+        growth += len(current["trigger"]) - len(previous_trigger) + len(current["state"]) - len(previous_state)
+        return current
 
     rows = SchedulerService.get_latest_executions(access.id, target, project=project)
-    return history_access.checked(context, access, LatestResults(items=[
+    page = history_access.checked(context, access, LatestResults(items=[
         LatestItem(routine_ref=agent_read.make_ref("routine", access.id, key), latest=value)
         for key, value in sorted(rows.items())
     ]))
+    return LatestPage(page, growth)
 
 
 def list_routine_history(context, arguments):
