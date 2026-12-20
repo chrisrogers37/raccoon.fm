@@ -2,14 +2,14 @@
 
 import secrets
 import struct
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import cache
 from zoneinfo import available_timezones
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from pydantic import ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import func, select, tuple_
 
 from raccoon.enums import JOB_STEPS, JobType
 from raccoon.models.db import JobExecution, db
@@ -31,10 +31,18 @@ from raccoon.schemas.owner.routines import (
 )
 from raccoon.services import agent_playlist_targets as targets
 from raccoon.services import agent_read, signed_digest
+from raccoon.services.execution_result_service import operation_available, run_outcome, scheduled_skip
 from raccoon.services.live_review_bindings import fingerprint
+from raccoon.services.owner import history_access
 from raccoon.services.routine_activation_service import schedule_payloads
 from raccoon.services.routine_policy import check_timing
-from raccoon.services.scheduler_service import SchedulerService
+from raccoon.services.scheduler_service import (
+    EXECUTION_ORDER,
+    EXECUTION_TIME,
+    SchedulerService,
+    routine_history_facts,
+    routine_origin,
+)
 from raccoon.services.workspace_control import read_control
 from raccoon.shuffle_algorithms.registry import ShuffleRegistry
 
@@ -63,20 +71,25 @@ def _page_key(context, query, control):
     }).encode()
 
 
-def _page_bounds(query, key, maximum):
+def _page_bounds(query, key, maximum, *, timed=False):
     if query.cursor is None:
-        return 0, maximum
+        return (0, maximum, None) if timed else (0, maximum)
     try:
         raw = agent_read._unb64(query.cursor)
         body = AESGCM(signed_digest.key(_CURSOR)).decrypt(raw[:12], raw[12:], key)
+        if timed:
+            last, maximum, micros = struct.unpack(">QQq", body)
+            return last, maximum, agent_read._EPOCH + timedelta(microseconds=micros)
         return struct.unpack(">QQ", body)
-    except (InvalidTag, ValueError, struct.error):
+    except (InvalidTag, ValueError, OverflowError, struct.error):
         raise agent_read.ToolError("invalid_cursor") from None
 
 
-def _next_cursor(key, last, maximum):
+def _next_cursor(key, last, maximum, *, at=None):
     nonce = secrets.token_bytes(12)
     body = struct.pack(">QQ", last, maximum)
+    if at is not None:
+        body += struct.pack(">q", agent_read._micros(at))
     return agent_read._b64(nonce + AESGCM(signed_digest.key(_CURSOR)).encrypt(nonce, body, key))
 
 
@@ -170,63 +183,97 @@ def get_routine(context, arguments):
     raise agent_read.ToolError("not_found")
 
 
-def _trigger(scheduled_for, origin):
-    if scheduled_for is not None or origin == "scheduler":
-        return "scheduler"
-    return "manual" if origin == "manual" else "unknown"
-
-
-def _history_item(workspace_id, row, origin):
-    state = row.state or agent_read._legacy_state(row.status)
+def _history_item(workspace_id, row, origin, skip_code):
     return HistoryItem(
-        run_ref=agent_read.make_ref("run", workspace_id, row.id) if row.kind and row.state else None,
-        state=state if state in agent_read.STATES else "unknown", trigger=_trigger(row.scheduled_for, origin),
+        scheduled_skip=scheduled_skip(row.status, skip_code, agent_read.utc_text(row.started_at)),
+        run_ref=agent_read.make_ref("run", workspace_id, row.id) if operation_available(row) else None,
+        outcome=run_outcome(row.state, row.status),
+        state=agent_read.public_run_state(row.state, row.status), trigger=origin or "unknown",
         accepted_at=agent_read.utc_text(row.admitted_at or row.started_at),
         completed_at=agent_read.utc_text(row.completed_at),
     )
 
 
+class LatestPage(dict):
+    """Track the exact increase in existing fields without adding private facts to the wire."""
+
+    def __init__(self, data, projection_growth):
+        super().__init__(data)
+        self.projection_growth = projection_growth
+
+
 def list_routine_latest(context, arguments):
     query = parse(LatestRequest, arguments)
-    workspace = agent_read._workspace(context.workspace_id)
-    if not agent_read._spotify_visible(workspace):
+    access = history_access.snapshot(context)
+    if not access.history_visible:
         raise agent_read.ToolError("unavailable")
     target = _playlist_filter(context, query)
 
-    def project(row):
-        command = (row.payload or {}).get("command") or {}
-        return _history_item(workspace.id, row, command.get("triggered_by")).model_dump()
+    growth = 0
 
-    rows = SchedulerService.get_latest_executions(workspace.id, target, project=project)
-    return LatestResults(items=[
-        LatestItem(routine_ref=agent_read.make_ref("routine", workspace.id, key), latest=value)
+    def project(row):
+        nonlocal growth
+        current = _history_item(access.id, row, *routine_history_facts(row)).model_dump()
+        # Before the new history projection, origin came solely from admission.
+        # A history-only rollback had no known state. Other fields retain their wire sizes.
+        command = row.payload.get("command") if isinstance(row.payload, dict) else None
+        admitted = command.get("triggered_by") if isinstance(command, dict) else None
+        previous_trigger = routine_origin(row, admitted) or "unknown"
+        previous_state = ("unknown" if not row.state and row.status == "failed_rolled_back" else current["state"])
+        growth += len(current["trigger"]) - len(previous_trigger) + len(current["state"]) - len(previous_state)
+        return current
+
+    rows = SchedulerService.get_latest_executions(access.id, target, project=project)
+    page = history_access.checked(context, access, LatestResults(items=[
+        LatestItem(routine_ref=agent_read.make_ref("routine", access.id, key), latest=value)
         for key, value in sorted(rows.items())
-    ]).model_dump(mode="json")
+    ]))
+    return LatestPage(page, growth)
 
 
 def list_routine_history(context, arguments):
     query = parse(RoutineHistory, arguments)
+    access = history_access.snapshot(context)
     item = get_routine(context, {"routine_ref": query.routine_ref})
-    workspace = agent_read._workspace(context.workspace_id)
     control = read_control(db.session, context.workspace_id)
-    key = _page_key(context, query, control)
+    legacy_key = _page_key(context, query, control)
+    key = legacy_key + b":execution-time"
     filters = [JobExecution.workspace_id == context.workspace_id, JobExecution.schedule_id == item["schedule_id"]]
-    if not agent_read._spotify_visible(workspace):
+    if not access.history_visible:
         filters.append(agent_read._reduced_visible())
     statement = select(
         JobExecution.id, JobExecution.kind, JobExecution.status, JobExecution.state, JobExecution.started_at,
         JobExecution.admitted_at, JobExecution.completed_at, JobExecution.scheduled_for,
         agent_read._COMMAND_ORIGIN.label("origin"),
+        JobExecution.result_json["schedule_skip_code"].as_string().label("skip_code"),
+        JobExecution.result_json["metadata"]["triggered_by"].as_string().label("recorded_origin"),
     ).where(*filters)
     highest = db.session.scalar(select(func.max(JobExecution.id)).where(*filters)) or 0
-    before, maximum = _page_bounds(query, key, highest)
-    if before:
+    # A history-only skip may be pruned before the next page is requested.
+    # Keep authenticated pre-upgrade traversals in their original ID order.
+    try:
+        before, maximum, boundary = _page_bounds(query, key, highest, timed=True)
+    except agent_read.ToolError as error:
+        if error.code != "invalid_cursor":
+            raise
+        before, maximum = _page_bounds(query, legacy_key, highest)
+        boundary = None
+    legacy = bool(before and boundary is None)
+    if legacy:
         statement = statement.where(JobExecution.id < before)
+    elif before:
+        statement = statement.where(tuple_(EXECUTION_TIME, JobExecution.id) < (boundary, before))
+    order = (JobExecution.id.desc(),) if legacy else EXECUTION_ORDER
     rows = db.session.execute(statement.where(JobExecution.id <= maximum)
-                              .order_by(JobExecution.id.desc()).limit(query.limit + 1)).all()
-    items = [_history_item(workspace.id, row, row.origin) for row in rows[:query.limit]]
-    cursor = _next_cursor(key, rows[query.limit - 1].id, maximum) if len(rows) > query.limit else None
-    return HistoryPage(items=items, next_cursor=cursor).model_dump(mode="json")
+                              .order_by(*order).limit(query.limit + 1)).all()
+    items = [_history_item(access.id, row, routine_origin(row, row.origin, row.recorded_origin), row.skip_code)
+             for row in rows[:query.limit]]
+    cursor = None
+    if len(rows) > query.limit:
+        last = rows[query.limit - 1]
+        cursor = (_next_cursor(legacy_key, last.id, maximum) if legacy else
+                  _next_cursor(key, last.id, maximum, at=last.admitted_at or last.started_at))
+    return history_access.checked(context, access, HistoryPage(items=items, next_cursor=cursor))
 
 
 def _settled_detail(operation_id, state, journal):
@@ -423,8 +470,8 @@ def _same_occurrences(before, after):
 
 def get_run(context, arguments):
     query = parse(RunGet, arguments)
-    workspace = agent_read._workspace(context.workspace_id)
-    _, status = agent_read.owned_run_detail(workspace, query.run_ref, expanded=True)
-    return RunStatus(
+    access = history_access.snapshot(context)
+    _, status = agent_read.owned_run_detail(access, query.run_ref, expanded=True)
+    return history_access.checked(context, access, RunStatus(
         **status, web_url=agent_read.web_url(agent_read.run_path(query.run_ref)),
-    ).model_dump(mode="json")
+    ))

@@ -231,7 +231,7 @@ def _admission_lock_ids(keys):
 
 
 def try_lock_history_owner(session, workspace_id):
-    """Exclude in-flight admission captures before expiring an otherwise superseded Undo receipt."""
+    """Exclude in-flight admission captures while changing the owner's saved history."""
     if session.get_bind().dialect.name != "postgresql":
         return True  # Cleanup and admission both own a SQLite write transaction.
     owner_lock, = _admission_lock_ids([("owner", workspace_id)])
@@ -409,6 +409,40 @@ class OperationRepository:
                 )
             return self._detach(session, row)
 
+    def playlist_blocked_reason(self, session, workspace_id, playlist_id):
+        return self._blocked_reason(session, workspace_id, playlist_id, local=False)
+
+    def snapshot_blocked_reason(self, session, workspace_id, playlist_id, *, deleting=None, lock=False):
+        """Saving or deleting a local snapshot cannot affect any other workspace."""
+        return self._blocked_reason(session, workspace_id, playlist_id, local=True, deleting=deleting, lock=lock)
+
+    def _blocked_reason(self, session, workspace_id, playlist_id, *, local, deleting=None, lock=False):
+        """Protect recovery options while a target is held or actively changing."""
+        targets = [playlist_id]
+        if lock:
+            if not self._postgres:
+                begin_sqlite_write(session)
+            if not try_lock_history_owner(session, workspace_id):
+                return "playlist_busy"
+        overlap = self._target_overlap(targets)
+        if local:
+            # A private draft may name any playlist. Never expose another workspace's operations.
+            overlap = and_(overlap, JobExecution.workspace_id == workspace_id)
+        if deleting is not None:
+            # Admission copied this exact snapshot. Its queued restore no longer needs the source row.
+            captured = and_(
+                JobExecution.workspace_id == workspace_id, JobExecution.kind == "snapshot_restore",
+                JobExecution.state == "queued",
+                JobExecution.payload["command"]["snapshot"]["id"].as_integer() == deleting,
+            )
+            overlap = and_(overlap, captured.is_not(True))
+        # Match admission order. A running operation may finish under a hold between reads.
+        if self._admission_blocker(session, overlap, targets, workspace_id) is not None:
+            return "playlist_busy"
+        if self._unresolved_attention(session, workspace_id, targets, local=local) is not None:
+            return "check_playlist"
+        return None
+
     def workshop_recovery_blocked(self, workspace_id, playlist_id):
         """Check whether a local order must stay in inspection."""
         targets = [playlist_id]
@@ -500,13 +534,15 @@ class OperationRepository:
                 pass
         return None
 
-    def _unresolved_attention(self, session, workspace_id, targets, *, exempt=None, lock=False):
+    def _unresolved_attention(self, session, workspace_id, targets, *, exempt=None, lock=False, local=False):
         """Find the oldest applicable hold on any requested target. A restore exempts its own parent."""
         candidates = select(
             JobExecution.id, JobExecution.workspace_id, JobExecution.targets, JobExecution.journal,
         ).where(
             JobExecution.kind.is_not(None), JobExecution.state == "needs_attention", self._target_overlap(targets),
         ).order_by(JobExecution.id)
+        if local:
+            candidates = candidates.where(JobExecution.workspace_id == workspace_id)
         if lock:
             candidates = candidates.with_for_update()
         for row in session.execute(candidates):

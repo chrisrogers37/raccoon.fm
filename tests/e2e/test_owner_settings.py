@@ -1,6 +1,8 @@
 """Owner preferences, CLI sessions and private consent with the harness's fake identities."""
 
 import json
+from contextlib import nullcontext
+from datetime import datetime
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -9,10 +11,11 @@ from playwright.sync_api import expect
 from tests.e2e.conftest import APP, App
 from tests.e2e.owner_clients import SURFACES, authorize
 from tests.e2e.test_agent_writes import TARGET
+from tests.e2e.test_live_operation_outcomes import _registration
 from tests.e2e.test_pages import Visit
 from tests.e2e.test_pages import browser as browser
 from tests.e2e.test_queued_routine_operations import _executions
-from tests.routes.test_agent_oauth import authorize_query
+from tests.routes.test_agent_oauth import CALLBACK, authorize_query
 from tests.routine_flow import create_routine
 
 
@@ -72,7 +75,8 @@ def test_settings_and_email(owner, alice, surface, record_property):
         assert status["workspace_ref"] == profile["workspace_ref"]
         current = status["connection"]
         assert current["grant_ref"] == grant["ref"] and current["audience"] == audience
-        assert current["write_enabled"] and current["expires_at"]
+        assert current["write_enabled"]
+        assert datetime.fromisoformat(current["expires_at"]) == datetime.fromisoformat(grant["expires_at"])
         assert "access_token" not in json.dumps(status)
         if audience == "cli":
             assert profile["grant_ref"] == grant["ref"] and profile["session_expires_at"] == current["expires_at"]
@@ -83,6 +87,10 @@ def test_settings_and_email(owner, alice, surface, record_property):
     assert before == owner.mcp("settings get") and before["revision"] == web["revision"]
     assert before["auto_snapshot_enabled"] is web["settings"]["auto_snapshot_enabled"] is True
     assert "NewestFirstShuffle" in before["algorithm_options"] and "extra" not in before
+    assert sorted(before["algorithm_options"]) == sorted(item["class_name"] for item in web["algorithms"])
+    public = {"default_algorithm", "default_algorithm_params", "theme", "notifications_enabled",
+              "auto_snapshot_enabled", "max_snapshots_per_playlist", "dashboard_show_recent_activity"}
+    assert all(before[k] == web["settings"][k] for k in public)
     record_property("owner.C07", "verified_result")
     changes = {"auto_snapshot_enabled": False, "max_snapshots_per_playlist": 12, "theme": "light"}
     request = {"expected_revision": before["revision"], **changes}
@@ -97,13 +105,16 @@ def test_settings_and_email(owner, alice, surface, record_property):
     saved = alice.ok("get", "/settings")["settings"]
     assert after == owner.cli("settings get") and after["revision"] != before["revision"]
     assert all(saved[k] == after[k] == v for k, v in changes.items())
-    assert after["dashboard_show_recent_activity"] == before["dashboard_show_recent_activity"]
+    assert all(saved[k] == after[k] == before[k] for k in public - changes.keys())
     record_property("owner.C08", "verified_result")
 
     mail = alice.ok("get", "/activity/email")
     prefs = owner.cli("email get")
     assert prefs == owner.mcp("email get") and mail["types"] == prefs["types"]
     assert mail["recipient"] and mail["recipient"] not in json.dumps(prefs)
+    assert prefs["available"] == mail["available"] and not mail["pending"]
+    assert not any(item["enabled"] for item in mail["types"])
+    assert prefs["delivery"] == ("off" if mail["available"] else "unavailable")
     assert prefs["manual_routine_failures"] == mail["manual_routine_failures"] == "activity_only"
     assert prefs["scheduled_routine_alerts"] == mail["scheduled_routine_alerts"] == "per_type"
     record_property("owner.C09", "verified_result")
@@ -127,8 +138,11 @@ def test_settings_and_email(owner, alice, surface, record_property):
 @SURFACES
 def test_pause_retains_schedule(owner, alice, surface, record_property):
     sid = create_routine(alice, TARGET)["id"]
+    timer = _registration(sid)
     before = owner.cli("routine get", schedule_id=sid)
-    assert before["enabled"]
+    original, = alice.ok("get", "/routines")["routines"]
+    assert before["enabled"] and before["next_run_at"]
+    assert datetime.fromisoformat(before["next_run_at"]) == datetime.fromisoformat(timer["next_run_at"])
     for desired in (True, False):
         state = owner.mcp("account get")
         if surface == "web":
@@ -143,7 +157,13 @@ def test_pause_retains_schedule(owner, alice, surface, record_property):
         assert owner.cli("account get")["paused"] is owner.mcp("account get")["paused"] is desired
         row, = alice.ok("get", "/routines")["routines"]
         assert row["schedule"]["is_enabled"] and row["schedule_id"] == sid
-        assert row["definition"]["schedule_value"] == "daily"
+        assert row["definition"] == original["definition"] and row["definition"]["schedule_value"] == "daily"
+        if not desired:
+            assert _registration(sid) == timer
+        current = owner.cli("routine get", schedule_id=sid)
+        assert current == owner.mcp("routine get", schedule_id=sid)
+        assert current["next_run_at"] == (None if desired else before["next_run_at"])
+        assert current["revision"] == before["revision"] and current["timing"] == before["timing"]
     assert owner.cli("routine get", schedule_id=sid)["enabled"]
     assert not _executions()
     record_property("owner.C13", "verified_result")
@@ -182,7 +202,10 @@ def _check_review_controls(page, command, options, profile):
     elif command == "connection create":
         expect(page.locator("#agent-label")).to_have_value(options["label"])
     elif command == "connection rotate":
-        page.get_by_role("button", name="Replace token for Harness", exact=True).wait_for()
+        page.get_by_role("button", name="Replace token for Harness", exact=True).click()
+        expect(page.get_by_role("dialog")).to_contain_text(f"expires in {options['expires_in_days']} days")
+        page.keyboard.press("Escape")
+        expect(page.get_by_role("dialog")).to_have_count(0)
     elif command == "connection history":
         history = page.get_by_role("region", name="History", exact=True)
         # The overview and the history rows load independently.
@@ -215,7 +238,8 @@ def test_private_settings_decisions(owner, alice, fake, connection, surface, rec
         assert status["queued_count"] == status["running_count"] == 0
         assert "purge_at" not in status
     profile = owner.run("auth", "status")
-    address = alice.ok("get", "/activity/email")["recipient"]
+    email = alice.ok("get", "/activity/email")
+    address = email["recipient"]
     resolve = "/api/owner/web/v1/continuations/resolve"
     for journey, command, options in (
         ("C11", "email recipient", {"action": "replace"}),
@@ -243,10 +267,14 @@ def test_private_settings_decisions(owner, alice, fake, connection, surface, rec
         body = {"instruction": url.fragment.removeprefix("owner-review=")}
         assert guest.post(resolve, json=body).status_code == 404
         if review_page:
-            with review_page.expect_response(APP + resolve) as resolved:
+            history = (review_page.expect_response(APP + "/api/agent-connections/history?limit=10")
+                       if journey == "C24" else nullcontext())
+            with history as fetched, review_page.expect_response(APP + resolve) as resolved:
                 review_page.goto(handoff["web_url"])
             review = resolved.value.json()["review"]
             _check_review_controls(review_page, command, options, profile)
+            if journey == "C24":
+                assert fetched.value.ok
             if journey == "C22":
                 permission_url = handoff["web_url"]
                 switch = review_page.get_by_role("switch", name="Allow confirmed changes for Harness", exact=False)
@@ -256,7 +284,7 @@ def test_private_settings_decisions(owner, alice, fake, connection, surface, rec
         assert review["command"] == command and review["source"] == source and review["options"] == options
         if "grant_ref" in options:
             assert review["audience"] == ("cli" if journey == "C23" else "mcp")
-        if journey != "C22":
+        if journey not in ("C22", "C25"):
             record_property("owner." + journey, "owner_handoff")
 
     restore = (owner.mcp("account change", action="restore") if surface == "web"
@@ -265,14 +293,27 @@ def test_private_settings_decisions(owner, alice, fake, connection, surface, rec
     assert not restore["changes_applied"] and alice.ok("get", "/account/status") == state
     record_property("owner.C17", "owner_handoff")
 
-    denied = alice.ok("post", "/agent-oauth/decision", json={"request": request, "allow": False})
-    assert parse_qs(urlsplit(denied["redirect_url"]).query)["error"] == ["access_denied"]
+    if review_page:
+        # The local fake client receives the decline. Never contact a real callback listener.
+        review_page.route(CALLBACK + "?**", lambda route: route.fulfill(status=200, body="Declined"))
+        with (review_page.expect_response(APP + "/api/agent-oauth/decision") as decision,
+              review_page.expect_response(CALLBACK + "?**") as callback):
+            review_page.get_by_role("button", name="Decline", exact=True).click()
+        assert decision.value.ok and callback.value.ok
+        redirect_url = callback.value.url
+        review_page.wait_for_url(redirect_url)
+    else:
+        denied = alice.ok("post", "/agent-oauth/decision", json={"request": request, "allow": False})
+        redirect_url = denied["redirect_url"]
+    assert parse_qs(urlsplit(redirect_url).query) == {"error": ["access_denied"], "state": ["xyz"]}
     assert alice.post(resolve, json=body).status_code == 404
     inventory = alice.ok("get", "/agent-connections")
     assert inventory["enabled"] and [row["ref"] for row in inventory["grants"]] == [ref]
     assert inventory["grants"][0]["write_enabled"] and owner.run("auth", "status")["write_enabled"]
-    assert alice.ok("get", "/activity/email")["recipient"] == address
+    after = alice.ok("get", "/activity/email")
+    assert after["recipient"] == address and after["pending"] == email["pending"]
     assert not _executions()
+    record_property("owner.C25", "owner_handoff")
 
     if review_page:
         review_page.goto(permission_url)

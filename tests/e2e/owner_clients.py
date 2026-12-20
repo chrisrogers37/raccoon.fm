@@ -38,8 +38,11 @@ def connection(alice):
         response.raise_for_status()
         return response.json()["result"]
 
-    def call(name, /, **arguments):
+    def call(name, /, *, expected_error=None, **arguments):
         result = invoke("tools/call", name=name, arguments=arguments)["structuredContent"]
+        if expected_error:
+            assert not result["ok"] and result["error"]["code"] == expected_error
+            return
         assert result["ok"], result.get("error")
         return result["data"]
 

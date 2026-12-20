@@ -12,6 +12,7 @@ import { useAnnouncer } from "../../a11y/Announcer";
 import { Button, Select } from "../../components/ui/controls";
 import { State } from "../../components/ui/States";
 import { ExecutionDetails } from "../../components/results/ExecutionDetails";
+import { canOpenOperation } from "../../operations/domain-evidence";
 import {
   activityRunSelection,
   dateText,
@@ -140,7 +141,7 @@ function ActivityRun({
         ) : (
           <p className="sh-result-unavailable">Step details unavailable</p>
         )}
-        {!run.scheduled_skip && <HistoricalOperationRestoration operationId={run.id} actor={actor} />}
+        {canOpenOperation(run) && <HistoricalOperationRestoration operationId={run.id} actor={actor} />}
       </div>
     </article>
   );

@@ -10,7 +10,7 @@ from pathlib import Path
 from cli.src.raccoon_cli.arguments import LOCAL
 from raccoon.services import agent_read, agent_writes
 from raccoon.services.owner.bindings import BINDINGS
-from scripts.owner_acceptance import candidate_revision, check_harness, check_release_reports, check_review
+from scripts.owner_acceptance import candidate_revision, check_harness, check_review
 from scripts.owner_contracts import ROOT, generated
 
 INVENTORY = ROOT / "tests/contracts/owner/coverage.json"
@@ -100,11 +100,16 @@ def check(rows, *, release=False, report=None, review=None):
         raise ValueError(f"Owner release blocked by {len(rows) - counts['verified']} unverified journeys")
     if report or release:
         revision = candidate_revision(ROOT)
-        check_harness(rows, report, revision)
         if release:
             check_review(rows, review, revision)
-            check_release_reports(review, report)
+        check_harness(rows, report, revision, review=review if release else None)
     return dict(sorted(counts.items()))
+
+
+def check_generated():
+    for name, data in generated():
+        if (ROOT / name).read_bytes() != data.encode():
+            raise ValueError(f"Stale owner binding {name}")
 
 
 def main():
@@ -117,11 +122,12 @@ def main():
         private = [*(args.harness_results or []), args.review] if args.release else [args.review]
         if any(path and path.resolve().is_relative_to(ROOT) for path in private):
             raise ValueError("Keep private owner evidence outside the checkout")
+        revision = candidate_revision(ROOT) if args.release or args.harness_results else None
         review = json.loads(args.review.read_text(), object_pairs_hook=_unique) if args.review else None
         counts = check(inventory(), release=args.release, report=args.harness_results, review=review)
-        for name, data in generated():
-            if (ROOT / name).read_bytes() != data.encode():
-                raise ValueError(f"Stale owner binding {name}")
+        check_generated()
+        if revision and candidate_revision(ROOT) != revision:
+            raise ValueError("Candidate changed during owner contract verification")
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         raise SystemExit(str(error)) from None
     print(f"Checked {len(JOURNEYS)} owner journeys, {len(BINDINGS)} hosted and {len(LOCAL)} local commands", counts)

@@ -45,6 +45,32 @@ def test_graph_is_one_approved_revision_with_workspace_scoped_members(agent, bro
     assert not db.session.scalar(select(JobExecution.id))
 
 
+def test_browser_proof_must_still_match_when_graph_history_begins(agent, browser, monkeypatch):
+    from raccoon.routes import owner
+
+    ws = agent.queued.workspace
+    args, bindings, _ = diamond(ws)
+    graph = accept(ws, args, bindings)
+    db.session.commit()
+    body = {"graph_ref": agent_read.make_ref("graph", ws.id, graph.id)}
+    path = "/api/owner/web/v1/graphs/history"
+    scope = browser.get("/api/session").json["setup"]["spotify_grant_scope"]
+    headers = {"X-Spotify-Grant-Scope": scope}
+    assert scope and browser.post(path, json=body, headers=headers).status_code == 200
+    original = owner._arguments
+
+    def rotate():
+        arguments = original()
+        ws.spotify_connection.credential_generation += 1
+        db.session.commit()
+        return arguments
+
+    monkeypatch.setattr(owner, "_arguments", rotate)
+    reply = browser.post(path, json=body, headers=headers)
+    assert reply.status_code == 409 and reply.json["error_code"] == "session_changed"
+    assert "data" not in reply.json
+
+
 def test_graph_history_pages_only_this_graph_with_safe_reasons(agent, browser, cli, worker):
     app, ws, token = agent.queued.app, agent.queued.workspace, _token(agent)
     args, bindings, _ = diamond(ws)

@@ -88,13 +88,23 @@ class RoutinePage(PublicModel):
     advanced_count: int
 
 
-class HistoryItem(PublicModel):
-    run_ref: Ref | None
-    state: Literal["queued", "running", "compensating", "succeeded", "failed", "rolled_back",
+class ScheduledSkip(PublicModel):
+    scheduled_for: str
+    reason: str
+
+
+RunState = Literal["queued", "running", "compensating", "succeeded", "failed", "rolled_back",
                    "needs_attention", "skipped", "unknown"]
+
+
+class HistoryItem(PublicModel):
+    outcome: RunState | None = None
+    run_ref: Ref | None
+    state: RunState
     accepted_at: str | None
     completed_at: str | None
     trigger: Literal["manual", "scheduler", "unknown"]
+    scheduled_skip: ScheduledSkip | None = None
 
 
 class HistoryPage(PublicModel):

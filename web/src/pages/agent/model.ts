@@ -416,6 +416,7 @@ const resultLabels: Record<string, string> = {
   playlist_busy: "Playlist busy",
   too_many_moves: "Too many track moves",
   unsupported_order: "Order unavailable",
+  empty_snapshot: "Empty snapshot cannot be restored",
   check_playlist: "Playlist needs review",
   ambiguous_copy: "Track copies could not be distinguished",
   setup_prerequisites: "Setup incomplete",

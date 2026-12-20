@@ -441,6 +441,29 @@ class TestSpotifyAPIPlaylistOperations:
 
             assert len(result) == 2
 
+    def test_imported_copies_retain_positions_before_filtering(self, valid_token_info, auth_manager, sample_tracks):
+        from raccoon.models.playlist import Playlist
+
+        track_id = "x" * 22
+        song = {**sample_tracks[0], "id": track_id, "uri": "spotify:track:" + track_id}
+        with patch("raccoon.spotify.api.SpotifyHTTPClient", autospec=True) as http:
+            meta = {"id": "playlist123", "name": "Example", "owner": {"id": "a"},
+                    "snapshot_id": "revision", "items": {"total": 4}}
+            rows = [
+                {"item": None},
+                {"item": song, "added_at": "2026-01-01T12:00:00Z"},
+                {"item": {"uri": song["uri"]}},
+                {"track": song, "added_at": "2026-02-01T12:00:00Z"},
+            ]
+            http.return_value.get.side_effect = [meta, {"offset": 0, "total": 4, "items": rows}, meta, meta]
+            http.return_value.get_all_pages.return_value = rows
+            api = SpotifyAPI(valid_token_info, auth_manager)
+            playlist = Playlist.from_spotify(api, "playlist123", import_for="a")
+            assert all("source_position" not in t for t in Playlist.from_spotify(api, "playlist123").tracks)
+        assert [(t["source_position"], t["added_at"]) for t in playlist.tracks] == [
+            (2, "2026-01-01T12:00:00Z"), (4, "2026-02-01T12:00:00Z"),
+        ]
+
     def test_get_playlist_tracks_preserves_added_at(
         self, valid_token_info, auth_manager, sample_tracks
     ):

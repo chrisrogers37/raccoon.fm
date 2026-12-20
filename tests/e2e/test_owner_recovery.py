@@ -67,6 +67,11 @@ def test_review_and_release(alice, fake, owner, surface, database, record_proper
         assert owner.apply(preview)["released_holds"] == 1
         assert not owner("hold get", **args)["held"]
     assert not alice.ok("get", path)["review"]
+    released = journal()
+    acknowledgements = released["runtime"].pop("acknowledgements")
+    assert acknowledgements == {LONG: {"workspace_id": alice.ok("get", "/activity/feed")["workspace_id"],
+                                    "snapshot_id": held["snapshot_id"]}}
+    assert released == original
     assert alice.ok("get", other_path)["review"]
     assert owner.cli("hold get", playlist_ref=target) == untouched and journal(unrelated) == preserved
     assert fake.playlist(LONG) == held and writes(fake) == previous

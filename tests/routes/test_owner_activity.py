@@ -3,6 +3,8 @@
 import json
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from raccoon.models.activity_feed import WorkspaceFeedEvent
 from raccoon.models.db import ActivityLog, JobExecution, Schedule, db
 from raccoon.services.agent_read import make_ref
@@ -38,6 +40,7 @@ def test_activity_views_never_emit_provider_content_or_credential_details(oauth_
     args = {"entry_ref": first["items"][0]["entry_ref"]}
     item = call(oauth_app, token, "get_activity", args)["data"]
     assert item == first["items"][0] and item["reviewable"] is False
+    assert item.get("run_state") is None
     assert call(oauth_app, token, "get_activity", {"entry_ref": wrong})["error"]["code"] == "not_found"
     cli = oauth_app.test_client().post("/api/owner/v1/activity/get", json=args, headers={
         "Authorization": f"Bearer {issued['access_token']}",
@@ -45,6 +48,66 @@ def test_activity_views_never_emit_provider_content_or_credential_details(oauth_
     assert cli.json["data"] == item
     stats = call(oauth_app, token, "get_activity_summary")["data"]
     assert stats == {**owner.get("/api/activity/feed").json["stats"], "history_visible": True}
+
+
+@pytest.mark.parametrize("code", ["busy", "unrecognized"])
+def test_history_only_skip_is_addressable_by_entry_and_has_no_queue_receipt(oauth_app, code):
+    from raccoon.services.execution_result_service import SCHEDULE_SKIP_REASONS
+
+    owner, wid, _ = sign_in(oauth_app)
+    _, token = create(owner)
+    issued = issue(oauth_app, owner)
+    due = datetime.now(timezone.utc)
+    with oauth_app.app_context():
+        schedule = Schedule(workspace_id=wid, job_type="shuffle", target_playlist_id="CANARY",
+                            created_at=due - timedelta(days=2))
+        db.session.add(schedule)
+        db.session.flush()
+        row = JobExecution(workspace_id=wid, schedule_id=schedule.id, started_at=due, completed_at=due,
+                           status="skipped", error_message="CANARY",
+                           result_json={"schedule_skip_code": code, "metadata": {"triggered_by": "scheduler"}})
+        db.session.add(row)
+        db.session.flush()
+        db.session.add(ActivityLog(workspace_id=wid, activity_type="schedule_run", description="CANARY",
+                                   metadata_json={"execution_id": row.id, "triggered_by": "scheduler"}))
+        execution_id = row.id
+        db.session.commit()
+    run = owner.get(f"/api/activity/feed/run/{execution_id}").json["entry"]["run"]
+    assert run["id"] == execution_id and not run["operation_available"]
+    assert owner.get(f"/api/activity?execution_id={execution_id}").json["execution"]["operation_available"] is False
+    item, = call(oauth_app, token, "list_activity", {"origin": "scheduler"})["data"]["items"]
+    assert item["run_ref"] is None and "CANARY" not in json.dumps(item)
+    assert run["status"] == item["run_state"] == "skipped" and item["state"] is None
+    if code == "busy":
+        skip = item["scheduled_skip"]
+        assert datetime.fromisoformat(skip["scheduled_for"]) == due and skip["reason"] == SCHEDULE_SKIP_REASONS[code]
+    else:
+        assert "scheduled_skip" not in run and item.get("scheduled_skip") is None
+        assert code not in json.dumps(item)
+    args = {"entry_ref": item["entry_ref"]}
+    assert call(oauth_app, token, "get_activity", args)["data"] == item
+    cli = oauth_app.test_client().post("/api/owner/v1/activity/get", json=args, headers={
+        "Authorization": f"Bearer {issued['access_token']}",
+    })
+    assert cli.json["data"] == item
+
+
+def test_retained_rollback_is_a_recorded_state_without_a_receipt_or_inferred_effect(oauth_app):
+    owner, wid, _ = sign_in(oauth_app)
+    _, token = create(owner)
+    with oauth_app.app_context():
+        schedule = Schedule(workspace_id=wid, job_type="shuffle", target_playlist_id="CANARY")
+        db.session.add(schedule)
+        db.session.flush()
+        run = JobExecution(workspace_id=wid, schedule_id=schedule.id, status="failed_rolled_back")
+        db.session.add(run)
+        db.session.flush()
+        db.session.add(ActivityLog(workspace_id=wid, activity_type="schedule_run_rolled_back", description="CANARY",
+                                   metadata_json={"execution_id": run.id, "triggered_by": "manual"}))
+        db.session.commit()
+    entry, = call(oauth_app, token, "list_activity", {})["data"]["items"]
+    assert entry["run_state"] == "rolled_back" and entry["run_ref"] is None
+    assert entry.get("rollback_scope") is None and "CANARY" not in json.dumps(entry)
 
 
 def test_review_requires_the_exact_open_partial_and_does_not_release_a_hold(oauth_app):

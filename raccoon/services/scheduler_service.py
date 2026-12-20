@@ -19,6 +19,7 @@ from raccoon.services import signed_digest
 from raccoon.services.activity_log_service import ActivityLogService
 from raccoon.services.base import commit_failure, get_owned_entity, public_error, safe_commit
 from raccoon.services.connection_incidents import record_enabled_routine
+from raccoon.services.execution_result_service import operation_available, run_outcome
 from raccoon.services.live_review_bindings import fingerprint
 from raccoon.services.playlist_lock import playlist_configuration_lock, playlist_lock
 from raccoon.services.routine_policy import (
@@ -33,6 +34,36 @@ logger = logging.getLogger(__name__)
 LOCK_WAIT_S = 2.0
 DELETE_PURPOSE = "shuffify.routine.delete.v1"
 DELETE_AGE_S = 10 * 60
+
+
+# Claims rewrite started_at. Use the original admission instant for queued runs
+# and the due instant for history-only skips, including skips recorded late.
+EXECUTION_TIME = func.coalesce(JobExecution.admitted_at, JobExecution.started_at)
+EXECUTION_ORDER = (EXECUTION_TIME.desc(), JobExecution.id.desc())
+
+
+def routine_origin(row, command_origin, recorded_origin=None):
+    """Use the admission decision, or the scheduler's recorded history-only skip."""
+    if row.scheduled_for is not None or command_origin == "scheduler":
+        return "scheduler"
+    if recorded_origin == "scheduler" and not row.kind and row.status == "skipped":
+        return "scheduler"
+    return "manual" if command_origin == "manual" else None
+
+
+def routine_history_facts(row):
+    command = row.payload.get("command") if isinstance(row.payload, dict) else None
+    result = row.result_json if isinstance(row.result_json, dict) else {}
+    metadata = result.get("metadata")
+    origin = routine_origin(row, command.get("triggered_by") if isinstance(command, dict) else None,
+                            metadata.get("triggered_by") if isinstance(metadata, dict) else None)
+    return origin, result.get("schedule_skip_code")
+
+
+def _web_history_item(row):
+    origin, _ = routine_history_facts(row)
+    return {**row.to_dict(), "triggered_by": origin, "operation_available": operation_available(row),
+            "outcome": run_outcome(row.state, row.status)}
 
 
 class ScheduleError(Exception):
@@ -372,16 +403,16 @@ class SchedulerService:
             JobExecution.query.filter_by(
                 schedule_id=schedule_id, workspace_id=workspace_id
             )
-            .order_by(JobExecution.started_at.desc())
+            .order_by(*EXECUTION_ORDER)
             .limit(limit)
             .all()
         )
 
-        return [ex.to_dict() for ex in executions]
+        return [_web_history_item(ex) for ex in executions]
 
     @staticmethod
     def get_latest_executions(
-        workspace_id: int, playlist_id: Optional[str] = None, *, project=JobExecution.to_dict
+        workspace_id: int, playlist_id: Optional[str] = None, *, project=_web_history_item
     ) -> Dict[int, Optional[Dict[str, Any]]]:
         """Return one latest exact execution, or None, for every owned routine.
 
@@ -401,7 +432,7 @@ class SchedulerService:
                 JobExecution.schedule_id.label("schedule_id"),
                 func.row_number().over(
                     partition_by=JobExecution.schedule_id,
-                    order_by=(JobExecution.started_at.desc(), JobExecution.id.desc()),
+                    order_by=EXECUTION_ORDER,
                 ).label("position"),
             )
             .where(JobExecution.schedule_id.in_(schedule_ids), JobExecution.workspace_id == workspace_id)

@@ -13,6 +13,7 @@ from raccoon.routes import (
     require_session_and_db,
     usable_connection,
 )
+from raccoon.routes.proof_scope import read_history
 from raccoon.services import agent_read
 from raccoon.services.workspace_control import read_control
 from raccoon.spotify.dispatch_guard import SpotifyDispatchBusy
@@ -40,17 +41,22 @@ def _local_operation_status(workspace_id, operation_id):
 def operation_status(operation_id):
     """Return bounded progress and the stored result without private command or journal data."""
     from raccoon import is_db_available
-    from raccoon.services.operations.repository import OperationRepository
 
     if not is_db_available():
         return json_error("Database is unavailable.", 503)
     workspace = get_db_workspace()
     if workspace is None:
         return json_error("Please log in first.", 401)
-    if can_show_spotify_history(workspace):
-        operation = OperationRepository().get_owned(workspace.id, operation_id)
+    return read_history(workspace.id, _operation_status, operation_id=operation_id)
+
+
+def _operation_status(access, operation_id):
+    from raccoon.services.operations.repository import OperationRepository
+
+    if access.history_visible:
+        operation = OperationRepository().get_owned(access.id, operation_id)
     else:
-        operation = _local_operation_status(workspace.id, operation_id)
+        operation = _local_operation_status(access.id, operation_id)
     if operation is None:
         return json_error("Operation not found.", 404)
     return json_success("Operation loaded.", operation=operation)
@@ -72,8 +78,12 @@ def activity_run(run_ref):
     workspace = get_db_workspace()
     if workspace is None:
         return json_error("Please log in first.", 401)
+    return read_history(workspace.id, _activity_run, run_ref=run_ref)
+
+
+def _activity_run(access, run_ref):
     try:
-        operation, status = agent_read.owned_run_detail(workspace, run_ref)
+        operation, status = agent_read.owned_run_detail(access, run_ref)
     except agent_read.ToolError as error:
         if error.code != "not_found":
             raise

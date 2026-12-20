@@ -2,12 +2,39 @@
 
 import hashlib
 import json
+import os
+import re
 import subprocess
+import sys
 from pathlib import Path
 from xml.etree import ElementTree
 
 CLIENTS = {"claude-desktop", "claude-code", "codex-desktop", "codex-cli", "raccoon-cli"}
 SURFACES = ("web", "cli", "mcp")
+ROOT = Path(__file__).resolve().parents[1]
+# Same selection and order as the Harness job. Mail uses its own setup and loopback SMTP.
+SUITES = {
+    "journeys": ["tests/e2e/test_owner_*.py"],
+    "results": ["-m", "not starter_acceptance", "--ignore-glob=*test_owner_*.py"],
+    "starter": ["-m", "starter_acceptance"],
+    "mail": ["tests/e2e/activity_mail_gate.py"],
+}
+REPORTS = {f"owner-{name}.xml" for name in SUITES}
+# The isolated suites prove worker behavior that carries no owner.* marker.
+DEDICATED_CASES = {
+    "owner-starter.xml": {
+        ("tests.e2e.test_starter_acceptance", "test_verified_due_shuffle_survives_browser_exit_and_matches_the_cohort"),
+    },
+    "owner-mail.xml": {
+        ("tests.e2e.activity_mail_gate", "test_activity_opt_in_mail_gate"),
+        ("tests.e2e.activity_mail_gate", "test_activity_opt_in_mail_gate_alternate_uses_worker_transport"),
+    },
+}
+
+
+def _check_report_names(reports):
+    if not reports or len(reports) != len(REPORTS) or {report.name for report in reports} != REPORTS:
+        raise ValueError("Owner release requires all four harness reports")
 
 
 def candidate_revision(root):
@@ -20,9 +47,9 @@ def candidate_revision(root):
     return git("rev-parse", "HEAD")
 
 
-def _passing_cases(report, revision):
+def _passing_cases(content, revision):
     try:
-        xml = ElementTree.parse(report)
+        xml = ElementTree.fromstring(content)
     except ElementTree.ParseError as exc:
         raise ValueError("Invalid owner harness results") from exc
     suites = xml.findall("./testsuite")
@@ -39,10 +66,45 @@ def _passing_cases(report, revision):
         yield case
 
 
-def check_harness(rows, reports, revision):
-    """Correlate exactly one executed assertion per declared journey and surface."""
-    if not reports:
-        raise ValueError("Missing owner harness results")
+def suite_selection(name):
+    if name != "journeys":
+        return SUITES[name]
+    paths = sorted(str(p.relative_to(ROOT)) for p in ROOT.glob(SUITES[name][0]))
+    if not paths:
+        raise ValueError("No owner journey tests")
+    return paths
+
+
+def _collected_cases(name):
+    """Collect the revision's selected cases independently of the supplied JUnit report."""
+    # conftest excludes harness cases unless all three loopback endpoints are set.
+    # Collect only, in a fresh interpreter so the caller's pytest state cannot filter the suite.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_")}
+    env.update(RACCOON_E2E_APP_URL="http://127.0.0.1:8000", RACCOON_E2E_FAKE_URL="http://127.0.0.1:8901",
+               RACCOON_E2E_FAKE_GOOGLE_URL="http://127.0.0.1:8902", FLASK_SKIP_DOTENV="1")
+    output = subprocess.check_output(
+        [sys.executable, "-m", "pytest", "--collect-only", "-q", "--color=no", "-p", "no:cacheprovider",
+         "-o", "addopts=", "-o", "testpaths=tests/e2e", *suite_selection(name)],
+        cwd=ROOT, env=env, text=True,
+    )
+    nodes = set()
+    for line in output.splitlines():
+        if line.startswith("tests/e2e/") and ".py::" in line:
+            path, case = line.split(".py::", 1)
+            # JUnit includes class names in classname. Parameter IDs may themselves contain "::".
+            address, bracket, parameters = case.partition("[")
+            *classes, function = address.split("::")
+            module = ".".join([path.replace("/", "."), *classes])
+            nodes.add((module, function + bracket + parameters))
+    count = re.search(r"^(\d+)(?:/\d+)? tests? collected\b", output, re.MULTILINE)
+    if not nodes or not count or len(nodes) != int(count[1]):
+        raise ValueError(f"Could not identify the complete {name} harness collection")
+    return nodes
+
+
+def check_harness(rows, reports, revision, *, review=None):
+    """Correlate every declared assertion and hash the same bytes that passed validation."""
+    _check_report_names(reports)
     expected = {}
     for journey, row in rows.items():
         if not row.get("case"):
@@ -55,9 +117,17 @@ def check_harness(rows, reports, revision):
     if not expected:
         raise ValueError("Owner harness has no declared cases")
     seen = set()
+    observed = {}
+    hashes = {}
     for report in reports:
-        for case in _passing_cases(report, revision):
+        observed[report.name] = set()
+        required = set(DEDICATED_CASES.get(report.name, ()))
+        content = report.read_bytes()
+        hashes[report.name] = hashlib.sha256(content).hexdigest()
+        for case in _passing_cases(content, revision):
             node = case.get("classname"), case.get("name")
+            observed[report.name].add(node)
+            required.discard(node)
             if node in seen:
                 raise ValueError(f"Duplicate owner harness result {node}")
             seen.add(node)
@@ -65,11 +135,24 @@ def check_harness(rows, reports, revision):
                 name = prop.get("name", "")
                 if not name.startswith("owner."):
                     continue
+                if report.name != "owner-journeys.xml":
+                    raise ValueError(f"Owner assertion outside owner-journeys.xml: {name}")
                 key = (*node, name)
                 if key not in expected or expected.pop(key) != prop.get("value"):
                     raise ValueError(f"Unexpected owner assertion {key}")
+        if required:
+            raise ValueError(f"Missing dedicated acceptance case in {report.name}: {sorted(required)}")
     if expected:
         raise ValueError(f"Missing passing owner assertion {next(iter(expected))}")
+    for name in SUITES:
+        actual = observed[f"owner-{name}.xml"]
+        collected = _collected_cases(name)
+        if actual != collected:
+            raise ValueError(f"{name} harness cases differ from collection: {len(collected - actual)} missing, "
+                             f"{len(actual - collected)} unexpected")
+    if review is not None:
+        _check_release_reports(review, reports, hashes)
+    return hashes
 
 
 def check_review(rows, review, revision):
@@ -84,16 +167,7 @@ def check_review(rows, review, revision):
             raise ValueError(f"Incomplete private review for {field}")
 
 
-def report_hashes(reports):
-    """Bind the private review to the exact four reports, regardless of their argument order."""
-    names = {"owner-journeys.xml", "owner-results.xml", "owner-starter.xml", "owner-mail.xml"}
-    if len(reports) != len(names) or {report.name for report in reports} != names:
-        raise ValueError("Owner release requires all four harness reports")
-    return {report.name: hashlib.sha256(report.read_bytes()).hexdigest() for report in reports}
-
-
-def check_release_reports(review, reports):
-    hashes = report_hashes(reports)
+def _check_release_reports(review, reports, hashes):
     if review.get("harness") != hashes:
         raise ValueError("Harness reports differ from the private review")
     folders = {report.resolve().parent for report in reports}

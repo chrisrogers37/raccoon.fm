@@ -1307,8 +1307,9 @@ test("catalog stale response cannot replace newer input, load-more failure retai
   assert.equal(h.t.getSnapshot().catalog.tracks[0].uri, uri(3));
   await h.t.search(true);
   assert.equal(h.t.getSnapshot().catalog.tracks.length, 1);
-  assert.equal(h.t.addTrack(uri(3)), true);
-  assert.equal(h.t.addTrack(uri(3)), false);
+  const selected = h.t.getSnapshot().catalog.tracks[0];
+  assert.equal(await h.t.addTrack(selected), true);
+  assert.equal(await h.t.addTrack(selected), false);
   assert.equal(
     h.c.getSnapshot().working.filter((o) => o.uri === uri(3)).length,
     1,
@@ -1342,6 +1343,171 @@ test("load more is offered only while the reply says another page follows; the l
   assert.equal(catalog.more, false);
   assert.equal(catalog.tracks.length, 20);
   assert.deepEqual(offsets, [0, 10]);
+});
+test("resuming an order cannot silently re-sort an imported copy as undated", async () => {
+  const { encodeStoredOrder, restoreStoredOrder } = await import("../src/pages/workshop/core/checkpoint-record.ts");
+  const { createToolsController } = await import("../src/pages/workshop/tools/controller.ts");
+  const live = [track(1, "2026-04-01T00:00:00Z"), track(2, "2026-06-01T00:00:00Z")];
+  const source = track(1, "2026-07-01T00:00:00Z");
+  let requests = 0;
+  const h = await harness((path, init) => {
+    if (path === "/api/workshop/target") return json({ ...context(), tracks: live, algorithms, snapshot_id: "s1" });
+    if (!path.endsWith("/preview-shuffle")) return null;
+    requests++;
+    assert.deepEqual(JSON.parse(init.body).tracks.map(t => t.added_at), [...live, source].map(t => t.added_at));
+    return json({
+      success: true, shuffled_uris: [uri(1), uri(2), uri(1)], shuffled_sources: [2, 1, 0],
+      algorithm_name: "Newest First",
+    });
+  });
+  await h.t.initialize();
+  h.c.appendTracks([source], { mode: "append", origin: "external" });
+  h.t.selectAlgorithm("NewestFirstShuffle");
+  h.t.setParameter("jitter", "1");
+  assert.equal(await h.t.preview(), true);
+  const { working, baseline } = h.c.getSnapshot();
+  assert.deepEqual(working.map(o => o.track.added_at), [source.added_at, live[1].added_at, live[0].added_at]);
+  const scope = { actor: "alice", workspaceId: 1, grantScope: "b".repeat(64), playlistId: "target" };
+  const saved = await encodeStoredOrder(scope, 1, { working, baseline, snapshot: "s1", coverage: "complete", staging: [] });
+  const restored = await restoreStoredOrder(saved, { scope, generation: 1, snapshot: "s1", baseline });
+  assert.deepEqual(restored.map(o => o.uri), working.map(o => o.uri));
+  assert.equal(restored[0].track.added_at, null);
+  const tools = createToolsController({
+    ...h.c, getSnapshot: () => ({ ...h.c.getSnapshot(), working: restored }),
+  });
+  tools.selectAlgorithm("NewestFirstShuffle");
+  tools.setParameter("jitter", "1");
+  assert.equal(await tools.preview(), false);
+  assert.match(tools.getSnapshot().algorithm.error, /add.*again/i);
+  assert.equal(requests, 1);
+});
+test("Artist Spacing can use a named draft addition with a primary artist", async () => {
+  const { encodeDraft, restoreMappedDraft } = await import("../src/pages/workshop/core/draft-identity.ts");
+  const { createToolsController } = await import("../src/pages/workshop/tools/controller.ts");
+  const h = await harness();
+  await h.t.initialize();
+  h.c.appendTracks([track(3)], { mode: "append", origin: "catalog" });
+  const { working, baseline } = h.c.getSnapshot();
+  const order = working.map(row => row.uri);
+  const map = await encodeDraft("target", baseline, working, "s1");
+  let requests = 0;
+  for (const withArtist of [true, false]) {
+    if (!withArtist) delete map.additions;
+    const restored = await restoreMappedDraft("target", order, map, baseline, "s1");
+    const tools = createToolsController({
+      ...h.c, getSnapshot: () => ({ ...h.c.getSnapshot(), working: restored }), applyPreview: () => true,
+    }, {
+      preview: async body => {
+        requests++;
+        assert.equal(body.tracks.at(-1).artists[0], "Example Artist");
+        return { uris: order, sources: order.map((_, index) => index) };
+      },
+    });
+    tools.selectAlgorithm("ArtistSpacingShuffle");
+    assert.equal(await tools.preview(), withArtist);
+  }
+  assert.equal(requests, 1);
+});
+test("single adds recheck only the original raw slot, bulk adds still recheck the full source", async () => {
+  const selected = { ...track(3, "2026-02-02T00:00:00Z"), source_position: 4 };
+  const revision = "e".repeat(64);
+  const requests = [];
+  const h = await harness((path, init) => {
+    if (!path.endsWith("load-external-playlist")) return null;
+    const body = JSON.parse(init.body);
+    requests.push(body);
+    const tracks = requests.length === 1 ? [{ ...track(4), source_position: 2 }, selected] : [selected];
+    return json({
+      success: true, mode: "tracks", source_revision: revision,
+      playlist: { id: "sourceA", name: "From", owner_id: "A", description: null, track_count: tracks.length },
+      tracks,
+    });
+  });
+  await h.t.initialize();
+  await h.t.loadExternal("sourceA");
+  const row = h.t.getSnapshot().external.result.tracks[1];
+  assert.equal(await h.t.addTrack(row, "external"), true);
+  assert.equal(await h.t.appendExternal(), false);
+  assert.deepEqual(requests, [
+    { url: "sourceA" }, { url: "sourceA", source_position: 4, source_revision: revision }, { url: "sourceA" },
+  ]);
+});
+test("an external occurrence must still have its original position, track and date when staged", async () => {
+  const selected = { ...track(3, "2026-02-02T00:00:00Z"), source_position: 4 };
+  let rows = [selected];
+  const h = await harness(path => path.endsWith("load-external-playlist") ? json({
+    success: true, mode: "tracks",
+    playlist: { id: "sourceA", name: "From", owner_id: "A", description: null, track_count: rows.length },
+    tracks: rows,
+  }) : null);
+  await h.t.initialize();
+  const before = h.c.getSnapshot().working;
+  for (const changed of [[], [{ ...selected, source_position: 5 }], [{ ...selected, added_at: null }],
+    [{ ...track(4), source_position: 4 }]]) {
+    for (const bulk of [false, true]) {
+      rows = [selected];
+      await h.t.loadExternal("sourceA");
+      const original = h.t.getSnapshot().external.result.tracks[0];
+      rows = changed;
+      assert.equal(await (bulk ? h.t.appendExternal() : h.t.addTrack(original, "external")), false);
+      assert.match(h.t.getSnapshot().external.error, /changed/i);
+      assert.deepEqual(h.c.getSnapshot().working, before);
+    }
+  }
+});
+test("two clicks cannot stage a duplicate while checking a source or apply a late reply to another draft", async () => {
+  const pending = deferred();
+  const source = () => json({
+    success: true, mode: "tracks",
+    playlist: { id: "sourceA", name: "From", owner_id: "A", description: null, track_count: 1 },
+    tracks: [track(3)],
+  });
+  let reads = 0;
+  const h = await harness(path => path.endsWith("load-external-playlist")
+    ? ++reads === 1 ? source() : pending.promise : null);
+  await h.t.initialize();
+  await h.t.loadExternal("sourceA");
+  const selected = h.t.getSnapshot().external.result.tracks[0];
+  const first = h.t.addTrack(selected, "external");
+  assert.equal(await h.t.addTrack(selected, "external"), false);
+  assert.equal(reads, 2);
+  assert.ok(h.c.appendTracks([track(4)], { mode: "append", origin: "catalog" }));
+  const changed = h.c.getSnapshot().working;
+  pending.resolve(source());
+  assert.equal(await first, false);
+  assert.deepEqual(h.c.getSnapshot().working, changed);
+  assert.match(h.t.getSnapshot().external.error, /draft changed/i);
+});
+test("adding a dated external copy keeps its own date even after a catalog match", async () => {
+  const date = "2026-02-02T00:00:00Z";
+  const h = await harness(path => {
+    if (path === "/api/workshop/search")
+      return json({ success: true, query: "same", offset: 0, limit: 10, tracks: [track(3, null)], more: false });
+    if (path.endsWith("load-external-playlist"))
+      return json({
+        success: true, mode: "tracks",
+        playlist: { id: "sourceA", name: "Same", owner_id: "A", description: null, track_count: 2 },
+        tracks: [track(3), track(3, date)],
+      });
+    return null;
+  });
+  await h.t.initialize();
+  h.t.setQuery("same");
+  await h.t.search();
+  await h.t.loadExternal("sourceA");
+  const selected = h.t.getSnapshot().external.result.tracks[1];
+  assert.equal(await h.t.addTrack(selected), false);
+  assert.equal(await h.t.addTrack(selected, "external"), true);
+  assert.equal(h.c.getSnapshot().working.at(-1).track.added_at, date);
+  const original = h.c.getSnapshot().working.at(-1);
+  assert.equal(await h.t.addTrack(selected, "external"), false);
+  assert.equal(await h.t.addTrack(selected, "external", 1), true);
+  assert.equal(await h.t.addTrack(selected, "external", 1), false);
+  const copy = h.c.getSnapshot().working.at(-1);
+  assert.notEqual(copy.key, original.key);
+  assert.equal(copy.track.added_at, date);
+  assert.equal(await h.t.appendExternal(), true);
+  assert.equal(h.c.getSnapshot().working.at(-1).key, copy.key);
 });
 test("external restricted source keeps null count and never appends; selected exact identity loads only that source", async () => {
   const h = await harness((path, init) =>
@@ -1390,7 +1556,7 @@ test("external restricted source keeps null count and never appends; selected ex
   await h.t.loadExternal();
   await h.t.loadExternal("sourceB");
   assert.equal(h.t.getSnapshot().external.result.playlist.track_count, null);
-  assert.equal(h.t.appendExternal(), false);
+  assert.equal(await h.t.appendExternal(), false);
   assert.equal(h.c.hasDraft(), false);
   assert.deepEqual(
     JSON.parse(
@@ -1467,7 +1633,7 @@ test("actor switch blocks tool mutation and late results cannot install another 
   await action;
   assert.equal(h.c.getSnapshot().locks[h.c.getSnapshot().working[0].key], undefined);
   assert.equal(h.c.permission("draft").allowed, false);
-  assert.equal(h.t.addTrack(uri(3)), false);
+  assert.equal(await h.t.addTrack(track(3)), false);
 });
 test("authored 5xx after unsafe local writes remains unknown and cannot automatically repeat the POST", async () => {
   const h = await harness((path, init) =>

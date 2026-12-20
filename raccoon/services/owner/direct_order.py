@@ -28,15 +28,7 @@ SHUFFLE = "playlist.shuffle"
 
 
 def blocked_reason(context, playlist_id):
-    """Avoid recording partial results or removing recovery options while a target is held."""
-    repository = OperationRepository()
-    selected = [playlist_id]
-    if repository._unresolved_attention(db.session, context.workspace_id, selected) is not None:
-        return "check_playlist"
-    overlap = repository._target_overlap(selected)
-    if repository._admission_blocker(db.session, overlap, selected, context.workspace_id) is not None:
-        return "playlist_busy"
-    return None
+    return OperationRepository().playlist_blocked_reason(db.session, context.workspace_id, playlist_id)
 
 
 def check_available(context, playlist_id):

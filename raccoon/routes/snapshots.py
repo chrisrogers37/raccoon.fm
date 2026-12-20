@@ -9,6 +9,8 @@ from flask import jsonify, request
 from pydantic import ValidationError
 
 from raccoon.enums import SnapshotType
+from raccoon.error_handlers import json_error_response
+from raccoon.models.db import db
 from raccoon.routes import (
     api_bp,
     context_preflight,
@@ -40,7 +42,8 @@ from raccoon.services.live_review_bindings import (
 )
 from raccoon.services.live_review_context import context_unavailable
 from raccoon.services.operations.commands.schemas import SnapshotRestoreCommand
-from raccoon.services.storage_limits import StorageLimitReached
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.storage_limits import StorageLimitReached, lock_storage_inventory
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +52,16 @@ def _snapshot_failure(error, message):
     """A failed snapshot write: the detail is logged, the client gets ``message``."""
     logger.error("Snapshot write failed: %s", error)
     return json_error(message, 500)
+
+
+def _snapshot_blocker(workspace_id, playlist_id, *, deleting=None):
+    reason = OperationRepository().snapshot_blocked_reason(
+        db.session, workspace_id, playlist_id, deleting=deleting, lock=True,
+    )
+    if reason:
+        message = ("Review this playlist in Activity before changing its snapshots." if reason == "check_playlist"
+                   else "Wait for the current playlist operation to finish before changing its snapshots.")
+        return json_error_response(message, 409, error_code=reason)
 
 
 @api_bp.route(
@@ -76,6 +89,8 @@ def list_snapshots(playlist_id, api=None, workspace=None):
 def create_manual_snapshot(playlist_id, api=None, workspace=None, body=None):
     """Create a manual snapshot of a playlist."""
     try:
+        if blocked := _snapshot_blocker(workspace.id, playlist_id):
+            return blocked
         snapshot = PlaylistSnapshotService.create_snapshot(
             workspace_id=workspace.id,
             playlist_id=playlist_id,
@@ -198,6 +213,11 @@ def delete_snapshot(
 ):
     """Delete a snapshot."""
     try:
+        # Serialize the captured-source exception with the worker's workspace claim lock.
+        lock_storage_inventory(db.session, workspace.id)
+        snapshot = PlaylistSnapshotService.get_snapshot(snapshot_id, workspace.id)
+        if blocked := _snapshot_blocker(workspace.id, snapshot.playlist_id, deleting=snapshot_id):
+            return blocked
         PlaylistSnapshotService.delete_snapshot(
             snapshot_id, workspace.id
         )

@@ -45,6 +45,7 @@ from raccoon.services import (
     WorkshopSessionService,
 )
 from raccoon.services.base import is_commit_failure
+from raccoon.services.live_review_bindings import fingerprint
 from raccoon.services.operations.commands.schemas import WorkshopCommitCommand
 from raccoon.services.operations.repository import OperationRepository
 from raccoon.services.storage_limits import StorageLimitReached
@@ -58,8 +59,14 @@ from raccoon.services.workshop_recovery import capture_source_plan, pending_sour
 from raccoon.services.workshop_request_status import lookup_request_status
 from raccoon.services.workshop_save_plan import large_workshop_order, plan_workshop_save
 from raccoon.services.workshop_session_service import WorkshopSessionConflict
-from raccoon.spotify.api import MAX_PLAYLIST_TRACKS, TOO_MANY_TRACKS
-from raccoon.spotify.exceptions import SpotifyError, SpotifyRefreshUnavailable, spotify_failure_of
+from raccoon.spotify.api import MAX_PLAYLIST_TRACKS, TOO_MANY_TRACKS, unsupported_item
+from raccoon.spotify.exceptions import (
+    SpotifyError,
+    SpotifyPlaylistReadUnsettled,
+    SpotifyRefreshUnavailable,
+    UnsupportedImport,
+    spotify_failure_of,
+)
 from raccoon.spotify.url_parser import (
     parse_spotify_playlist_url,
 )
@@ -175,7 +182,6 @@ def workshop_commit(playlist_id, workspace=None):
         and len(set(baseline)) == len(baseline) and sources and len(sources) == len(baseline)
         and None not in sources and dates and all(dates)
     )
-    from raccoon.services.live_review_bindings import fingerprint
 
     command = WorkshopCommitCommand(
         playlist_id=playlist_id, preserve_dated_order=dated_order,
@@ -311,11 +317,13 @@ def workshop_search(api=None, workspace=None):
         query=search_request.query,
         limit=search_request.limit,
         offset=search_request.offset,
+        skip_cache=True,
     )
 
     tracks = []
     for track in raw_tracks:
-        if not track.get("id") or not track.get("uri"):
+        if (not track.get("id") or track.get("uri") != f"spotify:track:{track['id']}" or unsupported_item(track)
+                or track.get("is_local") or track.get("type", "track") != "track"):
             continue
         tracks.append({
             "id": track["id"],
@@ -360,6 +368,22 @@ def workshop_search(api=None, workspace=None):
 # =============================================================================
 
 
+def _external_tracks(playlist, revision):
+    return jsonify({
+        "success": True,
+        "mode": "tracks",
+        "source_revision": revision,
+        "playlist": {
+            "id": playlist.id,
+            "name": playlist.name,
+            "owner_id": playlist.owner_id,
+            "description": playlist.description,
+            "track_count": len(playlist),
+        },
+        "tracks": playlist.tracks,
+    })
+
+
 def _load_playlist_by_url(api, ext_request, current_user_id=None):
     """Load tracks from a specific playlist by URL/URI/ID."""
     playlist_id = parse_spotify_playlist_url(
@@ -376,13 +400,15 @@ def _load_playlist_by_url(api, ext_request, current_user_id=None):
     try:
         playlist_service = PlaylistService(api)
         try:
-            playlist = playlist_service.get_playlist(playlist_id)
-            # Non-owned playlists that report tracks but return none.
-            is_restricted = (
-                len(playlist.tracks) == 0
-                and (playlist.total_tracks or 0) > 0
-                and playlist.owner_id != current_user_id
+            playlist = playlist_service.get_playlist(
+                playlist_id, import_for=current_user_id, source_position=ext_request.source_position,
             )
+            is_restricted = playlist.listing_withheld
+        except SpotifyPlaylistReadUnsettled:
+            return json_error_response("The source changed or was incomplete. Reload it.", 409,
+                                       error_code="source_changed")
+        except UnsupportedImport:
+            return json_error_response("This source contains unsupported tracks.", 409, error_code="unsupported_order")
         except PlaylistAccessError as error:
             if failure := spotify_failure_of(error):
                 raise failure
@@ -390,6 +416,15 @@ def _load_playlist_by_url(api, ext_request, current_user_id=None):
             # the metadata but refuses the tracks, and their count.
             playlist = playlist_service.get_playlist_summary(playlist_id)
             is_restricted = True
+
+        revision = None if is_restricted else fingerprint([
+            playlist.id, playlist.owner_id, playlist.import_snapshot, playlist.total_tracks,
+        ])
+        if ext_request.source_position is not None:
+            if revision != ext_request.source_revision:
+                return json_error_response("The source changed. Reload it.", 409, error_code="source_changed")
+            # A one-slot recheck must not overwrite the full listing in recent history.
+            return _external_tracks(playlist, revision)
 
         if "external_playlist_history" not in session:
             session["external_playlist_history"] = []
@@ -440,18 +475,7 @@ def _load_playlist_by_url(api, ext_request, current_user_id=None):
 
         logger.info("Loaded external playlist with %d tracks", len(playlist))
 
-        return jsonify({
-            "success": True,
-            "mode": "tracks",
-            "playlist": {
-                "id": playlist.id,
-                "name": playlist.name,
-                "owner_id": playlist.owner_id,
-                "description": playlist.description,
-                "track_count": len(playlist),
-            },
-            "tracks": playlist.tracks,
-        })
+        return _external_tracks(playlist, revision)
 
     except PlaylistError as e:
         logger.error("Failed to load external playlist (%s)", type(e).__name__)

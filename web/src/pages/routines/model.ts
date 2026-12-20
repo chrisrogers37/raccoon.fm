@@ -1,6 +1,6 @@
 import type {
   Algorithm,
-  JobExecution,
+  RoutineHistoryEntry,
   JobType,
   JsonRecord,
   PlaylistRef,
@@ -431,7 +431,7 @@ export function readContinuation(
     return null;
   }
 }
-export function parseHistory(value: unknown): JobExecution[] {
+export function parseHistory(value: unknown): RoutineHistoryEntry[] {
   if (!record(value) || value.success !== true || !Array.isArray(value.history))
     throw new ProtocolError("This routine history could not be loaded.");
   return value.history.map((row) => {
@@ -439,13 +439,14 @@ export function parseHistory(value: unknown): JobExecution[] {
       !record(row) ||
       !id(row.id) ||
       !record(row.result_detail) ||
+      (row.operation_available !== undefined && typeof row.operation_available !== "boolean") ||
       (row.scheduled_skip !== undefined &&
         (!record(row.scheduled_skip) || typeof row.scheduled_skip.reason !== "string" ||
           typeof row.scheduled_skip.scheduled_for !== "string")) ||
       typeof row.result_detail.detail_status !== "string"
     )
       throw new ProtocolError("This run detail is incomplete.");
-    return row as unknown as JobExecution;
+    return row as unknown as RoutineHistoryEntry;
   });
 }
 

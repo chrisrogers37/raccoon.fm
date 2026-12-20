@@ -294,6 +294,7 @@ def _make_restricted_playlist():
         owner_id="spotify_editorial",
         description="The hottest tracks",
         total_tracks=50,
+        listing_withheld=True,
         tracks=[],
     )
 

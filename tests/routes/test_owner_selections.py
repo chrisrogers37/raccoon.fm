@@ -2,6 +2,7 @@
 
 import json
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import jsonschema
 import pytest
@@ -9,8 +10,10 @@ import pytest
 from raccoon.models.db import JobExecution, PlaylistPair, PlaylistSnapshot, Workspace, db
 from raccoon.services import agent_read
 from raccoon.services.track_lock_service import TrackLockService
+from raccoon.spotify.api import SpotifyAPI
 from raccoon.spotify.exceptions import SpotifyForbiddenError, SpotifyRateLimitError, SpotifyUserNotAllowed
 from tests.playlist_setup_fixtures import add_pair
+from tests.routes.live_review_helpers import serving
 from tests.routes.test_agent_connections import create, stored_text
 from tests.routes.test_agent_oauth import ORIGIN
 from tests.routes.test_mcp_playlist_targets import D1, D2, URL, connected, provider, ref_of, revoke
@@ -18,6 +21,7 @@ from tests.routes.test_mcp_read_tools import call, rpc
 from tests.routes.test_owner_routines import cli_for
 from tests.routes.test_owner_snapshots import save, selected
 from tests.services.operations.test_crash_recovery import uri
+from tests.spotify.test_api import valid_token_info as valid_token_info
 
 EXTERNAL = "Q" * 22
 OTHER = "X" * 22
@@ -260,9 +264,168 @@ def test_external_restricted_incomplete_changed_and_unsupported_inputs_never_pro
     choices.api.drift = True
     _read(choices, lookup, url=EXTERNAL, error="unavailable")
     choices.api.drift = False
-    choices.api.rows[EXTERNAL][1]["item"]["is_local"] = True
-    unsupported = _read(choices, lookup, url=EXTERNAL)
-    assert unsupported["tracks"]["status"] == "unsupported" and not unsupported["tracks"]["items"]
+    choices.api.rows[EXTERNAL][1] = {}
+    malformed = _read(choices, lookup, url=EXTERNAL)["tracks"]
+    assert malformed["status"] == "unsupported" and not malformed["items"]
+    choices.api.rows[EXTERNAL][1] = _entry(1)
+    choices.api.rows[EXTERNAL][1]["item"]["linked_from"] = _track(8)
+    available = _read(choices, lookup, url=EXTERNAL)
+    assert [row["position"] for row in available["tracks"]["items"]] == [1, 3]
+
+
+def _load_external(choices, valid_token_info, fault=None, *, selection=None, pages=None):
+    def get(path, *, params=None):
+        if path.endswith("/items"):
+            if pages is not None:
+                pages.append((params["offset"], params["limit"]))
+            page = choices.api.get_playlist_items_raw(EXTERNAL, **params)
+            if not params["offset"]:
+                if fault == "short":
+                    page["items"].pop()
+                if fault == "edit":
+                    choices.api.rows[EXTERNAL][0] = _entry(93)
+                    choices.api.snap += "-changed"
+            elif fault == "offset":
+                page["offset"] -= 1
+            elif fault == "total":
+                page["total"] += 1
+            return page
+        return choices.api.get_playlist_summary(EXTERNAL, include_revision=True)
+
+    with patch("raccoon.spotify.api.SpotifyHTTPClient", autospec=True) as http:
+        http.return_value.get.side_effect = get
+        http.return_value.get_all_pages.side_effect = AssertionError("Import must validate each page")
+        with serving(SpotifyAPI(valid_token_info)):
+            return choices.owner.post(
+                "/api/workshop/load-external-playlist", json={"url": EXTERNAL, **(selection or {})},
+            )
+
+
+def test_browser_single_import_rechecks_just_its_own_slot_and_source_revision(choices, valid_token_info):
+    rows = [_entry(i) for i in range(1, 54)]
+    choices.api.rows[EXTERNAL] = rows
+    first = _load_external(choices, valid_token_info).json
+    selected = {"source_position": 52, "source_revision": first["source_revision"]}
+    rows[1] = {"item": None}
+    pages = []
+    current = _load_external(choices, valid_token_info, selection=selected, pages=pages)
+    assert current.json["tracks"] == [first["tracks"][51]]
+    assert pages == [(51, 1)]
+    rows[51] = {"item": None}
+    assert not _load_external(choices, valid_token_info, selection=selected).json["tracks"]
+    rows[51] = _entry(52)
+    choices.api.snap += "-changed"
+    assert _load_external(choices, valid_token_info, selection=selected).status_code == 409
+
+
+@pytest.mark.parametrize("fault", ["short", "edit", "offset", "total"])
+def test_browser_recheck_refuses_incomplete_or_mixed_source_pages(choices, valid_token_info, fault):
+    choices.api.rows[EXTERNAL] = [_entry(i) for i in range(1, 54)]
+    first = _load_external(choices, valid_token_info)
+    assert first.status_code == 200 and first.json["tracks"][-1]["source_position"] == 53
+    changed = _load_external(choices, valid_token_info, fault)
+    assert changed.status_code == 409 and "tracks" not in changed.json
+    assert SECRET not in changed.text
+
+
+def test_accessible_external_playlist_with_only_gaps_is_not_restricted(choices, valid_token_info):
+    choices.api.rows[EXTERNAL] = [{"item": {"id": "episode", "type": "episode"}}, {"item": None}]
+    web = _load_external(choices, valid_token_info)
+    assert web.json["mode"] == "tracks" and web.json["tracks"] == []
+    remote = _read(choices, "find_external_playlist", url=EXTERNAL)["tracks"]
+    assert remote["status"] == "ready" and remote["items"] == []
+
+
+def test_external_choices_keep_provider_slots_across_gaps(choices, monkeypatch, capsys, valid_token_info):
+    rows = [{"item": None}, _entry(2), {"item": {"uri": uri(2)}},
+            {"track": _track(2), "added_at": D2.isoformat()},
+            {"item": {"uri": "spotify:local:unavailable", "is_local": True}}, _entry(3)]
+    choices.api.rows[EXTERNAL] = rows
+    web = _load_external(choices, valid_token_info)
+    assert web.status_code == 200
+    assert [(t["source_position"], t["added_at"]) for t in web.json["tracks"]] == [
+        (2, D1.isoformat()), (4, D2.isoformat()), (6, D1.isoformat()),
+    ]
+    cli = cli_for(choices.app, choices.owner, monkeypatch, capsys)
+    local = cli("playlist", "external", "--url", EXTERNAL)["tracks"]
+    remote = _read(choices, "find_external_playlist", url=EXTERNAL)["tracks"]
+    for page in (local, remote):
+        assert page["total"] == 6 and page["status"] == "ready"
+        assert [(r["position"], r["duplicate_of"]) for r in page["items"]] == [(2, None), (4, 2), (6, None)]
+        assert len({r["occurrence_ref"] for r in page["items"]}) == 3
+        _private(page)
+    first = _read(choices, "find_external_playlist", url=EXTERNAL, limit=1)
+    assert first["tracks"]["items"] == [] and first["next_cursor"]
+    following = _read(choices, "find_external_playlist", url=EXTERNAL, cursor=first["next_cursor"])
+    assert following["tracks"]["items"] == remote["items"]
+
+    # A previously selectable row cannot be added once it becomes unavailable.
+    base = _read(choices, "get_workshop", playlist_ref=choices.target)
+    ref = remote["items"][1]["occurrence_ref"]
+    args = dict(playlist_ref=choices.target, expected_revision=base["revision"],
+                edits=[{"op": "add", "external": {"url": EXTERNAL}, "occurrence_refs": [ref]}])
+    saved = rows[3]
+    rows[3] = {"track": None}
+    _read(choices, "stage_draft", **args, error="not_found")
+    rows[3] = saved
+    draft = _read(choices, "stage_draft", **args)
+    assert draft["items"][-1]["source_position"] == 4
+    sorted_draft = _read(choices, "shuffle_draft", draft_ref=draft["draft_ref"], expected_revision=draft["revision"],
+                         algorithm_name="NewestFirstShuffle", algorithm_params={"jitter": 1})
+    assert [(item["source"], item["source_position"]) for item in sorted_draft["items"][:2]] == [
+        ("live", 3), ("external", 4),
+    ]
+
+
+def test_external_gap_never_becomes_a_choice_or_relaxes_complete_orders(choices):
+    _pair(choices)
+    for source in (EXTERNAL, ARCHIVE, "target"):
+        choices.api.rows[source][-1]["item"]["is_local"] = True
+    external = _read(choices, "find_external_playlist", url=EXTERNAL)["tracks"]
+    assert [item["position"] for item in external["items"]] == [1, 2]
+    for tool in ("get_workshop", "list_archived_tracks"):
+        page = _read(choices, tool, playlist_ref=choices.target)
+        assert page["status"] == "unsupported" and not page["items"] and page["revision"] is None
+
+
+@pytest.mark.parametrize("restriction", [{"is_playable": False}, {"restrictions": {}}, {"linked_from": _track(8)}])
+def test_unavailable_imports_are_not_selectable_from_any_client(
+    choices, monkeypatch, capsys, valid_token_info, restriction,
+):
+    choices.api.hits[1].update(restriction)
+    choices.api.rows[EXTERNAL][1]["item"].update(restriction)
+    with patch("raccoon.spotify.api.SpotifyHTTPClient", autospec=True) as http:
+        http.return_value.get.return_value = {"tracks": {"items": choices.api.hits}}
+        with serving(SpotifyAPI(valid_token_info)):
+            search = choices.owner.post("/api/workshop/search", json={"query": QUERY})
+    external = _load_external(choices, valid_token_info)
+    assert search.status_code == 200 and search.json["more"]
+    assert [row["uri"] for row in search.json["tracks"]] == [t["uri"] for i, t in enumerate(choices.api.hits) if i != 1]
+    assert external.status_code == 200
+    assert [row["source_position"] for row in external.json["tracks"]] == [1, 3]
+    cli = cli_for(choices.app, choices.owner, monkeypatch, capsys)
+    local = cli("playlist", "external", "--url", EXTERNAL)
+    for page in (local, _read(choices, "find_external_playlist", url=EXTERNAL)):
+        assert page["tracks"]["status"] == "ready"
+        assert [row["position"] for row in page["tracks"]["items"]] == [1, 3]
+    for page in (cli("track", "search", "--query", QUERY), _read(choices, "search_tracks", query=QUERY)):
+        assert [t["position"] for t in page["items"]] == [1, *range(3, 11)]
+
+
+def test_external_restriction_on_later_page_preserves_only_eligible_choices(choices, valid_token_info):
+    choices.api.rows[EXTERNAL] = [_entry(i) for i in range(1, 23)]
+    choices.api.rows[EXTERNAL][20]["item"]["linked_from"] = _track(8)
+    web = _load_external(choices, valid_token_info)
+    assert web.status_code == 200
+    first = _read(choices, "find_external_playlist", url=EXTERNAL)["tracks"]
+    second = _read(choices, "find_external_playlist", url=EXTERNAL, cursor=first["next_cursor"])["tracks"]
+    positions = [item["position"] for item in first["items"] + second["items"]]
+    assert positions == [*range(1, 21), 22] == [t["source_position"] for t in web.json["tracks"]]
+    choices.api.rows[EXTERNAL][0]["item"]["is_playable"] = False
+    current = _read(choices, "get_workshop", playlist_ref=choices.target)
+    _read(choices, "stage_draft", playlist_ref=choices.target, expected_revision=current["revision"],
+          edits=[{"op": "add", "external": {"url": EXTERNAL},
+                  "occurrence_refs": [first["items"][0]["occurrence_ref"]]}], error="not_found")
 
 
 def test_foreign_empty_listing_is_restricted_but_provider_denial_is_not_a_read(choices, monkeypatch):

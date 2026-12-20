@@ -269,6 +269,7 @@ export interface AvailableExecutionDetail {
 }
 export type ExecutionDetail = UnavailableExecutionDetail | AvailableExecutionDetail;
 export interface JobExecution {
+  outcome?: 'queued' | 'running' | 'compensating' | 'succeeded' | 'failed' | 'rolled_back' | 'needs_attention' | 'skipped' | 'unknown';
   id: DatabaseId;
   schedule_id: DatabaseId | null;
   started_at: Timestamp | null;
@@ -280,7 +281,12 @@ export interface JobExecution {
   result_detail: ExecutionDetail;
   scheduled_skip?: { scheduled_for: Timestamp; reason: string };
 }
+export interface RoutineHistoryEntry extends JobExecution {
+  operation_available?: boolean;
+  triggered_by?: TriggeredBy;
+}
 export interface ActivityExecution extends JobExecution {
+  operation_available?: boolean;
   schedule_name: string | null;
   job_type: JobType | 'unknown';
   /** Null means no persisted origin is known; readers must never guess an origin. */
@@ -327,6 +333,7 @@ export interface FeedEntry {
   id: DatabaseId;
   source_tasks?: true;
   operation_id?: DatabaseId;
+  operation_available?: boolean;
   triggered_by?: TriggeredBy;
   type: string;
   title: string;

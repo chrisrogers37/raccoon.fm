@@ -10,7 +10,7 @@ from raccoon.models.db import db
 from raccoon.routes import api_bp, get_db_workspace, no_store
 from raccoon.routes.agent_auth import agent_grant_required
 from raccoon.routes.owner_input import read_body
-from raccoon.routes.proof_scope import proof_read_scope_changed, proof_read_scope_error
+from raccoon.routes.proof_scope import read_history
 from raccoon.services import agent_grants, agent_read
 from raccoon.services.owner.bindings import BINDINGS
 from raccoon.services.owner.dispatch import execute
@@ -112,14 +112,16 @@ def browser_read(name):
     workspace = get_db_workspace()
     if workspace is None:
         return _refuse("authentication_required")
-    if proof_read_scope_changed(workspace):
-        return proof_read_scope_error()
     body = _arguments()
     if body is None:
         return _refuse("invalid_input")
-    try:
-        data, _ = agent_read.run_tool(name, BrowserRead(workspace.id), body)
+
+    def read(access):
+        data, _ = agent_read.run_tool(name, BrowserRead(access.id), body)
         return _response({"ok": True, "data": data})
+
+    try:
+        return read_history(workspace.id, read)
     except agent_read.ToolError as error:
         return _response(agent_read.error_envelope(error))
     except SQLAlchemyError:

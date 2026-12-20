@@ -240,9 +240,121 @@ def test_create_rechecks_retention_and_permission(db_app):
         assert PlaylistSnapshot.query.one().track_uris == DESIRED and not world.writes
 
 
-def test_holds_and_busy_operations_do_not_allow_snapshot_changes(db_app):
+def test_local_snapshot_storage_does_not_reveal_foreign_writes_or_attention(db_app):
+    from tests.routes.live_review_helpers import serving
+
+    with connected(db_app) as (owner, workspace, token, world, playlist):
+        cli = device(db_app, owner)
+        cli_ref = device_call(db_app, cli, "/playlists/resolve", {"url": URL})["data"]["playlist_ref"]
+        _, foreign, _ = sign_in(db_app, "foreign")
+        repo = OperationRepository()
+        job = repo.enqueue(kind="shuffle", workspace_id=foreign, targets=["target"], payload={})
+        lease = repo.claim(operation_id=job.id)
+        repo.checkpoint(lease, {"plans": [{"resource": "target", "batches": [{"last_http_status": 204}]}]})
+        with serving(api_for(world)):
+            for reason in ("playlist_busy", "check_playlist"):
+                assert repo.playlist_blocked_reason(db.session, workspace, "target") == reason
+                created = owner.post("/api/playlist/target/snapshots", json={
+                    "playlist_name": PLAYLIST, "track_uris": CURRENT,
+                })
+                assert created.status_code == 200
+                snapshot_id = created.json["snapshot"]["id"]
+                assert owner.delete(f"/api/snapshots/{snapshot_id}").status_code == 200
+                approval = reviewed(db_app, token, "preview_snapshot_create", {"playlist_ref": playlist})
+                assert call(db_app, token, "apply_preview", approval)["data"]["status"] == "applied"
+                assert PlaylistSnapshot.query.one().track_uris == CURRENT
+                removal = reviewed(db_app, token, "preview_snapshot_delete", selected(db_app, token, playlist))
+                assert call(db_app, token, "apply_preview", removal)["data"]["deleted_count"] == 1
+                assert not PlaylistSnapshot.query.count()
+                plan = device_call(db_app, cli, "/snapshots/create/preview", {"playlist_ref": cli_ref})["data"]
+                change = {"preview_ref": plan["preview_ref"], "confirmed": True}
+                assert device_call(db_app, cli, "/previews/apply", change)["data"]["status"] == "applied"
+                assert owner.delete(f"/api/snapshots/{PlaylistSnapshot.query.one().id}").status_code == 200
+                if reason == "playlist_busy":
+                    repo.finish(lease, "needs_attention")
+        assert not world.writes
+
+
+def test_empty_snapshot_has_a_specific_restore_error_on_both_owner_transports(db_app):
+    with connected(db_app) as (owner, workspace, token, world, playlist):
+        save(workspace, [])
+        choice = selected(db_app, token, playlist)
+        rejected = call(db_app, token, "preview_snapshot_restore", choice)
+        assert rejected["error"]["code"] == "empty_snapshot"
+        cli = device(db_app, owner)
+        target = device_call(db_app, cli, "/playlists/resolve", {"url": URL})["data"]
+        rows = device_call(db_app, cli, "/snapshots/list", {"playlist_ref": target["playlist_ref"]})
+        row, = rows["data"]["items"]
+        choice = {"snapshot_ref": row["snapshot_ref"], "expected_revision": row["revision"]}
+        rejected = device_call(db_app, cli, "/snapshots/restore/preview", choice)
+        assert rejected["error"]["code"] == "empty_snapshot"
+        assert not JobExecution.query.count() and not world.writes
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("claimed_first", [False, True])
+def test_web_delete_serializes_the_queued_source_exception_with_claim(postgres_app, monkeypatch, claimed_first):
+    from sqlalchemy.orm import Session
+
+    from raccoon.services.workspace_control import lock_claim_control
+    from tests.routes.live_review_helpers import serving
+
+    with connected(postgres_app) as (owner, workspace, token, world, playlist):
+        source = save(workspace)
+        choice = selected(postgres_app, token, playlist)
+        restore = reviewed(postgres_app, token, "preview_snapshot_restore", choice)
+        assert call(postgres_app, token, "apply_preview", restore)["data"]["status"] == "accepted"
+        operation = JobExecution.query.one().id
+        db.session.rollback()
+        repo = OperationRepository()
+        if claimed_first:
+            assert repo.claim(operation_id=operation).operation_id == operation
+        original = OperationRepository.snapshot_blocked_reason
+        blocked = []
+
+        def check(self, *args, **kwargs):
+            result = original(self, *args, **kwargs)
+            # Try the worker's actual SHARE lock between the eligibility check and delete.
+            with Session(db.engine) as claimant:
+                blocked.append(lock_claim_control(claimant, workspace, nowait=True) is None)
+            return result
+
+        monkeypatch.setattr(OperationRepository, "snapshot_blocked_reason", check)
+        with serving(api_for(world)):
+            response = owner.delete(f"/api/snapshots/{source}")
+        assert blocked == [True]
+        assert response.status_code == (409 if claimed_first else 200)
+        assert PlaylistSnapshot.query.count() == int(claimed_first) and not world.writes
+        if not claimed_first:
+            assert repo.claim(operation_id=operation).operation_id == operation
+
+
+def test_only_the_snapshot_captured_by_a_queued_restore_can_be_deleted(db_app):
     with connected(db_app) as (_, workspace, token, world, playlist):
+        keep = save(workspace, CURRENT)
+        other = selected(db_app, token, playlist)
         save(workspace)
+        choice = selected(db_app, token, playlist)
+        restore = reviewed(db_app, token, "preview_snapshot_restore", choice)
+        receipt = call(db_app, token, "apply_preview", restore)["data"]
+        assert receipt["status"] == "accepted"
+        assert call(db_app, token, "preview_snapshot_delete", other)["error"]["code"] == "playlist_busy"
+        delete = reviewed(db_app, token, "preview_snapshot_delete", choice)
+        assert call(db_app, token, "apply_preview", delete)["data"]["deleted_count"] == 1
+        assert PlaylistSnapshot.query.one().id == keep and not world.writes
+        job_id = JobExecution.query.one().id
+        db.session.rollback()
+        assert worker_for(db_app, OperationRepository(), world).run_once(job_id)
+        assert world.playlists["target"]["track_uris"] == DESIRED and len(world.writes) == 1
+        assert call(db_app, token, "apply_preview", restore)["data"] == receipt
+        assert JobExecution.query.count() == 1 and len(world.writes) == 1
+
+
+def test_holds_and_busy_operations_do_not_allow_snapshot_changes(db_app):
+    from tests.routes.live_review_helpers import serving
+
+    with connected(db_app) as (owner, workspace, token, world, playlist):
+        snapshot_id = save(workspace)
         choice = selected(db_app, token, playlist)
         repository = OperationRepository()
         accepted = repository.enqueue(kind="shuffle", workspace_id=workspace, targets=["target"], payload={})
@@ -253,4 +365,11 @@ def test_holds_and_busy_operations_do_not_allow_snapshot_changes(db_app):
             for tool, args in (("preview_snapshot_delete", choice), ("preview_snapshot_restore", choice),
                                ("preview_snapshot_create", {"playlist_ref": playlist})):
                 assert call(db_app, token, tool, args)["error"]["code"] == expected
+            with serving(api_for(world)):
+                create_response = owner.post("/api/playlist/target/snapshots", json={
+                    "playlist_name": PLAYLIST, "track_uris": CURRENT,
+                })
+                delete_response = owner.delete(f"/api/snapshots/{snapshot_id}")
+            for response in (create_response, delete_response):
+                assert response.status_code == 409 and response.json["error_code"] == expected
         assert PlaylistSnapshot.query.one().track_uris == DESIRED and not world.writes

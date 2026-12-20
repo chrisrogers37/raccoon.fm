@@ -469,7 +469,7 @@ test("snapshot restore shares frozen queue while refusing an independent dirty d
       summary: { added_count: 0, removed_count: 2, order_changed: false },
     },
   };
-  const { c, calls } = await harness((path) =>
+  const { c, calls, finish } = await harness((path) =>
     path.endsWith("/restore-context")
       ? json({ success: true, context: review })
       : path.endsWith("/restore")
@@ -494,6 +494,16 @@ test("snapshot restore shares frozen queue while refusing an independent dirty d
     reviewed_before_order: "b".repeat(64),
   });
   assert.equal(c.getSnapshot().receipt.operationId, 2001);
+  assert.equal(c.permission("snapshot-delete", "3").allowed, true);
+  for (const phase of ["queued", "running", "needs_attention"]) {
+    if (phase !== "queued")
+      finish({ ...operation(2001, phase), kind: "snapshot_restore" });
+    assert.equal(c.getSnapshot().receipt.operation.state, phase);
+    assert.equal(c.permission("snapshot-read").allowed, true);
+    assert.equal(c.permission("snapshot-create").allowed, false);
+    assert.equal(c.permission("snapshot-delete", "4").allowed, false);
+    assert.equal(c.permission("snapshot-delete", "3").allowed, phase === "queued");
+  }
 });
 test("snapshot local CRUD claims stay resource scoped while Pause and unrelated routines remain available", async () => {
   const { c } = await harness();

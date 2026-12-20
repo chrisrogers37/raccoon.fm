@@ -6,6 +6,7 @@ from raccoon.models.db import JobExecution, Schedule, db
 from raccoon.models.routine_graph import RoutineGraph, RoutineGraphMember, RoutineGraphNodeRun, RoutineGraphRun
 from raccoon.schemas.owner.graphs import Graph, GraphGet, GraphHistory, GraphPage, Member, NodeResult, Slot
 from raccoon.services import agent_read
+from raccoon.services.owner import history_access
 from raccoon.services.owner.routines import _next_cursor, _page_bounds, _page_key, parse
 from raccoon.services.routine_graph_activation import GraphError, validate_members
 from raccoon.services.routine_graph_registration import REASONS
@@ -65,7 +66,8 @@ def list_graph_history(context, arguments):
     query = parse(GraphHistory, arguments)
     graph = _find(context, query)
     wid = graph.workspace_id
-    if not agent_read._spotify_visible(agent_read._workspace(wid)):
+    access = history_access.snapshot(context)
+    if not access.history_visible:
         raise agent_read.ToolError("not_found")
     key = _page_key(context, query, read_control(db.session, wid))
     same_graph = RoutineGraphRun.graph_id == graph.id
@@ -95,4 +97,4 @@ def list_graph_history(context, arguments):
         state=run.state if run.state in ("running", "succeeded", "blocked") else "unknown",
     ) for run in rows[:query.limit]]
     cursor = _next_cursor(key, rows[query.limit - 1].id, maximum) if len(rows) > query.limit else None
-    return GraphPage(items=items, next_cursor=cursor).model_dump(mode="json")
+    return history_access.checked(context, access, GraphPage(items=items, next_cursor=cursor))

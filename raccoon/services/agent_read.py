@@ -36,6 +36,7 @@ from raccoon.services import agent_setup_draft as setup_draft
 from raccoon.services import routine_draft, routine_graph, signed_digest
 from raccoon.services.agent_grants import SCOPE_READ, WRITE_ERRORS
 from raccoon.services.agent_playlist_match import MAX_NAME_LENGTH, MAX_URL_LENGTH
+from raccoon.services.execution_result_service import STATES, public_run_state, run_outcome
 from raccoon.services.owner.bindings import READS
 
 INSTRUCTIONS = "Read-only access to one raccoon.fm workspace, its playlists, saved routines, settings and activity."
@@ -73,9 +74,6 @@ def valid_opaque_ref(ref):
 STEPS = ("app_setup", "connect_spotify", "reconnect_spotify", "withdrawal_cleanup", "paused", "ready")
 ACTIONS = ("reorder", "collect", "add", "restore", "other")
 ORIGINS = ("agent", "routine", "manual", "unknown")
-STATES = (
-    "queued", "running", "compensating", "succeeded", "failed", "rolled_back", "needs_attention", "skipped", "unknown",
-)
 EFFECTS = ("none_verified", "target_verified", "baseline_verified", "partial_known", "unknown")
 RESOLUTIONS = ("open", "accepted_current_order", "restored", "none")
 NEXT_ACTIONS = ("review_activity", "inspect_attention", "review_restore", "none")
@@ -97,8 +95,6 @@ _ACTION_OF = {
     "operation_restore": "restore", "snapshot_restore": "restore", "undo": "restore",
     "workshop_finalize_restore": "restore",
 }
-_STATE_OF_LEGACY = {"running": "running", "queued": "queued", "success": "succeeded", "succeeded": "succeeded",
-                    "failed": "failed", "skipped": "skipped"}
 _ORIGIN_OF = {"scheduler": "routine", "manual": "manual", "agent": "agent"}
 
 
@@ -353,10 +349,6 @@ def _open_cursor(text, workspace_id):
         raise ToolError("invalid_cursor") from None
 
 
-def _legacy_state(status):
-    return _STATE_OF_LEGACY.get(status, "unknown")
-
-
 def _reduced_visible():
     """Executions that stay answerable once Spotify history is withdrawn: proven agent receipts and owned attention.
 
@@ -383,7 +375,7 @@ def _item(row):
         "occurred_at": utc_text(row.occurred_at),
         "action": action,
         "origin": _ORIGIN_OF.get(origin, "unknown"),
-        "state": (row.state if row.state in STATES else "unknown") if queued else _legacy_state(row.status),
+        "state": (row.state if row.state in STATES else "unknown") if queued else public_run_state(None, row.status),
         "run_ref": run_ref,
         "web_url": web_url(run_path(run_ref) if run_ref else "/activity"),
     }
@@ -474,8 +466,10 @@ def _linked_to_run():
 
 def recent_activity(context, limit, cursor):
     """Newest-first events from executions and the activity log, under fixed per-source high-water marks."""
-    workspace = _workspace(context.workspace_id)
-    visible = _spotify_visible(workspace)
+    from raccoon.services.owner import history_access
+
+    workspace = history_access.snapshot(context)
+    visible = workspace.history_visible
     if cursor is None:
         last = None
         marks = (
@@ -517,9 +511,9 @@ def recent_activity(context, limit, cursor):
     if len(candidates) > limit:
         rank, tail = page[-1]
         next_cursor = _seal(workspace.id, (tail.occurred_at, rank, tail.id), marks)
-    return {
+    return history_access.checked(context, workspace, {
         "items": [_item(row) if rank == _JOB else _log_item(row) for rank, row in page], "next_cursor": next_cursor,
-    }
+    })
 
 
 # --- get_operation_status -----------------------------------------------------
@@ -715,28 +709,28 @@ def _restored(workspace_id, parent_id, journal):
             and final.get("parent_operation_id") == parent_id and type(final.get("parent_operation_id")) is int)
 
 
-def owned_run_detail(workspace, run_ref, *, expanded=False):
+def owned_run_detail(access, run_ref, *, expanded=False):
     """Return (operation, status) from one owned row, or raise ToolError('not_found')."""
     from raccoon.services.operations.repository import public_operation
     from raccoon.services.operations.restore_attempts import blocking_attempt
 
-    operation_id = parse_ref("run", workspace.id, run_ref)
+    operation_id = parse_ref("run", access.id, run_ref)
     if operation_id is None:
         raise ToolError("not_found")
-    visible = _spotify_visible(workspace)
+    visible = access.history_visible
     query = select(
-        JobExecution.id, JobExecution.workspace_id, JobExecution.kind, JobExecution.state,
+        JobExecution.id, JobExecution.workspace_id, JobExecution.kind, JobExecution.state, JobExecution.status,
         JobExecution.admitted_at, JobExecution.started_at, JobExecution.completed_at, JobExecution.heartbeat_at,
         JobExecution.lease_owner, JobExecution.lease_expires_at, JobExecution.targets, JobExecution.journal,
         JobExecution.schedule_id, JobExecution.scheduled_for, _COMMAND_ORIGIN.label("origin"),
-    ).where(JobExecution.id == operation_id, JobExecution.workspace_id == workspace.id,
+    ).where(JobExecution.id == operation_id, JobExecution.workspace_id == access.id,
             JobExecution.kind.is_not(None), JobExecution.state.is_not(None))
     if not visible:
         query = query.where(_reduced_visible())
     row = db.session.execute(query).one_or_none()
     if row is None:
         raise ToolError("not_found")
-    attempt = blocking_attempt(db.session, workspace.id, operation_id) if visible and row.state == "needs_attention" \
+    attempt = blocking_attempt(db.session, access.id, operation_id) if visible and row.state == "needs_attention" \
         else None
     operation = public_operation(row, restoration_attempt=attempt.id if attempt is not None else None,
                                  spotify_visible=visible)
@@ -751,7 +745,7 @@ def owned_run_detail(workspace, run_ref, *, expanded=False):
     if visible and row.kind == "operation_restore" and state == "succeeded":
         from raccoon.services.owner.recovery import confirmed_child
 
-        effect = "target_verified" if confirmed_child(workspace.id, operation_id, journal) else "unknown"
+        effect = "target_verified" if confirmed_child(access.id, operation_id, journal) else "unknown"
     positions = detail = None
     if row.kind in ("schedule_run", "raid_now", "drip_now", "raid_and_drip") and effect not in (
         "baseline_verified", "none_verified",
@@ -771,9 +765,9 @@ def owned_run_detail(workspace, run_ref, *, expanded=False):
     recovery = operation.get("recovery") or {}
     resolution = "none"
     if state == "needs_attention":
-        if _restored(workspace.id, operation_id, row.journal):
+        if _restored(access.id, operation_id, row.journal):
             resolution = "restored"
-        elif _owner_accepted(workspace.id, row.targets, row.journal):
+        elif _owner_accepted(access.id, row.targets, row.journal):
             resolution = "accepted_current_order"
         else:
             resolution = "open"
@@ -807,16 +801,17 @@ def owned_run_detail(workspace, run_ref, *, expanded=False):
         next_action = "none"
     extra = {}
     if expanded:
-        from raccoon.services.owner.routines import _trigger
+        from raccoon.services.scheduler_service import routine_origin
 
         routine_id = row.schedule_id if visible and row.kind == "schedule_run" else None
         if order_only:
             extra["rollback_scope"] = "track_order_only"
         extra.update({
+            "outcome": run_outcome(state, row.status) if visible else None,
             "changed_positions": positions,
             "routine_detail": detail,
-            "trigger": _trigger(row.scheduled_for, row.origin) if visible else "unknown",
-            "routine_ref": make_ref("routine", workspace.id, routine_id) if routine_id else None,
+            "trigger": (routine_origin(row, row.origin) or "unknown") if visible else "unknown",
+            "routine_ref": make_ref("routine", access.id, routine_id) if routine_id else None,
         })
     return operation, {
         **extra, "run_ref": run_ref, "state": state, "effect": effect, "overdue": overdue,
@@ -827,8 +822,11 @@ def owned_run_detail(workspace, run_ref, *, expanded=False):
 
 
 def operation_status(context, run_ref):
-    _, status = owned_run_detail(_workspace(context.workspace_id), run_ref)
-    return {**status, "web_url": web_url(run_path(run_ref))}
+    from raccoon.services.owner import history_access
+
+    access = history_access.snapshot(context)
+    _, status = owned_run_detail(access, run_ref)
+    return history_access.checked(context, access, {**status, "web_url": web_url(run_path(run_ref))})
 
 
 def available_tools(context):

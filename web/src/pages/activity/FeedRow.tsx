@@ -5,6 +5,7 @@ import { ExecutionDetails } from "../../components/results/ExecutionDetails";
 import { HistoricalOperationRestoration } from "../../components/results/OperationRestoration";
 import { SourceTasks } from "./SourceTasks";
 import { attentionLabels } from "./feed";
+import { canOpenOperation } from "../../operations/domain-evidence";
 import { dateText, exactDetail, originLabel, playlistHref, runTitle } from "./model";
 
 export function FeedRow({
@@ -119,7 +120,7 @@ export function FeedRow({
             </>
           )}
           {entry.source_tasks && <SourceTasks key={operationId} operationId={operationId} />}
-          {!run?.scheduled_skip && (
+          {(run ? canOpenOperation(run) : entry.operation_available !== false) && (
             <HistoricalOperationRestoration operationId={operationId} actor={actor} />
           )}
         </div>

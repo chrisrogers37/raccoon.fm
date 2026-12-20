@@ -34,6 +34,8 @@ def _review(context, workspace, binding, snapshot_id, version):
             raise ToolError("rate_limited", retryable=True)
         if status >= 500:
             raise ToolError("unavailable", retryable=True)
+        if status == 400 and payload.get("operation", {}).get("error_code") == "empty_snapshot":
+            raise ToolError("empty_snapshot")
         if status != 200:
             raise ToolError("unsupported_order")
         return payload["context"]

@@ -1172,21 +1172,59 @@ test("replacement keeps saved settings while staged unlink hides controls and un
   expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
 });
 
+test("latest and history distinguish attention, failure, a recorded rollback and a skipped run", async ({ page }) => {
+  await setup(page);
+  const history = ["needs_attention", "failed", "rolled_back", "skipped"].map((outcome, index) => ({
+    id: 74 - index, status: index === 3 ? "skipped" : "failed", outcome,
+    result_detail: { detail_status: "unavailable", version: null, steps: null },
+  }));
+  await page.route("**/api/schedules/latest-results", (route) =>
+    route.fulfill({ json: { success: true, results: { 1: null, 2: history[0] } } }));
+  await page.route("**/api/schedules/2/history", (route) =>
+    route.fulfill({ json: { success: true, history } }));
+  await page.reload();
+  const routine = card(page, 2);
+  await expect(routine).toContainText("Last run: needs attention");
+  await routine.getByRole("button", { name: "History", exact: true }).click();
+  await expect(routine.locator(".sh-routine-history-row h3")).toHaveText([
+    "Run #74 · needs attention", "Run #73 · failed", "Run #72 · rollback recorded", "Run #71 · skipped",
+  ]);
+});
+
 test("history shows the reason and original time of a skipped fire", async ({ page }) => {
   await setup(page);
   const scheduled = "2026-11-24T13:00:00+00:00";
   const reason = "Another operation was using this playlist until the retry window ended.";
   await page.route("**/api/schedules/2/history", (route) =>
     route.fulfill({ json: { success: true, history: [{
-      id: 17, status: "skipped",
+      id: 17, status: "skipped", operation_available: false, triggered_by: "scheduler",
       result_detail: { detail_status: "unavailable", version: null, steps: null },
       scheduled_skip: { scheduled_for: scheduled, reason },
+    }, {
+      id: 16, status: "skipped", operation_available: false,
+      result_detail: { detail_status: "unavailable", version: null, steps: null },
+    }, {
+      id: 15, status: "success", operation_available: true, triggered_by: "manual",
+      result_detail: { detail_status: "unavailable", version: null, steps: null },
+    }, {
+      id: 14, status: "success", operation_available: false,
+      result_detail: { detail_status: "unavailable", version: null, steps: null },
+    }, {
+      id: 13, status: "success",
+      result_detail: { detail_status: "unavailable", version: null, steps: null },
+    }, {
+      id: 12, status: "skipped",
+      result_detail: { detail_status: "unavailable", version: null, steps: null },
     }] } }),
   );
   await card(page, 2).getByRole("button", { name: "History", exact: true }).click();
-  const row = card(page, 2).locator(".sh-routine-history-row");
-  await expect(row).toContainText(reason);
-  await expect(row.locator("time")).toHaveAttribute("datetime", scheduled);
+  const rows = card(page, 2).locator(".sh-routine-history-row");
+  await expect(rows).toHaveCount(6);
+  await expect(rows.first()).toContainText(reason);
+  await expect(rows.first().locator("time")).toHaveAttribute("datetime", scheduled);
+  await expect(rows.getByRole("button", { name: /^View operation #/ })).toHaveText([
+    "View operation #15", "View operation #13",
+  ]);
 });
 
 test("restored Edit reviews a new target for the same routine and leaves Resume explicit", async ({ page }) => {

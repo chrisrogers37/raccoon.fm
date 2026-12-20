@@ -20,7 +20,12 @@ from raccoon.models.db import (
 )
 from raccoon.models.workspace_control import WorkspaceControl
 from raccoon.services.connection_incidents import opening_reason
-from raccoon.services.execution_result_service import SCHEDULE_SKIP_REASONS, serialize_execution_detail
+from raccoon.services.execution_result_service import (
+    operation_available,
+    run_outcome,
+    scheduled_skip,
+    serialize_execution_detail,
+)
 from raccoon.services.page_context_service import add_starter_context
 
 FEED_TYPES = {
@@ -189,17 +194,17 @@ def _run_dto(row):
         "id": run.id, "started_at": run.started_at.isoformat(), "completed_at": (
             run.completed_at.isoformat() if run.completed_at else None
         ), "status": run.status, "tracks_added": run.tracks_added, "tracks_total": run.tracks_total,
+        "outcome": run_outcome(run.state, run.status),
         "error_message": None, "result_detail": detail, "schedule_id": row.schedule_id,
         "schedule_name": row.target_playlist_name, "job_type": row.job_type if row.job_type in JobType else "unknown",
-        "triggered_by": row.origin,
+        "triggered_by": row.origin, "operation_available": operation_available(run),
     }
-    code = evidence.get("schedule_skip_code")
-    if run.status == "skipped" and isinstance(code, str) and code in SCHEDULE_SKIP_REASONS:
-        value["scheduled_skip"] = {"scheduled_for": value["started_at"], "reason": SCHEDULE_SKIP_REASONS[code]}
+    if skip := scheduled_skip(run.status, evidence.get("schedule_skip_code"), value["started_at"]):
+        value["scheduled_skip"] = skip
     return add_starter_context(value, run, row.starter_attribution)
 
 
-def _entry(row, show_spotify):
+def _entry(row, show_spotify, *, queue_refs=False):
     event, activity = row.WorkspaceFeedEvent, row.ActivityLog
     show_spotify = show_spotify and row.history_visible
     title = FEED_TYPES.get(event.type, FEED_TYPES["workspace_activity"])
@@ -237,6 +242,8 @@ def _entry(row, show_spotify):
         value["description"] = run.get("scheduled_skip", {}).get("reason") or RUN_STATUS.get(
             run["status"], "Run status unavailable.",
         )
+        if run["outcome"] == "needs_attention":
+            value["description"] = "This operation needs review."
         value["description"] = {
             "routine_partial": "Some changes were verified before this run stopped. Review its recorded results.",
             "routine_unverified": "Some dispatched playlist changes could not be verified. Review this operation.",
@@ -249,7 +256,9 @@ def _entry(row, show_spotify):
         if run["schedule_id"] is not None:
             value["href"] = f"/routines?routine_id={run['schedule_id']}&view=history"
     elif show_spotify and row.JobExecution is not None:
+        # Preserve the execution's history link even when no queue receipt is available.
         value["operation_id"] = row.JobExecution.id
+        value["operation_available"] = operation_available(row.JobExecution)
         if (row.JobExecution.kind == "workshop_commit" and row.JobExecution.state == "succeeded"
                 and row.source_task in ("promote", "append", "return")):
             value["source_tasks"] = True
@@ -277,6 +286,18 @@ def _entry(row, show_spotify):
         }
         if activity.playlist_id:
             value["href"] = "/workshop/" + quote(activity.playlist_id, safe="")
+    if queue_refs:
+        # The browser can open legacy history by execution ID. Only a queued
+        # operation has a receipt that can be used for an owner get_run call.
+        operation = row.JobExecution
+        if value["run"] is not None:
+            value["run_state"] = operation.state
+        if show_spotify and operation is not None and operation_available(operation) and (
+            value["run"] or "operation_id" in value
+        ):
+            value["operation_id"] = operation.id
+        else:
+            value.pop("operation_id", None)
     return value
 
 
@@ -294,7 +315,7 @@ def _cursor(value):
 
 
 def list_entries(storage, workspace_id, *, show_spotify, activity_type=None, state=None, origin=None,
-                 cursor=None, limit=25):
+                 cursor=None, limit=25, queue_refs=False):
     if type(limit) is not int or not 1 <= limit <= MAX_PAGE:
         raise ValueError("Invalid page size")
     query = _event_rows(workspace_id, show_spotify).where(Event.root_id.is_(None))
@@ -314,7 +335,7 @@ def list_entries(storage, workspace_id, *, show_spotify, activity_type=None, sta
     if cursor is not None:
         query = query.where(tuple_(Event.occurred_at, Event.id) < _cursor(cursor))
     rows = storage.execute(query.order_by(Event.occurred_at.desc(), Event.id.desc()).limit(limit + 1)).all()
-    entries = [_entry(row, show_spotify) for row in rows[:limit]]
+    entries = [_entry(row, show_spotify, queue_refs=queue_refs) for row in rows[:limit]]
     next_cursor = None
     if len(rows) > limit:
         last = entries[-1]
@@ -322,7 +343,7 @@ def list_entries(storage, workspace_id, *, show_spotify, activity_type=None, sta
     return {"entries": entries, "next_cursor": next_cursor, "types": type_options()}
 
 
-def lookup_entry(storage, workspace_id, *, show_spotify, entry_id=None, run_id=None):
+def lookup_entry(storage, workspace_id, *, show_spotify, entry_id=None, run_id=None, queue_refs=False):
     if (entry_id is None) == (run_id is None):
         raise ValueError("Choose exactly one feed target")
     base = _event_rows(workspace_id, show_spotify)
@@ -344,7 +365,7 @@ def lookup_entry(storage, workspace_id, *, show_spotify, entry_id=None, run_id=N
         )).one_or_none()
         if row is None:
             return None
-    entry = _entry(row, show_spotify)
+    entry = _entry(row, show_spotify, queue_refs=queue_refs)
     if entry["state"] is not None:
         rows = storage.execute(base.with_only_columns(Event.occurred_at, Event.transition).where(
             Event.root_id == entry["id"], Event.transition.in_(TRANSITIONS),

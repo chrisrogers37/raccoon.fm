@@ -20,7 +20,7 @@ from raccoon.services import agent_playlist_match, signed_digest
 from raccoon.services import agent_playlist_targets as targets
 from raccoon.services.agent_read import ToolError, make_ref, utc_text
 from raccoon.services.agent_reorder_preview import ReorderRejected
-from raccoon.services.agent_reorder_reader import read_preview_baseline, unsupported_item
+from raccoon.services.agent_reorder_reader import read_preview_baseline
 from raccoon.services.live_review_bindings import fingerprint
 from raccoon.services.live_review_scope import fresh_reads, pair_ref
 from raccoon.services.owner import snapshots
@@ -32,8 +32,8 @@ from raccoon.services.workshop_commit_service import (
     UnsupportedPlaylistItems,
     WorkshopCommitService,
 )
-from raccoon.spotify.api import MAX_PLAYLIST_TRACKS, playlist_item_count
-from raccoon.spotify.exceptions import SpotifyForbiddenError, spotify_failure_of
+from raccoon.spotify.api import MAX_PLAYLIST_TRACKS, external_gap, playlist_revision, playlist_window, unsupported_item
+from raccoon.spotify.exceptions import SpotifyForbiddenError, SpotifyPlaylistReadUnsettled, spotify_failure_of
 from raccoon.spotify.url_parser import parse_spotify_playlist_url
 
 _EXTERNAL = "external-selection"
@@ -55,7 +55,7 @@ def _bounds(request, source, revision, count):
 
 
 def _choices(context, source, revision, uris, *, offset=0, start=0, end=None, pinned=None, dates=None):
-    """One-based source positions, including gaps from unsupported catalog hits."""
+    """One-based source positions, including gaps in catalog and external results."""
     positions = {}
     items = []
     for index, uri in enumerate(uris[:end]):
@@ -183,35 +183,29 @@ def search_tracks(context, arguments, *, selected=None, guarded_api=None):
 
 def _summary(api, playlist, required_owner):
     meta = api.get_playlist_summary(playlist, include_revision=True)
-    if not isinstance(meta, dict) or meta.get("id") != playlist:
-        raise IncompletePlaylistRead()
-    owner = (meta.get("owner") or {}).get("id")
-    if not isinstance(owner, str) or not owner:
-        raise IncompletePlaylistRead()
-    if required_owner is not None and owner != required_owner:
-        raise ToolError("not_found")
-    total = playlist_item_count(meta, default=None)
-    snapshot = meta.get("snapshot_id")
-    if type(total) is not int or total < 0 or not isinstance(snapshot, str) or not snapshot:
-        if required_owner is None and total is None:
-            return None
-        raise IncompletePlaylistRead()
-    return owner, snapshot, total
+    try:
+        version = playlist_revision(meta, playlist)
+    except SpotifyPlaylistReadUnsettled:
+        raise IncompletePlaylistRead() from None
+    if required_owner is not None:
+        if version is None:
+            raise IncompletePlaylistRead()
+        if version[0] != required_owner:
+            raise ToolError("not_found")
+    return version
 
 
-def _window(api, playlist, offset, end, total, *, foreign):
-    if offset == end:
-        return []
-    page = api.get_playlist_items_raw(playlist, limit=end - offset, offset=offset)
-    if (not isinstance(page, dict) or type(page.get("offset")) is not int or page["offset"] != offset
-            or type(page.get("total")) is not int or not isinstance(page.get("items"), list)):
-        raise IncompletePlaylistRead()
-    if foreign and not offset and not page["items"] and page["total"] in (0, total):
-        # Development Mode can return an empty listing for another person's nonempty playlist.
+def _window(api, playlist, offset, end, total, *, foreign, external):
+    try:
+        rows = playlist_window(api, playlist, offset, end, total, foreign=foreign)
+    except SpotifyPlaylistReadUnsettled:
+        raise IncompletePlaylistRead() from None
+    if rows is None:
         return None
-    if page["total"] != total or len(page["items"]) != end - offset:
-        raise IncompletePlaylistRead()
-    return [(_track_uri(entry), entry.get("added_at")) for entry in page["items"]]
+    return [
+        (None, None) if external and external_gap(entry) else (_track_uri(entry), entry.get("added_at"))
+        for entry in rows
+    ]
 
 
 def _inspect(context, binding, api, request, playlist, owner, *, archive=None, selected=None):
@@ -230,7 +224,7 @@ def _inspect(context, binding, api, request, playlist, owner, *, archive=None, s
     else:
         start, end, cursor = _bounds(request, source, version, total)
     try:
-        rows = _window(api, playlist, start, end, total, foreign=meta[0] != owner)
+        rows = _window(api, playlist, start, end, total, foreign=meta[0] != owner, external=not archive)
     except SpotifyForbiddenError as error:
         if archive or spotify_failure_of(error):
             raise
@@ -243,7 +237,9 @@ def _inspect(context, binding, api, request, playlist, owner, *, archive=None, s
         return _unavailable(source, "restricted")
     uris = [uri for uri, _ in rows]
     if selected is not None:
-        selected.update({start + i + 1: value for i, value in enumerate(uris)})
+        # External draft additions keep their source dates privately. Archive returns
+        # are new additions, just like the rows the browser stages from its archive.
+        selected.update(enumerate(uris if archive else rows, start + 1))
     if archive:
         revision = _revision(context, binding, source, version, rows)
         return _page(context, request, source, revision, uris, offset=start)

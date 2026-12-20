@@ -27,9 +27,11 @@ from .exceptions import (
     SpotifyGrantRevoked,
     SpotifyNotFoundError,
     SpotifyPartialBatchError,
+    SpotifyPlaylistReadUnsettled,
     SpotifyRateLimitError,
     SpotifyTokenExpiredError,
     SpotifyWriteRejectedError,
+    UnsupportedImport,
 )
 from .http_client import SpotifyHTTPClient
 from .observation import observed_mutation
@@ -64,6 +66,24 @@ def _write_may_have_applied(error: Exception) -> bool:
     ))
 
 
+def unsupported_item(raw):
+    return isinstance(raw, dict) and (
+        "linked_from" in raw or "restrictions" in raw or raw.get("is_playable", True) is not True
+    )
+
+
+def external_gap(entry):
+    """An unavailable external occurrence occupies a position but cannot be offered as a choice."""
+    if not isinstance(entry, dict) or not ("item" in entry or "track" in entry):
+        return False  # Leave malformed pages to the strict reader.
+    track = entry.get("item", entry.get("track"))
+    return track is None or entry.get("is_local") is True or unsupported_item(entry) or unsupported_item(track) or (
+        isinstance(track, dict) and (
+            track.get("is_local") is True or track.get("type") == "episode" or not track.get("id")
+        )
+    )
+
+
 def playlist_item_count(playlist: Dict[str, Any], default: Optional[int] = 0) -> Optional[int]:
     """How many items a Spotify playlist object says it holds, in either shape.
 
@@ -78,6 +98,69 @@ def playlist_item_count(playlist: Dict[str, Any], default: Optional[int] = 0) ->
         if isinstance(ref, dict) and isinstance(ref.get("total"), int):
             return ref["total"]
     return default
+
+
+def playlist_revision(meta, playlist_id):
+    """Bind positions to a single revision. A missing count can signal a withheld listing."""
+    if not isinstance(meta, dict) or meta.get("id") != playlist_id:
+        raise SpotifyPlaylistReadUnsettled()
+    owner = meta.get("owner")
+    if not isinstance(owner, dict) or not isinstance(owner.get("id"), str) or not owner["id"]:
+        raise SpotifyPlaylistReadUnsettled()
+    total = playlist_item_count(meta, default=None)
+    snapshot = meta.get("snapshot_id")
+    if total is None:
+        return None
+    if type(total) is not int or total < 0 or not isinstance(snapshot, str) or not snapshot:
+        raise SpotifyPlaylistReadUnsettled()
+    return owner["id"], snapshot, total
+
+
+def playlist_window(api, playlist, offset, end, total, *, foreign):
+    if offset == end:
+        return []
+    page = api.get_playlist_items_raw(playlist, limit=end - offset, offset=offset)
+    if (not isinstance(page, dict) or type(page.get("offset")) is not int or page["offset"] != offset
+            or type(page.get("total")) is not int or not isinstance(page.get("items"), list)):
+        raise SpotifyPlaylistReadUnsettled()
+    if foreign and not offset and not page["items"] and page["total"] in (0, total):
+        # Development Mode can return an empty listing for another person's nonempty playlist.
+        return None
+    if page["total"] != total or len(page["items"]) != end - offset:
+        raise SpotifyPlaylistReadUnsettled()
+    return page["items"]
+
+
+def import_tracks(api, playlist_id, metadata, viewer, *, source_position=None):
+    """Bracket all raw pages with fresh metadata. Only a withheld listing returns None."""
+    before = playlist_revision(metadata, playlist_id)
+    if before is None:
+        return None
+    owner, _, total = before
+    if total > MAX_PLAYLIST_TRACKS:
+        raise UnsupportedImport()
+    if source_position is not None and not 1 <= source_position <= total:
+        raise SpotifyPlaylistReadUnsettled()
+    tracks = []
+    offsets = [source_position - 1] if source_position is not None else range(0, total, 50)
+    for offset in offsets:
+        end = offset + 1 if source_position is not None else min(offset + 50, total)
+        rows = playlist_window(api, playlist_id, offset, end, total, foreign=owner != viewer)
+        if rows is None:
+            tracks = None
+            break
+        for position, item in enumerate(rows, offset + 1):
+            if external_gap(item):
+                continue
+            track = item.get("item", item.get("track")) if isinstance(item, dict) else None
+            if (not isinstance(track, dict) or track.get("type", "track") != "track"
+                    or not isinstance(track.get("uri"), str)
+                    or not _TRACK_URI.fullmatch(track["uri"]) or track["uri"] != f"spotify:track:{track['id']}"):
+                raise UnsupportedImport()
+            tracks.append({**track, "source_position": position, "added_at": item.get("added_at")})
+    if before != playlist_revision(api.get_playlist_summary(playlist_id, include_revision=True), playlist_id):
+        raise SpotifyPlaylistReadUnsettled()
+    return tracks
 
 
 class SpotifyAPI:

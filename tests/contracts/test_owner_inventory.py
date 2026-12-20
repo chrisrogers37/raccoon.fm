@@ -77,17 +77,41 @@ def test_one_unrelated_fixture_cannot_verify_every_journey():
         contract.check(rows, release=True)
 
 
+@pytest.fixture
+def suite_cases(monkeypatch):
+    from scripts.owner_acceptance import DEDICATED_CASES, SURFACES
+
+    nodes = {
+        "journeys": {("tests.e2e.test_owner_run_now", f"test_saved_friday_run_keeps_registration[{surface}]")
+                     for surface in SURFACES},
+        "results": {("tests.e2e.test_behavior", "test_general")},
+        "starter": DEDICATED_CASES["owner-starter.xml"].copy(),
+        "mail": DEDICATED_CASES["owner-mail.xml"].copy(),
+    }
+    monkeypatch.setattr("scripts.owner_acceptance._collected_cases", nodes.__getitem__)
+    return nodes
+
+
 @pytest.mark.parametrize("fault", [
     "absent", "wrong_sha", "skipped", "unrelated", "duplicate", "failed", "queued", "red_suite", "orphan", None,
 ])
-def test_release_requires_effect_for_each_exact_case(tmp_path, fault):
-    from xml.etree.ElementTree import Element, ElementTree, SubElement
-
+def test_release_requires_effect_for_each_exact_case(tmp_path, fault, suite_cases):
     from scripts.owner_acceptance import check_harness
+
+    reports = _write_reports(tmp_path, fault)
+    rows = {"R03": contract.inventory()["R03"]}
+    if fault:
+        with pytest.raises(ValueError):
+            check_harness(rows, reports, "head")
+    else:
+        check_harness(rows, reports, "head")
+
+
+def _write_reports(tmp_path, fault=None):
+    from xml.etree.ElementTree import Element, ElementTree, SubElement
 
     suite = Element("testsuites")
     run = SubElement(suite, "testsuite", name="owner-" + ("old" if fault == "wrong_sha" else "head"))
-    row = contract.inventory()["R03"]
     for surface in ("web", "cli", "mcp"):
         issue = fault if surface == "cli" else None
         if issue == "absent":
@@ -103,13 +127,115 @@ def test_release_requires_effect_for_each_exact_case(tmp_path, fault):
     run.attrib.update(tests=str(len(run)), skipped="0", errors="0", failures="1" if fault == "red_suite" else "0")
     if fault == "orphan":
         SubElement(run[0].find("properties"), "property", name="owner.W13", value="verified_effect")
-    report = tmp_path / "report.xml"
+    report = tmp_path / "owner-journeys.xml"
     ElementTree(suite).write(report)
-    if fault:
-        with pytest.raises(ValueError):
-            check_harness({"R03": row}, [report], "head")
+    return [report, *_supporting_reports(tmp_path)]
+
+
+def _supporting_reports(tmp_path):
+    from xml.etree.ElementTree import Element, ElementTree, SubElement
+
+    for name, module, names in [
+        ("results", "test_behavior", ["test_general"]),
+        ("starter", "test_starter_acceptance",
+         ["test_verified_due_shuffle_survives_browser_exit_and_matches_the_cohort"]),
+        ("mail", "activity_mail_gate", ["test_activity_opt_in_mail_gate",
+                                        "test_activity_opt_in_mail_gate_alternate_uses_worker_transport"]),
+    ]:
+        root = Element("testsuites")
+        suite = SubElement(root, "testsuite", name="owner-head", tests=str(len(names)),
+                           errors="0", failures="0", skipped="0")
+        for case in names:
+            SubElement(suite, "testcase", classname="tests.e2e." + module, name=case)
+        report = tmp_path / f"owner-{name}.xml"
+        ElementTree(root).write(report)
+        yield report
+
+
+@pytest.mark.parametrize("fault", ["mail", "alternate", "starter", "swapped", "journeys", "missing"])
+def test_dedicated_acceptance_cases_must_run_in_their_own_suites(tmp_path, fault, suite_cases):
+    from xml.etree.ElementTree import parse
+
+    from scripts.owner_acceptance import check_harness
+
+    reports = _write_reports(tmp_path)
+    mail, starter = tmp_path / "owner-mail.xml", tmp_path / "owner-starter.xml"
+    if fault == "missing":
+        reports.remove(mail)
+    elif fault == "journeys":
+        journeys, results = reports[:2]
+        one, two = journeys.read_bytes(), results.read_bytes()
+        journeys.write_bytes(two)
+        results.write_bytes(one)
+    elif fault == "swapped":
+        one, two = mail.read_bytes(), starter.read_bytes()
+        mail.write_bytes(two)
+        starter.write_bytes(one)
     else:
-        check_harness({"R03": row}, [report], "head")
+        target = starter if fault == "starter" else mail
+        xml = parse(target)
+        xml.findall("./testsuite/testcase")[int(fault == "alternate")].set("name", "test_unrelated")
+        xml.write(target)
+    with pytest.raises(ValueError, match="four harness reports|Missing dedicated|outside owner-journeys"):
+        check_harness({"R03": contract.inventory()["R03"]}, reports, "head")
+
+
+@pytest.mark.parametrize("substitute", [True, False])
+def test_general_report_requires_all_collected_cases_even_if_green(tmp_path, suite_cases, substitute):
+    from scripts.owner_acceptance import check_harness
+
+    if substitute:
+        suite_cases["results"].clear()
+    suite_cases["results"].add(("tests.e2e.test_behavior", "test_general[phone]"))
+    with pytest.raises(ValueError, match="results harness cases differ"):
+        check_harness({"R03": contract.inventory()["R03"]}, _write_reports(tmp_path), "head")
+
+
+def test_journey_report_requires_negative_cases_without_inventory_markers(tmp_path, suite_cases):
+    from scripts.owner_acceptance import check_harness
+
+    suite_cases["journeys"].add(("tests.e2e.test_owner_sources", "test_changed_archive_is_not_a_new_cleanup_approval"))
+    with pytest.raises(ValueError, match="journeys harness cases differ"):
+        check_harness({"R03": contract.inventory()["R03"]}, _write_reports(tmp_path), "head")
+
+
+def test_checker_rejects_a_clean_revision_change_during_verification(monkeypatch, tmp_path):
+    import sys
+
+    head = "before"
+
+    def move_checkout(*args, **kwargs):
+        nonlocal head
+        head = "after"
+
+    monkeypatch.setattr(sys, "argv", ["check_owner_contract", "--harness-results", str(tmp_path / "results.xml")])
+    monkeypatch.setattr(contract, "candidate_revision", lambda root: head)
+    monkeypatch.setattr(contract, "check_harness", move_checkout)
+    with pytest.raises(SystemExit, match="Candidate changed"):
+        contract.main()
+
+
+def test_general_collection_retains_parameters_and_rejects_truncation(monkeypatch):
+    from scripts import owner_acceptance
+
+    output = ("tests/e2e/test_behavior.py::test_general[phone]\n"
+              "tests/e2e/test_behavior.py::TestView::test_resize[phone::narrow]\n"
+              "2/3 tests collected (1 deselected)")
+
+    def collect(command, *, cwd, env, text):
+        assert "--collect-only" in command and "PYTEST_ADDOPTS" not in env
+        assert command[-len(owner_acceptance.SUITES["results"]):] == owner_acceptance.SUITES["results"]
+        return output
+
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-k phone")
+    monkeypatch.setattr(owner_acceptance.subprocess, "check_output", collect)
+    assert owner_acceptance._collected_cases("results") == {
+        ("tests.e2e.test_behavior", "test_general[phone]"),
+        ("tests.e2e.test_behavior.TestView", "test_resize[phone::narrow]"),
+    }
+    output = output.replace("2/3", "3/4")
+    with pytest.raises(ValueError, match="complete results"):
+        owner_acceptance._collected_cases("results")
 
 
 def test_private_review_requires_current_revision_and_each_client_and_journey():
@@ -136,34 +262,47 @@ def test_every_review_binding_projects_public_lifecycle_and_retains_field_help()
     assert "email update" in setting["description"]
 
 
-def test_release_review_is_bound_to_all_four_actual_reports(tmp_path):
+def test_release_review_is_bound_to_all_four_actual_reports(tmp_path, monkeypatch, suite_cases):
+    import hashlib
     import json
+    from pathlib import Path
 
-    from scripts.owner_acceptance import check_release_reports, report_hashes
+    from scripts.owner_acceptance import check_harness
 
-    reports = [tmp_path / f"owner-{name}.xml" for name in ("journeys", "results", "starter", "mail")]
-    for report in reports:
-        report.write_text(report.name)
-    review = {"revision": "head", "harness": report_hashes(reports)}
+    reports = _write_reports(tmp_path)
+    rows = {"R03": contract.inventory()["R03"]}
+    hashes = {report.name: hashlib.sha256(report.read_bytes()).hexdigest() for report in reports}
+    review = {"revision": "head", "harness": hashes}
     receipt = tmp_path / "harness.json"
     with pytest.raises(ValueError, match="Missing successful"):
-        check_release_reports(review, reports)
+        check_harness(rows, reports, "head", review=review)
     receipt.write_text(json.dumps({**review, "revision": "previous"}))
     with pytest.raises(ValueError, match="receipt differs"):
-        check_release_reports(review, reports)
+        check_harness(rows, reports, "head", review=review)
     receipt.write_text(json.dumps(review))
-    check_release_reports(review, reports[::-1])
+    read = Path.read_bytes
+    reads = []
+
+    def once(path):
+        reads.append(path)
+        return read(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_bytes", once)
+        assert check_harness(rows, reports[::-1], "head", review=review) == hashes
+        assert sorted(reads) == sorted(reports)
     with pytest.raises(ValueError, match="four harness reports"):
-        check_release_reports(review, reports[:1])
+        check_harness(rows, reports[:1], "head", review=review)
     with pytest.raises(ValueError, match="four harness reports"):
-        check_release_reports(review, [*reports[:-1], reports[0]])
-    reports[-1].write_text("different run")
+        check_harness(rows, [*reports[:-1], reports[0]], "head", review=review)
+    reports[-1].write_bytes(reports[-1].read_bytes() + b"\n")
     with pytest.raises(ValueError, match="differ"):
-        check_release_reports(review, reports)
+        check_harness(rows, reports, "head", review=review)
 
 
-@pytest.mark.parametrize("failure", ["post_pytest", "final_down", "both", "changed_head", None])
-def test_private_harness_receipt_requires_every_wrapper_and_stable_revision(tmp_path, monkeypatch, failure):
+@pytest.mark.parametrize("failure", ["post_pytest", "final_down", "both", "changed_head", "invalid_reports", None])
+def test_private_receipt_requires_all_wrappers_and_stable_revision(tmp_path, monkeypatch, failure, suite_cases):
+    import hashlib
     import json
     import subprocess
     from pathlib import Path
@@ -172,15 +311,16 @@ def test_private_harness_receipt_requires_every_wrapper_and_stable_revision(tmp_
 
     revisions = iter(["head", "other" if failure == "changed_head" else "head"])
     monkeypatch.setattr(owner_harness, "candidate_revision", lambda root: next(revisions))
+    rows = {"R03": contract.inventory()["R03"]}
+    monkeypatch.setattr(owner_harness, "inventory", lambda: rows)
+    monkeypatch.setattr(owner_harness, "check", lambda loaded: loaded is rows or pytest.fail("Wrong inventory"))
     monkeypatch.setenv("HARNESS_ACTIVITY_MAIL_PORT", "8123")
     monkeypatch.setenv("PYTEST_ADDOPTS", "-k nothing")
     calls = []
 
     def run(command, *, cwd, check, env=None):
         assert check and cwd == contract.ROOT
-        if command[0] != "scripts/harness.sh":
-            assert command[1:4] == ["-m", "scripts.check_owner_contract", "--harness-results"]
-            return
+        assert command[0] == "scripts/harness.sh"
         assert env["HARNESS_SERVICES"] == "local" and "PYTEST_ADDOPTS" not in env
         calls.append((command[1], env.get("HARNESS_ACTIVITY_MAIL_PORT")))
         if failure in ("final_down", "both") and calls[-1] == ("down", "8925"):
@@ -188,13 +328,15 @@ def test_private_harness_receipt_requires_every_wrapper_and_stable_revision(tmp_
         if command[1] == "e2e":
             report, = [Path(arg.split("=", 1)[1]) for arg in command if arg.startswith("--junitxml=")]
             assert "--fail-on-skip" in command and "junit_suite_name=owner-head" in command
-            report.write_text(report.name)
+            if report.name == "owner-mail.xml":
+                _write_reports(report.parent, fault="queued" if failure == "invalid_reports" else None)
             if failure in ("post_pytest", "both") and report.name == "owner-mail.xml":
                 raise subprocess.CalledProcessError(1, command)
 
     monkeypatch.setattr(owner_harness.subprocess, "run", run)
     if failure:
-        expected = ValueError if failure in ("changed_head", "both") else subprocess.CalledProcessError
+        validation_failed = failure in ("changed_head", "both", "invalid_reports")
+        expected = ValueError if validation_failed else subprocess.CalledProcessError
         with pytest.raises(expected) as exc:
             owner_harness.collect(tmp_path)
         if failure == "both":
@@ -204,7 +346,7 @@ def test_private_harness_receipt_requires_every_wrapper_and_stable_revision(tmp_
         folder = owner_harness.collect(tmp_path)
         receipt = json.loads((folder / "harness.json").read_text())
         assert receipt["revision"] == "head"
-        assert receipt["harness"] == owner_harness.report_hashes(list(folder.glob("*.xml")))
+        assert receipt["harness"] == {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in folder.glob("*.xml")}
     assert calls == [
         ("setup", None), ("e2e", None), ("e2e", None), ("setup", None), ("e2e", None),
         ("down", None), ("setup", "8925"), ("e2e", "8925"), ("down", "8925"),

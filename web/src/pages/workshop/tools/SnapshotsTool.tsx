@@ -200,7 +200,9 @@ export function SnapshotsTool(context: WorkshopToolContext) {
               const id = snapshot.id,
                 detail = s.details[id],
                 date = snapshotDate(snapshot.created_at),
-                restorePermission = c.permission("snapshot"),
+                restorePermission = snapshot.track_count === 0
+                  ? { allowed: false, reason: "Empty snapshots can’t be restored." }
+                  : c.permission("snapshot"),
                 deletePermission = c.permission("snapshot-delete", String(id));
               return (
                 <li
@@ -263,7 +265,7 @@ export function SnapshotsTool(context: WorkshopToolContext) {
                           : undefined
                       }
                       onClick={() => {
-                        void restore(id);
+                        if (restorePermission.allowed) void restore(id);
                       }}
                     >
                       Restore now
@@ -338,10 +340,7 @@ export function SnapshotsTool(context: WorkshopToolContext) {
                           })}
                         </ol>
                       ) : (
-                        <p>
-                          This snapshot is empty. Restoring it removes every
-                          track from the Spotify playlist.
-                        </p>
+                        <p>This snapshot has no saved tracks.</p>
                       ))}
                   </div>
                 </li>

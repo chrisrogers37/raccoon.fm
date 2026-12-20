@@ -514,7 +514,12 @@ export function createWorkshopToolsFixtures(
             success: true,
             mode: "tracks",
             playlist,
-            tracks: [workshopTrack(1), workshopTrack(8), workshopTrack(8)],
+            tracks: [
+              workshopTrack(1),
+              { ...workshopTrack(2), uri: "spotify:local:unsupported", source_position: 2 },
+              { ...workshopTrack(8), source_position: 3 },
+              { ...workshopTrack(8, "2026-02-01T12:00:00Z"), source_position: 5 },
+            ],
           });
     }
     if (url.pathname === "/api/playlist/target/snapshots") {

@@ -633,6 +633,23 @@ test("catalog pagination preserves exact IDs and adding twice never duplicates o
       .offset,
   ).toBe(10);
 });
+test("an extra copy requires a separate action and keeps two distinct draft rows", async ({ page }) => {
+  const calls = await start(page);
+  await open(page, "Add tracks");
+  await page.getByRole("searchbox", { name: "Track, artist or album" }).fill("night");
+  await page.getByRole("button", { name: "Search tracks", exact: true }).click();
+  const result = panel(page).locator(".sh-tools-track").first();
+  await result.getByRole("button", { name: "Add to draft", exact: true }).click();
+  await expect(result.getByRole("button", { name: "Already in draft" })).toBeDisabled();
+  await result.getByRole("button", { name: "Add another copy" }).click();
+  await expect(result.getByRole("status")).toHaveText("2 copies in draft");
+  await close(page);
+  const rows = page.locator("[data-occurrence]");
+  await expect(rows).toHaveCount(5);
+  expect(await rows.nth(3).getAttribute("data-occurrence")).not.toBe(await rows.nth(4).getAttribute("data-occurrence"));
+  expect(calls.filter((c) => c.path.endsWith("/commit"))).toHaveLength(0);
+});
+
 test("duplicate playlist names select exact source; restricted null count offers deliberate catalog fallback", async ({
   page,
 }) => {
@@ -675,6 +692,19 @@ test("duplicate playlist names select exact source; restricted null count offers
   await expect(
     panel(page).locator('[data-loaded-source="sourceB"]'),
   ).toBeVisible();
+  const imported = panel(page).locator(".sh-tools-track");
+  await expect(imported).toHaveCount(3);
+  for (const [slot, date] of [[3, "2026-01-01"], [5, "2026-02-01"]] as const) {
+    const position = `Source position ${slot}`;
+    const copy = imported.filter({ hasText: position });
+    const time = copy.locator("time");
+    await expect(time).toBeVisible();
+    await expect(time).toHaveAttribute("datetime", `${date}T12:00:00.000Z`);
+    await expect(copy.getByRole("button", { name: "Add to draft" }))
+      .toHaveAccessibleDescription(`${position} ${await time.innerText()}`);
+  }
+  await expect(imported.first().getByRole("button", { name: "Add another copy" }))
+    .toHaveAccessibleDescription(/^Import row 1 Added .+ UTC$/);
   await page
     .getByRole("button", { name: "Add missing tracks to draft", exact: true })
     .click();
@@ -746,6 +776,35 @@ test("snapshot cache keeps duplicate occurrences, manual form retains focus, exa
         .body!,
     ).track_uris,
   ).toHaveLength(3);
+});
+test("only the captured snapshot can be deleted while its restore is queued", async ({ page }) => {
+  const calls = await start(page);
+  await page.route("**/api/operations/3001", route => route.fulfill({
+    json: {
+      success: true,
+      operation: {
+        id: 3001, kind: "snapshot_restore", state: "queued", targets: ["target"],
+        started_at: null, completed_at: null, progress: {}, result: null,
+        recovery: { available: false, action: null, reason: null },
+      },
+    },
+  }));
+  await open(page, "Snapshots");
+  const source = panel(page).locator('[data-snapshot-id="31"]');
+  const other = panel(page).locator('[data-snapshot-id="30"]');
+  await source.getByRole("button", { name: "Restore now", exact: true }).click();
+  await page.getByRole("button", { name: "Restore snapshot now", exact: true }).click();
+  await expect(panel(page)).toContainText("3001 · queued");
+  await close(page);
+  await open(page, "Snapshots");
+  await expect(page.getByRole("button", { name: "Take snapshot", exact: true })).toBeDisabled();
+  await expect(other.getByRole("button", { name: "Delete", exact: true })).toBeDisabled();
+  await source.getByRole("button", { name: "Delete", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete snapshot" }).click();
+  await expect(source).toHaveCount(0);
+  await expect(other).toBeVisible();
+  expect(calls.filter(c => c.method === "DELETE").map(c => c.path)).toEqual(["/api/snapshots/31"]);
+  expect(calls.filter(c => c.path.endsWith("/restore"))).toHaveLength(1);
 });
 test("unknown snapshot create retains description and never repeats POST when timeline is refreshed", async ({
   page,
@@ -927,6 +986,9 @@ test("manual snapshot preserves an empty draft rather than substituting Spotify 
   await expect(panel(page).locator('[data-snapshot-id="32"]')).toContainText(
     "0 tracks",
   );
+  const empty = panel(page).locator('[data-snapshot-id="32"]');
+  await expect(empty.getByRole("button", { name: "Restore now" })).toBeDisabled();
+  await expect(empty).toContainText("Empty snapshots can’t be restored.");
   expect(
     JSON.parse(
       calls.find((c) => c.method === "POST" && c.path.endsWith("/snapshots"))!

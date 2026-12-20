@@ -21,9 +21,23 @@ def _unavailable():
 
 
 def _response_limit(name, envelope):
-    """Keep the usual budget for everything except the positions in a complete order review."""
+    """Budget only the bounded additions to otherwise size-limited responses."""
     limit = agent_read.MAX_RESPONSE_BYTES
     review = envelope.get("data")
+    if name == "list_routine_latest" and isinstance(review, dict):
+        # Workspaces predating the routine cap may have many retained results.
+        # Preserve the original limit. Credit only the encoded additions,
+        # bounded individually and together, including explicit nulls.
+        from raccoon.services.owner.routines import LatestPage
+
+        extra = review.projection_growth if isinstance(review, LatestPage) else 0
+        for row in review["items"]:
+            latest = row["latest"]
+            for key, cap in (("scheduled_skip", 192), ("outcome", 32)):
+                if latest and key in latest:
+                    value = json.dumps(latest[key], ensure_ascii=True, separators=(",", ":"))
+                    extra += min(cap, len(f',"{key}":') + len(value))
+        return limit + min(limit, extra)
     if (name in ("preview_routine_run", "preview_reorder", "preview_playlist_shuffle",
                  "preview_workshop_commit", "get_preview")
             and isinstance(review, dict) and isinstance(review.get("position_mapping"), list)):

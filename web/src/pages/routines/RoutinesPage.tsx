@@ -4,6 +4,7 @@ import {
   spotifyResources,
 } from "../../operations/admissions";
 import type { Admission } from "../../operations/admissions";
+import { canOpenOperation, executionLabel } from "../../operations/domain-evidence";
 import {
   useCallback,
   useEffect,
@@ -15,7 +16,7 @@ import {
 import { Link, useLocation } from "react-router";
 import type { ApiClient } from "../../api/client";
 import type {
-  JobExecution,
+  RoutineHistoryEntry,
   RoutineRow,
   RoutinesContext,
 } from "../../api/contracts";
@@ -384,7 +385,7 @@ export function RoutinesPage({ authority, owner }: {
     [createTarget, setCreateTarget] = useState(""),
     [pending, setPending] = useState(new Set<number>()),
     [historyPage, setHistoryPage] = useState<{
-      scope: AbortSignal; rows: Record<number, JobExecution[] | null>;
+      scope: AbortSignal; rows: Record<number, RoutineHistoryEntry[] | null>;
     }>(),
     [openHistory, setOpenHistory] = useState(new Set<number>()),
     [latestRead, setLatestRead] = useState<{ scope: AbortSignal; results: Record<string, unknown> }>();
@@ -491,7 +492,7 @@ export function RoutinesPage({ authority, owner }: {
     for (const id of openHistory) {
       if (requests.ids.has(id) || !context.routines.some((row) => row.schedule_id === id)) continue;
       requests.ids.add(id);
-      function save(rows: JobExecution[] | null) {
+      function save(rows: RoutineHistoryEntry[] | null) {
         if (requests.scope.aborted || historyRequests.current !== requests) return;
         setHistoryPage((old) => ({
           scope: requests.scope,
@@ -904,9 +905,7 @@ export function RoutinesPage({ authority, owner }: {
                       ) : latestRecord && typeof latestRecord === "object" ? (
                         <p>
                           Last run:{" "}
-                          {"status" in latestRecord
-                            ? String(latestRecord.status)
-                            : "Status unavailable"}
+                          {executionLabel(latestRecord)}
                         </p>
                       ) : (
                         <p>Latest result unavailable.</p>
@@ -1093,15 +1092,14 @@ export function RoutinesPage({ authority, owner }: {
                                 run.result_detail,
                                 run.id,
                               ),
-                              origin =
-                                "triggered_by" in run ? run.triggered_by : null;
+                              origin = run.triggered_by;
                             return (
                               <section
                                 className="sh-routine-history-row"
                                 key={run.id}
                               >
                                 <h3>
-                                  Run #{run.id} · {run.status}
+                                  Run #{run.id} · {executionLabel(run)}
                                 </h3>
                                 <p>
                                   {originLabel(
@@ -1126,10 +1124,12 @@ export function RoutinesPage({ authority, owner }: {
                                     is inferred.
                                   </p>
                                 )}
-                                <HistoricalOperationRestoration
-                                  operationId={run.id}
-                                  actor={actor}
-                                />
+                                {canOpenOperation(run) && (
+                                  <HistoricalOperationRestoration
+                                    operationId={run.id}
+                                    actor={actor}
+                                  />
+                                )}
                               </section>
                             );
                           })

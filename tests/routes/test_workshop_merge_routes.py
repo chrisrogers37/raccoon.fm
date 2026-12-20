@@ -255,7 +255,11 @@ class TestSourcePlaylistLoading:
             "uri": "spotify:track:t2",
             "track_url": "https://open.spotify.com/track/t2",
         }
-        mock_playlist.tracks = [first, second, dict(first)]
+        mock_playlist.tracks = [
+            {**first, "source_position": 2},
+            {**second, "source_position": 3},
+            {**first, "source_position": 5},
+        ]
         expected_tracks = [dict(track) for track in mock_playlist.tracks]
 
         mock_ps_instance = Mock()
@@ -276,7 +280,7 @@ class TestSourcePlaylistLoading:
         mock_auth.assert_called_once_with()
         mock_get_db_workspace.assert_called_once_with()
         mock_playlist_svc.assert_called_once_with(mock_auth.return_value)
-        mock_ps_instance.get_playlist.assert_called_once_with(source_id)
+        mock_ps_instance.get_playlist.assert_called_once_with(source_id, import_for="user123", source_position=None)
 
         data = response.get_json()
         assert data["success"] is True

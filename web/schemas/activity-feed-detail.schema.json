@@ -66,6 +66,9 @@
         "operation_id": {
           "$ref": "#/definitions/DatabaseId"
         },
+        "operation_available": {
+          "type": "boolean"
+        },
         "triggered_by": {
           "$ref": "#/definitions/TriggeredBy"
         },
@@ -177,6 +180,20 @@
     "ActivityExecution": {
       "type": "object",
       "properties": {
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "queued",
+            "running",
+            "compensating",
+            "succeeded",
+            "failed",
+            "rolled_back",
+            "needs_attention",
+            "skipped",
+            "unknown"
+          ]
+        },
         "id": {
           "$ref": "#/definitions/DatabaseId"
         },
@@ -257,6 +274,9 @@
             "reason"
           ],
           "additionalProperties": false
+        },
+        "operation_available": {
+          "type": "boolean"
         },
         "schedule_name": {
           "type": [

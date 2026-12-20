@@ -2,13 +2,12 @@
 
 from functools import wraps
 
-from flask import request, session
+from flask import request
 
 from raccoon.models.db import db
 from raccoon.routes import api_bp, get_db_workspace, json_error, json_success, no_store
-from raccoon.routes.proof_scope import proof_read_scope_error, proof_scope_mismatch
+from raccoon.routes.proof_scope import history_scope_changed, proof_read_scope_error
 from raccoon.services import DashboardService, activity_feed
-from raccoon.services.routine_starter_eligibility import starter_browser_scope
 
 
 def _access(workspace_id):
@@ -41,12 +40,8 @@ def _feed_reader(view):
         if access is None:
             return json_error("Activity is unavailable for this account.", 403)
         show_history = _show_history(access)
-        if "X-Spotify-Grant-Scope" in request.headers:
-            grant = (access.connection_id, access.credential_generation, access.control_generation)
-            sid = getattr(session, "sid", None)
-            expected = starter_browser_scope(access, grant, sid) if show_history and sid else None
-            if proof_scope_mismatch(expected):
-                return proof_read_scope_error()
+        if history_scope_changed(access):
+            return proof_read_scope_error()
         payload = view(workspace.id, show_history, **params)
         if not isinstance(payload, dict):
             return payload
