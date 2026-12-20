@@ -77,6 +77,8 @@ Landing copy, five fictional sample tracks and the Raid/Drip/Rotate/Schedules wa
 
 `npm run test:public-browser` tests the production build on port 4174 in Chromium at 360/1440px, with a synthetic signed-out session supplied by the test runner. It checks actual raw HTML, no-JavaScript reading/navigation/native validation, hydration, legal copy, consent keyboard submission, exact login fields, route heading/title/current links, preview/undo, reduced motion, branding, artwork tokens, 44px targets and strict CSP. It writes public screenshots to `evidence/`. The separate foundation browser matrix still exercises its fixture build at 4173. Run them sequentially because both build the same `dist/` directory.
 
+## Workshop
+
 Find in playlist matches song, artist or album. Use #555 for a position and Return to matches after a jump.
 
 Undo and Redo in the shared editing bar remember the last 20 moves and applied shuffles while this Workshop stays open. Redo uses the exact same copies and shuffle order without requesting another preview. An applied edit after Undo replaces the remaining Redo steps. Opening Review keeps history. Submitting a playlist save clears it immediately, even if the request fails.

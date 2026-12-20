@@ -159,7 +159,9 @@ export function createWorkshopController(
       patch.baseline !== undefined ||
       "baselineSnapshotId" in patch ||
       next.receipt?.status === "submitting" ||
-      hasSourceWork(next) ||
+      // Entering retained work ends the old sequence. New local edits
+      // can be recorded while cleanup pauses both history controls.
+      (!hasSourceWork(state) && hasSourceWork(next)) ||
       next.lockRevision !== state.lockRevision ||
       next.sourceRevision !== state.sourceRevision ||
       (patch.working !== undefined && !replacement);
@@ -1346,7 +1348,7 @@ export function createWorkshopController(
           revision: state.revision + 1,
           review: null,
           notice:
-            "This view now uses the inspected Spotify order. No Spotify write or history reset was made.",
+            "This view now uses the inspected Spotify order. Local Undo and Redo were cleared. Spotify is unchanged.",
         },
         "reload",
       );

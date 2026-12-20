@@ -1356,6 +1356,7 @@ test("find, jump, move and undo keep the exact song and its control visible", as
   const moved = await rows.last().getAttribute("data-occurrence");
   const redo = page.getByRole("button", { name: "Redo move", exact: true });
   await expect(redo).toBeInViewport({ ratio: 1 });
+  expect((await redo.boundingBox())!.width).toBeGreaterThanOrEqual(44);
   await redo.press("Enter");
   await expect(rows.first()).toHaveAttribute("data-occurrence", moved!);
   await expect(rows.first()).toBeInViewport({ ratio: 1 });
