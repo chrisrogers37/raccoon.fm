@@ -1924,6 +1924,11 @@ test("Playlist overview follows a run through a local move and Undo", async ({ p
   const context = workshopContext("target", "workshop-overview");
   const longTitle = "A long song title alongside the start of the run. ".repeat(5).trim();
   context.tracks[246]!.name = longTitle;
+  context.tracks[247]!.added_at = "2026-03-04T23:30:00-05:00";
+  context.tracks[248]!.added_at = "2026-02-31T00:00:00Z";
+  context.tracks[249]!.added_at = null;
+  context.tracks[250]!.added_at = "04 Mar 2026 10:12:30 GMT";
+  context.tracks[250]!.artists = ["Lumen"];
   await page.route("**/api/workshop/target", (route) => route.fulfill({ json: context }));
   await page.reload();
   const rows = page.locator("[data-occurrence]");
@@ -1933,9 +1938,19 @@ test("Playlist overview follows a run through a local move and Undo", async ({ p
   const initialCalls = [...calls];
   await tools.click();
   await page.getByRole("button", { name: "Playlist overview", exact: true }).click();
-  await panel.getByRole("button", { name: "Consecutive tracks · 1" }).click();
-  await panel.getByRole("button", { name: "Lumen · Tracks 248–250" }).click();
-  await panel.getByRole("button", { name: "Next track" }).click();
+  const runs = panel.getByRole("button", { name: "Consecutive tracks · 1" });
+  await runs.click();
+  await panel.getByRole("button", { name: "Lumen · Tracks 248–251" }).click();
+  await expect(panel).toContainText("Added 2026-03-04");
+  const nextTrack = panel.getByRole("button", { name: "Next track" });
+  const previousTrack = panel.getByRole("button", { name: "Previous track" });
+  for (const position of [249, 250, 251]) {
+    await nextTrack.click();
+    await expect(panel.getByRole("button", { name: `Show track #${position} in draft` })).toBeVisible();
+    await expect(panel).toContainText("Date added unknown");
+  }
+  await previousTrack.click();
+  await previousTrack.click();
   await panel.getByRole("button", { name: "Show track #249 in draft" }).click();
   const inspectedKey = (await rows.nth(248).getAttribute("data-occurrence"))!;
   const move = async (from: number, to: number) => {
@@ -1953,14 +1968,22 @@ test("Playlist overview follows a run through a local move and Undo", async ({ p
   await resumed.click();
   await expect(rows.nth(247)).toHaveAttribute("data-occurrence", inspectedKey);
   await expect(rows.nth(247).locator("[data-row-actions]")).toBeFocused();
-  await move(248, 260);
   await page.getByRole("button", { name: "Back to overview" }).click();
-  await expect(panel.getByRole("button", { name: "Consecutive tracks · 0" })).toBeVisible();
+  await panel.getByRole("button", { name: "Next track" }).click();
+  const interior = panel.getByRole("button", { name: "Show track #249 in draft" });
+  await interior.click();
+  await move(249, 260);
+  await page.getByRole("button", { name: "Back to overview" }).click();
+  await expect(panel.getByRole("button", { name: "Lumen · Tracks 248–250" }))
+    .toHaveAttribute("aria-expanded", "false");
+  await expect(panel).toContainText("The inspected track is no longer in this group.");
+  await expect(runs).toBeFocused();
+  await expect(runs).toBeInViewport({ ratio: 1 });
   await panel.getByRole("button", { name: "Close", exact: true }).click();
   await page.getByRole("button", { name: "Undo move", exact: true }).click();
   await page.getByRole("button", { name: "Back to overview" }).click();
-  await expect(panel.getByRole("button", { name: "Lumen · Tracks 248–250" })).toBeVisible();
-  await expect(resumed).toBeFocused();
-  await expect(resumed).toBeInViewport({ ratio: 1 });
+  await expect(panel.getByRole("button", { name: "Lumen · Tracks 248–251" })).toBeVisible();
+  await expect(interior).toBeFocused();
+  await expect(interior).toBeInViewport({ ratio: 1 });
   expect(calls).toEqual(initialCalls);
 });

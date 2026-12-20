@@ -24,17 +24,27 @@ function positionLabel(count: number) {
   return `${count} ${count === 1 ? "track" : "tracks"}`;
 }
 
+function addedDay(value: string | null): string | null {
+  const day = value?.match(/^(\d{4}-\d{2}-\d{2})(?:T(?:[01]\d|2[0-3]):|$)/u)?.[1];
+  if (!value || !day || !Number.isFinite(Date.parse(value))) return null;
+  const midnight = Date.parse(day);
+  return Number.isFinite(midnight) && new Date(midnight).toISOString().slice(0, 10) === day
+    ? day
+    : null;
+}
+
 export function OverviewTool({ controller, overview }: WorkshopToolContext) {
   const { working, locks } = useWorkshop(controller);
   const summary = useMemo(() => summarizeDraft(working), [working]);
   const [view, setView] = useState(overview?.resume ?? initialView);
   const previewId = useId();
   const resumeButton = useRef<HTMLButtonElement>(null);
+  const sectionButton = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!overview?.resume) return;
     const frame = requestAnimationFrame(() => {
-      const button = resumeButton.current;
+      const button = resumeButton.current ?? sectionButton.current;
       const panel = button?.closest(".sh-task-panel");
       if (!button || !panel || panel.matches("[hidden],[inert]")) return;
       if (document.activeElement !== panel.querySelector("h2")) return;
@@ -84,10 +94,11 @@ export function OverviewTool({ controller, overview }: WorkshopToolContext) {
     ? working.findIndex((row) => row.key === view.cursor) + 1
     : 0;
   // A move can change the run's first row while the inspected track stays in it.
-  const cursorRun = view.section === "runs" && groups.runs.find(
-    ({ start, count }) => cursorPosition >= start && cursorPosition < start + count,
-  );
-  const openGroup = cursorRun ? cursorRun.id : view.group;
+  const openGroup = view.section === "runs" && view.cursor
+    ? groups.runs.find(
+        ({ start, count }) => cursorPosition >= start && cursorPosition < start + count,
+      )?.id
+    : view.group;
 
   return (
     <div className="sh-overview">
@@ -103,7 +114,13 @@ export function OverviewTool({ controller, overview }: WorkshopToolContext) {
         const first = entries[0];
         const sectionOpen = view.section === id;
         const description = `${previewId}-${id}`;
-        const openIndex = entries.findIndex((group) => group.id === openGroup);
+        const openIndex = sectionOpen
+          ? entries.findIndex((group) => group.id === openGroup && (
+              !view.cursor || !("positions" in group) || group.positions.includes(cursorPosition)
+            ))
+          : -1;
+        const cursorUnavailable = sectionOpen && !!view.cursor && openIndex < 0;
+        const missingCursor = `${description}-missing`;
         const page = openIndex < 0
           ? Math.min(view.groupPage, Math.max(0, Math.ceil(entries.length / pageSize) - 1))
           : Math.floor(openIndex / pageSize);
@@ -111,11 +128,12 @@ export function OverviewTool({ controller, overview }: WorkshopToolContext) {
           <section key={id} aria-label={label}>
             <h3>
               <Button
+                ref={sectionOpen ? sectionButton : undefined}
                 variant="secondary"
                 className="sh-overview-section-toggle"
                 aria-expanded={sectionOpen}
                 aria-label={`${label} · ${entries.length}`}
-                aria-describedby={description}
+                aria-describedby={cursorUnavailable ? `${description} ${missingCursor}` : description}
                 onClick={() => openSection(id)}
               >
                 <span>{label}</span>
@@ -133,6 +151,11 @@ export function OverviewTool({ controller, overview }: WorkshopToolContext) {
             </h3>
             {sectionOpen && (
               <div className="sh-overview-section">
+                {cursorUnavailable && (
+                  <p className="sh-text-muted" id={missingCursor}>
+                    The inspected track is no longer in this group.
+                  </p>
+                )}
                 {id === "artists" && (
                   <p className="sh-text-muted">Counts use the first listed artist name. Different artists can share a name.</p>
                 )}
@@ -156,7 +179,7 @@ export function OverviewTool({ controller, overview }: WorkshopToolContext) {
                   </label>
                 )}
                 {entries.slice(page * pageSize, (page + 1) * pageSize).map((group) => {
-                  const expanded = openGroup === group.id;
+                  const expanded = entries[openIndex] === group;
                   const positionAt = (index: number) => "positions" in group
                     ? group.positions[index]!
                     : group.start + index;
@@ -170,6 +193,7 @@ export function OverviewTool({ controller, overview }: WorkshopToolContext) {
                   const position = positionAt(cursor);
                   const row = working[position - 1]!;
                   const { track } = row;
+                  const added = expanded ? addedDay(track.added_at) : null;
                   const moveCursor = (index: number) => setView({
                     ...view, cursor: working[positionAt(index) - 1]!.key,
                   });
@@ -192,9 +216,7 @@ export function OverviewTool({ controller, overview }: WorkshopToolContext) {
                             <br />
                             {artistLine(track)}
                             <br />
-                            {track.added_at && Number.isFinite(Date.parse(track.added_at))
-                              ? `Added ${track.added_at.slice(0, 10)}`
-                              : "Date added unknown"}
+                            {added ? `Added ${added}` : "Date added unknown"}
                             {locks[row.key] && " · Held"}
                             <br />
                             {working[position - 2] ? `After ${working[position - 2]!.track.name}` : "Start of draft"}
