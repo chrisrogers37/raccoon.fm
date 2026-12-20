@@ -37,6 +37,11 @@ RESOURCE_KINDS = frozenset({"target", "collection", "archive"})
 BOOKKEEPING = frozenset({"pending_stage", "pending_promotion", "pending_restore", "execution_record"})
 
 
+def operation_available(row):
+    """History-only executions have an ID but no operation the owner can reopen."""
+    return bool(row.kind and row.state)
+
+
 def scheduled_skip(status, code, started_at):
     """Only publish known scheduler reasons. History-only rows start at the due instant."""
     if status == "skipped" and isinstance(code, str) and code in SCHEDULE_SKIP_REASONS and started_at:

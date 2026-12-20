@@ -403,6 +403,11 @@ export function isActivity(event: unknown): event is Activity {
     origin(event.triggered_by)
   );
 }
+export function canOpenOperation(run: ActivityExecution): boolean {
+  // Older Activity responses have no availability flag. A scheduled skip has no queue receipt.
+  return run.operation_available ?? (!run.scheduled_skip && run.status !== "skipped");
+}
+
 export function isActivityExecution(run: unknown): run is ActivityExecution {
   return (
     record(run) &&
@@ -414,6 +419,7 @@ export function isActivityExecution(run: unknown): run is ActivityExecution {
     (run.tracks_added === null || count(run.tracks_added)) &&
     (run.tracks_total === null || count(run.tracks_total)) &&
     nullableText(run.error_message) &&
+    (run.operation_available === undefined || typeof run.operation_available === "boolean") &&
     (run.scheduled_skip === undefined ||
       (record(run.scheduled_skip) &&
         text(run.scheduled_skip.reason) &&

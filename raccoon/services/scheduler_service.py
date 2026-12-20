@@ -19,6 +19,7 @@ from raccoon.services import signed_digest
 from raccoon.services.activity_log_service import ActivityLogService
 from raccoon.services.base import commit_failure, get_owned_entity, public_error, safe_commit
 from raccoon.services.connection_incidents import record_enabled_routine
+from raccoon.services.execution_result_service import operation_available
 from raccoon.services.live_review_bindings import fingerprint
 from raccoon.services.playlist_lock import playlist_configuration_lock, playlist_lock
 from raccoon.services.routine_policy import (
@@ -61,7 +62,7 @@ def routine_history_facts(row):
 
 def _web_history_item(row):
     origin, _ = routine_history_facts(row)
-    return {**row.to_dict(), "triggered_by": origin, "operation_available": bool(row.kind and row.state)}
+    return {**row.to_dict(), "triggered_by": origin, "operation_available": operation_available(row)}
 
 
 class ScheduleError(Exception):

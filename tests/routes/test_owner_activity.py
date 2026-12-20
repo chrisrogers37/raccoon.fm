@@ -3,6 +3,8 @@
 import json
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from raccoon.models.activity_feed import WorkspaceFeedEvent
 from raccoon.models.db import ActivityLog, JobExecution, Schedule, db
 from raccoon.services.agent_read import make_ref
@@ -47,7 +49,8 @@ def test_activity_views_never_emit_provider_content_or_credential_details(oauth_
     assert stats == {**owner.get("/api/activity/feed").json["stats"], "history_visible": True}
 
 
-def test_history_only_skip_is_addressable_by_entry_and_has_no_queue_receipt(oauth_app):
+@pytest.mark.parametrize("code", ["busy", "unrecognized"])
+def test_history_only_skip_is_addressable_by_entry_and_has_no_queue_receipt(oauth_app, code):
     from raccoon.services.execution_result_service import SCHEDULE_SKIP_REASONS
 
     owner, wid, _ = sign_in(oauth_app)
@@ -61,16 +64,23 @@ def test_history_only_skip_is_addressable_by_entry_and_has_no_queue_receipt(oaut
         db.session.flush()
         row = JobExecution(workspace_id=wid, schedule_id=schedule.id, started_at=due, completed_at=due,
                            status="skipped", error_message="CANARY",
-                           result_json={"schedule_skip_code": "busy", "metadata": {"triggered_by": "scheduler"}})
+                           result_json={"schedule_skip_code": code, "metadata": {"triggered_by": "scheduler"}})
         db.session.add(row)
         db.session.flush()
         db.session.add(ActivityLog(workspace_id=wid, activity_type="schedule_run", description="CANARY",
                                    metadata_json={"execution_id": row.id, "triggered_by": "scheduler"}))
+        execution_id = row.id
         db.session.commit()
+    run = owner.get(f"/api/activity/feed/run/{execution_id}").json["entry"]["run"]
+    assert run["id"] == execution_id and not run["operation_available"]
+    assert owner.get(f"/api/activity?execution_id={execution_id}").json["execution"]["operation_available"] is False
     item, = call(oauth_app, token, "list_activity", {"origin": "scheduler"})["data"]["items"]
     assert item["run_ref"] is None and "CANARY" not in json.dumps(item)
-    skip = item["scheduled_skip"]
-    assert datetime.fromisoformat(skip["scheduled_for"]) == due and skip["reason"] == SCHEDULE_SKIP_REASONS["busy"]
+    if code == "busy":
+        skip = item["scheduled_skip"]
+        assert datetime.fromisoformat(skip["scheduled_for"]) == due and skip["reason"] == SCHEDULE_SKIP_REASONS[code]
+    else:
+        assert "scheduled_skip" not in run and item.get("scheduled_skip") is None
     args = {"entry_ref": item["entry_ref"]}
     assert call(oauth_app, token, "get_activity", args)["data"] == item
     cli = oauth_app.test_client().post("/api/owner/v1/activity/get", json=args, headers={

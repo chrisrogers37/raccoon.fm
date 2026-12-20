@@ -435,6 +435,7 @@ def test_unproven_operation_origin_is_unknown(owner, receipt):
     db.session.flush()
     visible = page(owner, origin="unknown")["entries"]
     assert [row["operation_id"] for row in visible] == [run.id]
+    assert visible[0]["operation_available"] is False
     assert "triggered_by" not in visible[0]
     assert page(owner, origin="manual")["entries"] == []
 

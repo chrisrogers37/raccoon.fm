@@ -20,7 +20,7 @@ from raccoon.models.db import (
 )
 from raccoon.models.workspace_control import WorkspaceControl
 from raccoon.services.connection_incidents import opening_reason
-from raccoon.services.execution_result_service import scheduled_skip, serialize_execution_detail
+from raccoon.services.execution_result_service import operation_available, scheduled_skip, serialize_execution_detail
 from raccoon.services.page_context_service import add_starter_context
 
 FEED_TYPES = {
@@ -191,7 +191,7 @@ def _run_dto(row):
         ), "status": run.status, "tracks_added": run.tracks_added, "tracks_total": run.tracks_total,
         "error_message": None, "result_detail": detail, "schedule_id": row.schedule_id,
         "schedule_name": row.target_playlist_name, "job_type": row.job_type if row.job_type in JobType else "unknown",
-        "triggered_by": row.origin,
+        "triggered_by": row.origin, "operation_available": operation_available(run),
     }
     if skip := scheduled_skip(run.status, evidence.get("schedule_skip_code"), value["started_at"]):
         value["scheduled_skip"] = skip
@@ -248,7 +248,9 @@ def _entry(row, show_spotify, *, queue_refs=False):
         if run["schedule_id"] is not None:
             value["href"] = f"/routines?routine_id={run['schedule_id']}&view=history"
     elif show_spotify and row.JobExecution is not None:
+        # Preserve the execution's history link even when no queue receipt is available.
         value["operation_id"] = row.JobExecution.id
+        value["operation_available"] = operation_available(row.JobExecution)
         if (row.JobExecution.kind == "workshop_commit" and row.JobExecution.state == "succeeded"
                 and row.source_task in ("promote", "append", "return")):
             value["source_tasks"] = True
@@ -280,7 +282,7 @@ def _entry(row, show_spotify, *, queue_refs=False):
         # The browser can open legacy history by execution ID. Only a queued
         # operation has a receipt that can be used for an owner get_run call.
         operation = row.JobExecution
-        if show_spotify and operation is not None and operation.kind and operation.state and (
+        if show_spotify and operation is not None and operation_available(operation) and (
             value["run"] or "operation_id" in value
         ):
             value["operation_id"] = operation.id

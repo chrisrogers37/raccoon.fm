@@ -654,7 +654,29 @@ test("shows the reason a scheduled fire expired while busy", async ({
   await expect(
     page.getByText(run.scheduled_skip.reason, { exact: true }),
   ).toBeVisible();
+  await expect(page.getByRole("button", { name: /^View operation #/ })).toHaveCount(0);
 });
+
+for (const feed of [true, false]) {
+  test(`history-only runs keep the run link without an operation control (feed enabled: ${feed})`, async ({ page }) => {
+    const run = {
+      ...initial.executions[0]!, status: "skipped", operation_available: false,
+      result_detail: { detail_status: "unavailable", version: null, steps: null },
+    };
+    const queued = { ...initial.executions[1]!, operation_available: true };
+    const context = { ...initial, executions: [run, queued] };
+    if (feed) await setup(page, context);
+    else {
+      await page.route("**/api/session", route => route.fulfill({ json: legacySignedIn }));
+      await page.route("**/api/activity", route => route.fulfill({ json: context }));
+      await page.goto("/activity");
+    }
+    const history = page.locator(`#run-${run.id}`);
+    await expect(history.getByRole("link", { name: `Link to run #${run.id}`, exact: true })).toBeVisible();
+    await expect(history.getByRole("button", { name: /^View operation #/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: `View operation #${queued.id}`, exact: true })).toBeVisible();
+  });
+}
 const monday: FeedEntry = {
   id: 98,
   type: "routine_partial",
@@ -955,6 +977,7 @@ test("a recorded manual Undo links only to its guarded operation review", async 
   const undo: FeedEntry = {
     id: 99,
     operation_id: 44,
+    operation_available: true,
     run: null,
     activity: null,
     type: "undo",
@@ -966,11 +989,12 @@ test("a recorded manual Undo links only to its guarded operation review", async 
     history: [],
   };
   const calls: string[] = [];
+  const historical = { ...undo, id: 100, title: "Historical undo", operation_id: 43, operation_available: false };
   await page.route("**/api/session", (route) =>
     route.fulfill({ json: signedIn }),
   );
   await page.route("**/api/activity/feed**", (route) =>
-    route.fulfill({ json: fixtureFeed(route.request().url(), [undo], source) }),
+    route.fulfill({ json: fixtureFeed(route.request().url(), [undo, historical], source) }),
   );
   await page.route("**/api/operations/**", (route) => {
     calls.push(route.request().method());
@@ -979,6 +1003,9 @@ test("a recorded manual Undo links only to its guarded operation review", async 
       json: error("Operation unavailable."),
     });
   });
+  await page.goto("/activity#run-43");
+  await expect(page.getByRole("heading", { name: "Historical undo", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "View operation #43" })).toHaveCount(0);
   await page.goto("/activity#run-44");
   await expect(
     page.getByRole("heading", { name: "Undo", exact: true }),

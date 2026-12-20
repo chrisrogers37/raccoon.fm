@@ -117,6 +117,9 @@
           ],
           "additionalProperties": false
         },
+        "operation_available": {
+          "type": "boolean"
+        },
         "schedule_name": {
           "type": [
             "string",

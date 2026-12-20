@@ -285,6 +285,7 @@ export interface RoutineHistoryEntry extends JobExecution {
   triggered_by?: TriggeredBy;
 }
 export interface ActivityExecution extends JobExecution {
+  operation_available?: boolean;
   schedule_name: string | null;
   job_type: JobType | 'unknown';
   /** Null means no persisted origin is known; readers must never guess an origin. */
@@ -331,6 +332,7 @@ export interface FeedEntry {
   id: DatabaseId;
   source_tasks?: true;
   operation_id?: DatabaseId;
+  operation_available?: boolean;
   triggered_by?: TriggeredBy;
   type: string;
   title: string;

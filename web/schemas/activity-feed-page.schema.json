@@ -92,6 +92,9 @@
         "operation_id": {
           "$ref": "#/definitions/DatabaseId"
         },
+        "operation_available": {
+          "type": "boolean"
+        },
         "triggered_by": {
           "$ref": "#/definitions/TriggeredBy"
         },
@@ -283,6 +286,9 @@
             "reason"
           ],
           "additionalProperties": false
+        },
+        "operation_available": {
+          "type": "boolean"
         },
         "schedule_name": {
           "type": [
