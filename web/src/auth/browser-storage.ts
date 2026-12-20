@@ -29,7 +29,7 @@ export const starterStorageFallback = new Map<string, string | null>();
 export function clearRoutineContinuation() {
   starterStorageFallback.clear();
   try {
-    for (const key of [ROUTINE_CONTINUATION_KEY, STARTER_DRAFT_KEY, STARTER_PENDING_KEY]) {
+    for (const key of [ROUTINE_CONTINUATION_KEY, STARTER_DRAFT_KEY, STARTER_PENDING_KEY] as const) {
       writeRoutineStorage(key, null);
     }
   } catch {
