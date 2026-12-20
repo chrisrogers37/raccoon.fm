@@ -27,6 +27,7 @@ from .exceptions import (
     SpotifyGrantRevoked,
     SpotifyNotFoundError,
     SpotifyPartialBatchError,
+    SpotifyPlaylistReadUnsettled,
     SpotifyRateLimitError,
     SpotifyTokenExpiredError,
     SpotifyWriteRejectedError,
@@ -97,6 +98,65 @@ def playlist_item_count(playlist: Dict[str, Any], default: Optional[int] = 0) ->
         if isinstance(ref, dict) and isinstance(ref.get("total"), int):
             return ref["total"]
     return default
+
+
+def playlist_revision(meta, playlist_id):
+    """Bind positions to a single revision. A missing count can signal a withheld listing."""
+    if not isinstance(meta, dict) or meta.get("id") != playlist_id:
+        raise SpotifyPlaylistReadUnsettled()
+    owner = meta.get("owner")
+    if not isinstance(owner, dict) or not isinstance(owner.get("id"), str) or not owner["id"]:
+        raise SpotifyPlaylistReadUnsettled()
+    total = playlist_item_count(meta, default=None)
+    snapshot = meta.get("snapshot_id")
+    if total is None:
+        return None
+    if type(total) is not int or total < 0 or not isinstance(snapshot, str) or not snapshot:
+        raise SpotifyPlaylistReadUnsettled()
+    return owner["id"], snapshot, total
+
+
+def playlist_window(api, playlist, offset, end, total, *, foreign):
+    if offset == end:
+        return []
+    page = api.get_playlist_items_raw(playlist, limit=end - offset, offset=offset)
+    if (not isinstance(page, dict) or type(page.get("offset")) is not int or page["offset"] != offset
+            or type(page.get("total")) is not int or not isinstance(page.get("items"), list)):
+        raise SpotifyPlaylistReadUnsettled()
+    if foreign and not offset and not page["items"] and page["total"] in (0, total):
+        # Development Mode can return an empty listing for another person's nonempty playlist.
+        return None
+    if page["total"] != total or len(page["items"]) != end - offset:
+        raise SpotifyPlaylistReadUnsettled()
+    return page["items"]
+
+
+def import_tracks(api, playlist_id, metadata, viewer):
+    """Bracket all raw pages with fresh metadata. Only a withheld listing returns None."""
+    before = playlist_revision(metadata, playlist_id)
+    if before is None:
+        return None
+    owner, _, total = before
+    if total > MAX_PLAYLIST_TRACKS:
+        raise UnsupportedImport()
+    tracks = []
+    for offset in range(0, total, 50):
+        rows = playlist_window(api, playlist_id, offset, min(offset + 50, total), total, foreign=owner != viewer)
+        if rows is None:
+            tracks = None
+            break
+        for position, item in enumerate(rows, offset + 1):
+            if external_gap(item):
+                continue
+            track = item.get("item", item.get("track")) if isinstance(item, dict) else None
+            if (not isinstance(track, dict) or unsupported_item(item) or unsupported_item(track)
+                    or track.get("type", "track") != "track" or not isinstance(track.get("uri"), str)
+                    or not _TRACK_URI.fullmatch(track["uri"]) or track["uri"] != f"spotify:track:{track['id']}"):
+                raise UnsupportedImport()
+            tracks.append({**track, "source_position": position, "added_at": item.get("added_at")})
+    if before != playlist_revision(api.get_playlist_summary(playlist_id, include_revision=True), playlist_id):
+        raise SpotifyPlaylistReadUnsettled()
+    return tracks
 
 
 class SpotifyAPI:
@@ -434,11 +494,10 @@ class SpotifyAPI:
 
     @api_error_handler
     def get_playlist_tracks(
-        self, playlist_id: str, skip_cache: bool = False, *, for_import: bool = False
+        self, playlist_id: str, skip_cache: bool = False
     ) -> List[Dict[str, Any]]:
         """
-        Get all tracks from a playlist. Import selections always use fresh provider
-        slots and must never populate the general playlist cache.
+        Get all tracks from a playlist.
 
         Args:
             playlist_id: The Spotify playlist ID.
@@ -455,7 +514,7 @@ class SpotifyAPI:
         user_id = self._get_user_id() if self._cache else None
 
         # Check cache first
-        if self._cache and not skip_cache and not for_import:
+        if self._cache and not skip_cache:
             cached = self._cache.get_playlist_tracks(playlist_id, user_id=user_id)
             if cached is not None:
                 return cached
@@ -463,22 +522,14 @@ class SpotifyAPI:
         tracks = []
 
         all_items = self._http.get_all_pages(f"/playlists/{playlist_id}/items")
-        for position, item in enumerate(all_items, 1):
+        for item in all_items:
             # The playlist-items resource names the nested object "track" on
             # the legacy shape and "item" on the current one. A single
             # playlist can return either, so both are read.
-            if for_import:
-                if external_gap(item):
-                    continue
-                track = item.get("item", item.get("track")) if isinstance(item, dict) else None
-                if (not isinstance(track, dict) or unsupported_item(item) or unsupported_item(track)
-                        or track.get("type", "track") != "track" or track.get("uri") != f"spotify:track:{track['id']}"):
-                    raise UnsupportedImport("Check the source playlist before importing tracks.")
-            else:
-                track = item.get("track") or item.get("item")
+            track = item.get("track") or item.get("item")
+            # Only include valid tracks (not None, not local-only)
             if track and track.get("uri"):
-                # Positions belong to occurrences, including gaps left by unavailable items.
-                track = {**track, "source_position": position}
+                # Preserve added_at from the playlist item wrapper
                 if "added_at" in item:
                     track["added_at"] = item["added_at"]
                 tracks.append(track)
@@ -486,7 +537,7 @@ class SpotifyAPI:
         logger.debug(f"Retrieved {len(tracks)} tracks from playlist {playlist_id}")
 
         # Cache the result
-        if self._cache and not for_import:
+        if self._cache:
             self._cache.set_playlist_tracks(playlist_id, tracks, user_id=user_id)
 
         return tracks

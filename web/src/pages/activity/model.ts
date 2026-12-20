@@ -170,6 +170,8 @@ export function runOperation(record: ActivityExecution): JobType | "unknown" {
   return exactDetail(record)?.operation ?? record.job_type;
 }
 export function runTitle(record: ActivityExecution): string {
+  if (record.outcome === "needs_attention") return "Run needs attention";
+  if (record.outcome === "skipped") return "Run skipped";
   const starter = scheduledStarterState(record);
   if (starter)
     return record.starter_outcome === "rolled_back"

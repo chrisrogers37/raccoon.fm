@@ -4,6 +4,7 @@ import { Button } from "../../../components/ui/controls";
 import { useConfirm } from "../../../components/tasks/ConfirmDialog";
 import { useSession } from "../../../auth/SessionProvider";
 import { ExecutionDetails } from "../../../components/results/ExecutionDetails";
+import { executionLabel } from "../../../operations/domain-evidence";
 import type { JobExecution } from "../../../api/contracts";
 import type { WorkshopToolContext } from "../workspace";
 import { deletionMessage, graphEditMessage, graphRunMessage, graphTiming, labels, safeAvailableDetail } from "../../routines/model";
@@ -20,7 +21,7 @@ function Execution({ execution }: { execution: JobExecution }) {
   return (
     <section className="sh-sources-result">
       <p>
-        Run #{execution.id} · {String(execution.status)} · Origin:{" "}
+        Run #{execution.id} · {executionLabel(execution)} · Origin:{" "}
         {typeof (execution as unknown as Record<string, unknown>)
           .triggered_by === "string"
           ? String(

@@ -1,6 +1,6 @@
 """Read-only projections shared by page context endpoints."""
 
-from raccoon.services.execution_result_service import operation_available, serialize_starter_outcome
+from raccoon.services.execution_result_service import operation_available, run_outcome, serialize_starter_outcome
 from raccoon.services.starter_policy import STARTER_POLICY_VERSION
 from raccoon.services.state_service import StateService
 from raccoon.spotify.api import playlist_item_count
@@ -62,6 +62,7 @@ def serialize_activity_execution(execution):
     metadata = execution.result_json.get("metadata") if isinstance(execution.result_json, dict) else None
     row.update(
         operation_available=operation_available(execution),
+        outcome=run_outcome(execution.state, execution.status),
         triggered_by=triggered_by(metadata),
         schedule_name=schedule.target_playlist_name if schedule else None,
         job_type=schedule.job_type if schedule else "unknown",

@@ -32,8 +32,8 @@ from raccoon.services.workshop_commit_service import (
     UnsupportedPlaylistItems,
     WorkshopCommitService,
 )
-from raccoon.spotify.api import MAX_PLAYLIST_TRACKS, external_gap, playlist_item_count, unsupported_item
-from raccoon.spotify.exceptions import SpotifyForbiddenError, spotify_failure_of
+from raccoon.spotify.api import MAX_PLAYLIST_TRACKS, external_gap, playlist_revision, playlist_window, unsupported_item
+from raccoon.spotify.exceptions import SpotifyForbiddenError, SpotifyPlaylistReadUnsettled, spotify_failure_of
 from raccoon.spotify.url_parser import parse_spotify_playlist_url
 
 _EXTERNAL = "external-selection"
@@ -183,37 +183,28 @@ def search_tracks(context, arguments, *, selected=None, guarded_api=None):
 
 def _summary(api, playlist, required_owner):
     meta = api.get_playlist_summary(playlist, include_revision=True)
-    if not isinstance(meta, dict) or meta.get("id") != playlist:
-        raise IncompletePlaylistRead()
-    owner = (meta.get("owner") or {}).get("id")
-    if not isinstance(owner, str) or not owner:
-        raise IncompletePlaylistRead()
-    if required_owner is not None and owner != required_owner:
-        raise ToolError("not_found")
-    total = playlist_item_count(meta, default=None)
-    snapshot = meta.get("snapshot_id")
-    if type(total) is not int or total < 0 or not isinstance(snapshot, str) or not snapshot:
-        if required_owner is None and total is None:
-            return None
-        raise IncompletePlaylistRead()
-    return owner, snapshot, total
+    try:
+        version = playlist_revision(meta, playlist)
+    except SpotifyPlaylistReadUnsettled:
+        raise IncompletePlaylistRead() from None
+    if required_owner is not None:
+        if version is None:
+            raise IncompletePlaylistRead()
+        if version[0] != required_owner:
+            raise ToolError("not_found")
+    return version
 
 
 def _window(api, playlist, offset, end, total, *, foreign, external):
-    if offset == end:
-        return []
-    page = api.get_playlist_items_raw(playlist, limit=end - offset, offset=offset)
-    if (not isinstance(page, dict) or type(page.get("offset")) is not int or page["offset"] != offset
-            or type(page.get("total")) is not int or not isinstance(page.get("items"), list)):
-        raise IncompletePlaylistRead()
-    if foreign and not offset and not page["items"] and page["total"] in (0, total):
-        # Development Mode can return an empty listing for another person's nonempty playlist.
+    try:
+        rows = playlist_window(api, playlist, offset, end, total, foreign=foreign)
+    except SpotifyPlaylistReadUnsettled:
+        raise IncompletePlaylistRead() from None
+    if rows is None:
         return None
-    if page["total"] != total or len(page["items"]) != end - offset:
-        raise IncompletePlaylistRead()
     return [
         (None, None) if external and external_gap(entry) else (_track_uri(entry), entry.get("added_at"))
-        for entry in page["items"]
+        for entry in rows
     ]
 
 

@@ -273,16 +273,54 @@ def test_external_restricted_incomplete_changed_and_unsupported_inputs_never_pro
     assert unsupported["tracks"]["status"] == "unsupported" and not unsupported["tracks"]["items"]
 
 
+def _load_external(choices, valid_token_info, fault=None):
+    def get(path, *, params=None):
+        if path.endswith("/items"):
+            page = choices.api.get_playlist_items_raw(EXTERNAL, **params)
+            if not params["offset"]:
+                if fault == "short":
+                    page["items"].pop()
+                if fault == "edit":
+                    choices.api.rows[EXTERNAL][0] = _entry(93)
+                    choices.api.snap += "-changed"
+            elif fault == "offset":
+                page["offset"] -= 1
+            elif fault == "total":
+                page["total"] += 1
+            return page
+        return choices.api.get_playlist_summary(EXTERNAL, include_revision=True)
+
+    with patch("raccoon.spotify.api.SpotifyHTTPClient", autospec=True) as http:
+        http.return_value.get.side_effect = get
+        http.return_value.get_all_pages.side_effect = AssertionError("Import must validate each page")
+        with serving(SpotifyAPI(valid_token_info)):
+            return choices.owner.post("/api/workshop/load-external-playlist", json={"url": EXTERNAL})
+
+
+@pytest.mark.parametrize("fault", ["short", "edit", "offset", "total"])
+def test_browser_recheck_refuses_incomplete_or_mixed_source_pages(choices, valid_token_info, fault):
+    choices.api.rows[EXTERNAL] = [_entry(i) for i in range(1, 54)]
+    first = _load_external(choices, valid_token_info)
+    assert first.status_code == 200 and first.json["tracks"][-1]["source_position"] == 53
+    changed = _load_external(choices, valid_token_info, fault)
+    assert changed.status_code == 409 and "tracks" not in changed.json
+    assert SECRET not in changed.text
+
+
+def test_accessible_external_playlist_with_only_gaps_is_not_restricted(choices, valid_token_info):
+    choices.api.rows[EXTERNAL] = [{"item": {"id": "episode", "type": "episode"}}, {"item": None}]
+    web = _load_external(choices, valid_token_info)
+    assert web.json["mode"] == "tracks" and web.json["tracks"] == []
+    remote = _read(choices, "find_external_playlist", url=EXTERNAL)["tracks"]
+    assert remote["status"] == "ready" and remote["items"] == []
+
+
 def test_external_choices_keep_provider_slots_across_gaps(choices, monkeypatch, capsys, valid_token_info):
     rows = [{"item": None}, _entry(2), {"item": {"uri": uri(2)}},
             {"track": _track(2), "added_at": D2.isoformat()},
             {"item": {"uri": "spotify:local:unavailable", "is_local": True}}, _entry(3)]
     choices.api.rows[EXTERNAL] = rows
-    with patch("raccoon.spotify.api.SpotifyHTTPClient", autospec=True) as http:
-        http.return_value.get.return_value = choices.api.get_playlist_summary(EXTERNAL, include_revision=True)
-        http.return_value.get_all_pages.return_value = rows
-        with serving(SpotifyAPI(valid_token_info)):
-            web = choices.owner.post("/api/workshop/load-external-playlist", json={"url": EXTERNAL})
+    web = _load_external(choices, valid_token_info)
     assert web.status_code == 200
     assert [(t["source_position"], t["added_at"]) for t in web.json["tracks"]] == [
         (2, D1.isoformat()), (4, D2.isoformat()), (6, D1.isoformat()),
@@ -336,13 +374,10 @@ def test_unavailable_imports_are_not_selectable_from_any_client(
     choices.api.hits[1].update(restriction)
     choices.api.rows[EXTERNAL][1]["item"].update(restriction)
     with patch("raccoon.spotify.api.SpotifyHTTPClient", autospec=True) as http:
-        http.return_value.get.side_effect = [
-            {"tracks": {"items": choices.api.hits}}, choices.api.get_playlist_summary(EXTERNAL, include_revision=True),
-        ]
-        http.return_value.get_all_pages.return_value = choices.api.rows[EXTERNAL]
+        http.return_value.get.return_value = {"tracks": {"items": choices.api.hits}}
         with serving(SpotifyAPI(valid_token_info)):
             search = choices.owner.post("/api/workshop/search", json={"query": QUERY})
-            external = choices.owner.post("/api/workshop/load-external-playlist", json={"url": EXTERNAL})
+    external = _load_external(choices, valid_token_info)
     assert search.status_code == 200 and search.json["more"]
     assert [row["uri"] for row in search.json["tracks"]] == [t["uri"] for i, t in enumerate(choices.api.hits) if i != 1]
     assert external.status_code == 409 and external.json["error_code"] == "unsupported_order"

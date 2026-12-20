@@ -20,7 +20,12 @@ from raccoon.models.db import (
 )
 from raccoon.models.workspace_control import WorkspaceControl
 from raccoon.services.connection_incidents import opening_reason
-from raccoon.services.execution_result_service import operation_available, scheduled_skip, serialize_execution_detail
+from raccoon.services.execution_result_service import (
+    operation_available,
+    run_outcome,
+    scheduled_skip,
+    serialize_execution_detail,
+)
 from raccoon.services.page_context_service import add_starter_context
 
 FEED_TYPES = {
@@ -189,6 +194,7 @@ def _run_dto(row):
         "id": run.id, "started_at": run.started_at.isoformat(), "completed_at": (
             run.completed_at.isoformat() if run.completed_at else None
         ), "status": run.status, "tracks_added": run.tracks_added, "tracks_total": run.tracks_total,
+        "outcome": run_outcome(run.state, run.status),
         "error_message": None, "result_detail": detail, "schedule_id": row.schedule_id,
         "schedule_name": row.target_playlist_name, "job_type": row.job_type if row.job_type in JobType else "unknown",
         "triggered_by": row.origin, "operation_available": operation_available(run),
@@ -236,6 +242,8 @@ def _entry(row, show_spotify, *, queue_refs=False):
         value["description"] = run.get("scheduled_skip", {}).get("reason") or RUN_STATUS.get(
             run["status"], "Run status unavailable.",
         )
+        if run["outcome"] == "needs_attention":
+            value["description"] = "This operation needs review."
         value["description"] = {
             "routine_partial": "Some changes were verified before this run stopped. Review its recorded results.",
             "routine_unverified": "Some dispatched playlist changes could not be verified. Review this operation.",

@@ -10,6 +10,31 @@ from copy import deepcopy
 from raccoon.enums import JOB_STEPS, JobType
 from raccoon.services.starter_provenance import STARTER_OUTCOME_VERSION
 
+STATES = (
+    "queued", "running", "compensating", "succeeded", "failed", "rolled_back", "needs_attention", "skipped", "unknown",
+)
+_STATE_OF_LEGACY = {"running": "running", "queued": "queued", "success": "succeeded", "succeeded": "succeeded",
+                    "failed": "failed", "failed_rolled_back": "rolled_back", "skipped": "skipped"}
+
+
+def _legacy_state(status):
+    return _STATE_OF_LEGACY.get(status, "unknown")
+
+
+def public_run_state(state, status):
+    """Expose only recognized execution states, including history without a queue row."""
+    if not state:
+        return _legacy_state(status)
+    return state if state in STATES else "unknown"
+
+
+def run_outcome(state, status):
+    """A disabled Drip is a recorded skip even though its queue receipt closed as failed."""
+    if state == "failed" and status == "skipped":
+        return "skipped"
+    return public_run_state(state, status)
+
+
 SCHEDULE_SKIP_REASONS = {
     "app_broken": "The Spotify connection could not run this routine.",
     "busy": "Another operation was using this playlist until the retry window ended.",

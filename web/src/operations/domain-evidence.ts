@@ -2,6 +2,20 @@ import { confirmedOperationStates } from "../api/contracts.ts";
 import type { Operation, RoutineHistoryEntry } from "../api/contracts.ts";
 import { count } from "../api/guards.ts";
 
+export function executionLabel(run: object): string {
+  if ("outcome" in run) {
+    switch (run.outcome) {
+      case "needs_attention": return "needs attention";
+      case "rolled_back": return "rollback recorded";
+      case "succeeded": return "success";
+      case "queued": case "running": case "compensating": case "failed": case "skipped":
+        return run.outcome;
+      default: return "Status unavailable";
+    }
+  }
+  return "status" in run && typeof run.status === "string" ? run.status : "Status unavailable";
+}
+
 export function canOpenOperation(run: RoutineHistoryEntry): boolean {
   // Older responses omit availability. Their history-only skips have no queue receipt.
   return run.operation_available ?? (!run.scheduled_skip && run.status !== "skipped");

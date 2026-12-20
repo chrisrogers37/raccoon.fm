@@ -269,6 +269,7 @@ export interface AvailableExecutionDetail {
 }
 export type ExecutionDetail = UnavailableExecutionDetail | AvailableExecutionDetail;
 export interface JobExecution {
+  outcome?: 'queued' | 'running' | 'compensating' | 'succeeded' | 'failed' | 'rolled_back' | 'needs_attention' | 'skipped' | 'unknown';
   id: DatabaseId;
   schedule_id: DatabaseId | null;
   started_at: Timestamp | null;

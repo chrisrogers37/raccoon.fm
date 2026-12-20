@@ -57,7 +57,13 @@ from raccoon.services.workshop_request_status import lookup_request_status
 from raccoon.services.workshop_save_plan import large_workshop_order, plan_workshop_save
 from raccoon.services.workshop_session_service import WorkshopSessionConflict
 from raccoon.spotify.api import MAX_PLAYLIST_TRACKS, TOO_MANY_TRACKS, unsupported_item
-from raccoon.spotify.exceptions import SpotifyError, SpotifyRefreshUnavailable, UnsupportedImport, spotify_failure_of
+from raccoon.spotify.exceptions import (
+    SpotifyError,
+    SpotifyPlaylistReadUnsettled,
+    SpotifyRefreshUnavailable,
+    UnsupportedImport,
+    spotify_failure_of,
+)
 from raccoon.spotify.url_parser import (
     parse_spotify_playlist_url,
 )
@@ -360,13 +366,11 @@ def _load_playlist_by_url(api, ext_request, current_user_id=None):
     try:
         playlist_service = PlaylistService(api)
         try:
-            playlist = playlist_service.get_playlist(playlist_id, include_source_positions=True)
-            # Non-owned playlists that report tracks but return none.
-            is_restricted = (
-                len(playlist.tracks) == 0
-                and (playlist.total_tracks or 0) > 0
-                and playlist.owner_id != current_user_id
-            )
+            playlist = playlist_service.get_playlist(playlist_id, import_for=current_user_id)
+            is_restricted = playlist.listing_withheld
+        except SpotifyPlaylistReadUnsettled:
+            return json_error_response("The source changed or was incomplete. Reload it.", 409,
+                                       error_code="source_changed")
         except UnsupportedImport:
             return json_error_response("This source contains unsupported tracks.", 409, error_code="unsupported_order")
         except PlaylistAccessError as error:

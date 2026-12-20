@@ -284,6 +284,39 @@ def test_late_skip_preserves_due_order_and_safe_reason_across_clients(agent, bro
     assert cli(*args, "--cursor", page["next_cursor"]) == {"items": items[1:], "next_cursor": None}
 
 
+@pytest.mark.parametrize("state,status,outcome", [
+    ("failed", "failed", "failed"), ("needs_attention", "failed", "needs_attention"),
+    ("rolled_back", "failed_rolled_back", "rolled_back"), ("failed", "skipped", "skipped"),
+])
+def test_queue_state_and_routine_outcome_are_distinct(agent, browser, cli, state, status, outcome):
+    from raccoon.models.db import ActivityLog
+    from tests.routes.test_mcp_read_tools import add_run
+
+    token = _token(agent)
+    routine = _friday(agent)
+    ref = _args(routine)["routine_ref"]
+    wid = routine.workspace_id
+    rid = add_run(wid, kind="schedule_run", state=state, origin="manual", schedule_id=routine.id)
+    row = db.session.get(JobExecution, rid)
+    row.status = status
+    db.session.add(ActivityLog(workspace_id=wid, activity_type="schedule_run", description="Routine",
+                               metadata_json={"execution_id": rid, "triggered_by": "manual"}))
+    db.session.commit()
+    with serving(agent.queued.api):
+        item, = browser.get(f"/api/schedules/{routine.id}/history").json["history"]
+        latest = browser.get("/api/schedules/latest-results").json["results"][str(routine.id)]
+        activity = browser.get(f"/api/activity/feed/run/{rid}").json["entry"]["run"]
+    assert item["outcome"] == latest["outcome"] == activity["outcome"] == outcome
+    local, = cli("routine", "history", "--routine-ref", ref)["items"]
+    remote, = call(agent.queued.app, token, "list_routine_history", {"routine_ref": ref})["data"]["items"]
+    assert local == remote == cli("routine", "latest")["items"][0]["latest"]
+    assert local["state"] == state and local["outcome"] == outcome
+    event = call(agent.queued.app, token, "get_activity", {"run_ref": remote["run_ref"]})["data"]
+    assert event["run_state"] == state and event["outcome"] == outcome
+    receipt = call(agent.queued.app, token, "get_run", {"run_ref": remote["run_ref"]})["data"]
+    assert receipt["state"] == state and receipt["outcome"] == outcome
+
+
 def test_pre_upgrade_history_cursor_finishes_in_original_id_order(agent):
     from raccoon.schemas.owner.routines import RoutineHistory
     from raccoon.services.owner.routines import _next_cursor, _page_key
