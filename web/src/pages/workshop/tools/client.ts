@@ -1,7 +1,7 @@
 import type { ApiClient, ApiRequestInit } from "../../../api/client.ts";
 import type { WorkshopTrack } from "../../../api/contracts.ts";
 import { ProtocolError } from "../../../api/errors.ts";
-import { count, id, record, trackURI } from "../../../api/guards.ts";
+import { count, digest, id, record, trackURI } from "../../../api/guards.ts";
 import type {
   ExternalIntent,
   ExternalPlaylist,
@@ -257,6 +257,7 @@ export function createToolsClient(api: ApiClient, target: string) {
           playlist: playlist(v.playlist),
           tracks: tracks(v.tracks, sourcePositions),
           sourcePositions,
+          ...(digest(v.source_revision) ? { sourceRevision: v.source_revision } : {}),
         };
       }
       if (

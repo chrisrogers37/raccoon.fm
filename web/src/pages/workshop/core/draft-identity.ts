@@ -216,11 +216,12 @@ export async function encodeDraft(
 
 const fallbackLabel = (uri: string) => `Saved track (${uri.split(":")[2] ?? uri})`;
 function fresh(uri: string, label?: DeepReadonly<DraftTrackLabel>) {
-  return occurrences([{
+  const [row] = occurrences([{
     ...placeholder(uri),
     name: label?.name ?? fallbackLabel(uri),
     artists: label?.artists ?? [],
-  }])[0]!;
+  }]);
+  return { ...row!, restoredAddition: true as const };
 }
 function legacy(order: readonly string[], baseline: Rows) {
   const byUri = new Map<string, Occurrence | null>();

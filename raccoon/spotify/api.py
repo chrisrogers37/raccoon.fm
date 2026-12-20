@@ -131,7 +131,7 @@ def playlist_window(api, playlist, offset, end, total, *, foreign):
     return page["items"]
 
 
-def import_tracks(api, playlist_id, metadata, viewer):
+def import_tracks(api, playlist_id, metadata, viewer, *, source_position=None):
     """Bracket all raw pages with fresh metadata. Only a withheld listing returns None."""
     before = playlist_revision(metadata, playlist_id)
     if before is None:
@@ -139,9 +139,13 @@ def import_tracks(api, playlist_id, metadata, viewer):
     owner, _, total = before
     if total > MAX_PLAYLIST_TRACKS:
         raise UnsupportedImport()
+    if source_position is not None and not 1 <= source_position <= total:
+        raise SpotifyPlaylistReadUnsettled()
     tracks = []
-    for offset in range(0, total, 50):
-        rows = playlist_window(api, playlist_id, offset, min(offset + 50, total), total, foreign=owner != viewer)
+    offsets = [source_position - 1] if source_position is not None else range(0, total, 50)
+    for offset in offsets:
+        end = offset + 1 if source_position is not None else min(offset + 50, total)
+        rows = playlist_window(api, playlist_id, offset, end, total, foreign=owner != viewer)
         if rows is None:
             tracks = None
             break

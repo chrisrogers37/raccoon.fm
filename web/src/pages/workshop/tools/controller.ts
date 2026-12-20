@@ -399,6 +399,14 @@ export function createToolsController(
         (a) => a.class_name === state.algorithm.selected,
       );
     if (!a) return false;
+    if (["NewestFirstShuffle", "AlbumSequenceShuffle", "ArtistSpacingShuffle"].includes(a.class_name)
+        && core.getSnapshot().working.some(row => row.restoredAddition)) {
+      update("algorithm", {
+        error: "This draft restored the order without source details. Remove the restored additions and add them again to use this method.",
+        message: "",
+      });
+      return false;
+    }
     const errors = parameterErrors(a as Algorithm, state.algorithm.values);
     if (Object.keys(errors).length) {
       update("algorithm", { errors });
@@ -624,7 +632,7 @@ export function createToolsController(
     if (!source.includes(track)) return false;
     const copies = core.getSnapshot().working.filter((o) => o.uri === track.uri).length;
     if (copies !== expectedCopies) return false;
-    if (origin === "external" && !await confirmExternalRows()) return false;
+    if (origin === "external" && !await confirmExternalRows(source.indexOf(track))) return false;
     return core.appendTracks([track], { mode: copies ? "append" : "append-missing", origin });
   }
   function setExternalInput(input: string) {
@@ -658,7 +666,7 @@ export function createToolsController(
       if (ticket === externalTicket) update("external", { busy: false });
     }
   }
-  async function confirmExternalRows() {
+  async function confirmExternalRows(index?: number) {
     const { result, busy } = state.external;
     if (result?.mode !== "tracks" || busy || waiting("external") || !canRead()
       || !core.permission("draft").allowed) return false;
@@ -666,13 +674,19 @@ export function createToolsController(
     const ticket = ++externalTicket;
     update("external", { busy: true, error: "", message: "Checking source tracks…" });
     try {
-      const fresh = await client.external({ url: result.playlist.id });
+      const position = index === undefined ? null : result.sourcePositions?.[index];
+      const single = position && result.sourceRevision && index !== undefined;
+      const fresh = await client.external({
+        url: result.playlist.id,
+        ...(single ? { source_position: position, source_revision: result.sourceRevision } : {}),
+      });
       if (ticket !== externalTicket || !canRead()) return false;
+      const selected = single ? [result.tracks[index]!] : result.tracks;
       if (fresh.mode !== "tracks" || result.playlist.id !== fresh.playlist.id
-        || result.tracks.length !== fresh.tracks.length
-        || result.tracks.some((row, i) => row.uri !== fresh.tracks[i]!.uri
+        || result.sourceRevision !== fresh.sourceRevision || selected.length !== fresh.tracks.length
+        || selected.some((row, i) => row.uri !== fresh.tracks[i]!.uri
           || row.added_at !== fresh.tracks[i]!.added_at
-          || result.sourcePositions?.[i] !== fresh.sourcePositions?.[i])) {
+          || (single ? position : result.sourcePositions?.[i]) !== fresh.sourcePositions?.[i])) {
         update("external", { result: null, error: "The source changed. Load it again to review its tracks." });
         return false;
       }
