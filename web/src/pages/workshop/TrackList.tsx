@@ -423,7 +423,10 @@ export function TrackList({
   useLayoutEffect(() => {
     if (group?.anchor || (view !== "through" && typeof view !== "object")) return;
     setView("choose");
-    if (dock.current?.contains(document.activeElement)) focusCheck(group?.active ?? null);
+    if (dock.current?.contains(document.activeElement)) {
+      if (group?.active) focusCheck(group.active);
+      else focusBar();
+    }
   }, [group?.anchor, view]);
   const index = active ? s.working.findIndex((row) => row.key === active) : -1;
   const selected = s.working[index];

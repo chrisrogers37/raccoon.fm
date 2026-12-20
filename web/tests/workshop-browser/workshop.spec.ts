@@ -1804,5 +1804,33 @@ test("numeric group exits an armed range when its anchor becomes held", async ({
   await expect(page.locator("[data-marked]")).toHaveCount(0);
   await button("Clear selection").press("Shift+Tab");
   await expect(check(1)).toBeFocused();
+
+  // Let the refresh finish after closing the tool and returning to the range.
+  await check(1).click();
+  await button("Select through").click();
+  let releaseLocks!: () => void;
+  const delayedLocks = new Promise<void>((resolve) => { releaseLocks = resolve; });
+  await page.route("**/api/workshop/target/locks", async (route) => {
+    await delayedLocks;
+    await route.fulfill({ json: { success: true, locks: [1, 2, 3].map((n) => ({
+      id: n, spotify_playlist_id: "target", track_uri: workshopTrack(n).uri,
+      position: n - 1, lock_tier: "super", added_at: workshopTrack(n).added_at,
+      created_at: "2026-02-01T00:00:00Z", expires_at: null,
+    })) } });
+  });
+  await button("Playlist tools").click();
+  await button("Track locks").click();
+  const fresh = page.waitForRequest("**/api/workshop/target/locks");
+  await button("Refresh locks").click();
+  await fresh;
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await button("Cancel").focus();
+  await expect(button("Cancel")).toBeFocused();
+  releaseLocks();
+  const clear = button("Clear selection");
+  await expect(clear).toBeFocused();
+  await clear.press("Shift+Tab");
+  await expect(rows.last().locator("[data-row-actions]")).toBeFocused();
   expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
 });

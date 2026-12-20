@@ -35,6 +35,7 @@ export function GroupActions({
     keys: readonly string[]; text: string;
   } | null>(null);
   const bar = useRef<HTMLDivElement>(null);
+  const lastFocused = useRef<HTMLElement>(null);
   const announce = useAnnouncer();
   const keys = new Set(selection.keys);
   const count = keys.size;
@@ -70,9 +71,26 @@ export function GroupActions({
     }
   }
   useLayoutEffect(() => {
-    if (view === "list" || view === "through")
-      focus(bar.current?.querySelector("button:enabled"));
+    if (view !== "list" && view !== "through") return;
+    const frame = requestAnimationFrame(() => focus(bar.current?.querySelector("button:enabled")));
+    return () => cancelAnimationFrame(frame);
   }, [view, focus]);
+  useLayoutEffect(() => {
+    const previous = lastFocused.current;
+    const active = document.activeElement;
+    if (!previous || (active !== document.body && active !== previous) ||
+        (previous.isConnected && !previous.matches(":disabled")))
+      return;
+    const frame = requestAnimationFrame(() => {
+      const current = document.activeElement;
+      if ((current === document.body || current === previous) &&
+          !document.querySelector(".sh-task-panel:not([hidden]), dialog:modal")) {
+        lastFocused.current = null;
+        focus(bar.current?.querySelector("button:enabled, input:enabled"));
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  });
   return (
     <div
       ref={bar}
@@ -80,6 +98,12 @@ export function GroupActions({
       className="sh-workshop-selection sh-group-actions"
       role="region"
       aria-label="Selected tracks"
+      onFocusCapture={(event) => { lastFocused.current = event.target; }}
+      onBlurCapture={(event) => {
+        const next = event.relatedTarget;
+        if (next && next !== document.body && !event.currentTarget.contains(next))
+          lastFocused.current = null;
+      }}
       onKeyDown={(event) => {
         if (selection.active && tabsBackOut(event)) {
           event.preventDefault();
