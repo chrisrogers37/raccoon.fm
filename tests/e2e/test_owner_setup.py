@@ -14,13 +14,13 @@ def context(alice):
     return alice.ok("get", BASE + "/setup/context")["context"]
 
 
-def save(alice, owner, *changes):
+def save(alice, owner, *changes, playlist_ref=None):
     if owner.surface == "web":
         previous = context(alice)["configuration_revision"]
         save_setup(alice, TARGET, list(changes))
         assert context(alice)["configuration_revision"] != previous
         return
-    view = owner("setup get", playlist_ref=owner.playlist(TARGET))
+    view = owner("setup get", playlist_ref=playlist_ref or owner.playlist(TARGET))
     preview = owner("setup save", playlist_ref=view["playlist_ref"], expected_revision=view["revision"],
                     changes=list(changes), section_digests=view["section_digests"])
     assert not preview["changes_timers"] and not preview["spotify_write_now"]
@@ -91,6 +91,8 @@ def test_sources(alice, fake, owner, surface, record_property):
 def test_assets(alice, fake, owner, surface, record_property):
     target = fake.playlist(TARGET)
     web = surface == "web"
+    # Resolve the unchanged target once per grant. Still refresh setup before every decision.
+    ref = None if web else owner.playlist(TARGET)
 
     def create(kind, endpoint, body, journey):
         old = {p["id"] for p in fake.playlists()}
@@ -99,7 +101,6 @@ def test_assets(alice, fake, owner, surface, record_property):
             response = complete(alice, "/api" + BASE + endpoint, key=kind, json=body)
             assert response["result"]["privacy_confirmed"]
         else:
-            ref = owner.playlist(TARGET)
             args = body if standalone else {"create_new": True,
                                              "expected_revision": owner("setup get", playlist_ref=ref)["revision"]}
             receipt = owner.execute(alice, owner(kind + " " + ("create" if standalone else "link"),
@@ -131,25 +132,25 @@ def test_assets(alice, fake, owner, surface, record_property):
     separate = create("asset", "/setup/spotify-playlists", {"purpose": "archive", "name": "Standalone"}, "S04")
     collection = create("collection", "/raid-link", {"create_new": True, "target_playlist_name": "Morning Mix"}, "S09")
     archive = create("archive", "/pair", {"create_new": True, "production_playlist_name": "Morning Mix"}, "S13")
-    view = context(alice) if web else owner("setup get", playlist_ref=owner.playlist(TARGET))
+    view = context(alice) if web else owner("setup get", playlist_ref=ref)
     assert view["archive"]["auto_archive_on_remove"] and not view["collection"]["drip_enabled"]
     record_property("owner.S12", "verified_result")
     flag = "value" if web else "auto_archive_on_remove"
     save(alice, owner, {"op": "set_auto_archive", flag: False},
-         {"op": "set_drip", "drip_enabled": True, "drip_count": 5})
+         {"op": "set_drip", "drip_enabled": True, "drip_count": 5}, playlist_ref=ref)
     interim = context(alice)
     assert interim["archive"]["auto_archive_on_remove"] is False
     assert interim["collection"]["drip_enabled"] and interim["collection"]["drip_count"] == 5
-    save(alice, owner, {"op": "set_drip", "drip_count": 7})
+    save(alice, owner, {"op": "set_drip", "drip_count": 7}, playlist_ref=ref)
     saved = context(alice)
     assert saved["collection"]["drip_enabled"] and saved["collection"]["drip_count"] == 7
     assert saved["archive"]["auto_archive_on_remove"] is False
     record_property("owner.S10", "verified_result")
     record_property("owner.S14", "verified_result")
-    save(alice, owner, {"op": "unlink_collection"})
+    save(alice, owner, {"op": "unlink_collection"}, playlist_ref=ref)
     unlinked = context(alice)
     assert unlinked["collection"] is None and unlinked["archive"] == saved["archive"]
-    save(alice, owner, {"op": "unpair_archive"})
+    save(alice, owner, {"op": "unpair_archive"}, playlist_ref=ref)
     final = context(alice)
     assert final["collection"] is None and final["archive"] is None
     assert {separate, collection, archive} <= {p["id"] for p in fake.playlists()}

@@ -290,13 +290,16 @@ def test_private_settings_decisions(owner, alice, fake, connection, surface, rec
     if review_page:
         # The local fake client receives the decline. Never contact a real callback listener.
         review_page.route(CALLBACK + "?**", lambda route: route.fulfill(status=200, body="Declined"))
-        with review_page.expect_response(APP + "/api/agent-oauth/decision") as decision:
+        with (review_page.expect_response(APP + "/api/agent-oauth/decision") as decision,
+              review_page.expect_response(CALLBACK + "?**") as callback):
             review_page.get_by_role("button", name="Decline", exact=True).click()
-        denied = decision.value.json()
-        review_page.wait_for_url(denied["redirect_url"])
+        assert decision.value.ok and callback.value.ok
+        redirect_url = callback.value.url
+        review_page.wait_for_url(redirect_url)
     else:
         denied = alice.ok("post", "/agent-oauth/decision", json={"request": request, "allow": False})
-    assert parse_qs(urlsplit(denied["redirect_url"]).query)["error"] == ["access_denied"]
+        redirect_url = denied["redirect_url"]
+    assert parse_qs(urlsplit(redirect_url).query) == {"error": ["access_denied"], "state": ["xyz"]}
     assert alice.post(resolve, json=body).status_code == 404
     inventory = alice.ok("get", "/agent-connections")
     assert inventory["enabled"] and [row["ref"] for row in inventory["grants"]] == [ref]
