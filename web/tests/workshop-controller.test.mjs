@@ -1269,6 +1269,22 @@ test("a held range or destination rejects the whole group, crossing leaves the h
   assert.equal(c.canRedoOrder(), false);
 });
 
+test("a baseline snapshot invalidation removes a newly held copy from the group", async () => {
+  const { c } = await harness((path) =>
+    path === "/api/workshop/target" ? json({ ...context(), snapshot_id: "version-1" }) : null,
+  );
+  const { baseline, working: [a, b] } = c.getSnapshot();
+  c.setLocks(({ baselineSnapshotId }) => baselineSnapshotId ? {} : { [a.key]: true });
+  assert.equal(c.beginSelection(a.key), true);
+  const preview = c.previewMove(2);
+  c.invalidateBaselineSnapshot(baseline);
+  const { selection, locks } = c.getSnapshot();
+  assert.equal(locks[a.key], true);
+  assert.deepEqual(selection, { keys: [], anchor: null, active: b.key });
+  assert.equal(c.moveSelection(preview), false);
+  assert.equal(c.canUndoOrder(), false);
+});
+
 test("group placement rejects stale checks, drafts, permissions, holds and source work without a partial edit", async () => {
   for (const change of [
     (c) => c.clearSelection(),

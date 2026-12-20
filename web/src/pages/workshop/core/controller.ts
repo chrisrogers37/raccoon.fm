@@ -208,7 +208,7 @@ export function createWorkshopController(
     }
     if (next.phase !== "ready" || !authenticated() || patch.baseline ||
         next.receipt?.status === "submitting") next.selection = null;
-    else if (next.selection && (patch.working || patch.locks))
+    else if (next.selection && (next.working !== state.working || next.locks !== state.locks))
       next.selection = survivingSelection(next);
     state = freeze(next) as WorkshopState;
     history = nextHistory;
