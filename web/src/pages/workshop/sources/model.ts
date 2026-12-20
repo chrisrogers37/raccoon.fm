@@ -62,6 +62,9 @@ export function freeze<T>(v: T): T {
   visit(value);
   return value;
 }
+export const sharedRestoreConflict =
+  "Inbox and Archive are linked to the same playlist. Save each source change separately.";
+
 export function prepareTasks(
   staging: Staging,
   desired: readonly string[],
@@ -102,7 +105,7 @@ export function prepareTasks(
           task.body.source_review?.track_uris.length,
       )
     )
-      throw Error("Inbox and Archive are linked to the same playlist. Save each source change separately.");
+      throw Error(sharedRestoreConflict);
     const token = key();
     const base = {
       id: token,

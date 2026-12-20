@@ -150,7 +150,7 @@ test("staging exact pending IDs is local and discard returns rows without a prom
   const h = await harness();
   await h.t.initialize();
   await h.t.loadPending();
-  assert.equal(h.t.stagePending([7]), true);
+  assert.equal(await h.t.stagePending([7]), true);
   assert.equal(h.t.snapshot()[0].pending_rows[0].id, 7);
   const working = h.c.getSnapshot().working;
   assert.equal(working.at(-1).uri, uri(3));
@@ -168,7 +168,7 @@ test("one missing pending ID blocks the entire staging request", async () => {
   const h = await harness();
   await h.t.initialize();
   const working = h.c.getSnapshot().working;
-  assert.equal(h.t.stagePending([7, 8]), false);
+  assert.equal(await h.t.stagePending([7, 8]), false);
   assert.equal(
     h.t.getSnapshot().error,
     "One of these rows is held by another action or no longer pending.",
@@ -188,7 +188,7 @@ test("staging present songs retains all pending identities without adding occurr
   );
   await h.t.initialize();
   const working = h.c.getSnapshot().working;
-  assert.equal(h.t.stagePending([8, 7, 8]), true);
+  assert.equal(await h.t.stagePending([8, 7, 8]), true);
   assert.deepEqual(h.t.snapshot()[0].pending_rows, [
     { id: 7, track_uri: uri(1) },
     { id: 8, track_uri: uri(2) },
@@ -233,8 +233,8 @@ for (const { added, removals } of [
     await h.t.initialize();
     const before = h.c.getSnapshot().working;
     const callsBeforeStaging = h.calls.length;
-    assert.equal(h.t.stagePending([7, 8]), true);
-    assert.equal(h.t.stagePending([13, 12, 11, 10, 9]), true);
+    assert.equal(await h.t.stagePending([7, 8]), true);
+    assert.equal(await h.t.stagePending([13, 12, 11, 10, 9]), true);
     assert.equal(h.calls.length, callsBeforeStaging);
 
     const { working } = h.c.getSnapshot();
@@ -266,7 +266,7 @@ test("a repeated find shares one addition and a replacement copy does not inheri
       return json({ success: true, target: context().playlist, raid: null, archive: null });
   });
   await h.t.initialize();
-  assert.equal(h.t.stagePending([8, 7]), true);
+  assert.equal(await h.t.stagePending([8, 7]), true);
   const original = h.c.getSnapshot().working.at(-1);
   assert.deepEqual(h.t.getSnapshot().stagedPending, [
     { id: 7, track_uri: uri(3), draft_occurrence_key: original.key },
@@ -319,7 +319,7 @@ test("draft twins cannot supply a missing or stale Inbox addition key", async ()
   const addCopy = () => h.c.appendTracks([track(3)], { mode: "append", origin: "catalog" });
   for (const stale of [false, true]) {
     if (!stale) assert.equal(addCopy(), true);
-    assert.equal(h.t.stagePending([7]), true);
+    assert.equal(await h.t.stagePending([7]), true);
     if (stale) {
       const { baseline, revision } = h.c.getSnapshot();
       assert.equal(h.c.replaceDraftOrder(baseline.map((row) => row.uri), { expectedRevision: revision }), true);
@@ -341,7 +341,7 @@ test("a later draft order cannot turn a missing staged song into an already-pres
     ? json({ success: true, target: context().playlist, raid: null, archive: null })
     : null);
   await h.t.initialize();
-  assert.equal(h.t.stagePending([7]), true);
+  assert.equal(await h.t.stagePending([7]), true);
   const { baseline, revision } = h.c.getSnapshot();
   assert.equal(h.c.replaceDraftOrder(baseline.map((row) => row.uri), { expectedRevision: revision }), true);
   assert.equal(
@@ -357,7 +357,7 @@ test("inbox handoff refreshes a retained controller without replacing its draft 
   let respond = () => json({ success: true, tracks: first });
   const h = await harness((path) => path.endsWith("/pending-raids") ? respond() : null);
   await h.t.initialize();
-  assert.equal(h.t.stagePending([7]), true);
+  assert.equal(await h.t.stagePending([7]), true);
   assert.equal(h.c.moveOccurrence(h.c.getSnapshot().working[1].key, 1), true);
   const draft = h.c.getSnapshot().working;
   const staging = h.t.snapshot();
@@ -367,12 +367,12 @@ test("inbox handoff refreshes a retained controller without replacing its draft 
   const handoff = h.t.initialize({ inboxHandoff: true });
   await tick();
   assert.deepEqual(h.t.visiblePending(), []);
-  assert.equal(h.t.stagePending([8]), false);
+  assert.equal(await h.t.stagePending([8]), false);
 
   delayed.resolve(json({ success: true, tracks: [pending(7), { ...pending(9), track_uri: uri(5) }] }));
   await handoff;
   assert.deepEqual(h.t.visiblePending().map((row) => row.id), [9]);
-  assert.equal(h.t.stagePending([7]), false);
+  assert.equal(await h.t.stagePending([7]), false);
   assert.deepEqual(h.c.getSnapshot().working, draft);
   assert.deepEqual(h.t.snapshot(), staging);
   assert.equal(h.calls.filter((x) => x.path.endsWith("/pending-raids")).length, 2);
@@ -387,7 +387,7 @@ test("a retained destination must still be accessible before reading its inbox",
     }, 404) : null,
   );
   await h.t.initialize();
-  assert.equal(h.t.stagePending([7]), true);
+  assert.equal(await h.t.stagePending([7]), true);
   const draft = h.c.getSnapshot().working;
 
   accessible = false;
@@ -445,7 +445,7 @@ test("dismissal cannot stage rows while an unknown admission is retained; no aut
   await h.t.loadPending();
   await h.t.dismiss([7]);
   assert.equal(h.t.getSnapshot().actions[0].phase, "unknown");
-  assert.equal(h.t.stagePending([7]), false);
+  assert.equal(await h.t.stagePending([7]), false);
   assert.equal(h.calls.filter((x) => x.path.endsWith("/dismiss")).length, 1);
 });
 
@@ -501,7 +501,7 @@ test("an authorized source chain dispatches once, and unrelated operation observ
     store,
   );
   await h.t.initialize();
-  h.t.stagePending([7]);
+  await h.t.stagePending([7]);
   const staging = h.t.snapshot(),
     desired = h.c.getSnapshot().working.map((x) => x.uri);
   const sourceReview = await h.t.prepareReview({
@@ -678,7 +678,7 @@ test("malformed successful dismissal receipt never releases requested rows for s
   await h.t.initialize();
   await h.t.dismiss([7]);
   assert.equal(h.t.visiblePending().length, 0);
-  assert.equal(h.t.stagePending([7]), false);
+  assert.equal(await h.t.stagePending([7]), false);
 });
 test("an archive binding change invalidates its cached rows and late reads cannot label old tracks as the replacement", async () => {
   let archiveId = "archive";
@@ -741,7 +741,7 @@ test("an archive binding change invalidates its cached rows and late reads canno
   );
   await old;
   assert.equal(h.t.visibleArchive().length, 0);
-  assert.equal(h.t.stageArchive(true), false);
+  assert.equal(await h.t.stageArchive(true), false);
 });
 test("source count drafts survive reads, revert known refusal, and retain an unknown write until explicit read", async () => {
   const source = {
@@ -906,7 +906,7 @@ test("a staged Archive relink blocks removal and preserves the original restore"
   );
   await h.t.initialize();
   await h.t.loadArchive();
-  h.t.stageArchive(true);
+  await h.t.stageArchive(true);
   const before = h.c.getSnapshot().working;
   const staged = h.t.snapshot();
   archiveId = "replacement";
@@ -1008,7 +1008,7 @@ test("confirmed archive cleanup invalidates its cache and a later fresh occurren
   );
   await h.t.initialize();
   await h.t.loadArchive();
-  h.t.stageArchive(true);
+  await h.t.stageArchive(true);
   const staging = h.t.snapshot(),
     desired = h.c.getSnapshot().working.map((x) => x.uri),
     sourceReview = await h.t.prepareReview({
@@ -1309,7 +1309,7 @@ test("a re-pair, rename, settings change, unlink or failed confirmation read pre
     let load = paired;
     const h = await harness((path) => path.endsWith("/pair") ? load() : null);
     await h.t.initialize();
-    assert.equal(h.t.stagePending([7]), true);
+    assert.equal(await h.t.stagePending([7]), true);
     const before = h.c.getSnapshot().working;
     const staging = h.t.snapshot();
     await assert.rejects(h.c.requestRemoval(before[1].key, async () => {
@@ -1378,7 +1378,7 @@ test("a staged already-present Inbox find survives a saved twin and returns only
   const h = await harness((path) => path.endsWith("/pending-raids")
     ? json({ success: true, tracks: [{ ...pending(), track_uri: uri(1) }] }) : null);
   await h.t.initialize();
-  assert.equal(h.t.stagePending([7]), true);
+  assert.equal(await h.t.stagePending([7]), true);
   const before = h.c.getSnapshot().working;
   const [inbox] = h.t.snapshot();
   await h.c.requestRemoval(before[2].key, async (choice) => {
@@ -1404,8 +1404,8 @@ test("removing a staged restore or Inbox addition releases only its staging and 
     ? json({ success: true, tracks: [track(6)], total: 1 }) : null);
   await h.t.initialize();
   await h.t.loadArchive();
-  assert.equal(h.t.stageArchive(true), true);
-  assert.equal(h.t.stagePending([7]), true);
+  assert.equal(await h.t.stageArchive(true), true);
+  assert.equal(await h.t.stagePending([7]), true);
   const before = h.c.getSnapshot().working;
   const staged = h.t.snapshot();
   for (const [index, reason, remaining] of [[3, /restore/, "raid_promotion"], [4, /Inbox/, "archive_restore"]]) {
@@ -1606,7 +1606,7 @@ for (const added of [6, 0]) {
     assert.ok(Object.isFrozen(review.rows[1]));
     assert.equal(await t.dismiss([1]), false);
     assert.equal(await t.dismissMany([3, 5]), false);
-    assert.equal(t.stagePending([1]), false);
+    assert.equal(await t.stagePending([1]), false);
     const states = [];
     const record = () => states.push([
       c.getSnapshot().working.length,
@@ -1657,9 +1657,122 @@ for (const added of [6, 0]) {
   });
 }
 
+async function sharedSourceHarness({ findIsInSource = true, shared = true, limitedPreview = false } = {}) {
+  const sourceId = "collection";
+  const archiveId = shared ? sourceId : "archive";
+  const find = { ...pending(3), track_uri: uri(103) };
+  const archiveTracks = limitedPreview
+    ? Array.from({ length: 25 }, (_, i) => track(200 + i))
+    : [track(findIsInSource ? 103 : 104)];
+  const source = (id, baseline_track_uris) => ({
+    id, name: "Source playlist", snapshot_id: id + "-1", baseline_track_uris,
+  });
+  const archiveOrder = archiveTracks.map((track) => track.uri);
+  if (limitedPreview) archiveOrder.push(find.track_uri);
+  const archive = source(archiveId, archiveOrder);
+  const raid = source(sourceId, findIsInSource ? [find.track_uri] : []);
+  const h = await harness((path) => {
+    if (path.endsWith("/pair")) return paired({ archive_playlist_id: archiveId });
+    if (path.endsWith("/raid-status")) return json(raidStatus({
+      id: 8, target_playlist_id: "target", raid_playlist_id: sourceId,
+      raid_playlist_name: "Collection", drip_count: 1, drip_enabled: false,
+    }));
+    if (path.endsWith("/pending-raids")) return json({ success: true, tracks: [find] });
+    if (path.endsWith("/archive-tracks")) return json({ success: true, tracks: archiveTracks, total: archiveOrder.length });
+    if (path.includes("/source-context?")) return json({ success: true, target: context().playlist, raid, archive });
+  });
+  await h.t.initialize();
+  await h.t.loadArchive();
+  const select = () => {
+    h.t.startSelection();
+    h.t.togglePending(find.id);
+    return h.t.confirmSelection(h.t.reviewSelection());
+  };
+  return { ...h, find, select, archiveId };
+}
+
+for (const second of ["Archive bulk", "Inbox group", "Inbox one/all"]) {
+  test(`a shared source refuses ${second} before changing the draft or its history`, async () => {
+    const h = await sharedSourceHarness();
+    const { c, t, find } = h;
+    const start = c.getSnapshot().working;
+    assert.equal(c.moveOccurrence(start[0].key, 2), true);
+    if (second === "Archive bulk") assert.equal(await t.stagePending([find.id]), true);
+    else assert.equal(await t.stageArchive(true), true);
+    const before = c.getSnapshot();
+    const canUndo = c.canUndoOrder();
+    const attempt = second === "Archive bulk" ? () => t.stageArchive(true)
+      : second === "Inbox group" ? h.select : () => t.stagePending([find.id]);
+    assert.equal(await attempt(), false);
+    assert.match(t.getSnapshot().error, /Inbox and Archive.*same playlist.*save.*separately/i);
+    assert.equal(c.getSnapshot(), before);
+    assert.deepEqual(t.snapshot(), before.staging);
+    assert.equal(c.canUndoOrder(), canUndo);
+    if (second === "Inbox group")
+      assert.deepEqual(t.getSnapshot().pendingSelection.map((row) => row.id), [find.id]);
+    if (second === "Archive bulk") {
+      assert.equal(canUndo, true);
+      assert.equal(c.undoOrder(), true);
+      assert.deepEqual(t.snapshot(), []);
+      assert.deepEqual(c.getSnapshot().working.map((row) => row.key),
+        [start[1].key, start[0].key, start[2].key]);
+    }
+    assert.ok(h.calls.every(({ init }) => init.method === "GET"));
+  });
+}
+
+for (const inboxFirst of [true, false]) {
+  test(`shared-source staging works with no Inbox removal, Inbox first=${inboxFirst}`, async () => {
+    const h = await sharedSourceHarness({ findIsInSource: false });
+    const { c, t, find } = h;
+    if (inboxFirst) {
+      assert.equal(await t.stagePending([find.id]), true);
+      assert.equal(await t.stageArchive(true), true);
+    } else {
+      assert.equal(await t.stageArchive(true), true);
+      assert.equal(await h.select(), true);
+      assert.equal(c.undoOrder(), true);
+      assert.deepEqual(t.snapshot().map((row) => row.kind), ["archive_restore"]);
+      assert.equal(c.redoOrder(), true);
+    }
+    const review = await c.prepareReview();
+    assert.deepEqual(review.sourceReview.tasks.map((task) => [task.kind, task.body.source_review.track_uris]), [
+      ["raid_promotion", []], ["archive_restore", [uri(104)]],
+    ]);
+    assert.ok(h.calls.every(({ init }) => init.method === "GET"));
+  });
+}
+
+test("Inbox promotion and Archive restore remain reviewable for distinct physical sources", async () => {
+  const h = await sharedSourceHarness({ shared: false });
+  assert.equal(await h.t.stageArchive(true), true);
+  assert.equal(await h.t.stagePending([h.find.id]), true);
+  const review = await h.c.prepareReview();
+  assert.deepEqual(review.sourceReview.tasks.map((task) => [
+    task.kind, task.source.id, task.body.source_review.track_uris,
+  ]), [
+    ["raid_promotion", "collection", [h.find.track_uri]],
+    ["archive_restore", "archive", [h.find.track_uri]],
+  ]);
+  assert.ok(h.calls.every(({ init }) => init.method === "GET"));
+});
+
+test("the shared-source guard sees a pending removal beyond the Archive preview", async () => {
+  const h = await sharedSourceHarness({ limitedPreview: true });
+  assert.equal(h.t.visibleArchive().length, 25);
+  assert.ok(h.t.visibleArchive().every((row) => row.uri !== h.find.track_uri));
+  assert.equal(await h.t.stagePending([h.find.id]), true);
+  const before = h.c.getSnapshot();
+  assert.equal(await h.t.stageArchive(true), false);
+  assert.match(h.t.getSnapshot().error, /same playlist/);
+  assert.equal(h.c.getSnapshot(), before);
+  assert.equal(h.c.canUndoOrder(), true);
+  assert.ok(h.calls.every(({ init }) => init.method === "GET"));
+});
+
 test("a vanished find and a changed URI preserve five checks and unrelated draft work", async () => {
   const { c, t, live, pick, writes } = await selectionHarness();
-  assert.equal(t.stagePending([21]), true);
+  assert.equal(await t.stagePending([21]), true);
   assert.equal(await c.requestRemoval(c.getSnapshot().working[1].key, async () => "archive"), true);
   assert.equal(c.moveOccurrence(c.getSnapshot().working[0].key, 3), true);
   const before = c.getSnapshot();
@@ -1871,7 +1984,7 @@ test("removing the shared copy counts only the repeated find still in the Inbox"
     ? json({ success: true, tracks: rows })
     : null);
   await h.t.initialize();
-  assert.equal(h.t.stagePending([7, 8]), true);
+  assert.equal(await h.t.stagePending([7, 8]), true);
   const bound = h.c.getSnapshot().working.at(-1);
   rows = [pending(8)];
   await h.t.loadPending();
@@ -1964,7 +2077,7 @@ test("a failing observer and attempted reentrant edits cannot split the two Inbo
   t.subscribe(() => results.push(c.undoOrder(), c.moveOccurrence(c.getSnapshot().working[0].key, 2)));
   c.subscribe(() => results.push(t.stagePending([23]), c.discardLocal()));
   assert.equal(await t.confirmSelection(review), true);
-  assert.deepEqual(results, [false, false, false, false]);
+  assert.deepEqual(await Promise.all(results), [false, false, false, false]);
   assert.equal(errors.mock.callCount(), 2);
   assert.equal(c.getSnapshot().working.length, 9);
   assert.deepEqual(t.snapshot(), c.getSnapshot().staging);
