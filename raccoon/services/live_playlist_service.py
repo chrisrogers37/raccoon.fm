@@ -121,6 +121,20 @@ class LivePlaylistService:
                 )
                 if fresh.get("snapshot_id") != before.snapshot_id:
                     raise IncompletePlaylistRead("Playlist changed during preparation")
+                if kind == "snapshot_restore":
+                    # A collaborative playlist may remain readable after this workspace
+                    # loses editor access. Recheck before the auto-snapshot or any write.
+                    owner = workspace.spotify_connection.spotify_id
+                    if (fresh.get("owner") or {}).get("id") != owner:
+                        from raccoon.services.agent_read import ToolError
+                        from raccoon.services.owner.library import require_collaboration
+
+                        try:
+                            require_collaboration(self.api, owner, playlist_id)
+                        except ToolError as error:
+                            if error.code == "not_found":
+                                raise PlaylistAccessError("This playlist is no longer editable.") from None
+                            raise IncompletePlaylistRead("Could not verify Library access.") from None
                 desired, selection = select(before)
                 desired = list(desired)
                 self.validate_order(desired)

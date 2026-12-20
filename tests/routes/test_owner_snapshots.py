@@ -138,6 +138,37 @@ def test_create_binds_the_current_order_and_rotation_on_cli(db_app):
         private(receipt)
 
 
+@pytest.mark.parametrize("withdrawn", [False, True])
+def test_collaborative_restore_worker_rechecks_library_before_any_effect(db_app, worker, monkeypatch, withdrawn):
+    from raccoon.spotify.api import SpotifyAPI
+
+    with connected(db_app) as (_, workspace, token, world, _):
+        save(workspace)
+        target = world.playlists["target"]
+        target["metadata"].update(owner={"id": "someone-else"}, collaborative=True)
+        visible = [{"id": "target", **target["metadata"]}]
+        monkeypatch.setattr(SpotifyAPI, "get_current_user_playlists", lambda api: visible)
+        playlist = call(db_app, token, "list_playlists")["data"]["items"][0]["playlist_ref"]
+        selection = selected(db_app, token, playlist)
+        preview = call(db_app, token, "preview_snapshot_restore", selection)["data"]
+        change = {"preview_ref": preview["preview_ref"], "confirmed": True}
+        receipt = call(db_app, token, "apply_preview", change)["data"]
+        assert receipt["status"] == "accepted" and not world.writes
+        job_id = JobExecution.query.one().id
+        db.session.rollback()
+        if withdrawn:
+            visible.clear()  # The playlist still has readable collaborative metadata.
+        repository = OperationRepository()
+        assert worker_for(db_app, repository, world).run_once(job_id)
+        if withdrawn:
+            assert not world.writes and target["track_uris"] == CURRENT
+            assert repository.get(job_id).state == "failed"
+            assert PlaylistSnapshot.query.count() == 1
+        else:
+            assert len(world.writes) == 1 and world.playlists["target"]["track_uris"] == DESIRED
+            assert repository.get(job_id).state == "succeeded"
+
+
 @pytest.mark.parametrize("fixture", ["db_app", pytest.param("postgres_app", marks=pytest.mark.integration)])
 def test_restore_is_accepted_then_verified_by_the_direct_worker(request, fixture, worker):
     app = request.getfixturevalue(fixture)
