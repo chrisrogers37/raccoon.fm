@@ -142,7 +142,6 @@ def test_every_queue_route_obeys_the_exhausted_budget(full_budget, spotify_clien
     review = {"version": 1, "reviewed_scope": "a" * 64,
               "reviewed_resources": [{"playlist_id": "target", "digest": "b" * 64}]}
     paths = {
-        SHUFFLE: {},
         VISIBILITY: {"public": True},
         "/api/undo/target": {},
         "/api/workshop/target/commit": {"baseline_track_uris": [], "track_uris": [TRACK]},
@@ -165,6 +164,16 @@ def test_every_queue_route_obeys_the_exhausted_budget(full_budget, spotify_clien
     paths.update({f"/api/playlist/target/{path}": body for path, body in playlist_paths.items()})
     for path, body in paths.items():
         assert_limited(alice.post(path, json=body))
+    # Exercise both valid wire formats. An empty JSON object is never a legacy form.
+    assert_limited(alice.post(SHUFFLE, data={"algorithm": "BasicShuffle"}))
+    from raccoon.services import library_review
+
+    key = "a" * 64
+    with alice.application.app_context():
+        ref = library_review._reference("login", "target", key)
+    with patch("raccoon.routes.shuffle.spotify_grant_scope", return_value="login"):
+        assert_limited(alice.post(SHUFFLE, headers={"Idempotency-Key": key},
+                                  json={"preview_ref": ref, "confirmed": True}))
     spotify_client.assert_not_called()
 
     for path, body in FINALIZERS.items():

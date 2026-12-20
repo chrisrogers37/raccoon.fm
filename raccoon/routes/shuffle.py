@@ -141,13 +141,13 @@ def _preflight(message, status_code):
 @api_bp.route("/shuffle/<playlist_id>", methods=["POST"])
 @require_session_and_db(on_preflight_error=_preflight)
 def shuffle(playlist_id, workspace=None):
-    if request.is_json:
-        return _confirm_order(playlist_id, workspace)
-    # Optional reviewed binding: absent leaves the request unbound; a malformed one never reads Spotify.
+    # Reject misplaced legacy proofs even when the body also carries a new decision.
     try:
         reviewed = request_binding(request, "shuffle")
     except ReviewBindingError:
         return _respond(invalid_binding_result("shuffle"))
+    if request.is_json:
+        return _confirm_order(playlist_id, workspace)
     try:
         parsed = parse_shuffle_request(request.form.to_dict())
     except (ValidationError, ValueError):
