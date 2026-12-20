@@ -449,8 +449,8 @@ def _same_occurrences(before, after):
 
 def get_run(context, arguments):
     query = parse(RunGet, arguments)
-    workspace = agent_read._workspace(context.workspace_id)
-    _, status = agent_read.owned_run_detail(workspace, query.run_ref, expanded=True)
-    return RunStatus(
+    access = history_access.snapshot(context)
+    _, status = agent_read.owned_run_detail(access, query.run_ref, expanded=True)
+    return history_access.checked(context, access, RunStatus(
         **status, web_url=agent_read.web_url(agent_read.run_path(query.run_ref)),
-    ).model_dump(mode="json")
+    ))

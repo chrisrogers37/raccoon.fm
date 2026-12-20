@@ -24,7 +24,12 @@ from raccoon.routes import (
 )
 from raccoon.routes.operations import can_show_spotify_history
 from raccoon.routes.playlist_refresh import playlist_refresh_requested
-from raccoon.routes.proof_scope import proof_read_scope_changed, proof_read_scope_error, spotify_grant_scope
+from raccoon.routes.proof_scope import (
+    proof_read_scope_changed,
+    proof_read_scope_error,
+    read_history,
+    spotify_grant_scope,
+)
 from raccoon.services import (
     ActivityLogService,
     DashboardService,
@@ -182,19 +187,20 @@ def activity_context():
     workspace = get_db_workspace()
     if workspace is None:
         return json_error("Please log in first.", 401)
-    scope_changed = proof_read_scope_changed(workspace)
     if "execution_id" in request.args:
-        execution = None if scope_changed else _selected_activity_run(workspace)
+        execution = None if proof_read_scope_changed(workspace) else _selected_activity_run(workspace)
         return json_success("Activity run loaded.", execution=execution)
-    if scope_changed:
-        return proof_read_scope_error()
-    stats = DashboardService.get_quick_stats(workspace.id)
-    if not can_show_spotify_history(workspace):
+    return read_history(workspace.id, _recent_activity)
+
+
+def _recent_activity(access):
+    stats = DashboardService.get_quick_stats(access.id)
+    if not access.history_visible:
         return json_success("Activity loaded.", stats=stats, activities=[], executions=[])
     return json_success(
         "Activity loaded.", stats=stats,
-        activities=[activity_row(row) for row in ActivityLogService.get_recent(workspace.id, limit=100)],
-        executions=[execution_row(row) for row in DashboardService.get_recent_executions(workspace.id, limit=20)],
+        activities=[activity_row(row) for row in ActivityLogService.get_recent(access.id, limit=100)],
+        executions=[execution_row(row) for row in DashboardService.get_recent_executions(access.id, limit=20)],
     )
 
 

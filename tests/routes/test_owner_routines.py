@@ -116,11 +116,14 @@ def test_generated_artifacts_and_closed_requests_match_the_server():
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("resource", ["history", "latest", "activity"])
-@pytest.mark.parametrize("surface, at_lock", [
-    ("web", False), ("cli", False), ("mcp", False), ("cli", True), ("mcp", True),
+@pytest.mark.parametrize("surface, resource, at_lock", [
+    (surface, resource, at_lock)
+    for surface in ("web", "cli", "mcp")
+    for resource in ("history", "latest", "activity", "recent", "run", "status")
+    if (surface, resource) != ("cli", "status")  # The CLI only exposes the expanded run projection.
+    for at_lock in ([False] if surface == "web" else [False, True])
 ])
-def test_withdrawal_committed_during_history_read_hides_skips(postgres_app, surface, resource, at_lock, monkeypatch):
+def test_withdrawal_committed_during_history_read(postgres_app, surface, resource, at_lock, monkeypatch):
     from sqlalchemy import event
     from sqlalchemy.orm import Session
 
@@ -128,41 +131,56 @@ def test_withdrawal_committed_during_history_read_hides_skips(postgres_app, surf
     from raccoon.services.workspace_control import disconnect_workspace
     from tests.playlist_setup_fixtures import TARGET, SetupSpotify
     from tests.routes.test_mcp_playlist_targets import connected
+    from tests.routes.test_mcp_read_tools import add_run
     from tests.services.test_routine_graph_activation import saved
 
     browser, wid, token, _ = connected(postgres_app)
+    monkeypatch.setitem(postgres_app.config, "PUBLIC_ORIGIN", ORIGIN)
     if surface == "cli":
-        monkeypatch.setitem(postgres_app.config, "PUBLIC_ORIGIN", ORIGIN)
         auth = issue(postgres_app, browser)
+    receipt = resource in ("run", "status")
     with postgres_app.app_context():
         engine = db.engine
         routine = saved(db.session.get(Workspace, wid), TARGET)
         sid, ref = routine.id, _args(routine)["routine_ref"]
-        run = JobExecution(workspace_id=wid, schedule_id=sid, status="skipped",
-                           result_json={"schedule_skip_code": "misfire", "metadata": {"triggered_by": "scheduler"}})
-        db.session.add(run)
-        db.session.flush()
-        db.session.add(ActivityLog(workspace_id=wid, activity_type="schedule_run", description="Missed",
-                                   metadata_json={"execution_id": run.id, "triggered_by": "scheduler"}))
-        db.session.commit()
+        if receipt:
+            operation_id = add_run(wid, kind="schedule_run", schedule_id=sid, origin="manual")
+            run_ref = agent_read.make_ref("run", wid, operation_id)
+            marker = "SENTINELID" if surface == "web" else run_ref
+            web_path = f"activity/runs/{run_ref}" if resource == "run" else f"operations/{operation_id}"
+            args = {"run_ref": run_ref}
+        else:
+            result = {"metadata": {"triggered_by": "scheduler"}}
+            if resource != "recent":
+                result["schedule_skip_code"] = "misfire"
+            run = JobExecution(workspace_id=wid, schedule_id=sid, result_json=result,
+                               status="failed_rolled_back" if resource == "recent" else "skipped")
+            db.session.add(run)
+            db.session.flush()
+            db.session.add(ActivityLog(workspace_id=wid, activity_type="schedule_run", description="Routine",
+                                       metadata_json={"execution_id": run.id, "triggered_by": "scheduler"}))
+            db.session.commit()
+            marker = "rolled_back" if resource == "recent" else "scheduled_skip"
+            web_path = {"latest": "schedules/latest-results", "history": f"schedules/{sid}/history",
+                        "activity": "activity/feed", "recent": "activity"}[resource]
+            args = {"routine_ref": ref} if resource == "history" else {}
 
     def read():
         if surface == "web":
             with serving(SetupSpotify(owner="owner-a")):
-                path = {"latest": "schedules/latest-results", "history": f"schedules/{sid}/history",
-                        "activity": "activity/feed"}[resource]
-                return browser.get(f"/api/{path}").json
-        args = {"routine_ref": ref} if resource == "history" else {}
+                return browser.get(f"/api/{web_path}").json
         if surface == "cli":
-            path = "activity/list" if resource == "activity" else f"routines/{resource}"
+            path = {"activity": "activity/list", "recent": "activity/recent",
+                    "run": "operations/get"}.get(resource, f"routines/{resource}")
             return postgres_app.test_client().post(
                 f"/api/owner/v1/{path}", json=args,
                 headers={"Authorization": f"Bearer {auth['access_token']}"},
             ).json
-        name = "list_activity" if resource == "activity" else f"list_routine_{resource}"
+        name = {"activity": "list_activity", "recent": "list_recent_activity", "run": "get_run",
+                "status": "get_operation_status"}.get(resource, f"list_routine_{resource}")
         return call(postgres_app, token, name, args)
 
-    assert "scheduled_skip" in json.dumps(read())
+    assert marker in json.dumps(read())
     withdrawn = False
 
     def withdraw():
@@ -174,7 +192,8 @@ def test_withdrawal_committed_during_history_read_hides_skips(postgres_app, surf
             withdrawn = True
 
     def before_query(conn, cursor, statement, *args):
-        if "job_executions" in statement and "result_json" in statement:
+        column = "journal" if receipt else "result_json"
+        if statement.lstrip().startswith("SELECT") and "job_executions" in statement and column in statement:
             withdraw()
 
     if at_lock:
@@ -193,7 +212,7 @@ def test_withdrawal_committed_during_history_read_hides_skips(postgres_app, surf
             result = read()
         finally:
             event.remove(engine, "before_cursor_execute", before_query)
-    assert withdrawn and "scheduled_skip" not in json.dumps(result)
+    assert withdrawn and marker not in json.dumps(result)
     if surface == "web":
         assert result["error_code"] == "session_changed"
     else:

@@ -161,6 +161,7 @@ def test_shared_named_draft_lifecycle(alice, fake, connection, owner_cli, monkey
                                    "--cursor", loaded["next_cursor"])
             else:
                 loaded = call("get_draft", draft_ref=loaded["draft_ref"], cursor=loaded["next_cursor"])
+            assert loaded["items"]
             items.extend(loaded["items"])
             assert len(items) <= len(sources)
         assert [row["source_position"] for row in items] == [index + 1 for index in sources]

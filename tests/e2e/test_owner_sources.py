@@ -46,6 +46,7 @@ def _check_staged(owner, page, previous_count, source, count):
     tail = list(ordered["items"])
     while ordered["next_cursor"]:
         ordered = owner("draft get", draft_ref=ordered["draft_ref"], cursor=ordered["next_cursor"])
+        assert ordered["items"]
         tail.extend(ordered["items"])
         assert len(tail) <= len(rows)
     assert len(tail) == len(rows)

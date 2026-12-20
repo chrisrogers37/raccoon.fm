@@ -10,9 +10,10 @@ from sqlalchemy import func, select
 
 from raccoon.models.db import JobExecution, TrackLock, db
 from raccoon.services import agent_grants, agent_reorder
-from raccoon.services.agent_read import MAX_RESPONSE_BYTES, ToolError, operation_status, parse_ref, recent_activity
+from raccoon.services.agent_read import MAX_RESPONSE_BYTES, ToolError, operation_status, parse_ref
 from raccoon.services.agent_reorder_preview import ReorderRejected
 from raccoon.services.operations.commands.registry import COMMAND_HANDLERS
+from raccoon.services.owner import dispatch
 from raccoon.services.track_lock_service import mutate_pins
 from raccoon.services.workspace_control import set_workspace_paused
 from raccoon.spotify.api import PLAYLIST_REVISION_FIELDS
@@ -97,7 +98,8 @@ def test_confirm_replays_one_workshop_receipt_and_preserves_dates(agent, unique)
     assert accepted.payload["command"]["sources"] == [4, 1, 3, 2, 0]
     assert accepted.payload["command"]["baseline_added_at"] == list(agent.queued.world.stamps)
     assert accepted.payload["command"]["triggered_by"] == "agent"
-    event, = recent_activity(ctx, limit=10, cursor=None)["items"]
+    # Complete the read and its audit transaction before the worker claims the receipt.
+    event, = dispatch.execute(ctx, "list_recent_activity", {"limit": 10})["data"]["items"]
     assert (event["run_ref"], event["action"], event["origin"]) == (receipt["run_ref"], "reorder", "agent")
     assert not agent.queued.world.requests
 
@@ -106,7 +108,7 @@ def test_confirm_replays_one_workshop_receipt_and_preserves_dates(agent, unique)
         api_factory=lambda _: agent.queued.api, heartbeat_interval=0,
     )
     assert worker.run_once(operation_id)
-    status = operation_status(ctx, receipt["run_ref"])
+    status = dispatch.execute(ctx, "get_operation_status", {"run_ref": receipt["run_ref"]})["data"]
     assert (status["state"], status["effect"]) == ("succeeded", "target_verified")
     assert agent.queued.world.rows() == [
         (newest, STAMPS["N"]), (X, STAMPS["O"]), (FOURTH, STAMPS["I"]), (H, STAMPS["H"]), (K, STAMPS["K"]),

@@ -32,6 +32,7 @@ from raccoon.services.live_metadata_service import LiveMetadataService
 from raccoon.services.live_playlist_service import LivePlaylistService
 from raccoon.services.live_review_bindings import fingerprint
 from raccoon.services.live_review_scope import fresh_reads
+from raccoon.services.owner import history_access
 from raccoon.services.owner.routines import _next_cursor, _page_bounds, parse
 from raccoon.services.playlist_preference_service import PlaylistPreferenceService
 from raccoon.services.playlist_service import PlaylistService
@@ -203,11 +204,11 @@ def get_playlist(context, arguments):
     return PlaylistDetail(**item.model_dump(), setup=setup, revision=revision).model_dump(mode="json")
 
 
-def _retained(workspace, playlist_id, run_ref):
+def _retained(context, playlist_id, run_ref):
     """Read the same retained result as Library. Never inspect a private command or an unrelated operation."""
     if run_ref is None:
         return None, "tracks", None
-    operation, status = agent_read.owned_run_detail(workspace, run_ref, expanded=True)
+    operation, status = agent_read.owned_run_detail(history_access.snapshot(context), run_ref, expanded=True)
     if playlist_id not in operation["targets"]:
         raise agent_read.ToolError("not_found")
     run = RunStatus(**status, web_url=agent_read.web_url(agent_read.run_path(run_ref)))
@@ -244,7 +245,7 @@ def inspect_playlist(context, arguments):
     request = parse(PlaylistInspect, arguments)
     workspace, owner, binding = targets.current_binding(context)
     playlist_id = targets.open_reference(context, binding, request.playlist_ref)
-    run, kind, desired = _retained(workspace, playlist_id, request.run_ref)
+    run, kind, desired = _retained(context, playlist_id, request.run_ref)
 
     def read(api):
         _owned_metadata(api, owner, playlist_id)

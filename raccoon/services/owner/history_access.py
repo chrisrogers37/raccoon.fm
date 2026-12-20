@@ -19,4 +19,4 @@ def checked(context, access, data):
         agent_grants.lock_current_grant(db.session, context)
     if snapshot(context) != access:
         raise ToolError("unavailable", retryable=True)
-    return data.model_dump(mode="json")
+    return data if isinstance(data, dict) else data.model_dump(mode="json")
