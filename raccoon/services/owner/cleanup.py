@@ -3,7 +3,7 @@
 from pydantic import ValidationError
 from sqlalchemy import select
 
-from raccoon.models.db import JobExecution, PendingRaidTrack, RaidPlaylistLink, db
+from raccoon.models.db import JobExecution, PendingRaidTrack, db
 from raccoon.schemas.owner import cleanup as schema
 from raccoon.schemas.workshop_finalize_requests import ReviewedSourceRemoval
 from raccoon.services import agent_grants, agent_read, agent_reorder
@@ -13,7 +13,7 @@ from raccoon.services.agent_reorder_reader import read_preview_baseline
 from raccoon.services.live_review_bindings import fingerprint
 from raccoon.services.operations.commands import finalizer_capture as finalizers
 from raccoon.services.operations.commands.schemas import WorkshopCommitCommand, WorkshopTask
-from raccoon.services.owner import direct_order, drafts, selections
+from raccoon.services.owner import direct_order, drafts, inbox, selections
 from raccoon.services.owner.routines import parse
 from raccoon.services.workspace_control import pause_cancellation
 from raccoon.spotify.api import MAX_PLAYLIST_TRACKS
@@ -143,9 +143,10 @@ def build(context, body, observed, *, archive_removed, guarded_api):
     returning = [r for r in staged if r["source"] == "archive"]
     proposed, summaries = [], []
     if pending:
-        source = db.session.scalar(select(RaidPlaylistLink.raid_playlist_id).filter_by(
-            workspace_id=workspace, target_playlist_id=playlist,
-        ))
+        collection = inbox.collection_binding(workspace, playlist)
+        if "pending_collection" not in body or body["pending_collection"] != collection:
+            raise ToolError("review_changed")
+        source = collection["playlist_id"] if collection else None
         proposed.append(dict(kind="promote", source_id=source, track_ids=sorted(pending)))
         dates = dict(db.session.execute(select(PendingRaidTrack.id, PendingRaidTrack.created_at).where(
             PendingRaidTrack.workspace_id == workspace, PendingRaidTrack.id.in_(pending),

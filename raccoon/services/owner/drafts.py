@@ -350,7 +350,9 @@ def shuffle_draft(context, arguments):
 def stage_pending(context, arguments):
     request = parse(schema.StagePending, arguments)
     binding, observed, body = _open(context, request)
-    _, _, pending, revision = inbox._selection(context, InboxGet(playlist_ref=body["playlist_ref"]), for_draft=True)
+    _, _, pending, revision, collection = inbox._selection(
+        context, InboxGet(playlist_ref=body["playlist_ref"]), for_draft=True,
+    )
     if revision != request.inbox_revision:
         raise ToolError("review_changed")
     available = {make_ref("pending", context.workspace_id, r.id): _row("inbox", i, r.track_uri, pending_id=r.id,
@@ -361,8 +363,11 @@ def stage_pending(context, arguments):
     if not selected or len(set(selected)) != len(selected) or not set(selected) <= available.keys():
         raise ToolError("invalid_input")
     used = {r["pending_id"] for r in staged_sources(body) if r["source"] == "inbox"}
+    if used and ("pending_collection" not in body or body["pending_collection"] != collection):
+        raise ToolError("review_changed")
     if any(available[p]["pending_id"] in used for p in selected):
         raise ToolError("invalid_input")
+    body["pending_collection"] = collection
     _stage_missing(body, (available[p] for p in selected))
     _check(body)
     return _store(context, binding, body, request, observed)

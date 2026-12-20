@@ -120,7 +120,7 @@ def apply(context, plan, digest, *, on_admit):
             if fingerprint(body) != plan["draft_hash"] or fingerprint(pin_evidence(pins)) != plan["pin_revision"]:
                 raise ToolError("review_changed")
             try:
-                if not plan["membership"] and not plan.get("replace_order"):
+                if plan["order_method"] == "move":
                     command, history = agent_reorder.capture_reorder(
                         storage, context, playlist, observed, sources, plan["pin_revision"],
                     )

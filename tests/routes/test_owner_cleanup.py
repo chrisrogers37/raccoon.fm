@@ -2,12 +2,14 @@
 
 from datetime import timedelta
 
-from raccoon.models.db import JobExecution, db
+import pytest
+
+from raccoon.models.db import JobExecution, RaidPlaylistLink, db
 from raccoon.services.operations.retention import cleanup_page
 from tests.routes.test_agent_routine_run import _dispatch
 from tests.routes.test_mcp_read_tools import call
 from tests.routes.test_mcp_writes import worker as worker
-from tests.routes.test_owner_draft_commit import _confirm, _stage
+from tests.routes.test_owner_draft_commit import COMMIT, _confirm, _stage
 from tests.routes.test_owner_drafts import _which
 from tests.routes.test_owner_inbox import _pending
 from tests.routes.test_owner_routines import browser as browser
@@ -22,8 +24,30 @@ def _data(app, token, name, args):
     return response["data"]
 
 
-def test_pending_song_already_in_draft_retains_its_task_without_another_copy(agent, worker):
+def test_pending_collection_cannot_change_from_listing_through_save(agent, worker):
+    app, token, ref, args = _stage(agent, [])
+    workspace = agent.queued.workspace.id
+    pending = _pending(workspace, 95, PLAYLIST)
+    db.session.add(pending)
+    db.session.commit()
+    original = _data(app, token, "get_inbox", {"playlist_ref": ref})
+    staged = _data(app, token, "stage_pending", {**args, "inbox_revision": original["revision"], "all": True})
+    db.session.add(RaidPlaylistLink(workspace_id=workspace, target_playlist_id=PLAYLIST, raid_playlist_id="other"))
+    db.session.commit()
+    fresh = _data(app, token, "get_inbox", {"playlist_ref": ref})
+    assert fresh["revision"] != original["revision"]
+    newer = _which(staged)
+    stale = call(app, token, "stage_pending", {**newer, "inbox_revision": original["revision"], "all": True})
+    assert stale["error"]["code"] == "review_changed"
+    assert call(app, token, COMMIT, newer)["error"]["code"] == "review_changed"
+    assert not JobExecution.query.count() and not agent.queued.world.requests
+
+
+@pytest.mark.parametrize("unknown_date", [False, True])
+def test_pending_song_already_in_draft_retains_its_task_without_another_copy(agent, worker, unknown_date):
     worker.update(workshop_review_version=1, cleanup_review_version=1)
+    if unknown_date:
+        agent.queued.world.stamps[0] = None
     app, token, ref, args = _stage(agent, [])
     world = agent.queued.world
     before = world.rows()
