@@ -225,6 +225,13 @@ def _window(api, playlist, offset, end, total, *, foreign, external):
     ]
 
 
+def _archive_revision(context, binding, archive, meta, uris, dates):
+    """The same selection proof for a window listing and a complete source read."""
+    version = _revision(context, binding, "archive", archive["archive_playlist_id"], archive, meta)
+    window = list(zip(uris[-_ARCHIVE_WINDOW:], dates[-_ARCHIVE_WINDOW:], strict=True))
+    return _revision(context, binding, "archive", version, window)
+
+
 def _inspect(context, binding, api, request, playlist, owner, *, archive=None, selected=None):
     """Fresh metadata brackets the exact authorized window. Never walk an archive beyond the last 25."""
     source = "archive" if archive else "external"
@@ -235,10 +242,10 @@ def _inspect(context, binding, api, request, playlist, owner, *, archive=None, s
     total = meta[2]
     if total > MAX_PLAYLIST_TRACKS:
         return _unavailable(source)
-    version = _revision(context, binding, source, playlist, archive, meta)
     if archive:
         start, end = max(0, total - _ARCHIVE_WINDOW), total
     else:
+        version = _revision(context, binding, source, playlist, archive, meta)
         start, end, cursor = _bounds(request, source, version, total)
     try:
         rows = _window(api, playlist, start, end, total, foreign=meta[0] != owner, external=not archive)
@@ -257,7 +264,7 @@ def _inspect(context, binding, api, request, playlist, owner, *, archive=None, s
     if selected is not None:
         selected.update(enumerate(rows, start + 1))
     if archive:
-        revision = _revision(context, binding, source, version, list(zip(uris, dates, strict=True)))
+        revision = _archive_revision(context, binding, archive, meta, uris, dates)
         return _page(context, request, source, revision, uris, offset=start)
     items = _choices(context, source, version, uris, offset=start, dates=dates)
     return OccurrencePage(source=source, status="ready", revision=version, total=total,

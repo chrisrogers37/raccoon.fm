@@ -362,7 +362,7 @@ def shuffle_draft(context, arguments):
     return _store(context, binding, body, request, observed)
 
 
-def _check_joint_sources(context, body, owner, api):
+def _check_joint_sources(context, body, owner, binding, api):
     """Check overlapping songs or a shared source against complete orders."""
     staged = staged_sources(body)
     pending = [r["uri"] for r in staged if r["source"] == "inbox"]
@@ -371,10 +371,16 @@ def _check_joint_sources(context, body, owner, api):
         return
     collection = body.get("pending_collection")
     source = collection["playlist_id"] if collection else None
-    archive = selections._archive(context.workspace_id, body["playlist"])["archive_playlist_id"]
+    pair = selections._archive(context.workspace_id, body["playlist"])
+    archive = pair["archive_playlist_id"]
     if source != archive and set(pending).isdisjoint(returning):
         return
-    copies = Counter(selections.workshop_baseline(api, archive, owner, True).track_uris)
+    observed = selections.workshop_baseline(api, archive, owner, True)
+    meta = (owner, observed.snapshot_id, len(observed.track_uris))
+    revision = selections._archive_revision(context, binding, pair, meta, observed.track_uris, observed.track_added_at)
+    if any(row.get("archive_revision") != revision for row in staged if row["source"] == "archive"):
+        raise ToolError("review_changed")
+    copies = Counter(observed.track_uris)
     if len(set(returning)) != len(returning) or any(copies[uri] != 1 for uri in returning):
         raise ToolError("unsupported_change")
     if source:
@@ -385,6 +391,7 @@ def _check_joint_sources(context, body, owner, api):
         allowed = 0 if source == archive else 1
         if len(set(pending)) != len(pending) or any(copies[uri] > allowed for uri in pending):
             raise ToolError("unsupported_change")
+    return pair
 
 
 def _stage_source(context, request):
@@ -399,10 +406,12 @@ def _stage_source(context, request):
         else:
             selection = None
             _add_archived(context, request, body, api)
-        _check_joint_sources(context, body, owner, api)
-        return observed, body, selection
+        pair = _check_joint_sources(context, body, owner, binding, api)
+        return observed, body, selection, pair
 
-    observed, body, selection = targets.guarded_read(context, workspace, binding, read)
+    observed, body, selection, pair = targets.guarded_read(context, workspace, binding, read)
+    if pair is not None and pair != selections._archive(context.workspace_id, body["playlist"]):
+        raise ToolError("review_changed")
     if selection is not None:
         query = InboxGet(playlist_ref=body["playlist_ref"])
         if inbox._selection(context, query, draft_binding=binding) != selection:

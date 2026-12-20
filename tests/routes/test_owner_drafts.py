@@ -217,6 +217,45 @@ def test_distinct_inbox_overlap_checks_the_entire_archive_before_staging(choices
     assert list(pages()) == before
 
 
+@pytest.mark.parametrize("change", ["pair", "revision", "during_read"])
+def test_inbox_overlap_cannot_rebind_an_earlier_archive_pick(choices, monkeypatch, change):
+    from raccoon.models.db import PlaylistPair, db
+    from tests.routes.test_owner_inbox import _pending
+    from tests.routes.test_owner_selections import OTHER, _entry
+
+    _pair(choices)
+    choices.api.foreign.discard(OTHER)
+    for playlist in (ARCHIVE, OTHER):
+        choices.api.rows[playlist] = [_entry(6)]
+    with choices.app.app_context():
+        db.session.add(_pending(choices.workspace, 6))
+        db.session.commit()
+    inbox = _read(choices, "get_inbox", playlist_ref=choices.target)
+    archive = _read(choices, "list_archived_tracks", playlist_ref=choices.target)
+    first = _read(choices, "stage_archived", **_which(_stage(choices)), archive_revision=archive["revision"], all=True)
+
+    def relink():
+        with choices.app.app_context():
+            PlaylistPair.query.one().archive_playlist_id = OTHER
+            db.session.commit()
+
+    if change == "pair":
+        relink()
+    elif change == "revision":
+        choices.api.rows[ARCHIVE] = [_entry(6), _entry(7)]
+    else:
+        get = choices.api.get_playlist_items_raw
+
+        def move_during_read(playlist, **kwargs):
+            if playlist == ARCHIVE:
+                relink()
+            return get(playlist, **kwargs)
+
+        monkeypatch.setattr(choices.api, "get_playlist_items_raw", move_during_read)
+    _read(choices, "stage_pending", **_which(first), inbox_revision=inbox["revision"], all=True, error="review_changed")
+    assert _read(choices, "get_draft", draft_ref=first["draft_ref"]) == first
+
+
 def test_archive_bulk_uses_all_25_visible_positions_and_accepts_a_paged_pick(choices):
     from tests.routes.test_owner_selections import _entry
 
