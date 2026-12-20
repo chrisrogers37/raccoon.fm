@@ -113,14 +113,20 @@ _KNOWN_ACTIVITY_TYPES = frozenset(ActivityType) | frozenset(OPERATION_TYPES.valu
 RUN_LOG_TYPES = {ActivityType.SCHEDULE_RUN, ActivityType.SCHEDULE_RUN_ROLLED_BACK}
 
 
-def operation_activity_type(run):
-    if run.kind == "workshop_commit" and run.owner_action == "playlist.shuffle":
-        return "shuffle"
+_FROM_RUN = object()
+
+
+def operation_activity_type(run, action=_FROM_RUN):
+    if run.kind == "workshop_commit":
+        if action is _FROM_RUN:
+            action = run.owner_action
+        if action == "playlist.shuffle":
+            return "shuffle"
     return OPERATION_TYPES.get(run.kind)
 
 
-def _execution_values(row):
-    kind = "schedule_run" if is_routine_run(row) else operation_activity_type(row)
+def _execution_values(row, action=_FROM_RUN):
+    kind = "schedule_run" if is_routine_run(row) else operation_activity_type(row, action)
     if kind is None:
         return None
     return dict(workspace_id=row.workspace_id, source_kind="execution", source_id=str(row.id), transition="recorded",
@@ -175,7 +181,7 @@ def _link_summary(connection, activity, kind, linked_id):
     return inserted
 
 
-def _link_legacy_receipt(connection, run):
+def _link_legacy_receipt(connection, run, activity_type):
     """Recognize sparse, typed finalizer receipts retained by older application versions."""
     if run.kind not in {"shuffle", "snapshot_restore", "workshop_commit"}:
         return
@@ -191,13 +197,13 @@ def _link_legacy_receipt(connection, run):
     activity = connection.execute(select(ActivityLog.id, ActivityLog.workspace_id, ActivityLog.activity_type,
                                          ActivityLog.created_at).where(
         ActivityLog.id == receipt_id, ActivityLog.workspace_id == run.workspace_id,
-        ActivityLog.activity_type == operation_activity_type(run),
+        ActivityLog.activity_type == activity_type,
     )).one_or_none()
     if activity is not None and activity.created_at.isoformat() == stamp:
         _link_summary(connection, activity, activity.activity_type, run.id)
 
 
-def project_source(connection, row, *, historical):
+def project_source(connection, row, *, historical, owner_action=_FROM_RUN):
     """Project one authoritative source or its explicitly linked operation summary."""
     values = {"workspace_id": row.workspace_id, "historical": historical, "transition": "recorded"}
     if isinstance(row, ActivityLog):
@@ -216,7 +222,7 @@ def project_source(connection, row, *, historical):
                       occurred_at=row.created_at, local_only=kind == ActivityType.SPOTIFY_APP_BROKEN,
                       offer_email=not manual_collect_failure(kind, metadata.get("triggered_by")))
     elif isinstance(row, JobExecution):
-        values = _execution_values(row)
+        values = _execution_values(row, owner_action)
         if values is None:
             return 0
         # The routine projector decides whether a scheduled result is an ordinary
@@ -230,7 +236,7 @@ def project_source(connection, row, *, historical):
 
             capture_slot(connection, row, historical=historical)
         if historical:
-            _link_legacy_receipt(connection, row)
+            _link_legacy_receipt(connection, row, values["type"])
         return inserted
     elif isinstance(row, SpotifyGrantErasure):
         values.update(source_kind="withdrawal", source_id=str(row.generation), type="grant_withdrawal",

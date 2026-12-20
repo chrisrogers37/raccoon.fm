@@ -70,7 +70,7 @@ def review_shuffle(playlist_id, workspace, api, algorithm, options):
             "too_many_moves": "This shuffle needs too many moves. Try a smaller change.",
             "missing_date": "Some tracks have no added date. Their positions cannot be verified.",
             "playlist_busy": "An operation is using this playlist. Try again shortly.",
-            "check_playlist": "Check this playlist in Activity before shuffling.",
+            "check_playlist": "In Workshop, open Tools and select Review playlist hold.",
         }.get(code, "Cannot verify this order. Check the playlist and recent activity.")
         return json_error_response(message, 409, error_code=code, retryable=error.retryable,
                                    retry_after=error.retry_after_s)
@@ -91,15 +91,26 @@ def _confirm_order(playlist_id, workspace):
     ref = decision["preview_ref"]
     login, key = spotify_grant_scope(workspace), request.headers.get("Idempotency-Key")
     if not login or not library_review.matches(login, playlist_id, key, ref):
-        return json_error(_CHANGED, 409)
+        return json_error_response(
+            "The original shuffle review does not match this login or connection. Check Activity for its result.",
+            409, error_code="shuffle_scope_changed", retryable=False,
+        )
     with ExitStack() as locks:
-        def build(storage):
-            # The repository resolves an identical replay before consulting the short-lived review.
-            if library_review.expired(storage, key):
+        admission = None
+
+        def require_open():
+            if library_review.expired(admission, key):
                 # Only a matching, retired decision with no receipt may release an unknown retry.
                 raise AdmissionRejected(json_error_response(
                     _CHANGED, 409, error_code="shuffle_not_admitted", retryable=False,
                 ))
+
+        def build(storage):
+            # An identical replay already returned its receipt. Check the same
+            # transaction clock here and again after any target lock wait.
+            nonlocal admission
+            admission = storage
+            require_open()
             saved = library_review.load(login, ref)
             if not saved or saved["playlist_id"] != playlist_id:
                 raise AdmissionRejected(json_error(_CHANGED, 409))
@@ -114,7 +125,7 @@ def _confirm_order(playlist_id, workspace):
 
         intent = {"playlist_id": playlist_id, "action": "playlist.shuffle",
                   "reviewed_scope": fingerprint(["library-shuffle", ref, login])}
-        return enqueue_command(workspace, "workshop_commit", intent, build)
+        return enqueue_command(workspace, "workshop_commit", intent, build, before_insert=require_open)
 
 
 def _respond(result):
@@ -141,6 +152,9 @@ def _preflight(message, status_code):
 @api_bp.route("/shuffle/<playlist_id>", methods=["POST"])
 @require_session_and_db(on_preflight_error=_preflight)
 def shuffle(playlist_id, workspace=None):
+    # Never treat a misplaced confirmation (including a refusal) as a default legacy shuffle.
+    if any(field in source for source in (request.form, request.args) for field in ("confirmed", "preview_ref")):
+        return _respond(invalid_binding_result("shuffle"))
     # Reject misplaced legacy proofs even when the body also carries a new decision.
     try:
         reviewed = request_binding(request, "shuffle")

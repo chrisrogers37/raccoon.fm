@@ -190,8 +190,9 @@ def _init_login_session(app):
     save_session = interface.save_session
 
     def save_login_session(app, session, response):
-        if request.endpoint == "api.live_context" and g.get("exact_shuffle_review"):
-            # The frozen sample is stored separately. A late read must never revive a retired login.
+        if ((request.endpoint == "api.live_context" and g.get("exact_shuffle_review"))
+                or (request.endpoint == "api.shuffle" and request.is_json)):
+            # Samples and receipts are separate. A late response must never revive a retired login.
             response.vary.add("Cookie")
             return
         if request.endpoint == "api.claim_waitlist_invitation":

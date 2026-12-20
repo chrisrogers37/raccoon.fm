@@ -173,6 +173,23 @@ def test_library_worker_refuses_drift_after_confirmation(agent, browser, worker,
     assert not world.requests
 
 
+def test_dated_copy_only_shuffle_does_not_promise_a_new_undo(agent, browser, worker):
+    world = agent.queued.world
+    world.uris[:] = [X, X]
+    world.stamps[:] = [STAMPS["O"], STAMPS["N"]]
+    before = world.rows()
+    app, token, ref = target(agent)
+    preview = call(app, token, SHUFFLE, {"playlist_ref": ref, "algorithm_name": "NewestFirstShuffle",
+                                         "algorithm_params": {"jitter": 1}})["data"]
+    order = browser_shuffle(agent, browser)
+    assert preview["occurrence_only"] and order["occurrence_only"]
+    assert order["position_mapping"] == [2, 1]
+    accepted = confirm_shuffle(browser, order)
+    assert accepted.status_code == 202
+    assert _dispatch(agent, accepted.json["operation_id"]).state == "succeeded"
+    assert world.rows() == list(reversed(before)) and len(world.requests) == 1
+
+
 def test_library_review_does_not_issue_confirmation_for_no_change(agent, browser, monkeypatch):
     monkeypatch.setattr(basic, "random", SimpleNamespace(shuffle=lambda rows: None))
     order = browser_shuffle(agent, browser, "BasicShuffle", keep_first="0")
@@ -211,6 +228,69 @@ def test_library_authenticates_expiry_and_refuses_cross_login_proofs(agent, brow
         agent.queued.app.session_interface.regenerate(state)
     assert confirm_shuffle(browser, order).json["error_code"] != "shuffle_not_admitted"
     assert not JobExecution.query.first()
+
+
+@pytest.mark.parametrize("field", ["preview_ref", "confirmed"])
+@pytest.mark.parametrize("channel", ["data", "query_string"])
+def test_exact_fields_never_fall_through_to_a_legacy_shuffle(agent, browser, field, channel):
+    order = browser_shuffle(agent, browser)
+    data = {field: order["preview_ref"] if field == "preview_ref" else "false"}
+    response = browser.post(f"/api/shuffle/{PLAYLIST}", headers={"Idempotency-Key": order["request_key"]},
+                            **{channel: data})
+    assert response.status_code == 400
+    assert not agent.queued.world.requests and not JobExecution.query.first()
+
+
+def test_library_confirmation_crosses_deadline_during_target_reservation(agent, browser, monkeypatch):
+    order = browser_shuffle(agent, browser)
+    original = OperationRepository._admission_locks
+    waited = []
+
+    def acquire(repo, storage, **kwargs):
+        original(repo, storage, **kwargs)
+        if kwargs["targets"]:
+            waited.append(kwargs["targets"])
+            advance_review_clock(monkeypatch)
+
+    monkeypatch.setattr(OperationRepository, "_admission_locks", acquire)
+    refused = confirm_shuffle(browser, order)
+    assert waited and refused.status_code == 409
+    assert refused.json["error_code"] == "shuffle_not_admitted"
+    assert not JobExecution.query.first() and not agent.queued.world.requests
+
+
+def test_library_late_confirmation_does_not_recreate_a_retired_login(agent, browser, monkeypatch):
+    from raccoon.routes import shuffle
+
+    interface = agent.queued.app.session_interface
+    with browser.session_transaction() as state:
+        assert "history_scope" not in state
+        login = interface._get_store_id(state.sid)
+    order = browser_shuffle(agent, browser)
+    capture = shuffle.capture_direct_history
+
+    def retire(*args, **kwargs):
+        result = capture(*args, **kwargs)
+        interface._delete_session(login)
+        return result
+
+    monkeypatch.setattr(shuffle, "capture_direct_history", retire)
+    response = confirm_shuffle(browser, order)
+    assert response.status_code == 202 and "Set-Cookie" not in response.headers
+    assert interface._retrieve_session_data(login) is None
+
+
+def test_first_exact_confirmation_keeps_history_for_this_login_only(agent, browser):
+    from raccoon.services.operations.history import get_history_scope
+
+    order = browser_shuffle(agent, browser)
+    assert confirm_shuffle(browser, order).status_code == 202
+    scope = JobExecution.query.one().payload["history"]["scope"]
+    with browser.session_transaction() as state:
+        assert get_history_scope(state) == scope
+    other = agent.queued.app.test_client()
+    with other.session_transaction() as state:
+        assert get_history_scope(state) != scope
 
 
 def test_library_late_preview_does_not_recreate_a_retired_login(agent, browser, monkeypatch):
@@ -294,7 +374,7 @@ def test_library_editable_collaborator_can_review_and_confirm(agent, browser, wo
 
 @pytest.mark.parametrize("code,retry", [
     ("pin_unresolved", False), ("indistinguishable_copies", False),
-    ("playlist_busy", True), ("too_many_moves", False),
+    ("playlist_busy", True), ("too_many_moves", False), ("playlist_needs_review", False),
 ])
 def test_library_review_keeps_specific_decisions(agent, browser, monkeypatch, code, retry):
     from raccoon.routes import shuffle
@@ -308,7 +388,9 @@ def test_library_review_keeps_specific_decisions(agent, browser, monkeypatch, co
             "kind": "shuffle", "form": {"algorithm": "NewestFirstShuffle", "jitter": "1"}, "exact_order": True,
         })
     assert response.status_code == 409
-    expected = "ambiguous_copy" if code == "indistinguishable_copies" else code
+    expected = {"indistinguishable_copies": "ambiguous_copy", "playlist_needs_review": "check_playlist"}.get(code, code)
+    if code == "playlist_needs_review":
+        assert "Review playlist hold" in response.json["message"]
     assert response.json["error_code"] == expected and response.json["retryable"] is retry
     assert not agent.queued.world.requests and not JobExecution.query.first()
 

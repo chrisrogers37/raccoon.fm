@@ -407,10 +407,17 @@ def backfill_page(storage, workspace_id, source_kind, *, after=0, watermark, lim
     # backfills can share this lock until the page's inserts commit.
     storage.execute(select(Workspace.id).where(Workspace.id == workspace_id).with_for_update(read=True, key_share=True))
     model, key, fields = _SOURCES[source_kind]
-    rows = storage.scalars(select(model).where(
+    query = select(model).where(
         model.workspace_id == workspace_id, key > after, key <= watermark,
-    ).options(load_only(model.workspace_id, key, *fields)).order_by(key).limit(limit).with_for_update(read=True)).all()
+    ).options(load_only(model.workspace_id, key, *fields)).order_by(key).limit(limit).with_for_update(read=True)
     connection = storage.connection()
-    added = sum(project_source(connection, row, historical=True) for row in rows)
+    if model is JobExecution:
+        # A deferred payload would fetch one complete playlist command per Workshop row.
+        entries = storage.execute(query.add_columns(JobExecution.owner_action)).all()
+        rows = [row for row, _ in entries]
+        added = sum(project_source(connection, row, historical=True, owner_action=action) for row, action in entries)
+    else:
+        rows = storage.scalars(query).all()
+        added = sum(project_source(connection, row, historical=True) for row in rows)
     return {"examined": len(rows), "inserted": added,
             "next_after": getattr(rows[-1], key.key) if len(rows) == limit else None}

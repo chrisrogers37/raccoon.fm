@@ -7,18 +7,20 @@ import { useSession } from "../../auth/SessionProvider";
 import { Button } from "../../components/ui/controls";
 import { State } from "../../components/ui/States";
 import { useTasks } from "../../components/tasks/TaskPanel";
-import type { LibraryController } from "./controller";
+import { retiredShuffle, type LibraryController } from "./controller";
 import { resultFacts } from "./api";
 import { OperationRestoration } from "../../components/results/OperationRestoration";
 import { useLibrary, useClock } from "./hooks";
-function Facts({ operation }: { operation: Operation }) {
+function Facts({ operation, occurrenceOnly }: { operation: Operation; occurrenceOnly: boolean }) {
   const facts = resultFacts(operation.result);
   return (
     <div className="sh-library-facts">
       <p>{facts.message}</p>
       {operation.kind === "workshop_commit" && record(operation.result?.bookkeeping) &&
         typeof operation.result.bookkeeping.history === "string" && (
-        <p>Saved playlist history · {operation.result.bookkeeping.history}</p>
+        <p>{occurrenceOnly && operation.state === "succeeded" && operation.result.bookkeeping.history === "confirmed"
+          ? "Dated copies moved. Song order stayed the same. No new Undo step was added."
+          : <>Saved playlist history · {operation.result.bookkeeping.history}</>}</p>
       )}
       {facts.resources.length > 0 && (
         <>
@@ -218,7 +220,9 @@ export function ReviewPanel({
                     ))}
                   </ul>
                   <p>
-                    {review.required_bookkeeping.length
+                    {order?.occurrence_only
+                      ? "Only the dated copies change places. The song order stays the same, so this move adds no new Undo step."
+                      : review.required_bookkeeping.length
                       ? "Saved playlist history must also be confirmed."
                       : "No saved playlist history change is required."}
                   </p>
@@ -266,29 +270,28 @@ export function ReviewPanel({
             </details>
           )}
           {expired && <p role="alert">This shuffle review expired. Review a fresh order before running.</p>}
-          {(expired || unchanged) && r.status === "ready" && (
-            <Button onClick={() => void c.reviewAgain(r.id)}>Review again</Button>
-          )}
           {(r.status === "ready" || r.status === "sending") && (
             <div className="sh-library-actions">
-              {!unchanged && !expired && <Button
+              <Button
                 ref={run}
                 busy={r.status === "sending"}
                 aria-disabled={
-                  stale || !signed || s.loading || c.blocked(r.playlistId)
+                  !signed || s.loading || (!(expired || unchanged) && (stale || c.blocked(r.playlistId)))
                 }
                 onClick={() => {
                   transitionFocus.current = true;
-                  void c.dispatch(r.id);
+                  if (expired || unchanged) void c.reviewAgain(r.id);
+                  else void c.dispatch(r.id);
                 }}
               >
-                Run{" "}
-                {r.intent.kind === "privacy"
-                  ? "visibility change"
-                  : r.intent.kind === "undo"
-                    ? "restore"
-                    : "shuffle"}
-              </Button>}
+                {expired || unchanged
+                  ? "Review again"
+                  : r.intent.kind === "privacy"
+                    ? "Run visibility change"
+                    : r.intent.kind === "undo"
+                      ? "Run restore"
+                      : "Run shuffle"}
+              </Button>
               {r.status === "ready" && (
                 <Button
                   variant="secondary"
@@ -304,29 +307,29 @@ export function ReviewPanel({
           )}
           {r.status === "unknown" && (
             <>
-              <p>
-                Retry this exact request checks or reuses its operation using
-                the original key. It never chooses a fresh shuffle. Do this only
-                to reconcile this request.
-              </p>
               <p className="sh-caption">
                 Retained request key: <code>{r.key}</code>
               </p>
-              <Button
-                variant="secondary"
-                aria-disabled={!signed || s.loading || seconds > 0}
-                onClick={() => {
-                  transitionFocus.current = true;
-                  void c.dispatch(r.id, true);
-                }}
-              >
-                Retry this exact request
-              </Button>
-              {!signed && (
-                <p>
-                  Confirm the same signed-in account before retrying. The
-                  unknown details are retained.
-                </p>
+              {retiredShuffle(r) ? (
+                <Link to="/activity">Check Activity</Link>
+              ) : (
+                <>
+                  <p>
+                    Retry uses the original key. It can submit the same approved
+                    request if the first attempt never arrived, or recover its
+                    existing operation. It never chooses a fresh shuffle.
+                  </p>
+                  <Button
+                    variant="secondary"
+                    aria-disabled={!signed || s.loading || seconds > 0}
+                    onClick={() => {
+                      transitionFocus.current = true;
+                      void c.dispatch(r.id, true);
+                    }}
+                  >
+                    Retry this exact request
+                  </Button>
+                </>
               )}
             </>
           )}
@@ -436,7 +439,7 @@ export function ReviewPanel({
                   Retry status read
                 </Button>
               )}
-              {op?.result && <Facts operation={op} />}
+              {op?.result && <Facts operation={op} occurrenceOnly={order?.occurrence_only === true} />}
               {op && r.operationId === op.id && (
                 <OperationRestoration
                   operation={op}

@@ -87,6 +87,9 @@ def sample_shuffle(context, playlist_id, observed, algorithm, options):
         "pinned_positions": sorted(position + 1 for position in locked),
         "position_mapping": [source + 1 for source in sources] if moves else [],
         "changes_spotify": bool(moves),
+        "occurrence_only": bool(moves) and all(
+            observed.track_uris[i] == observed.track_uris[source] for i, source in enumerate(sources)
+        ),
     }
     expires = min([agent_grants.utcnow() + agent_reorder.REVIEW_TTL, *(p.expires_at for p in pins if p.expires_at)])
     return public, sources, fingerprint(pin_evidence(pins)), expires

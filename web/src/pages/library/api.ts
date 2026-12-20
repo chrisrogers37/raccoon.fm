@@ -36,6 +36,7 @@ interface ShuffleOrder {
   track_count: number;
   pinned_count: number;
   move_count: number;
+  occurrence_only?: boolean;
   pinned_positions: number[];
   position_mapping: number[];
   changes_spotify: boolean;
@@ -47,6 +48,8 @@ interface ShuffleOrder {
 function validOrder(value: unknown, total: number): value is ShuffleOrder {
   if (!record(value) || total < 1 || total > 10000 || value.track_count !== total ||
       !count(value.move_count) || value.move_count > total ||
+      (value.occurrence_only !== undefined && typeof value.occurrence_only !== "boolean") ||
+      (value.occurrence_only && !value.move_count) ||
       !Array.isArray(value.pinned_positions) || !Array.isArray(value.position_mapping)) return false;
   const { pinned_positions: pins, position_mapping: sources } = value;
   const positions = (rows: unknown[]) =>

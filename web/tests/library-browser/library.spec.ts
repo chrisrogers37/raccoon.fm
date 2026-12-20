@@ -233,6 +233,31 @@ test("no default opens method options without a review; cached options validate,
   await keep.press("Escape");
   await expect(r.locator("details>summary").last()).toBeFocused();
 });
+test("a focused Run stays reachable through live expiry and fresh review without dispatch", async ({ page }) => {
+  const state = await setup(page);
+  let sample = 0;
+  await page.route("**/api/playlist/alice-mix/live-context", async (route) => {
+    const context = fixtureReview("alice-mix", route.request().postDataJSON());
+    if (context.kind !== "shuffle") throw Error("Expected shuffle");
+    if (++sample === 1) {
+      context.action.order.expires_at = new Date(Date.now() + 3000).toISOString();
+      context.action.order.occurrence_only = true;
+    }
+    await route.fulfill({ json: { success: true, context } });
+  });
+  const card = await actions(page);
+  await card.getByRole("button", { name: "Shuffle now Evening rotation", exact: true }).click();
+  const panel = page.locator(".sh-task-panel:visible");
+  const run = panel.getByRole("button", { name: "Run shuffle", exact: true });
+  await run.focus();
+  await expect(panel).toContainText("no new Undo step");
+  const again = panel.getByRole("button", { name: "Review again" });
+  await expect(again).toBeFocused({ timeout: 8000 });
+  await again.press("Enter");
+  await expect(run).toBeFocused();
+  expect(commands(state.calls)).toHaveLength(0);
+});
+
 test("unchanged and expired samples cannot dispatch and allow a new review", async ({ page }) => {
   const state = await setup(page);
   let samples = 0;
@@ -315,6 +340,31 @@ test("fresh review cancels with no write and restores trigger; duplicate Run dis
     page.getByText("The playlist change was verified.", { exact: true }),
   ).toBeVisible();
   expect(commands(state.calls)).toHaveLength(1);
+});
+test("a retired login retains the unknown key and offers Activity instead of another retry", async ({ page }) => {
+  const state = await setup(page, "library-unknown");
+  const panel = await review(page);
+  await panel.getByRole("button", { name: "Run shuffle", exact: true }).click();
+  const retry = panel.getByRole("button", { name: "Retry this exact request" });
+  await expect(retry).toBeVisible();
+  const [sent] = commands(state.calls);
+  let attempts = 0;
+  await page.route("**/api/shuffle/alice-mix", (route) => {
+    attempts++;
+    return route.fulfill({
+      status: 409,
+      json: {
+        success: false, category: "error", message: "Check Activity.",
+        retryable: false, error_code: "shuffle_scope_changed",
+      },
+    });
+  });
+  await retry.click();
+  await expect(panel.getByRole("link", { name: "Check Activity" })).toHaveAttribute("href", "/activity");
+  await expect(panel).toContainText("result remains unknown");
+  await expect(panel).toContainText(sent!.key!);
+  await expect(retry).toHaveCount(0);
+  expect(attempts).toBe(1);
 });
 test("lost admission blocks random writes; explicit exact retry reuses frozen options/key and recovers one operation", async ({
   page,

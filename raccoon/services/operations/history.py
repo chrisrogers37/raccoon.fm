@@ -13,6 +13,7 @@ Retention must exclude ``protected_operation_ids`` from deletion; the most recen
 receipt (including a clear) is the durable history record, not a UI acknowledgement.
 """
 
+import hmac
 import re
 import secrets
 from contextlib import nullcontext
@@ -38,7 +39,17 @@ def get_history_scope(session):
     """Create one opaque server-side session scope without copying authentication."""
     scope = session.get(HISTORY_SCOPE_KEY)
     if not isinstance(scope, str) or not _SCOPE.fullmatch(scope):
-        scope = secrets.token_urlsafe(32)
+        # An exact confirmation can be the first request for this history.
+        # Its response cannot write back the login (logout may race it).
+        # Concurrent first requests for the same server-issued login must
+        # therefore agree on the scope without persisting the session ID.
+        sid = getattr(session, "sid", None)
+        if sid:
+            from raccoon.services import signed_digest
+
+            scope = hmac.digest(signed_digest.key("history.browser.v1"), sid.encode(), "sha256").hex()
+        else:
+            scope = secrets.token_urlsafe(32)
         session[HISTORY_SCOPE_KEY] = scope
     return scope
 

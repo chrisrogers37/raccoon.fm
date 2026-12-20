@@ -171,6 +171,29 @@ test("unknown admission blocks new work; explicit retry reuses exact frozen body
   assert.equal(t.c.getSnapshot().receipts.get(id).operationId, 1);
   assert.equal(t.c.blocked(), false);
 });
+test("a rotated login preserves the uncertain shuffle, stops retry and guards only that playlist", async () => {
+  let calls = 0;
+  const t = setup(async () => {
+    if (++calls === 1) throw Error("reply lost");
+    return Response.json({
+      success: false, category: "error", message: "Check Activity.", retryable: false,
+      error_code: "shuffle_scope_changed",
+    }, { status: 409 });
+  });
+  await t.c.load();
+  const id = await t.c.begin("alice-mix", "shuffle");
+  await wait();
+  await t.c.dispatch(id);
+  await t.c.dispatch(id, true);
+  const receipt = t.c.getSnapshot().receipts.get(id);
+  assert.equal(receipt.status, "unknown");
+  assert.equal(receipt.key, "b".repeat(64));
+  assert.match(receipt.error, /Activity/);
+  assert.equal(t.c.blocked("alice-mix"), true);
+  assert.equal(t.c.blocked("other"), false);
+  await t.c.dispatch(id, true);
+  assert.equal(calls, 2);
+});
 test("only proven non-admission after expiry releases a lost shuffle request", async () => {
   let attempts = 0;
   const t = setup(async () => {
