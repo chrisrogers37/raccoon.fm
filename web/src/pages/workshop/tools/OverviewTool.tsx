@@ -1,0 +1,224 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Button } from "../../../components/ui/controls";
+import { summarizeDraft } from "../core/composition";
+import { artistLine } from "../core/occurrences";
+import { useWorkshop, type WorkshopToolContext } from "../workspace";
+import type { OverviewSection, OverviewView } from "./overview-view";
+import "./overview.css";
+
+const pageSize = 3;
+const initialView: OverviewView = {
+  section: null,
+  group: null,
+  cursor: null,
+  groupPage: 0,
+  minimumRun: 3,
+};
+const sections = [
+  { id: "artists", label: "First artist names", empty: "No first artist names are known." },
+  { id: "repeats", label: "Repeated songs", empty: "No repeated songs in this draft." },
+  { id: "runs", label: "Artist runs", empty: "No runs at this minimum length." },
+] as const;
+
+function positionLabel(count: number) {
+  return `${count} ${count === 1 ? "track" : "tracks"}`;
+}
+
+export function OverviewTool({ controller, overview }: WorkshopToolContext) {
+  const { working, locks } = useWorkshop(controller);
+  const summary = useMemo(() => summarizeDraft(working), [working]);
+  const [view, setView] = useState(overview?.resume ?? initialView);
+  const resumeButton = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!overview?.resume) return;
+    const frame = requestAnimationFrame(() => {
+      const button = resumeButton.current;
+      const panel = button?.closest(".sh-task-panel");
+      if (!button || !panel || panel.matches("[hidden],[inert]")) return;
+      if (document.activeElement === panel.querySelector("h2"))
+        button.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [overview]);
+
+  const groups = useMemo(() => ({
+    artists: summary.artists.map(({ id, name, positions }) => ({
+      id, name, positions, count: positions.length,
+      label: positionLabel(positions.length),
+    })),
+    repeats: summary.repeats.map((positions) => {
+      const { uri, track } = working[positions[0]! - 1]!;
+      return {
+        id: uri, name: track.name, positions, count: positions.length,
+        label: `${positions.length} copies · First at #${positions[0]}`,
+      };
+    }),
+    runs: summary.runs.flatMap(({ artist, start, end }) => {
+      const count = end - start + 1;
+      return count < view.minimumRun ? [] : [{
+        id: working[start - 1]!.key, name: artist, start, count,
+        label: `Tracks ${start}–${end}`,
+      }];
+    }),
+  }), [summary, working, view.minimumRun]);
+
+  function openSection(section: OverviewSection) {
+    setView({
+      ...view,
+      section: view.section === section ? null : section,
+      group: null,
+      cursor: null,
+      groupPage: 0,
+    });
+  }
+
+  if (!working.length) return <p>This draft is empty.</p>;
+
+  return (
+    <div className="sh-overview">
+      <div>
+        <p>
+          First artist on <strong>{summary.known} of {positionLabel(working.length)}</strong>
+          {" · "}{working.length - summary.known} unknown
+        </p>
+        <p className="sh-text-muted">Availability wasn’t checked.</p>
+      </div>
+      {sections.map(({ id, label, empty }) => {
+        const entries = groups[id];
+        const openIndex = entries.findIndex((group) => group.id === view.group);
+        const page = openIndex < 0
+          ? Math.min(view.groupPage, Math.max(0, Math.ceil(entries.length / pageSize) - 1))
+          : Math.floor(openIndex / pageSize);
+        return (
+          <section key={id} aria-label={label}>
+            <h3>
+              <Button
+                variant="secondary"
+                className="sh-overview-toggle"
+                aria-expanded={view.section === id}
+                onClick={() => openSection(id)}
+              >
+                {label} · {entries.length}
+              </Button>
+            </h3>
+            {view.section === id && (
+              <div className="sh-overview-section">
+                {id === "artists" && (
+                  <p className="sh-text-muted">Counts use the first listed artist name. Different artists can share a name.</p>
+                )}
+                {id === "repeats" && (
+                  <p className="sh-text-muted">Copies share the same Spotify track and can be intentional.</p>
+                )}
+                {id === "runs" && (
+                  <label className="sh-overview-filter">
+                    Minimum tracks in a row
+                    <select
+                      value={view.minimumRun}
+                      onChange={(event) => setView({
+                        ...view, minimumRun: Number(event.currentTarget.value),
+                        group: null, cursor: null, groupPage: 0,
+                      })}
+                    >
+                      <option>2</option>
+                      <option>3</option>
+                      <option>4</option>
+                    </select>
+                  </label>
+                )}
+                {!entries.length && <p>{empty}</p>}
+                {entries.slice(page * pageSize, (page + 1) * pageSize).map((group) => {
+                  const expanded = view.group === group.id;
+                  const positionAt = (index: number) => "positions" in group
+                    ? group.positions[index]!
+                    : group.start + index;
+                  let cursor = 0;
+                  if (expanded && view.cursor) {
+                    const position = working.findIndex((row) => row.key === view.cursor) + 1;
+                    const index = "positions" in group
+                      ? group.positions.indexOf(position)
+                      : position - group.start;
+                    if (index >= 0 && index < group.count) cursor = index;
+                  }
+                  const position = positionAt(cursor);
+                  const row = working[position - 1]!;
+                  const { track } = row;
+                  const moveCursor = (index: number) => setView({
+                    ...view, cursor: working[positionAt(index) - 1]!.key,
+                  });
+                  return (
+                    <div className="sh-overview-group" key={group.id}>
+                      <Button
+                        variant="secondary"
+                        className="sh-overview-toggle"
+                        aria-expanded={expanded}
+                        onClick={() => setView({
+                          ...view, group: expanded ? null : group.id, cursor: null, groupPage: page,
+                        })}
+                      >
+                        {group.name} · {group.label}
+                      </Button>
+                      {expanded && (
+                        <div className="sh-overview-detail">
+                          <p aria-live="polite">
+                            <strong>#{position} · {track.name}</strong>
+                            <br />
+                            {artistLine(track)}
+                            <br />
+                            {track.added_at && Number.isFinite(Date.parse(track.added_at))
+                              ? `Added ${track.added_at.slice(0, 10)}`
+                              : "Date added unknown"}
+                            {locks[row.key] && " · Held"}
+                            <br />
+                            {working[position - 2] ? `After ${working[position - 2]!.track.name}` : "Start of draft"}
+                            {" · "}
+                            {working[position] ? `Before ${working[position]!.track.name}` : "End of draft"}
+                          </p>
+                          <Button
+                            ref={resumeButton}
+                            variant="secondary"
+                            onClick={() => void overview?.showOccurrence(row.key, {
+                              ...view, cursor: row.key, groupPage: page,
+                            })}
+                          >
+                            Show track #{position} in draft
+                          </Button>
+                          {group.count > 1 && (
+                            <div className="sh-overview-controls">
+                              <Button variant="secondary" disabled={cursor === 0} onClick={() => moveCursor(cursor - 1)}>
+                                Previous track
+                              </Button>
+                              <span>{cursor + 1} of {group.count}</span>
+                              <Button variant="secondary" disabled={cursor + 1 === group.count} onClick={() => moveCursor(cursor + 1)}>
+                                Next track
+                              </Button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+                {entries.length > pageSize && (
+                  <div className="sh-overview-controls">
+                    <Button variant="secondary" disabled={page === 0} onClick={() => setView({
+                      ...view, groupPage: page - 1, group: null, cursor: null,
+                    })}>
+                      Previous groups
+                    </Button>
+                    <span aria-live="polite">{page * pageSize + 1}–{Math.min((page + 1) * pageSize, entries.length)} of {entries.length}</span>
+                    <Button variant="secondary" disabled={(page + 1) * pageSize >= entries.length} onClick={() => setView({
+                      ...view, groupPage: page + 1, group: null, cursor: null,
+                    })}>
+                      Next groups
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+        );
+      })}
+    </div>
+  );
+}

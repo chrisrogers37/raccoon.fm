@@ -2,6 +2,7 @@ import { createContext, useContext, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import type { WorkshopController } from "./core/controller";
 import type { Occurrence, ReviewedAction, ToolId } from "./core/types";
+import type { OverviewView } from "./tools/overview-view";
 export interface WorkshopToolContext {
   controller: WorkshopController;
   openReview: (review: ReviewedAction) => void;
@@ -13,6 +14,10 @@ export interface WorkshopToolContext {
     mode?: "push" | "replace",
   ) => void;
   fallback: HTMLElement | null;
+  overview?: {
+    resume: OverviewView | null;
+    showOccurrence: (key: string, view: OverviewView) => Promise<void>;
+  };
 }
 export interface WorkshopTool {
   id: ToolId;

@@ -1845,3 +1845,79 @@ for (const view of ["range", "selection count"]) {
     expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
   });
 }
+
+test("Playlist overview finds exact copies, preserves Find and selection, and makes no API calls", async ({ page }) => {
+  if (page.viewportSize()!.width > 600)
+    await page.setViewportSize({ width: 1320, height: 720 });
+  const calls = await start(page, "workshop-overview");
+  const rows = page.locator("[data-occurrence]");
+  const keys = () =>
+    rows.evaluateAll((list) => list.map((row) => row.getAttribute("data-occurrence")));
+  await expect(rows).toHaveCount(555);
+  const before = await keys();
+  const search = page.getByRole("searchbox");
+  await search.fill("#312");
+  await page.getByRole("button", { name: "Select tracks" }).click();
+  const check = rows.first().getByRole("checkbox");
+  await check.check();
+  const initialCalls = [...calls];
+  const tools = page.getByRole("button", { name: "Playlist tools" });
+  const panel = page.getByRole("region", { name: "Playlist overview" });
+  await expect(panel).toHaveCount(0);
+  await tools.click();
+  await page.getByRole("button", { name: "Playlist overview", exact: true }).click();
+  await expect(panel).toContainText("First artist on 553 of 555 tracks · 2 unknown");
+  await expect(panel).toContainText("Availability wasn’t checked");
+  await panel.getByRole("button", { name: /^First artist names/ }).click();
+  await expect(panel.getByRole("region", { name: "First artist names" }).getByRole("button", { name: /· \d+ tracks?$/ })).toHaveCount(3);
+  await panel.getByRole("button", { name: "Next groups" }).click();
+  await expect(panel).toContainText("4–6 of");
+  await panel.getByRole("button", { name: "Artist runs · 1" }).click();
+  await panel.getByRole("button", { name: "Lumen · Tracks 248–250" }).click();
+  await expect(panel).toContainText("#248 ·");
+  await panel.getByRole("button", { name: "Repeated songs · 1" }).click();
+  await panel.getByRole("button", { name: /First Light · 2 copies/ }).click();
+  for (const [position, neighbor] of [[41, "Dawn"], [418, "Reprise"]] as const) {
+    await expect(panel).toContainText(`After ${neighbor}`);
+    const jump = panel.getByRole("button", { name: `Show track #${position} in draft`, exact: true });
+    await jump.press("Enter");
+    await expect(rows.nth(position - 1).locator("[data-row-actions]")).toBeFocused();
+    await expect(rows.nth(position - 2)).toBeInViewport({ ratio: 1 });
+    await expect(rows.nth(position)).toBeInViewport({ ratio: 1 });
+    await expect(search).toHaveValue("#312");
+    await expect(rows.nth(311)).toHaveAttribute("aria-current", "true");
+    await expect(check).toBeChecked();
+    await page.getByRole("button", { name: "Back to overview" }).click();
+    await expect(jump).toBeFocused();
+    if (position === 41) await panel.getByRole("button", { name: "Next track" }).click();
+  }
+  await panel.getByRole("button", { name: "Close", exact: true }).click();
+  expect(await keys()).toEqual(before);
+  await expect(page.getByText("No unsaved changes")).toBeVisible();
+  expect(calls).toEqual(initialCalls);
+});
+
+test("Playlist overview follows a run through a local move and Undo", async ({ page }) => {
+  const calls = await start(page, "workshop-overview");
+  const rows = page.locator("[data-occurrence]");
+  const tools = page.getByRole("button", { name: "Playlist tools" });
+  const panel = page.getByRole("region", { name: "Playlist overview" });
+  const initialCalls = [...calls];
+  await tools.click();
+  await page.getByRole("button", { name: "Playlist overview", exact: true }).click();
+  await panel.getByRole("button", { name: "Artist runs · 1" }).click();
+  await panel.getByRole("button", { name: "Lumen · Tracks 248–250" }).click();
+  await panel.getByRole("button", { name: "Next track" }).click();
+  await panel.getByRole("button", { name: "Show track #249 in draft" }).click();
+  await rows.nth(248).locator("[data-row-actions]").click();
+  await page.getByRole("spinbutton", { name: "Move to position" }).fill("260");
+  await page.getByRole("button", { name: "Move", exact: true }).click();
+  await page.getByRole("button", { name: "Back to overview" }).click();
+  await expect(panel.getByRole("button", { name: "Artist runs · 0" })).toBeVisible();
+  await panel.getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("button", { name: "Undo move", exact: true }).click();
+  await page.getByRole("button", { name: "Back to overview" }).click();
+  await expect(panel.getByRole("button", { name: "Lumen · Tracks 248–250" })).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Show track #249 in draft" })).toBeFocused();
+  expect(calls).toEqual(initialCalls);
+});

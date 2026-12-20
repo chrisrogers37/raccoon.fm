@@ -1,0 +1,56 @@
+.sh-overview,
+.sh-overview-section,
+.sh-overview-group,
+.sh-overview-detail {
+  display: grid;
+  gap: .5rem;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.sh-overview h3 {
+  margin: 0;
+}
+
+.sh-overview .sh-overview-toggle {
+  inline-size: 100%;
+  justify-content: start;
+  text-align: start;
+  white-space: normal;
+}
+
+.sh-overview-section {
+  padding: .5rem 0 .75rem;
+}
+
+.sh-overview-detail {
+  padding: .5rem;
+}
+
+.sh-overview-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: .375rem;
+}
+
+.sh-overview-controls button {
+  min-inline-size: 44px;
+  padding-inline: .5rem;
+  white-space: normal;
+}
+
+
+.sh-overview-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+}
+
+.sh-overview-filter select {
+  min-block-size: 44px;
+  min-inline-size: 44px;
+  color: inherit;
+  background: var(--sh-surface);
+}
