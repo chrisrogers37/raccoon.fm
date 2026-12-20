@@ -1,8 +1,9 @@
-"""Two decisions on one saved Friday routine through each HTTP surface against the disposable harness."""
+"""Two decisions on one saved Friday routine per client, verified in the browser and disposable worker."""
 
 from datetime import datetime
 
 import pytest
+from playwright.sync_api import expect
 
 from tests.e2e.conftest import APP
 from tests.e2e.test_activity_incident_journey import writes
@@ -16,8 +17,20 @@ from tests.e2e.test_queued_routine_operations import _execution, _executions
 from tests.routine_flow import create_routine
 
 
+@pytest.fixture
+def friday_page(browser, alice):
+    view = Visit(browser, "desktop")
+    try:
+        view.context.add_cookies([{"name": c.name, "value": c.value, "url": APP} for c in alice.http.cookies])
+        view.page.set_default_timeout(15000)
+        yield view.page
+        assert not view.problems
+    finally:
+        view.close()
+
+
 @pytest.mark.parametrize("surface", ["web", "cli", "mcp"])
-def test_saved_friday_run_keeps_registration(alice, fake, owner, surface, record_property):
+def test_saved_friday_run_keeps_registration(alice, fake, owner, surface, friday_page, record_property):
     timing = weekly()
     tracks = _dated(alice)
     assert tracks[1][0] == tracks[6][0] and tracks[1][1] != tracks[6][1]
@@ -46,7 +59,10 @@ def test_saved_friday_run_keeps_registration(alice, fake, owner, surface, record
         ):
             before, previous, mutations = _dated(alice), _executions(), writes(fake)
             path = f"/api/schedules/{sid}/run"
-            web = alice.ok("get", path + "-context", headers={"X-Run-Review-Version": "2"})["context"]
+            if surface == "web":
+                web = _open_review(friday_page, sid, path, mapping)
+            else:
+                web = alice.ok("get", path + "-context", headers={"X-Run-Review-Version": "2"})["context"]
             args = {"routine_ref": saved["routine_ref"], "expected_revision": saved["revision"]}
             preview = owner.mcp("routine run", **args)
             local = owner.cli("routine run", **args)
@@ -58,7 +74,7 @@ def test_saved_friday_run_keeps_registration(alice, fake, owner, surface, record
             assert preview["revision"] == saved["revision"] and preview["next_run_at"] == saved["next_run_at"]
             assert _executions() == previous and _dated(alice) == before and writes(fake) == mutations
 
-            decision = _confirm(alice, owner, path, method, web, local, preview)
+            decision = _confirm(alice, owner, path, friday_page, web, local, preview)
             operation_id, = _executions().keys() - previous.keys()
             finished = alice.wait_operation(f"/api/operations/{operation_id}", operation_id)
             assert finished["state"] == "succeeded"
@@ -81,6 +97,7 @@ def test_saved_friday_run_keeps_registration(alice, fake, owner, surface, record
             assert latest == browser_history[0] and latest["id"] == operation_id
             assert latest["operation_available"] and latest["triggered_by"] == "manual"
             _check_activity(alice, owner.run, owner.call, run, operation_id, len(history))
+            _rendered_result(friday_page, surface, sid, operation_id, len(history))
             assert _registration(sid) == timer
             assert owner.mcp("routine get", routine_ref=saved["routine_ref"]) == saved
         for key in ("R07", "R04", "R05", "A01", "A02", "A03", "A04", "A05"):
@@ -117,15 +134,56 @@ def _discover(alice, owner, timing, sid):
         alice.delete_routine(other)
 
 
-def _confirm(alice, owner, path, method, web, local, remote):
+def _open_review(page, sid, path, mapping):
+    page.goto(APP + "/routines")
+    with page.expect_response(APP + path + "-context") as review:
+        page.locator(f"#routine-{sid}").get_by_role("button", name="Run now", exact=True).click()
+    panel = page.get_by_role("region", name="One-time run", exact=True)
+    expect(panel).to_contain_text("Schedule stays enabled")
+    expect(panel).to_contain_text("Keep pinned position 2.")
+    expect(panel).to_contain_text("Review expires")
+    if mapping:
+        panel.get_by_text("Proposed order by original position", exact=True).click()
+        expect(panel.get_by_text(", ".join(map(str, mapping)), exact=True)).to_be_visible()
+    else:
+        expect(panel).to_contain_text("Already in order.")
+    return review.value.json()["context"]
+
+
+def _rendered_result(page, surface, sid, operation_id, count):
+    if surface == "web":
+        heading = page.get_by_role("heading", name=f"Operation #{operation_id} · succeeded", exact=True)
+        expect(heading.first).to_be_visible(timeout=15000)
+    page.goto(APP + "/routines")
+    card = page.locator(f"#routine-{sid}")
+    card.get_by_role("button", name="History", exact=True).click()
+    rows = card.locator(".sh-routine-history-row")
+    expect(rows).to_have_count(count)
+    expect(rows.first).to_contain_text(f"Run #{operation_id} · success")
+    expect(rows.first).to_contain_text("Manual action")
+    action = f"View operation #{operation_id}"
+    expect(rows.first.get_by_role("button", name=action, exact=True)).to_be_visible()
+    page.goto(f"{APP}/activity?execution_id={operation_id}")
+    result = page.locator(f"#selected-run-{operation_id}")
+    expect(result).to_contain_text("Manual action")
+    expect(result.get_by_role("button", name=action, exact=True)).to_be_visible()
+
+
+def _confirm(alice, owner, path, page, web, local, remote):
     if owner.surface == "web":
+        with page.expect_response(APP + path) as captured:
+            page.get_by_role("button", name="Run reviewed routine", exact=True).click()
+        admission = captured.value
+        assert admission.status == 202 and admission.request.method == "POST"
+        first = admission.json()["operation_id"]
+        body = admission.request.post_data_json
+        key = admission.request.headers["idempotency-key"]
+        assert key and body["reviewed_scope"] == web["review_binding"]["scope"]
+
         def submit():
-            response = alice.post(path, headers={"Idempotency-Key": f"friday-{method}"},
-                                  json={"reviewed_scope": web["review_binding"]["scope"]})
+            response = alice.post(path, headers={"Idempotency-Key": key}, json=body)
             assert response.status_code == 202
             return response.json()["operation_id"]
-
-        first = submit()
     else:
         preview = local if owner.surface == "cli" else remote
         first = owner.apply(preview, queued=True)
