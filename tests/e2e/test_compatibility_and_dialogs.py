@@ -130,10 +130,10 @@ def _row_actions(page, uri=None):
 
 
 def _remove_row(page, index=0):
+    from tests.e2e.test_playlist_workspace import _remove_row as remove_row
+
     _close_all_panels(page)
-    row = page.locator(".sh-workshop-track").nth(index)
-    row.locator("[data-row-actions]").click()
-    page.locator("#workshop-selection").get_by_role("button", name="Remove from draft", exact=True).click()
+    remove_row(page, index)
 
 
 def _described(locator):

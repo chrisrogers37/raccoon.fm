@@ -75,10 +75,13 @@ def _open_inbox(page):
     _open_tool(page, "Inbox")
 
 
-def _remove_row(page, index=0):
+def _remove_row(page, index=0, *, wait_for_removal=True):
     row = _rows(page).nth(index)
+    key = row.get_attribute("data-occurrence")
     row.get_by_role("button", name=re.compile("^Actions for ")).click()
     page.locator("#workshop-selection").get_by_role("button", name="Remove from draft", exact=True).click()
+    if wait_for_removal:
+        expect(page.locator(f'[data-occurrence="{key}"]')).to_have_count(0)
 
 
 def _preview(page):
