@@ -1300,11 +1300,14 @@ test("missing or contradictory pair facts never authorize removal", async () => 
 });
 
 test("a re-pair, rename, settings change, unlink or failed confirmation read preserves the whole draft", async () => {
-  for (const changed of [
-    () => paired({ id: 99 }), () => paired({ archive_playlist_id: "other" }),
-    () => paired({ archive_playlist_name: "Renamed" }),
-    () => paired({ auto_archive_on_remove: false }), unlinked,
-    () => Promise.reject(Error("offline")),
+  const changedLink = "The linked Archive or its settings changed. Review the song again.";
+  for (const [changed, reason] of [
+    [() => paired({ id: 99 }), changedLink],
+    [() => paired({ archive_playlist_id: "other" }), changedLink],
+    [() => paired({ archive_playlist_name: "Renamed" }), changedLink],
+    [() => paired({ auto_archive_on_remove: false }), changedLink],
+    [unlinked, changedLink],
+    [() => Promise.reject(Error("offline")), "Check the Archive settings before removing this song."],
   ]) {
     let load = paired;
     const h = await harness((path) => path.endsWith("/pair") ? load() : null);
@@ -1312,10 +1315,12 @@ test("a re-pair, rename, settings change, unlink or failed confirmation read pre
     assert.equal(await h.t.stagePending([7]), true);
     const before = h.c.getSnapshot().working;
     const staging = h.t.snapshot();
-    await assert.rejects(h.c.requestRemoval(before[1].key, async () => {
+    await assert.rejects(h.c.requestRemoval(before[1].key, async (choice) => {
+      assert.equal(choice.eligible, true);
+      assert.equal(choice.automatic, true);
       load = changed;
       return "archive";
-    }), /Archive/);
+    }), { message: reason });
     assert.deepEqual(h.c.getSnapshot().working, before);
     assert.deepEqual(h.t.snapshot(), staging);
     assert.ok(h.calls.every(({ init }) => init.method === "GET"));
@@ -1881,11 +1886,14 @@ for (const { label, options, message, actions } of overlappingCases) {
       const { c, t, find } = h;
       const original = c.getSnapshot().working;
       assert.equal(c.moveOccurrence(original[0].key, 2), true);
+      let archiveBeforeMove;
       if (second.startsWith("Archive")) {
         const staged = options.noCollection ? await h.select() : await t.stagePending([find.id]);
         assert.equal(staged, true);
       } else {
         assert.equal(await t.stageArchive(true), true);
+        archiveBeforeMove = c.getSnapshot().working;
+        assert.equal(c.moveOccurrence(archiveBeforeMove[0].key, 2), true);
       }
       const before = c.getSnapshot();
       const canUndo = c.canUndoOrder();
@@ -1908,6 +1916,13 @@ for (const { label, options, message, actions } of overlappingCases) {
         assert.deepEqual(t.snapshot(), []);
         assert.deepEqual(c.getSnapshot().working.map((row) => row.key),
           [original[1].key, original[0].key, original[2].key]);
+        assert.equal(c.undoOrder(), true);
+        assert.deepEqual(c.getSnapshot().working, original);
+      } else {
+        assert.equal(canUndo, true);
+        assert.equal(c.undoOrder(), true);
+        assert.deepEqual(c.getSnapshot().working, archiveBeforeMove);
+        assert.deepEqual(t.snapshot(), before.staging);
       }
       assert.ok(h.calls.every(({ init }) => init.method === "GET"));
     });
@@ -2023,6 +2038,56 @@ test("an ambiguous collection, relink, duplicate URI or failed read refuses the 
   live.rows[2].track_uri = uri(1);
   await t.loadPending();
   assert.equal(pick(), null);
+});
+
+test("a relink discovered during confirmation updates only the pristine Tracks per run field", async () => {
+  for (const typed of [undefined, "3", "1", ""]) {
+    const { c, t, live, pick, writes } = await selectionHarness();
+    assert.equal(t.getSnapshot().dripInput, "1");
+    if (typed !== undefined) t.setDripInput(typed);
+    const review = pick();
+    live.link = { ...live.link, id: live.link.id + 1, drip_count: 2 };
+    assert.equal(await t.confirmSelection(review), false);
+    assert.match(t.getSnapshot().error, /linked collection changed/);
+    assert.equal(t.getSnapshot().status.value.raid_link.drip_count, 2);
+    assert.equal(t.getSnapshot().dripInput, typed ?? "2");
+    live.link = { ...live.link, drip_count: 4 };
+    await t.loadStatus();
+    assert.equal(t.getSnapshot().dripInput, typed ?? "4");
+    assert.equal(t.getSnapshot().pendingSelection.length, 7);
+    assert.equal(c.hasDraft(), false);
+    assert.deepEqual(writes(), []);
+  }
+});
+
+test("an unchanged Inbox refresh preserves release Undo and Redo while a different staged find stays missing", async () => {
+  const { c, t, live, pick, writes } = await selectionHarness();
+  assert.equal(await t.confirmSelection(pick()), true);
+  const working = c.getSnapshot().working;
+  const original = t.snapshot();
+  const returning = live.rows.find((row) => row.id === 7);
+  live.rows = live.rows.filter((row) => row.id !== 5 && row.id !== 7);
+  await t.loadPending();
+  assert.deepEqual(t.getSnapshot().missingPending, [5, 7]);
+  assert.equal(t.releasePending(5), true);
+  const reduced = t.snapshot();
+  const revision = c.getSnapshot().configRevision;
+  await t.loadPending();
+  assert.deepEqual(t.getSnapshot().missingPending, [7]);
+  assert.equal(c.getSnapshot().configRevision, revision);
+  assert.equal(c.undoOrder(), true);
+  assert.deepEqual(t.snapshot(), original);
+  assert.deepEqual(t.getSnapshot().missingPending, [5, 7]);
+  assert.equal(c.redoOrder(), true);
+  assert.deepEqual(t.snapshot(), reduced);
+  assert.equal(c.getSnapshot().working, working);
+  live.rows.push(returning);
+  await t.loadPending();
+  assert.equal(c.getSnapshot().configRevision, revision + 1);
+  assert.deepEqual(t.getSnapshot().missingPending, []);
+  assert.equal(c.undoOrder(), false);
+  assert.deepEqual(t.snapshot(), reduced);
+  assert.deepEqual(writes(), []);
 });
 
 test("a missing unsent ID blocks old and new save reviews until explicitly released, with Undo", async () => {
