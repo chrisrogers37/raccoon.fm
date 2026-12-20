@@ -274,6 +274,8 @@ def workshop_current_state(playlist_id, api=None, workspace=None):
     result = WorkshopCommitService(api).read_current(playlist_id, workspace)
     data = result.to_dict()
     if result.http_status == 200 and "X-Spotify-Grant-Scope" in request.headers:
+        if proof_read_scope_changed(workspace):
+            return proof_read_scope_error()
         pending = pending_source_save(db.session, workspace, playlist_id)
         data["recovery_blocked"] = bool(pending) or OperationRepository().workshop_recovery_blocked(
             workspace.id, playlist_id,

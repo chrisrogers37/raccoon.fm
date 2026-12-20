@@ -506,3 +506,36 @@ test("10,000 rows fit one bounded record and preserve the selected copy in a fre
   assert.equal(sources.length, 10_000);
   assert.deepEqual(sources.slice(0, 3), [1, 0, 9987]);
 });
+
+test("a save fence survives tab close, protects the earlier order, and settles only its exact revision", async t => {
+  const context = await isolated(t);
+  const a = await tab(context, {}, 3);
+  const empty = await optIn(a);
+  const { version: saved } = await a.evaluate(v => write(v), empty);
+  const { version: incomplete } = await a.evaluate(v => store.markIncomplete("fixture-target", v), saved);
+  const proof = { key: "fixture-request-id", digest: "f".repeat(64) };
+  const marked = await a.evaluate(({ incomplete, proof }) =>
+    store.fence("fixture-target", incomplete, proof), { incomplete, proof });
+  assert.equal(marked.kind, "committed");
+  await a.close();
+
+  const b = await tab(context, {}, 3);
+  const entry = await b.evaluate(() => read(undefined, "different-spotify-snapshot"));
+  assert.deepEqual(entry, { kind: "submission", version: marked.version, submission: proof });
+  const refused = await b.evaluate(async ({ entry, incomplete }) => [
+    await store.deleteNow("fixture-target", entry.version),
+    await store.resolveSubmission("fixture-target", incomplete, true),
+    await store.resolveSubmission("fixture-target", entry.version, false),
+  ], { entry, incomplete });
+  assert.deepEqual(refused.slice(0, 2), [{ kind: "conflict" }, { kind: "conflict" }]);
+  assert.equal(refused[2].kind, "committed");
+  const earlier = await b.evaluate(() => inspect());
+  assert.equal(earlier.coverage, "incomplete");
+  assert.deepEqual(earlier.sources, [1, 0, 2]);
+  const settled = await b.evaluate(async ({ earlier, proof }) => {
+    const fenced = await store.fence("fixture-target", earlier.version, proof);
+    return store.resolveSubmission("fixture-target", fenced.version, true);
+  }, { earlier, proof });
+  assert.equal(settled.kind, "committed");
+  assert.equal((await b.evaluate(() => inspect())).kind, "empty");
+});

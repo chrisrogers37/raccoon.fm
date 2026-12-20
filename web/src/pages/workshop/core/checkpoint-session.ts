@@ -17,16 +17,18 @@ const checking: View = { mode: "checking" };
 export const sameCheckpoint = (a: CheckpointVersion, b: CheckpointVersion) =>
   a.activation === b.activation && a.playlist === b.playlist && a.revision === b.revision;
 
-export function createCheckpointSession(playlist: string, state: () => WorkshopState) {
+export function createCheckpointSession(playlist: string, state: () => WorkshopState, dirty: () => boolean) {
   const listeners = new Set<() => void>();
   let view = checking;
   let store: Store | null = null;
   let version: CheckpointVersion | null = null;
   let ownsVersion = false;
+  let enabled = false;
   let retained = false;
   let incomplete = false;
   let replaceEarlier = false;
   let queue = Promise.resolve();
+  let editTicket = 0;
   let submission: { key: string; version: CheckpointVersion } | null = null;
 
   const set = (next: View) => {
@@ -72,12 +74,22 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
         warn("Browser storage is unavailable. Keep this tab open to retain your edits.");
         return;
       }
+      enabled = true;
       const entry = await read(active);
       if (store !== active) return;
       if (!("version" in entry)) {
         warn("The saved browser order could not be checked. Check it again before saving.");
         return;
       }
+      if (version && !sameCheckpoint(version, entry.version) && dirty()) {
+        ownsVersion = false;
+        retained = entry.kind !== "empty";
+        version = entry.version;
+        set({ mode: entry.kind === "submission" ? "review" : "warning", entry,
+          message: "Another tab changed the browser draft. Your current edits are still in this tab." });
+        return;
+      }
+      if (entry.kind === "empty" && !ownsVersion && dirty() && version) return;
       if (ownsVersion && version && sameCheckpoint(version, entry.version)) {
         if (submission || entry.kind === "submission") set({ mode: "review", entry });
         else if (incomplete) warn("Only the earlier order is kept. Source changes stay in this tab.");
@@ -106,6 +118,7 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
     const active = store;
     if (!active || !version || !ownsVersion || view.mode === "review") return;
     const { baseline, working, baselineSnapshotId, staging, revision, sourceError } = state();
+    const ticket = ++editTicket;
     const mixed = unsupported || !!sourceError || staging.length > 0;
     const focusSlot = key === undefined ? -1 : working.findIndex(row => row.key === key);
     if (mixed) warn("Only the earlier order can be kept. Inbox and Archive changes stay in this tab.");
@@ -124,7 +137,7 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
         retained = !clean || mixed;
         incomplete = mixed;
         replaceEarlier = false;
-        if (store !== active) return;
+        if (store !== active || (!mixed && ticket !== editTicket)) return;
         if (mixed) warn("Only the earlier order can be kept. Inbox and Archive changes stay in this tab.");
         else if (clean) set({ mode: "ready" });
         else set({ mode: "kept", covered: revision });
@@ -136,7 +149,7 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
           version = marked.version;
           retained = incomplete = true;
           replaceEarlier = false;
-          warn("These tracks could not be kept. The earlier browser order is preserved.");
+          if (store === active) warn("These tracks could not be kept. The earlier browser order is preserved.");
           return;
         }
       }
@@ -189,10 +202,15 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
   async function fence(key: string, body: unknown, valid: () => boolean) {
     return afterWrites(async () => {
       if (!valid()) return false;
-      if (view.mode === "off") return true;
+      // Recovery is optional. An unavailable adapter cannot block a normal
+      // save unless this editor has positively observed browser consent.
+      if (!enabled) return true;
       const active = store;
       if (!active || !version || !ownsVersion || submission) return false;
-      if (!retained) return true;
+      if (!retained) {
+        const latest = await read(active);
+        return valid() && active === store && latest.kind === "empty" && sameCheckpoint(version, latest.version);
+      }
       const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(body)));
       if (!valid() || active !== store) return false;
       const digest = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
@@ -228,7 +246,7 @@ export function createCheckpointSession(playlist: string, state: () => WorkshopS
   }
   return {
     connect, enable, recheck, capture, remove, retire, adopt, verify, fence, resolve,
-    deleteVersion: () => retained && view.entry?.kind !== "submission" ? version : null,
+    deleteVersion: () => retained && (ownsVersion || view.mode === "offer") ? version : null,
     current: () => store !== null,
     getSnapshot: () => view,
     subscribe(fn: () => void) {

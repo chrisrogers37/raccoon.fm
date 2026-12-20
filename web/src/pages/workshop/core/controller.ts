@@ -154,7 +154,7 @@ export function createWorkshopController(
     draftsUnknown: pendingDraft !== null,
     draftsError: "",
   };
-  const checkpoints = createCheckpointSession(playlistId, () => state);
+  const checkpoints = createCheckpointSession(playlistId, () => state, () => hasDraft());
   let checkpointDispatch = false;
   const captureOrder = (key?: string, unsupported = false) =>
     checkpoints.capture(!hasDraft(), key, unsupported);
@@ -1532,6 +1532,9 @@ export function createWorkshopController(
           (captured.baselineSnapshotId !== undefined &&
             captured.baselineSnapshotId !== current.snapshot_id))
         return { message: "Spotify’s order changed. The browser order is still kept for inspection." };
+      const verified = await session.revalidate(signal, valid);
+      if (!verified?.signed_in || !valid())
+        return { message: "Your Workshop access could not be confirmed. Check it again." };
       const entry = await checkpoints.verify(expected);
       if (!valid() || entry?.kind !== "order" || (entry.coverage === "incomplete" && !earlier))
         return { message: "The saved browser order changed or could not be verified. Check it again." };
@@ -1559,7 +1562,19 @@ export function createWorkshopController(
       const operation = await api.getOperation(id);
       if (signal.aborted || !accessConfirmed() || operation.kind !== "workshop_commit" ||
           !operation.targets.includes(playlistId)) return null;
-      if (refusedBeforePlaylistWrite(operation)) checkpoints.resolve(submission.key, false);
+      if (refusedBeforePlaylistWrite(operation)) {
+        checkpoints.resolve(submission.key, false);
+      } else if (operation.state === "succeeded" && operation.result?.success === true) {
+        const result = targetResult(operation.result);
+        if (result?.saved_tracks && result.saved_track_uris &&
+            ["saved", "already_applied"].includes(result.target_status)) {
+          const current = await client.current(grant, signal);
+          if (!signal.aborted && accessConfirmed() && !hasRetainedSourceWork() &&
+              current.recovery_blocked === false) {
+            checkpoints.resolve(submission.key, true);
+          }
+        }
+      }
       return operation;
     } catch (error) {
       if (!signal.aborted) update({ retryUntil: retryHint(error) });
