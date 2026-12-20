@@ -22,6 +22,7 @@ import type {
   PreparedInbox,
   RemovalPrompt,
   SourcePrepareInput,
+  SourceContext,
   SourceTargetConfirmation,
   ManualDraftMutation,
 } from "../core/source-types.ts";
@@ -29,6 +30,7 @@ import { notifyInboxListeners } from "../core/draft-history.ts";
 import { reviewSourceRemoval } from "../core/source-review.ts";
 import { collection, inboxEdit, mismatches, pendingAfterRemoval, projection } from "./inbox-edit.ts";
 import { reviewMatches } from "../core/review.ts";
+import { sameOrder } from "../core/occurrences.ts";
 
 import type { SourceStagingSnapshot } from "../core/types.ts";
 import { createRoutineClient } from "../../routines/client.ts";
@@ -465,20 +467,29 @@ export function createSourcesController(
     if (source.id === restoreSource && removal.track_uris.length)
       throw Error(sharedRestoreConflict);
   }
-  async function inspectSharedSource(id: string) {
+  function confirmSharedSource(scope: SourceContext, id: string) {
+    const { raid, archive } = scope;
+    if (raid?.id !== id || archive?.id !== id ||
+        raid.snapshot_id !== archive.snapshot_id ||
+        !sameOrder(raid.baseline_track_uris, archive.baseline_track_uris))
+      throw Error("The shared playlist changed. Refresh Inbox and Archive and try again.");
+    return { raid, archive };
+  }
+  function captureSharedSourceCheck(id: string) {
     const before = c.getSnapshot();
     const epoch = accessEpoch;
     const selectionRevision = state.selectionRevision;
     const reads = (["pair", "status", "pending", "archive"] as const)
       .map((kind) => [kind, reading.get(kind)] as const);
-    const scope = await client.sourceContext(true, true);
-    if (!active() || epoch !== accessEpoch || !reviewMatches(c.getSnapshot(), before) ||
-        selectionRevision !== state.selectionRevision ||
-        reads.some(([kind, ticket]) => reading.get(kind) !== ticket) ||
-        scope.raid?.id !== id || scope.archive?.id !== id ||
-        collection(state)?.id !== id || state.pair.value?.archive_playlist_id !== id)
-      throw Error("The draft or its sources changed. Refresh Inbox and Archive and try again.");
-    return { raid: scope.raid, archive: scope.archive };
+    // Check in the caller's continuation, with no yield before applying the edit.
+    return (scope: SourceContext) => {
+      if (!active() || epoch !== accessEpoch || !reviewMatches(c.getSnapshot(), before) ||
+          selectionRevision !== state.selectionRevision ||
+          reads.some(([kind, ticket]) => reading.get(kind) !== ticket) ||
+          collection(state)?.id !== id || state.pair.value?.archive_playlist_id !== id)
+        throw Error("The draft or its sources changed. Refresh Inbox and Archive and try again.");
+      return confirmSharedSource(scope, id);
+    };
   }
   async function confirmSelection(review: SelectionReview) {
     if (confirming || !review || openReview !== review) return false;
@@ -487,8 +498,10 @@ export function createSourcesController(
     try {
       if (!currentSelection(review)) throw Error(stale);
       const archiveStaging = state.archiveQueue.length || state.stagedRestore.length;
+      const restoreSource = state.stagedRestore.length ? state.archiveSource?.id ?? null : null;
+      const sharedRestore = restoreSource !== null && restoreSource === review.collection?.id;
       const [pending, status, scope, pair] = await Promise.all([
-        client.pending(), client.status(), client.sourceContext(true, false),
+        client.pending(), client.status(), client.sourceContext(true, sharedRestore),
         archiveStaging ? client.pair() : state.pair.value,
       ]);
       if (!currentSelection(review)) throw Error(stale);
@@ -515,9 +528,13 @@ export function createSourcesController(
         acceptPending(pending);
         throw Error("Earlier staged finds changed. Review their Inbox links before staging more.");
       }
+      if (sharedRestore) {
+        const shared = confirmSharedSource(scope, restoreSource);
+        reviewSourceRemoval(shared.archive, state.stagedRestore.map((row) => row.uri), "archive_restore");
+      }
       if (scope.raid)
         reviewInboxRemovals(scope.raid, [...state.stagedPending, ...review.rows],
-          state.stagedRestore.length ? state.archiveSource?.id ?? null : null);
+          restoreSource);
       return stageRows(review.rows);
     } catch (error) {
       if (openReview === review && active()) update(errorPatch(error));
@@ -546,7 +563,8 @@ export function createSourcesController(
     const restoreSource = state.archiveSource?.id;
     if (state.stagedRestore.length && restoreSource && collection(state)?.id === restoreSource) {
       try {
-        const scope = await inspectSharedSource(restoreSource);
+        const check = captureSharedSourceCheck(restoreSource);
+        const scope = check(await client.sourceContext(true, true));
         if (!canEditInbox() || state.pendingSelection || !matchPendingRows(visiblePending(), ready))
           throw Error("The Inbox changed. Review the current finds and try again.");
         reviewInboxRemovals(scope.raid, [...state.stagedPending, ...ready], restoreSource);
@@ -622,7 +640,8 @@ export function createSourcesController(
     }
     if (state.stagedPending.length && state.pendingSource?.id === pair.archive_playlist_id) {
       try {
-        const scope = await inspectSharedSource(pair.archive_playlist_id);
+        const check = captureSharedSourceCheck(pair.archive_playlist_id);
+        const scope = check(await client.sourceContext(true, true));
         if (!canStageArchive()) throw Error("The Archive changed. Review its songs and try again.");
         reviewInboxRemovals(scope.raid, state.stagedPending, pair.archive_playlist_id);
         reviewSourceRemoval(scope.archive, ready.map((row) => row.uri), "archive_restore");
