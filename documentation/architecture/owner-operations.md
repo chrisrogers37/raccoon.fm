@@ -70,6 +70,12 @@ The collector never marks inventory rows verified or writes a review. CI can sti
 Run the [Linux harness](../guides/testing-harness.md) for changes affecting sign-in, playlist writes, scheduling, Activity or email. The Friday test uses the real harness API and worker with fake providers. It exercises CLI sign-in against the harness, with a temporary profile, an isolated credential store and a loopback HTTP transport. Check the installed wheel and real browser consent separately.
 
 
+## Library shuffles
+
+The Library requests an exact order from the same planner as the standalone CLI and hosted MCP. The review samples once, identifies pins by dated occurrence and shows the original positions in their proposed order. An unchanged sample issues no confirmation. An ambiguous copy, unresolved pin or move plan outside the worker budget requires a different review.
+
+The browser keeps the frozen command in its short-lived server session. A confirmation requires the same grant, playlist, review reference and request key. Replay recovery precedes expiry checks. The existing positional Workshop worker checks the baseline and pins before moving tracks, verifies the dated order and records history within the originating session. Undo still selects that session’s previous URI order. A legacy form request does not represent an exact review.
+
 ## Scheduled Newest First
 
 A standalone shuffle with jitter 1 uses the same dated order planner for a timer and for Run now. Setup and graph reviews explain that a playlist can grow beyond 100 tracks. The server binds the notice to the review. A timer needs no second confirmation. It freezes the method and dated row mapping on the worker when it reads the playlist. Only manual reviews supply a precomputed order digest at admission.

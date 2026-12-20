@@ -21,11 +21,13 @@ for (const blocking of [false, true]) {
       fixture = createLibraryFixtures(
         blocking ? "library-busy" : "library-recovery",
       );
-    let parentId = blocking ? 99 : null,
+    let parentKind = "shuffle",
+      parentId = blocking ? 99 : null,
       restored = false;
     const calls = [];
     const original = () => ({
       ...parent(),
+      kind: parentKind,
       id: parentId,
       targets: ["alice-mix"],
       result: { success: false, operation: { aggregate_status: "unknown" } },
@@ -90,6 +92,7 @@ for (const blocking of [false, true]) {
         if (response.status === 202) {
           const data = await response.clone().json();
           parentId = data.operation_id;
+          parentKind = data.operation.kind;
         }
         return response;
       },

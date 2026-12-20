@@ -88,6 +88,11 @@ def test_shuffle_review_reads_only_then_one_named_run_dispatches_once(
         expect(quick).to_be_focused()
         assert posts == [api_path(f"/playlist/{TARGET}/live-context")] and fake.uris(TARGET) == before
         run = _open_review(page, quick)
+        preview = _panel(page).locator("details").filter(has_text="Exact order by current position")
+        preview.locator("summary").click()
+        mapping = [int(part) for part in preview.locator("p").inner_text().split(", ")]
+        assert sorted(mapping) == list(range(1, len(before) + 1))
+        preview.locator("summary").click()
         path = api_path(f"/shuffle/{TARGET}")
         with page.expect_response(
             lambda response: response.url == APP + path and response.request.method == "POST"
@@ -100,7 +105,9 @@ def test_shuffle_review_reads_only_then_one_named_run_dispatches_once(
         assert operation["state"] == "succeeded"
         _settled(page)
         assert posts.count(path) == 1 and _operation(page)["id"] == operation["id"]
-        assert _operation(page)["result"]["operation"]["aggregate_status"] == "complete"
+        result = _operation(page)["result"]
+        assert result["target_status"] == "saved" and result["bookkeeping"]["history"] == "confirmed"
+        assert fake.uris(TARGET) == [before[i - 1] for i in mapping]
         after = fake.uris(TARGET)
         assert after != before and Counter(after) == Counter(before)
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth") and visit.problems == []

@@ -16,6 +16,10 @@ function Facts({ operation }: { operation: Operation }) {
   return (
     <div className="sh-library-facts">
       <p>{facts.message}</p>
+      {operation.kind === "workshop_commit" && record(operation.result?.bookkeeping) &&
+        typeof operation.result.bookkeeping.history === "string" && (
+        <p>Saved playlist history · {operation.result.bookkeeping.history}</p>
+      )}
       {facts.resources.length > 0 && (
         <>
           <h3>Spotify resources</h3>
@@ -72,7 +76,9 @@ export function ReviewPanel({
     r = s.receipts.get(receiptId),
     tasks = useTasks(),
     session = useSession(),
-    now = useClock(Math.max(r?.retryUntil ?? 0, r?.inspectionRetryUntil ?? 0));
+    expires = r?.review?.kind === "shuffle" && r.review.action.order.expires_at
+      ? Date.parse(r.review.action.order.expires_at) : 0,
+    now = useClock(Math.max(r?.retryUntil ?? 0, r?.inspectionRetryUntil ?? 0, r?.status === "ready" ? expires : 0));
   const signed =
     session.status === "ready" &&
     session.session.signed_in &&
@@ -120,6 +126,9 @@ export function ReviewPanel({
     entry = id === null ? null : observed.get(id),
     op = entry?.operation,
     review = r.review,
+    order = review?.kind === "shuffle" ? review.action.order : null,
+    unchanged = order?.changes_spotify === false,
+    expired = r.status === "ready" && expires > 0 && now >= expires,
     seconds = Math.max(0, Math.ceil((r.retryUntil - now) / 1000)),
     stale = c.stale(r);
   return (
@@ -137,7 +146,7 @@ export function ReviewPanel({
                   {new Date(review.current.loaded_at).toLocaleTimeString()}
                 </time>
                 .
-                {r.status === "ready"
+                {r.status === "ready" && !unchanged && !expired
                   ? " Nothing changes until you choose Run."
                   : ""}
               </p>
@@ -148,6 +157,25 @@ export function ReviewPanel({
                     {review.current.track_count} current tracks ·{" "}
                     {review.action.algorithm.name}
                   </p>
+                  {order && (unchanged ? (
+                    <p>Already in this order. No Spotify moves or saved history changes are needed.</p>
+                  ) : (
+                    <>
+                      <p>
+                        {order.move_count} Spotify {order.move_count === 1 ? "move" : "moves"} · Date Added stays the same.
+                        {order.expires_at && <> Confirm by <time dateTime={order.expires_at}>
+                          {new Date(order.expires_at).toLocaleTimeString()}
+                        </time>.</>}
+                      </p>
+                      <details>
+                        <summary>Exact order by current position</summary>
+                        <p>{order.position_mapping.join(", ")}</p>
+                      </details>
+                    </>
+                  ))}
+                  {order && order.pinned_positions.length > 0 && (
+                    <p>Pinned positions stay fixed at {order.pinned_positions.join(", ")}.</p>
+                  )}
                   <dl>
                     {Object.entries(review.action.params).map(([k, v]) => (
                       <div key={k}>
@@ -178,20 +206,24 @@ export function ReviewPanel({
                   </p>
                 </>
               )}
-              <ul>
-                {review.resources.map((resource, index) => (
-                  <li key={index}>
-                    {resource.resource_name}: Spotify{" "}
-                    {resource.mutation_type.replaceAll("_", " ")} write
-                    {resource.field ? ` (${resource.field})` : ""}
-                  </li>
-                ))}
-              </ul>
-              <p>
-                {review.required_bookkeeping.length
-                  ? "Saved playlist history must also be confirmed."
-                  : "No saved playlist history change is required."}
-              </p>
+              {!unchanged && (
+                <>
+                  <ul>
+                    {review.resources.map((resource, index) => (
+                      <li key={index}>
+                        {resource.resource_name}: Spotify{" "}
+                        {resource.mutation_type.replaceAll("_", " ")} write
+                        {resource.field ? ` (${resource.field})` : ""}
+                      </li>
+                    ))}
+                  </ul>
+                  <p>
+                    {review.required_bookkeeping.length
+                      ? "Saved playlist history must also be confirmed."
+                      : "No saved playlist history change is required."}
+                  </p>
+                </>
+              )}
             </section>
           )}
           {stale && r.status === "ready" && (
@@ -233,9 +265,13 @@ export function ReviewPanel({
               <pre>{JSON.stringify(r.rejection, null, 2)}</pre>
             </details>
           )}
+          {expired && <p role="alert">This shuffle review expired. Review a fresh order before running.</p>}
+          {(expired || unchanged) && r.status === "ready" && (
+            <Button onClick={() => void c.reviewAgain(r.id)}>Review again</Button>
+          )}
           {(r.status === "ready" || r.status === "sending") && (
             <div className="sh-library-actions">
-              <Button
+              {!unchanged && !expired && <Button
                 ref={run}
                 busy={r.status === "sending"}
                 aria-disabled={
@@ -252,7 +288,7 @@ export function ReviewPanel({
                   : r.intent.kind === "undo"
                     ? "restore"
                     : "shuffle"}
-              </Button>
+              </Button>}
               {r.status === "ready" && (
                 <Button
                   variant="secondary"

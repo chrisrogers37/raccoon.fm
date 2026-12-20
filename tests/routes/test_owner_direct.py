@@ -14,6 +14,7 @@ from raccoon.services.operations.repository import OperationRepository
 from raccoon.services.shuffle_service import ShuffleService
 from raccoon.shuffle_algorithms import basic
 from raccoon.shuffle_algorithms.registry import ShuffleRegistry
+from tests.routes.live_review_helpers import serving
 from tests.routes.test_agent_routine_run import _dispatch
 from tests.routes.test_mcp_read_tools import call
 from tests.routes.test_mcp_writes import _token
@@ -107,6 +108,90 @@ def test_all_algorithm_defaults_come_from_web_and_omit_provider_data(agent, algo
     for hidden in ("Fictional mix", "Artist", "Secret album", "added_at", "snapshot_id", "track_uris"):
         assert hidden not in json.dumps(preview).replace("ArtistSpacingShuffle", "")
     assert not world.requests and not JobExecution.query.count()
+
+
+def browser_shuffle(agent, browser, algorithm="NewestFirstShuffle", **options):
+    form = {"algorithm": algorithm, **(options or {"jitter": "1"})}
+    with serving(agent.queued.api):
+        response = browser.post(f"/api/playlist/{PLAYLIST}/live-context",
+                                json={"kind": "shuffle", "form": form, "exact_order": True})
+    assert response.status_code == 200, response.json
+    return response.json["context"]["action"]["order"]
+
+
+def confirm_shuffle(browser, order, *, key=None, confirmed=True):
+    return browser.post(f"/api/shuffle/{PLAYLIST}", headers={"Idempotency-Key": key or order["request_key"]},
+                        json={"preview_ref": order["preview_ref"], "confirmed": confirmed})
+
+
+def test_library_shuffle_confirms_a_frozen_sample_and_replays_once(agent, browser, worker, monkeypatch):
+    world = agent.queued.world
+    agent.pin(1)
+    before = world.rows()
+    samples = []
+
+    def sample(rows):
+        samples.append(list(rows))
+        rows.reverse()
+
+    monkeypatch.setattr(basic, "random", SimpleNamespace(shuffle=sample))
+    order = browser_shuffle(agent, browser, "BasicShuffle", keep_first="0")
+    assert not world.requests and len(samples) == 1
+    assert order["pinned_positions"] == [2] and order["position_mapping"][1] == 2
+    assert order["move_count"] > 0
+    assert confirm_shuffle(browser, order, key="different").status_code == 409
+    assert confirm_shuffle(browser, order, confirmed=False).status_code == 400
+    assert not JobExecution.query.first()
+    accepted = confirm_shuffle(browser, order)
+    assert accepted.status_code == 202, accepted.json
+    job = JobExecution.query.one()
+    assert job.payload["command"].get("triggered_by") is None
+    assert _dispatch(agent, job.id).state == "succeeded"
+    assert world.rows() == [before[pos - 1] for pos in order["position_mapping"]]
+    assert world.rows()[1] == before[1] and all("range_start" in body for _, body in world.requests)
+    assert confirm_shuffle(browser, order).json["operation_id"] == job.id
+    assert len(samples) == 1 and JobExecution.query.count() == 1
+
+
+@pytest.mark.parametrize("change", ["snapshot", "date", "pin"])
+def test_library_worker_refuses_drift_after_confirmation(agent, browser, worker, change):
+    order = browser_shuffle(agent, browser)
+    response = confirm_shuffle(browser, order)
+    assert response.status_code == 202
+    world = agent.queued.world
+    if change == "snapshot":
+        world.revision += 1
+    elif change == "date":
+        world.stamps[4] = world.stamps[1]
+    else:
+        agent.pin(1)
+    assert _dispatch(agent, response.json["operation_id"]).state == "failed"
+    assert not world.requests
+
+
+def test_library_review_does_not_issue_confirmation_for_no_change(agent, browser, monkeypatch):
+    monkeypatch.setattr(basic, "random", SimpleNamespace(shuffle=lambda rows: None))
+    order = browser_shuffle(agent, browser, "BasicShuffle", keep_first="0")
+    assert not order["move_count"] and order["position_mapping"] == []
+    assert "preview_ref" not in order and "request_key" not in order and not JobExecution.query.first()
+    assert not agent.queued.world.requests
+
+
+@pytest.mark.parametrize("change", ["expiry", "pin", "grant"])
+def test_library_confirmation_refuses_stale_review_before_admission(agent, browser, worker, change):
+    order = browser_shuffle(agent, browser)
+    if change == "pin":
+        agent.pin(1)
+    elif change == "grant":
+        agent.queued.workspace.spotify_connection.credential_generation += 1
+        db.session.commit()
+    else:
+        with browser.session_transaction() as state:
+            reviews = state["library_shuffle_reviews"]
+            reviews[order["preview_ref"]]["expires"] = 0
+            state["library_shuffle_reviews"] = reviews
+    assert confirm_shuffle(browser, order).status_code == 409
+    assert not agent.queued.world.requests and not JobExecution.query.first()
 
 
 def test_shuffle_is_sampled_once_and_keeps_pinned_duplicate_dates(agent, worker, monkeypatch):

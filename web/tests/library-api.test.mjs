@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createApiClient } from "../src/api/client.ts";
 import {
   assertReview,
-  sendReviewed,
+  libraryAdmission,
   loadReview,
   preference,
   resultFacts,
@@ -38,6 +38,11 @@ const review = {
   },
   current: { track_count: 3, loaded_at: "2026-01-01T00:00:00Z" },
   action: {
+    order: {
+        move_count: 1, track_count: 3, pinned_count: 1, pinned_positions: [1],
+        position_mapping: [1, 3, 2], changes_spotify: true, preview_ref: "e".repeat(64),
+        request_key: "b".repeat(64), expires_at: "2036-01-01T12:10:00Z",
+      },
     algorithm: { id: "BasicShuffle", name: "Basic" },
     params: { keep_first: 1 },
   },
@@ -52,7 +57,7 @@ test("fresh review binds playlist, action, algorithm and exact canonical option 
   ])
     assert.throws(() => assertReview(bad, id, intent));
 });
-test("only reviewed commands use form encoding and a stable idempotency key; read-only review is separate", async () => {
+test("shuffle confirms only a complete frozen order using the review key", async () => {
   const calls = [];
   const api = createApiClient({
     getCsrfToken: () => "csrf",
@@ -64,18 +69,21 @@ test("only reviewed commands use form encoding and a stable idempotency key; rea
   await loadReview(api, id, intent);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].path, "/api/playlist/alice/live-context");
-  await sendReviewed(api, id, intent, review, "stable-key");
-  await sendReviewed(api, id, intent, review, "stable-key");
-  for (const call of calls.slice(1)) {
-    assert.equal(call.path, "/api/shuffle/alice");
-    assert.deepEqual(Object.fromEntries(call.init.body), {
-      algorithm: "BasicShuffle",
-      keep_first: "1",
-      reviewed_scope: "a".repeat(64),
-    });
-    assert.equal(call.init.headers.get("Idempotency-Key"), "stable-key");
-    assert.equal(call.init.headers.get("X-CSRFToken"), "csrf");
+  assert.equal(JSON.parse(calls[0].init.body).exact_order, true);
+  const order = review.action.order;
+  const command = libraryAdmission(id, intent, review, order.request_key);
+  assert.deepEqual(command.body, { encoding: "json", value: { preview_ref: order.preview_ref, confirmed: true } });
+  assert.equal(command.expected.kind, "workshop_commit");
+  assert.throws(() => libraryAdmission(id, intent, review, "other-key"));
+  for (const position_mapping of [[1, 2, 3], [1, 1, 2], [1, 2], [2, 3, 1], [1, 2, 4]]) {
+    const value = { ...review, action: { ...review.action, order: { ...order, position_mapping } } };
+    assert.throws(() => assertReview(value, id, intent));
   }
+  const noChange = structuredClone(review);
+  noChange.action.order = { track_count: 3, pinned_count: 0, pinned_positions: [], move_count: 0,
+    position_mapping: [], changes_spotify: false };
+  assertReview(noChange, id, intent);
+  assert.throws(() => libraryAdmission(id, intent, noChange, "unused"));
 });
 test("DB preference writes reject unexpected queue admission instead of treating it as saved", async () => {
   const api = createApiClient({

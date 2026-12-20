@@ -1,7 +1,7 @@
 import type { LibraryContext } from "../../src/api/contracts";
 import { test, expect } from "@playwright/test";
 import type { Page } from "@playwright/test";
-import { createLibraryFixtures } from "../../src/fixtures/library";
+import { createLibraryFixtures, fixtureReview } from "../../src/fixtures/library";
 import initial from "../../fixtures/library/initial.json" with { type: "json" };
 import signedIn from "../../fixtures/valid/session-signed-in.json" with { type: "json" };
 import activityInitial from "../../fixtures/activity/initial.json" with { type: "json" };
@@ -233,7 +233,39 @@ test("no default opens method options without a review; cached options validate,
   await keep.press("Escape");
   await expect(r.locator("details>summary").last()).toBeFocused();
 });
-test("fresh review cancels with no write and restores trigger; duplicate Run dispatches one exact FormData with CSRF and stable key", async ({
+test("unchanged and expired samples cannot dispatch and allow a new review", async ({ page }) => {
+  const state = await setup(page);
+  let samples = 0;
+  await page.route("**/api/playlist/alice-mix/live-context", async (route) => {
+    const context = fixtureReview("alice-mix", route.request().postDataJSON());
+    if (context.kind !== "shuffle") throw Error("Expected shuffle");
+    const order = context.action.order;
+    if (++samples === 1) {
+      order.move_count = 0;
+      order.position_mapping = [];
+      order.changes_spotify = false;
+      delete order.preview_ref;
+      delete order.request_key;
+      delete order.expires_at;
+    } else if (samples === 2) order.expires_at = "2020-01-01T00:00:00Z";
+    await route.fulfill({ json: { success: true, context } });
+  });
+  const card = await actions(page);
+  await card.getByRole("button", { name: "Shuffle now Evening rotation", exact: true }).click();
+  const panel = page.locator(".sh-task-panel:visible");
+  const run = panel.getByRole("button", { name: "Run shuffle", exact: true });
+  await expect(panel).toContainText("Already in this order");
+  await expect(run).toHaveCount(0);
+  await panel.getByRole("button", { name: "Review again" }).click();
+  await expect(panel).toContainText("This shuffle review expired");
+  await expect(run).toHaveCount(0);
+  await panel.getByRole("button", { name: "Review again" }).click();
+  await expect(run).toBeVisible();
+  await expect(panel).toContainText("Exact order by current position");
+  expect(commands(state.calls)).toHaveLength(0);
+});
+
+test("fresh review cancels with no write and restores trigger; duplicate Run dispatches one confirmed order with CSRF and stable key", async ({
   page,
 }) => {
   const state = await setup(page);
@@ -262,9 +294,8 @@ test("fresh review cancels with no write and restores trigger; duplicate Run dis
   expect(commands(state.calls)).toHaveLength(1);
   const command = commands(state.calls)[0]!;
   expect(command.fields).toEqual({
-    algorithm: "BasicShuffle",
-    keep_first: "1",
-    reviewed_scope: "a".repeat(64),
+    preview_ref: "2".padStart(64, "a"),
+    confirmed: true,
   });
   expect(command.csrf).toBe(signedIn.csrf_token);
   expect(command.key?.length).toBeGreaterThan(0);

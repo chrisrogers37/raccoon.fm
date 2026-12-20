@@ -65,41 +65,51 @@ def _shuffle_revision(context, binding, playlist_id, observed):
     return _revision(context, binding, playlist_id, observed.snapshot_id, observed.name, rows)
 
 
-def _shuffle(context, request, playlist_id, target):
-    observed = _baseline(context, playlist_id, target)
+def sample_shuffle(context, playlist_id, observed, algorithm, options):
+    """Select dated source occurrences once for a Library review on any client."""
     if not observed.tracks:
         raise ToolError("unsupported_order")
     direct_order.check_available(context, playlist_id)
     pins = agent_reorder._pins(db.session, context, playlist_id)
     _, locked = validated_occurrences(observed, pins)
-    options = request.normalized_params()
-    if request.algorithm_name == "AlbumSequenceShuffle" and any(not row.get("album_name") for row in observed.tracks):
+    if algorithm == "AlbumSequenceShuffle" and any(not row.get("album_name") for row in observed.tracks):
         raise ToolError("unsupported_order")
     try:
         # Random algorithms sample exactly once. Approval freezes these source positions.
         sources = list(ShuffleService.execute_occurrences(
-            request.algorithm_name, list(observed.tracks), dict(options), locked_positions=locked,
+            algorithm, list(observed.tracks), dict(options), locked_positions=locked,
         ).sources)
     except ShuffleError:
         raise ToolError("unsupported_order") from None
     moves = validated_moves(sources, len(observed.tracks), locked, observed_pages=observed.read_pages)
     public = {
-        "action": direct_order.SHUFFLE, "playlist_ref": request.playlist_ref,
-        "algorithm_name": request.algorithm_name, "algorithm_params": options,
         "track_count": len(sources), "move_count": moves, "pinned_count": len(locked),
         "pinned_positions": sorted(position + 1 for position in locked),
         "position_mapping": [source + 1 for source in sources] if moves else [],
         "changes_spotify": bool(moves),
     }
-    if not moves:
+    expires = min([agent_grants.utcnow() + agent_reorder.REVIEW_TTL, *(p.expires_at for p in pins if p.expires_at)])
+    return public, sources, fingerprint(pin_evidence(pins)), expires
+
+
+def _shuffle(context, request, playlist_id, target):
+    observed = _baseline(context, playlist_id, target)
+    options = request.normalized_params()
+    order, sources, pin_revision, expires = sample_shuffle(
+        context, playlist_id, observed, request.algorithm_name, options,
+    )
+    public = {
+        "action": direct_order.SHUFFLE, "playlist_ref": request.playlist_ref,
+        "algorithm_name": request.algorithm_name, "algorithm_params": options, **order,
+    }
+    if not order["changes_spotify"]:
         return None, {**public, "status": "no_changes"}
     revision = _shuffle_revision(context, target[2], playlist_id, observed)
     plan = {
         "action": direct_order.SHUFFLE, "playlist_id": playlist_id, "revision": revision,
         "connection": fingerprint(agent_reorder._connection_scope(db.session, context.workspace_id)),
-        "sources": sources, "pin_revision": fingerprint(pin_evidence(pins)),
+        "sources": sources, "pin_revision": pin_revision,
     }
-    expires = min([agent_grants.utcnow() + agent_reorder.REVIEW_TTL, *(p.expires_at for p in pins if p.expires_at)])
     return plan, {**public, "revision": revision, "expires_at": utc_text(expires)}
 
 

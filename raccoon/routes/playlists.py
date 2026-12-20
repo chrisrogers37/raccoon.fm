@@ -131,6 +131,9 @@ def _live_context_body():
     # Read outside the fallback so Flask still handles the request body's 413.
     raw = request.get_json(silent=True)
     try:
+        if isinstance(raw, dict) and raw.get("kind") == "shuffle" and raw.get("exact_order") is True:
+            _, options = parse_context_request({k: v for k, v in raw.items() if k != "exact_order"})
+            return ("exact_shuffle", options), None
         return parse_context_request(raw), None
     except ContextRequestError as error:
         return None, json_reply(error.reply())
@@ -146,6 +149,10 @@ def live_context(playlist_id, api=None, workspace=None, body=None):
     """Review one Library or Workshop live action."""
     kind, data = body
     try:
+        if kind == "exact_shuffle":
+            from raccoon.routes.shuffle import review_shuffle
+
+            return review_shuffle(playlist_id, workspace, api, *data)
         history = session
         if kind == "undo":
             history = HistoryStore().session_for(workspace.id, get_history_scope(session), [playlist_id],
