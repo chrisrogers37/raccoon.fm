@@ -102,9 +102,10 @@ export function checkpointStore(
   const scope = owner ? [owner.actor, owner.workspaceId, owner.grantScope] as const : null;
   const documentKey = scope ? JSON.stringify(scope) : null;
   const current = () => {
-    if (!documentKey || !owner || (suspendedEpochs.get(documentKey) ?? 0) >= epoch) return false;
+    if (!documentKey || !owner) return false;
     const fresh = currentProof();
-    return !!fresh && fresh.actor === owner.actor &&
+    return (suspendedEpochs.get(documentKey) ?? 0) < epoch &&
+      !!fresh && fresh.actor === owner.actor &&
       fresh.workspaceId === owner.workspaceId && fresh.grantScope === owner.grantScope &&
       fresh.consentEpoch === epoch;
   };
@@ -213,6 +214,7 @@ export function checkpointStore(
     try {
       const entry = await access(playlistId);
       if (entry.kind !== "slot") return entry;
+      if (!current()) return { kind: "off" };
       const { slot, version } = entry;
       if ("unverified" in slot) return { kind: "unverified", version };
       if (!slot.order) return { kind: slot.incomplete ? "staged-only" : "empty", version };
@@ -222,12 +224,13 @@ export function checkpointStore(
       // The asynchronous proof ran outside the lock. Recheck before disclosure.
       const latest = await access(playlistId);
       if (latest.kind !== "slot") return latest;
+      const time = now();
+      if (!current()) return { kind: "off" };
       if (latest.version.activation !== version.activation || latest.version.revision !== version.revision)
         return { kind: "conflict" };
       // Retain the conditional deletion handle even when the baseline has changed.
       if (!rows || "unverified" in latest.slot) return { kind: "unverified", version };
       const editedAt = slot.editedAt!;
-      const time = now();
       if (time < editedAt) return { kind: "unverified", version };
       if (time - editedAt >= lifetime) return { kind: "conflict" };
       return {

@@ -57,7 +57,7 @@ async function tab(context, changes = {}, size = 555) {
     };
     window.active = proof;
     window.time = start;
-    window.createStore = () => checkpointStore(active, () => active, () => time);
+    window.createStore = (check = () => active) => checkpointStore(active, check, () => time);
     window.store = createStore();
     window.read = (id = "fixture-target", snapshot = "fixture-snapshot", adapter = store) =>
       adapter.read(id, baseline, snapshot);
@@ -385,6 +385,36 @@ test("a clock change at the final transaction prevents disclosure", async t => {
     assert.deepEqual(reply, expected);
   }
   assert.equal((await a.evaluate(() => read())).kind, "empty");
+});
+
+test("sign-out between the final access and read promise continuations hides the order", async t => {
+  const a = await tab(await isolated(t));
+  const initial = await optIn(a);
+  assert.equal((await a.evaluate(version => write(version), initial)).kind, "committed");
+  const result = await a.evaluate(async () => {
+    let finalCommitted = false, signOutQueued = false, withdrawal;
+    const original = IDBDatabase.prototype.transaction;
+    let transactions = 0;
+    IDBDatabase.prototype.transaction = function (...args) {
+      const tx = original.apply(this, args);
+      if (++transactions === 2) tx.addEventListener("complete", () => { finalCommitted = true; });
+      return tx;
+    };
+    const adapter = createStore(() => {
+      if (finalCommitted && !signOutQueued) {
+        signOutQueued = true;
+        queueMicrotask(() => { withdrawal = store.signOut(); });
+      }
+      return active;
+    });
+    try {
+      const result = await read(undefined, undefined, adapter);
+      return [result, await withdrawal];
+    } finally {
+      IDBDatabase.prototype.transaction = original;
+    }
+  });
+  assert.deepEqual(result, [{ kind: "off" }, { kind: "cleared" }]);
 });
 
 test("aborting checkpoint 14 keeps checkpoint 13, and missing storage or locks never falls back", async t => {
