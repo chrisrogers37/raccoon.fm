@@ -50,7 +50,11 @@ class PlaylistAPI:
             }
         )
 
-    def get_playlist_items_raw(self, playlist_id, limit=100, offset=0):
+    def get_playlist_summary(self, playlist_id, *, include_revision):
+        assert include_revision is True
+        return self.get_playlist(playlist_id, skip_cache=True)
+
+    def get_playlist_items_raw(self, playlist_id, limit=100, offset=0, fields=None):
         assert 1 <= limit <= 50  # Read limit differs from write batch size.
         self.reads.append(("items", offset))
         items = [
@@ -227,9 +231,12 @@ def test_unsupported_items_are_never_silently_dropped(context, entry):
     assert_no_effects(context)
 
 
-@pytest.mark.parametrize("wrapper", ["item", "track"])
-def test_complete_raw_pagination_both_wrappers(context, wrapper):
+@pytest.mark.parametrize("wrapper, unused", [("item", None), ("track", None), ("item", "track"), ("track", "item")])
+def test_complete_raw_pagination_both_wrappers(context, wrapper, unused):
+    """A filter that names both wrappers can bring the unused one along, empty."""
     context.api.wrapper = wrapper
+    if unused:
+        context.api.page_transform = lambda page: {**page, "items": [{unused: None, **row} for row in page["items"]]}
     context.api.uris = [A, B] * 75 + [A]
     body = commit(context, context.api.uris, [C])
     assert body["target_status"] == "saved"

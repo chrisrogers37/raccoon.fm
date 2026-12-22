@@ -199,6 +199,7 @@ class PlaylistService:
         *,
         skip_cache: bool = False,
         lean: bool = False,
+        revision: bool = False,
     ) -> Dict[str, Any]:
         """
         Defense-in-depth guard: raise unless the user can edit the playlist.
@@ -216,6 +217,8 @@ class PlaylistService:
             lean: Read only the ID, name, owner and collaborative flag
                 (``SpotifyAPI.get_playlist_summary``): always fresh, with
                 no ``/me`` read and no cache write.
+            revision: The same read, with the snapshot, item count,
+                visibility and description that bind it to one revision.
 
         Returns:
             The metadata used to authorize access.
@@ -224,7 +227,9 @@ class PlaylistService:
             PlaylistAccessError: If the playlist cannot be edited or accessed.
         """
         try:
-            if lean:
+            if revision:
+                raw = self._api.get_playlist_summary(playlist_id, include_revision=True)
+            elif lean:
                 raw = self._api.get_playlist_summary(playlist_id)
             elif skip_cache:
                 raw = self._api.get_playlist(playlist_id, skip_cache=True)

@@ -3,7 +3,7 @@
 import random
 from collections import Counter
 from datetime import datetime
-from unittest.mock import Mock, call
+from unittest.mock import ANY, Mock, call
 
 import pytest
 from sqlalchemy import event
@@ -25,7 +25,7 @@ def _item(letter, name=None):
 @pytest.fixture
 def spotify(db_app, monkeypatch):
     db_app.config.update(SCHEDULER_ENABLED=True)
-    api = Mock(spec=["get_playlist", "get_playlist_items_raw"])
+    api = Mock(spec=["get_playlist_summary", "get_playlist_items_raw"])
     auth = Mock(return_value=api)
     monkeypatch.setattr("raccoon.routes.require_auth", auth)
     _order(api, [_item("A"), _item("B")])
@@ -33,7 +33,7 @@ def spotify(db_app, monkeypatch):
 
 
 def _order(api, items, *, owner="user123", collaborative=False, snapshot="stable"):
-    api.get_playlist.return_value = {
+    api.get_playlist_summary.return_value = {
         "name": "Morning Mix", "owner": {"id": owner}, "collaborative": collaborative,
         "snapshot_id": snapshot, "items": {"total": len(items)},
     }
@@ -90,8 +90,9 @@ def test_preview_is_stable_read_only_and_lists_exact_scoped_candidates(auth_clie
          "timing": "Every Monday at 09:00 America/New_York"},
     ]
     assert api.mock_calls == [
-        call.get_playlist("target", skip_cache=True), call.get_playlist_items_raw("target", limit=50, offset=0),
-        call.get_playlist("target", skip_cache=True),
+        call.get_playlist_summary("target", include_revision=True),
+        call.get_playlist_items_raw("target", fields=ANY, limit=50, offset=0),
+        call.get_playlist_summary("target", include_revision=True),
     ] * 2
     assert writes == []
 
@@ -274,9 +275,9 @@ def test_preview_distinguishes_incomplete_reads_from_ineligible_targets(auth_cli
     elif refusal == "incomplete":
         api.get_playlist_items_raw.return_value["offset"] = 1
     else:
-        metadata = api.get_playlist.return_value
+        metadata = api.get_playlist_summary.return_value
         changed = {"snapshot_id": "changed"} if refusal == "stale" else {"owner": {"id": "other"}}
-        api.get_playlist.side_effect = [metadata, {**metadata, **changed}]
+        api.get_playlist_summary.side_effect = [metadata, {**metadata, **changed}]
 
     response = auth_client.get(PREVIEW)
     assert "example" not in response.json and "candidates" not in response.json

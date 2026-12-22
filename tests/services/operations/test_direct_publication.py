@@ -398,7 +398,7 @@ def test_preverification_access_failure_never_installs_publication_guard(direct,
         def forbidden(*args, **kwargs):
             raise SpotifyForbiddenError("private provider denial")
 
-        api.get_playlist = forbidden
+        api.get_playlist = api.get_playlist_summary = forbidden
         return api
 
     def observed(self, name, body, **options):

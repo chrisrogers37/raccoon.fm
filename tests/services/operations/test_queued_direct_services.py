@@ -69,7 +69,7 @@ def api_for(world):
         return {'id': target, 'owner': {'id': 'owner'}, 'items': {'total': len(state['track_uris'])},
                 **deepcopy(state['metadata']), 'snapshot_id': state['snapshot_id']}
 
-    def items(target, limit=50, offset=0):
+    def items(target, limit=50, offset=0, fields=None):
         values = world.playlists[target]['track_uris']
         return {'offset': offset, 'total': len(values),
                 'next': f'?offset={offset + limit}' if offset + limit < len(values) else None,
@@ -77,7 +77,8 @@ def api_for(world):
                            'track': {'uri': value, 'name': value, 'artists': [], 'type': 'track'}}
                           for value in values[offset:offset + limit]]}
 
-    api.get_playlist, api.get_playlist_items_raw = metadata, items
+    api.get_playlist = api.get_playlist_summary = metadata
+    api.get_playlist_items_raw = items
     return api
 
 
@@ -385,7 +386,8 @@ def test_restoring_an_empty_snapshot_is_refused_before_any_read_or_write():
     empty = SimpleNamespace(id=17, workspace_id=runtime.workspace.id, playlist_id='target', track_uris=[],
                             to_dict=lambda: {'id': 17, 'playlist_id': 'target', 'track_uris': []})
     reads = []
-    api.get_playlist = api.get_playlist_items_raw = lambda *args, **kwargs: reads.append(args)
+    api.get_playlist = api.get_playlist_summary = lambda *args, **kwargs: reads.append(args)
+    api.get_playlist_items_raw = api.get_playlist
     with runtime.journal.observe():
         result = LivePlaylistService(api).restore_snapshot(empty, runtime.workspace, runtime.history, runtime=runtime)
     assert (result['status'], result['http_status']) == ('failed', 400)

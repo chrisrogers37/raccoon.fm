@@ -33,7 +33,7 @@ def factory(case):
         api = case.factory(workspace)
         original = api.get_playlist_items_raw
 
-        def page(resource, limit=100, offset=0):
+        def page(resource, limit=100, offset=0, fields=None):
             value = original(resource, limit=limit, offset=offset)
             end = offset + len(value["items"])
             value["next"] = (

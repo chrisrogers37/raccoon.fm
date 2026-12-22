@@ -34,6 +34,7 @@ from .exceptions import (
     UnsupportedImport,
 )
 from .http_client import SpotifyHTTPClient
+from .meter import current_meter
 from .observation import observed_mutation
 
 if TYPE_CHECKING:
@@ -45,7 +46,7 @@ logger = logging.getLogger(__name__)
 _TRACK_URI = re.compile(r"spotify:track:([A-Za-z0-9]{22})")
 # What get_playlist_summary asks Spotify for: enough to name a playlist and decide who may edit it.
 PLAYLIST_SUMMARY_FIELDS = "id,name,owner(id),collaborative"
-PLAYLIST_REVISION_FIELDS = f"{PLAYLIST_SUMMARY_FIELDS},snapshot_id,items(total),tracks(total)"
+PLAYLIST_REVISION_FIELDS = f"{PLAYLIST_SUMMARY_FIELDS},public,description,snapshot_id,items(total),tracks(total)"
 # Spotify's maximum number of tracks in one playlist.
 MAX_PLAYLIST_TRACKS = 10_000
 TOO_MANY_TRACKS = f"A Spotify playlist holds at most {MAX_PLAYLIST_TRACKS:,} tracks"
@@ -485,7 +486,8 @@ class SpotifyAPI:
 
         One uncached request for only those fields: no ``/me`` read and no
         cache write, for deciding whether the user may edit the playlist.
-        With include_revision, also request the snapshot and item count.
+        With include_revision, also request the snapshot, item count,
+        visibility and description.
 
         Raises:
             SpotifyNotFoundError: If Spotify does not have the playlist.
@@ -526,6 +528,7 @@ class SpotifyAPI:
         tracks = []
 
         all_items = self._http.get_all_pages(f"/playlists/{playlist_id}/items")
+        current_meter().playlist_reads += 1
         for item in all_items:
             # The playlist-items resource names the nested object "track" on
             # the legacy shape and "item" on the current one. A single

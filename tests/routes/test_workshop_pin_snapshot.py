@@ -13,6 +13,11 @@ from tests.mutable_spotify import uri
 from tests.routes.test_track_locks_routes import _observed_copies
 
 
+def _rows_read(api):
+    calls = [call.kwargs for call in api.get_playlist_items_raw.call_args_list]
+    return [{"limit": call["limit"], "offset": call["offset"]} for call in calls]
+
+
 def test_releasing_one_saved_pin_preserves_siblings_and_is_idempotent(auth_client):
     duplicate = uri(1)
     api = _observed_copies(duplicate, [None, None])
@@ -30,8 +35,7 @@ def test_releasing_one_saved_pin_preserves_siblings_and_is_idempotent(auth_clien
         assert (removed.status_code, removed.json["count"]) == (200, 1)
         assert (repeated.status_code, repeated.json["count"]) == (200, 0)
         assert auth_client.get(path).json["locks"] == [pins[0]]
-        api.get_playlist.assert_not_called()
-        api.get_playlist_items_raw.assert_not_called()
+        assert api.mock_calls == []
 
 
 @pytest.mark.parametrize(("dates", "reordered", "expected"), [
@@ -105,7 +109,7 @@ def test_stale_tab_cannot_pin_an_indistinguishable_replacement(auth_client):
         assert accepted.status_code == 200
         assert accepted.json["lock"]["position"] == 1
 
-    assert [call.kwargs for call in api.get_playlist_items_raw.call_args_list] == [
+    assert _rows_read(api) == [
         {"limit": 1, "offset": 1},
         {"limit": 1, "offset": 1},
     ]
@@ -193,7 +197,7 @@ def test_snapshot_bound_dated_lock_id_follows_only_a_complete_unique_date(auth_c
     expected_reads = [{"limit": 1, "offset": position}]
     if rows[position] is not None:
         expected_reads.append({"limit": 50, "offset": 0})
-    assert [call.kwargs for call in moved.get_playlist_items_raw.call_args_list] == expected_reads
+    assert _rows_read(moved) == expected_reads
 
 
 def test_unanchored_dated_id_refuses_a_fresh_tie_even_at_the_saved_slot(auth_client):
@@ -322,7 +326,7 @@ def test_snapshot_bound_legacy_upgrade_uses_observed_predating_copies(auth_clien
     else:
         assert reply.json["error_code"] == "stale_pin_baseline"
         assert locks == [pin]
-    assert [call.kwargs for call in api.get_playlist_items_raw.call_args_list] == [
+    assert _rows_read(api) == [
         {"limit": 1, "offset": position}, {"limit": 50, "offset": 0},
     ]
 

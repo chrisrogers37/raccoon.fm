@@ -23,8 +23,8 @@ class _ReviewSource:
         self.api = api
         self.name = None
 
-    def get_playlist(self, playlist_id, *, skip_cache):
-        meta = self.api.get_playlist_summary(playlist_id, include_revision=True)
+    def get_playlist_summary(self, playlist_id, *, include_revision):
+        meta = self.api.get_playlist_summary(playlist_id, include_revision=include_revision)
         if not isinstance(meta, dict) or meta.get("id") != playlist_id or not _label(meta.get("name")):
             raise IncompletePlaylistRead()
         count = playlist_item_count(meta, default=None)
@@ -37,7 +37,9 @@ class _ReviewSource:
         self.name = meta["name"]
         return meta
 
-    def get_playlist_items_raw(self, playlist_id, *, limit, offset):
+    def get_playlist_items_raw(self, playlist_id, *, fields, limit, offset):
+        # The reader's fields leave out what unsupported_item checks (is_playable, restrictions, linked_from),
+        # so this reads whole rows.
         page = self.api.get_playlist_items_raw(playlist_id, limit=limit, offset=offset)
         if not isinstance(page, dict) or not isinstance(page.get("items"), list):
             raise IncompletePlaylistRead()

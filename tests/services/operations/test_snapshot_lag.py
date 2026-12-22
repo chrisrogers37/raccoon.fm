@@ -476,11 +476,11 @@ def test_a_page_total_that_moves_between_pages_is_a_changed_read_not_a_malformed
         pages = iter(pages)
 
         class Api:
-            def get_playlist(self, playlist_id, **kwargs):
+            def get_playlist_summary(self, playlist_id, **kwargs):
                 return {"id": playlist_id, "owner": {"id": "owner"}, "snapshot_id": "s", "name": "n",
                         "items": {"total": 2}}
 
-            def get_playlist_items_raw(self, playlist_id, limit=50, offset=0):
+            def get_playlist_items_raw(self, playlist_id, limit=50, offset=0, fields=None):
                 return next(pages)
 
         return WorkshopCommitService(Api())._read_current("target", "owner")

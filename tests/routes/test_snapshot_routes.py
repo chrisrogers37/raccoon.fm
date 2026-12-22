@@ -428,6 +428,7 @@ class TestRestoreSnapshot:
         assert resp.status_code == 400
         assert resp.get_json()["operation"]["error_code"] == "empty_snapshot"
         api.get_playlist.assert_not_called()
+        api.get_playlist_summary.assert_not_called()
         api.update_playlist_tracks.assert_not_called()
 
     def test_lost_reply_retains_intent_and_journals_compensation_without_advancing_history(self, auth_client):
@@ -508,6 +509,7 @@ class TestRestoreSnapshot:
         assert data["operation"]["resources"] == data["operation"]["bookkeeping"] == []
         assert not {"execution_id", "started_at", "execution_state"} & data.keys()
         api.get_playlist.assert_not_called()
+        api.get_playlist_summary.assert_not_called()
         api.update_playlist_tracks.assert_not_called()
 
 

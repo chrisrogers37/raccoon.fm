@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 
 from .exceptions import SpotifyAPIError
+from .meter import current_meter
 
 _deadline: ContextVar[float | None] = ContextVar('spotify_deadline', default=None)
 
@@ -68,5 +69,6 @@ def bounded_sleep(seconds: float, *, sleep: Callable[[float], None] | None = Non
     remaining = remaining_seconds()
     if remaining is not None and seconds >= remaining:
         raise SpotifyDeadlineError('Spotify retry would exceed the request deadline.')
-    (sleep or time.sleep)(seconds)
+    with current_meter().timing('pause_seconds'):
+        (sleep or time.sleep)(seconds)
     check_deadline()

@@ -138,6 +138,7 @@ def worker_api(provider, token):
         return _response(200, {"snapshot_id": str(revision)})
 
     api.get_playlist = metadata
+    api.get_playlist_summary = lambda playlist_id, **kwargs: metadata(playlist_id, skip_cache=True)
     for name in ("get_playlist_tracks", "get_tracks", "search_tracks"):
         if hasattr(provider, name):
             setattr(api, name, getattr(provider, name))

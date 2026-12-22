@@ -151,7 +151,7 @@ def queued(db_app):
     api = object.__new__(SpotifyAPI)
     api._cache, api._user_id = None, None
     api._ensure_valid_token = lambda: None
-    api.get_playlist = world.get_playlist
+    api.get_playlist, api.get_playlist_summary = world.get_playlist, world.get_playlist_summary
     api.get_playlist_items_raw = world.get_playlist_items_raw
     api._http = SpotifyHTTPClient("fictional-access-token")
 

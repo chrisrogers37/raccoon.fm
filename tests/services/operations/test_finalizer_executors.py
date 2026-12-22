@@ -396,16 +396,16 @@ def test_real_runtime_authorizes_each_complete_resource_before_cleanup(routine, 
 
     def api(workspace):
         value = factory(workspace)
-        metadata = value.get_playlist
+        metadata = value.get_playlist_summary
 
         def read(resource, **kwargs):
-            assert kwargs.get("skip_cache") is True
+            assert kwargs == {"include_revision": True}
             result = metadata(resource, **kwargs)
             if resource == denied:
                 result["owner"] = {"id": "somebodyelse"}
             return result
 
-        value.get_playlist = read
+        value.get_playlist_summary = read
         return value
 
     row, _ = routine.enqueue("raid", direct=True)
@@ -437,7 +437,7 @@ def test_real_runtime_reads_every_page_of_201_selected_rows_and_leaves_domain_da
     def api(workspace):
         value = factory(workspace)
 
-        def page(resource, limit=100, offset=0):
+        def page(resource, limit=100, offset=0, fields=None):
             values = routine.world.read(resource)["track_uris"]
             end = min(offset + limit, len(values))
             offsets.append((resource, offset))

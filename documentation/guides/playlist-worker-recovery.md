@@ -71,6 +71,22 @@ saved, the local transaction committed or the playlist still matches.
 Check `recovery.reason` for `read_retry_exhausted` even when the public
 result only says `needs_attention`.
 
+Each attempt that starts its command also ends with
+[one record of where its time went][attempt].
+
+```text
+operation_id=42 attempt=recovery outcome=succeeded seconds=12.4 requests=31 spotify_seconds=9.8 slowest_request_seconds=0.9 workspace_row_seconds=0.6 pause_seconds=0.0 playlist_reads=4 pages_read=16 steps_done=2
+```
+
+The outcome is the state the attempt saved. It is `deferred` when the
+operation waits for another attempt and `interrupted` when the attempt
+ended without saving either. The seconds for Spotify, the workspace row
+and pauses never overlap. The rest of `seconds` is the worker's own work
+and its database. `playlist_reads` counts complete reads, so a playlist
+read twice counts twice. `steps_done` includes steps that earlier attempts
+finished. A worker that is killed outright leaves no record, and neither does
+a claim that ends before its command starts, as when the playlist is busy.
+
 [`_record_failure`][worker] can report `verified_step_publication_failed`
 when local acceptance cannot be confirmed after verification. Use the
 stage to locate the failure. A [`journal_read` outage][journalread] after
@@ -173,6 +189,7 @@ scripts/harness.sh down
 [retry]: ../../tests/services/operations/test_routine_commands.py "test_swap_retry_checkpoint_outage_preserves_writes_until_acceptance"
 [proof]: ../../tests/services/operations/test_routine_commands.py "test_interrupted_swap_batch_retry_cannot_mask_proof_publication_failure"
 [deadline]: ../../tests/services/operations/test_worker_diagnostics.py "test_verification_deadline_is_distinct_from_publication_even_after_proof"
+[attempt]: ../../tests/services/operations/test_worker_diagnostics.py "test_each_attempt_ends_with_one_line_that_agrees_with_what_spotify_saw"
 [journalread]: ../../tests/services/operations/test_worker_diagnostics.py "test_journal_read_before_publication_is_identified_even_with_proof"
 [history]: ../../tests/services/operations/test_worker_diagnostics.py "test_after_verification_callback_failure_is_separate_from_acceptance"
 [resume]: ../../tests/services/operations/test_routine_commands.py "test_resumed_swap_defers_final_read_without_repeating_writes"

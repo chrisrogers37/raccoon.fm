@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from threading import Event
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 import pytest
 
@@ -398,7 +398,7 @@ def test_pin_newer_copy_after_authorized_observation(auth_client, old_row):
     dates = [newer]
     if old_row != "removed":
         dates.append(old if old_row == "moved" else None)
-    api.get_playlist.return_value = {
+    api.get_playlist.return_value = api.get_playlist_summary.return_value = {
         "owner": {"id": "user123"}, "snapshot_id": "fresh", "items": {"total": len(dates)},
     }
     api.get_playlist_items_raw.return_value = {
@@ -411,8 +411,8 @@ def test_pin_newer_copy_after_authorized_observation(auth_client, old_row):
         second = auth_client.post(f"{endpoint}/toggle", json={**body, "added_at": newer})
         locks = auth_client.get(endpoint).get_json()["locks"]
 
-    assert api.get_playlist.call_count == 2
-    api.get_playlist_items_raw.assert_called_once_with("pl1", limit=50, offset=0)
+    assert api.get_playlist_summary.call_count == 2
+    api.get_playlist_items_raw.assert_called_once_with("pl1", fields=ANY, limit=50, offset=0)
     if old_row == "unknown_date":
         assert second.status_code == 409
         assert locks == [first_pin]
@@ -435,7 +435,7 @@ def test_mismatched_or_unauthorized_observation_cannot_replace_a_pin(auth_client
     duplicate = uri(1)
     endpoint = api_path("/workshop/pl1/locks")
     body = {"track_uri": duplicate, "position": 0}
-    api.get_playlist.return_value = {
+    api.get_playlist.return_value = api.get_playlist_summary.return_value = {
         "owner": {"id": "user123" if authorized else "someone_else"},
         "snapshot_id": "fresh",
         "items": {"total": 1},
@@ -461,7 +461,7 @@ def test_pin_newer_copy_when_a_legacy_pin_still_claims_its_slot(auth_client):
     duplicate = uri(1)
     endpoint = api_path("/workshop/pl1/locks")
     body = {"track_uri": duplicate, "position": 0}
-    api.get_playlist.return_value = {
+    api.get_playlist.return_value = api.get_playlist_summary.return_value = {
         "owner": {"id": "user123"}, "snapshot_id": "fresh", "items": {"total": 2},
     }
     with patch("raccoon.routes.require_auth", return_value=api):
@@ -488,7 +488,7 @@ def test_pin_newer_copy_when_a_legacy_pin_still_claims_its_slot(auth_client):
 
 def _observed_copies(track_uri, dates):
     api = MagicMock(spec=SpotifyAPI)
-    api.get_playlist.return_value = {
+    api.get_playlist.return_value = api.get_playlist_summary.return_value = {
         "owner": {"id": "user123"}, "snapshot_id": "fresh", "items": {"total": len(dates)},
     }
     api.get_playlist_items_raw.return_value = {
@@ -496,7 +496,7 @@ def _observed_copies(track_uri, dates):
         "items": [{"item": {"uri": track_uri}, "added_at": date} for date in dates],
     }
 
-    def page(_playlist_id, *, limit=50, offset=0):
+    def page(_playlist_id, *, limit=50, offset=0, fields=None):
         full = api.get_playlist_items_raw.return_value
         return {
             **full, "offset": offset, "items": full["items"][offset:offset + limit],
@@ -534,7 +534,7 @@ def test_pin_configuration_during_same_target_operation(backend_app, monkeypatch
     if collect:
         read_page = provider.get_playlist_items_raw
 
-        def distinct_second_copy(playlist_id, limit=50, offset=0):
+        def distinct_second_copy(playlist_id, limit=50, offset=0, fields=None):
             page = read_page(playlist_id, limit=limit, offset=offset)
             if playlist_id == "target" and offset <= 1 < offset + len(page["items"]):
                 page["items"][1 - offset]["added_at"] = "2026-10-07T00:00:00Z"
@@ -542,7 +542,7 @@ def test_pin_configuration_during_same_target_operation(backend_app, monkeypatch
 
         provider.get_playlist_items_raw = distinct_second_copy
     if action != "collect":
-        web_api.get_playlist.side_effect = provider.get_playlist
+        web_api.get_playlist_summary.side_effect = provider.get_playlist_summary
         web_api.get_playlist_items_raw.side_effect = provider.get_playlist_items_raw
 
     if action == "save":
@@ -593,8 +593,7 @@ def test_pin_configuration_during_same_target_operation(backend_app, monkeypatch
                     session.update(foreign_values)
                 foreign = other.post(f"{endpoint}/toggle", json=pin)
                 assert (foreign.status_code, foreign.json["error_code"]) == (409, "playlist_busy")
-                web_api.get_playlist.assert_not_called()
-                web_api.get_playlist_items_raw.assert_not_called()
+                assert web_api.mock_calls == []
             reply = client.post(f"{endpoint}/toggle", json=pin)
             locks = client.get(endpoint).json["locks"]
             if collect:
@@ -629,11 +628,10 @@ def test_pin_configuration_during_same_target_operation(backend_app, monkeypatch
                         other_process = client.post(f"{endpoint}/toggle", json=pin)
                     assert (other_process.status_code, other_process.json["error_code"]) == (409, "playlist_busy")
             if action == "collect_preparing":
-                assert web_api.get_playlist.call_count == 8
+                assert web_api.get_playlist_summary.call_count == 8
                 assert web_api.get_playlist_items_raw.call_count == 4
             else:
-                web_api.get_playlist.assert_not_called()
-                web_api.get_playlist_items_raw.assert_not_called()
+                assert web_api.mock_calls == []
         finally:
             resume.set()
         assert worker.result(timeout=30)
@@ -683,8 +681,7 @@ def test_deferred_started_operation_reserves_pin_configuration(backend_app, acti
         reply = client.post(f"{endpoint}/toggle", json=pin)
         assert (reply.status_code, reply.json["error_code"]) == (409, "playlist_busy")
         assert client.get(endpoint).json["locks"] == []
-    api.get_playlist.assert_not_called()
-    api.get_playlist_items_raw.assert_not_called()
+    assert api.mock_calls == []
 
 
 @pytest.mark.parametrize("change", ["lease_replaced", "collect_finished"])
@@ -726,7 +723,7 @@ def test_pin_live_read_cannot_outlast_the_collect_reservation(backend_app, chang
             reply = client.post(f"{endpoint}/toggle", json={"track_uri": uri(1), "position": 0, "added_at": stamp})
             assert (reply.status_code, reply.json["error_code"]) == (409, "playlist_busy")
             assert client.get(endpoint).json["locks"] == []
-    api.get_playlist_items_raw.assert_called_once_with("target", limit=50, offset=0)
+    api.get_playlist_items_raw.assert_called_once_with("target", fields=ANY, limit=50, offset=0)
 
 
 def test_pin_requiring_observation_waits_for_target_writer(auth_client, db_app, monkeypatch):
@@ -745,15 +742,14 @@ def test_pin_requiring_observation_waits_for_target_writer(auth_client, db_app, 
             assert refused.status_code == 409
             assert refused.json["error_code"] == "playlist_busy"
             assert auth_client.get(endpoint).json["locks"] == [pin]
-            api.get_playlist.assert_not_called()
-            api.get_playlist_items_raw.assert_not_called()
+            assert api.mock_calls == []
 
         retried = auth_client.post(url, json={**body, "added_at": new})
         assert retried.status_code == 200
         assert sorted(auth_client.get(endpoint).json["locks"], key=lambda lock: lock["position"]) == [
             retried.json["lock"], {**pin, "position": 1},
         ]
-    api.get_playlist_items_raw.assert_called_once_with("pl1", limit=50, offset=0)
+    api.get_playlist_items_raw.assert_called_once_with("pl1", fields=ANY, limit=50, offset=0)
 
 
 def test_sqlite_discards_observation_if_a_writer_finishes_during_the_read(auth_client):
@@ -782,7 +778,7 @@ def test_sqlite_discards_observation_if_a_writer_finishes_during_the_read(auth_c
         refused = auth_client.post(f"{endpoint}/toggle", json={**body, "added_at": new})
         assert (refused.status_code, refused.json["error_code"]) == (409, "playlist_busy")
         assert auth_client.get(endpoint).json["locks"] == [first]
-    api.get_playlist_items_raw.assert_called_once_with("pl1", limit=50, offset=0)
+    api.get_playlist_items_raw.assert_called_once_with("pl1", fields=ANY, limit=50, offset=0)
 
 
 @pytest.mark.parametrize("existing_pin", ["dated", "legacy", "same_date_copy"])
@@ -809,7 +805,7 @@ def test_pin_at_empty_slot_checks_for_a_pin_on_the_observed_copy(auth_client, ex
         })
         locks = auth_client.get(endpoint).get_json()["locks"]
 
-    api.get_playlist_items_raw.assert_called_once_with("pl1", limit=50, offset=0)
+    api.get_playlist_items_raw.assert_called_once_with("pl1", fields=ANY, limit=50, offset=0)
     assert second.status_code == 409
     assert locks == [first_pin]
 

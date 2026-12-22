@@ -68,6 +68,7 @@ def make_worker(app, repo, before_write):
         api = api_for(world)
         metadata = api.get_playlist
         api.get_playlist = lambda *a, **kw: dict(metadata(*a, **kw), owner={"id": "user123"}, collaborative=True)
+        api.get_playlist_summary = api.get_playlist
         api._http = SpotifyHTTPClient("fixture")
 
         def request(method, url, **kwargs):
