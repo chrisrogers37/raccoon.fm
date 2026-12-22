@@ -77,7 +77,7 @@ def page_reads(monkeypatch):
             public=False, tracks=copy.deepcopy(tracks),
         )
 
-    def editable_playlist(_service, playlist_id, user_spotify_id, *, skip_cache=False, lean=False):
+    def editable_playlist(_service, playlist_id, user_spotify_id, *, skip_cache=False, lean=False, revision=False):
         for playlist in playlists:
             if playlist["id"] == playlist_id and playlist["owner"]["id"] == user_spotify_id:
                 return copy.deepcopy(playlist)

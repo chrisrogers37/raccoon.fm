@@ -52,10 +52,13 @@ class MutableSpotify:
                 "snapshot_id": repr(self.playlists[playlist_id]),
                 "tracks": {"total": len(self.playlists[playlist_id])}}
 
+    def get_playlist_summary(self, playlist_id, **_kwargs):
+        return self.get_playlist(playlist_id)
+
     def get_playlist_tracks(self, playlist_id, **_kwargs):
         return [self.track(item) for item in self.playlists[playlist_id]]
 
-    def get_playlist_items_raw(self, playlist_id, limit=50, offset=0):
+    def get_playlist_items_raw(self, playlist_id, limit=50, offset=0, fields=None):
         if self.fail_read_after_remove and self.removed and playlist_id == "collection":
             raise SpotifyAPIError("private verification detail")
         tracks = self.get_playlist_tracks(playlist_id)

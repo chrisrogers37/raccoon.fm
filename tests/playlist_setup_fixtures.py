@@ -84,7 +84,9 @@ class SetupSpotify:
             raise SpotifyNotFoundError(f"No playlist {playlist_id}")
         return self._shape(playlist_id)
 
-    def get_playlist_summary(self, playlist_id):
+    def get_playlist_summary(self, playlist_id, *, include_revision=False):
+        if include_revision:
+            return self.get_playlist(playlist_id, skip_cache=True)
         self.calls.append(("get_playlist_summary", playlist_id))
         if playlist_id in self.read_failures:
             raise self.read_failures[playlist_id]

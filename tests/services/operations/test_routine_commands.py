@@ -132,7 +132,7 @@ def routine(db_app, sample_token, monkeypatch):
                 for value in world.read(resource)["track_uris"]
             ]
 
-        def items(resource, limit=100, offset=0):
+        def items(resource, limit=100, offset=0, fields=None):
             values = tracks(resource)
             dates = world.playlists[resource].get("track_added_at", ["2026-01-01T00:00:00Z"] * len(values))
             return {
@@ -155,7 +155,8 @@ def routine(db_app, sample_token, monkeypatch):
             response._content = json.dumps(value).encode() if value else b""
             return response
 
-        api.get_playlist, api.get_playlist_tracks, api.get_playlist_items_raw = metadata, tracks, items
+        api.get_playlist = api.get_playlist_summary = metadata
+        api.get_playlist_tracks, api.get_playlist_items_raw = tracks, items
         api.get_tracks = lambda values: [{"uri": value, "name": value, "artists": []} for value in values]
         api._http._session.request = send
         return api
@@ -1749,7 +1750,8 @@ def test_postwrite_verification_outage_does_not_republish_stale_acknowledged_cur
                 raise RuntimeError("private read failure")
             return metadata(resource, **kwargs)
 
-        value._http._session.request, value.get_playlist = transport, read
+        value._http._session.request = transport
+        value.get_playlist = value.get_playlist_summary = read
         return value
 
     row, _ = routine.enqueue("drip", direct=True)

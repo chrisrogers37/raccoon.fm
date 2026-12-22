@@ -38,7 +38,7 @@ class StarterSpotify(SetupSpotify):
         return {**value, "snapshot_id": "stable", "items": {"total": len(self.tracks)}}
 
     def get_playlist_items_raw(self, playlist_id, *, fields=None, limit, offset=0):
-        if fields is not None:
+        if fields == "total":
             return super().get_playlist_items_raw(playlist_id, fields=fields, limit=limit)
         self.calls.append(("read_items", playlist_id))
         return {

@@ -54,6 +54,7 @@ def agent(queued, monkeypatch):
         return response
 
     monkeypatch.setattr(queued.api._http._session, "request", request)
+    monkeypatch.delattr(queued.api, "get_playlist_summary")  # The real one, so that request sees its fields.
     monkeypatch.setattr(agent_reorder.JobExecutorService, "_get_spotify_api", lambda _: queued.api)
 
     def pin(slot, *, expiry=None):

@@ -44,6 +44,7 @@ from .exceptions import (
     SpotifyWriteRejectedError,
     SpotifyWriteUnverifiedError,
 )
+from .meter import current_meter
 from .observation import current_observer
 from .transport import DeadlineHTTPAdapter, UnchangedAuth
 
@@ -264,6 +265,7 @@ class SpotifyHTTPClient:
                 data = self._request("GET", path, params={**(params or {}), "limit": limit, "offset": window})
             else:
                 data = self._request_url("GET", url)
+            current_meter().pages += 1
 
             if require_complete:
                 if not isinstance(data, dict) or not isinstance(data.get(items_key), list) or "next" not in data:
@@ -326,7 +328,7 @@ class SpotifyHTTPClient:
             check_spotify_dispatch(self._before_dispatch)
         observer = current_observer() if method != "GET" else None
         if observer is None:
-            with wire_scope:
+            with wire_scope, current_meter().request():
                 response = self._session.request(method, url, **kwargs)
             if method == "GET":
                 check_spotify_dispatch(self._before_dispatch)
@@ -337,7 +339,7 @@ class SpotifyHTTPClient:
         try:
             with before_spotify_send():
                 check_spotify_dispatch(self._before_dispatch)
-            with wire_scope:
+            with wire_scope, current_meter().request():
                 response = self._session.request(method, url, **kwargs)
         except Exception as error:
             # What the guard raised came before the write: the journal restores the attempt, no transport failure.

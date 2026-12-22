@@ -70,7 +70,7 @@ def queued(db_app):
     api = object.__new__(SpotifyAPI)
     api._cache, api._user_id = None, None
     api._ensure_valid_token = lambda: None
-    api.get_playlist = world.get_playlist
+    api.get_playlist, api.get_playlist_summary = world.get_playlist, world.get_playlist_summary
     api.get_playlist_items_raw = world.get_playlist_items_raw
     api._http = SpotifyHTTPClient("fictional-access-token")
 
@@ -255,7 +255,7 @@ def request_trace(queued, monkeypatch):
         trace.append((attempt, stage, "metadata", playlist_id))
         return get_playlist(playlist_id, skip_cache=skip_cache)
 
-    def items(playlist_id, limit=100, offset=0):
+    def items(playlist_id, limit=100, offset=0, fields=None):
         trace.append((attempt, stage, "items", offset))
         return get_items(playlist_id, limit=limit, offset=offset)
 
@@ -267,6 +267,7 @@ def request_trace(queued, monkeypatch):
 
     monkeypatch.setattr(queued.repository, "claim", claim_attempt)
     monkeypatch.setattr(queued.api, "get_playlist", metadata)
+    monkeypatch.setattr(queued.api, "get_playlist_summary", lambda target, **kwargs: metadata(target, skip_cache=True))
     monkeypatch.setattr(queued.api, "get_playlist_items_raw", items)
     monkeypatch.setattr(queued.api._http._session, "request", dispatch)
     return trace
@@ -415,7 +416,7 @@ def test_short_pages_recheck_the_budget_before_the_first_move(queued):
     before = _large_duplicate_playlist(queued.world, size=2_550)
     sources = [*range(1, len(before)), 0]
     desired = [before[source][0] for source in sources]
-    queued.api.get_playlist_items_raw = lambda target, limit, offset: queued.world.get_playlist_items_raw(
+    queued.api.get_playlist_items_raw = lambda target, fields, limit, offset: queued.world.get_playlist_items_raw(
         target, limit=min(limit, 49), offset=offset,
     )
     _, lease = queued.accept(desired, sources, added_at=list(queued.world.stamps))

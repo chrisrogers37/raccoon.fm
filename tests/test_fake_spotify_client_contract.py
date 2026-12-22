@@ -14,9 +14,11 @@ Nothing leaves the machine: every Spotify URL raccoon.fm builds
 on a lookup of any other host or a connection to anywhere else.
 """
 
+import json
 import socket
 import threading
 import time
+from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -25,14 +27,21 @@ from werkzeug.serving import make_server
 
 from config import HARNESS_FAKE_CLIENT_ID
 from harness.fake_spotify import create_app, spotify_id, tokens
+from harness.fake_spotify.render import Renderer
 from raccoon.routes.playlist_pairs import PLAYLIST_ITEM_FIELDS
 from raccoon.services.base import ensure_private
 from raccoon.services.playlist_service import PlaylistAccessError, PlaylistService, scrape_playlist_metadata
 from raccoon.services.source_resolver import public_scraper_pathway
 from raccoon.services.source_resolver.public_scraper_pathway import PublicScraperPathway
+from raccoon.services.workshop_commit_service import (
+    PlaylistChangedDuringRead,
+    UnsupportedPlaylistItems,
+    WorkshopCommitService,
+)
 from raccoon.spotify import http_client
 from raccoon.spotify.api import SpotifyAPI
 from raccoon.spotify.auth import DEFAULT_SCOPES, SpotifyAuthManager, TokenInfo, code_challenge, new_code_verifier
+from raccoon.spotify.cache import SpotifyCache
 from raccoon.spotify.credentials import SpotifyCredentials
 from raccoon.spotify.exceptions import (
     SpotifyAPIError,
@@ -262,6 +271,66 @@ def test_archive_view_field_filter(api):
     assert api.get_playlist_items_raw(pid("alice-morning-mix"), fields="total", limit=1) == {"total": 40}
     page = api.get_playlist_items_raw(pid("alice-morning-mix"), fields=PLAYLIST_ITEM_FIELDS, limit=25, offset=15)
     assert len(page["items"]) == 25 and set(page["items"][0]) == {"item"}
+
+
+@pytest.mark.parametrize("key", ["alice-long-haul", "alice-old-faithful"], ids=["current shape", "legacy shape"])
+def test_a_complete_read_asks_for_less_and_sees_the_same_playlist(auth, store, monkeypatch, key):
+    """Its filters name every field it uses, and no partial answer reaches the cache."""
+    cache = Mock(spec=SpotifyCache)
+    client = SpotifyAPI(log_in(auth), auth, cache=cache)
+    playlist = store.playlists[pid(key)]
+    whole = [client.get_playlist_items_raw(playlist.id, limit=50, offset=offset)
+             for offset in range(0, len(playlist.entries), 50)]
+    answers, get = [], client._http.get
+
+    def recorded(*args, **kwargs):
+        answers.append(get(*args, **kwargs))
+        return answers[-1]
+
+    monkeypatch.setattr(client._http, "get", recorded)
+    observed = WorkshopCommitService(client).read_complete(playlist.id, "alice")
+    assert observed.tracks == tuple(
+        WorkshopCommitService._represent_track(entry) for page in whole for entry in page["items"]
+    )
+    assert observed.snapshot_id == playlist.snapshot_id
+    assert observed.metadata == {
+        "name": playlist.name, "public": playlist.public, "description": playlist.description,
+    }
+    before, *pages, after = answers
+    assert before[playlist.items_key] == after[playlist.items_key] == {"total": len(playlist.entries)}
+    assert len(pages) == len(whole) and len(json.dumps(pages)) < len(json.dumps(whole)) / 2
+    assert cache.mock_calls == []
+
+
+@pytest.mark.parametrize("change, refusal", [
+    (lambda playlist: setattr(playlist, "version", playlist.version + 1), PlaylistChangedDuringRead),
+    (lambda playlist: playlist.entries.pop(), PlaylistChangedDuringRead),
+    (lambda playlist: setattr(playlist, "collaborative", False), PlaylistAccessError),
+], ids=["revision", "count", "edit access"])
+def test_a_complete_read_refuses_a_playlist_that_changes_under_it(api, store, monkeypatch, change, refusal):
+    playlist = store.playlists[pid("bob-road-trip")]
+    reader, page = WorkshopCommitService(api), api.get_playlist_items_raw
+    assert reader.read_complete(playlist.id, "alice").track_uris == tuple(playlist.uris)
+
+    def change_after(*args, **kwargs):
+        answer = page(*args, **kwargs)
+        change(playlist)
+        return answer
+
+    monkeypatch.setattr(api, "get_playlist_items_raw", change_after)
+    with pytest.raises(refusal):
+        reader.read_complete(playlist.id, "alice")
+
+
+@pytest.mark.parametrize("row", [
+    lambda track: {**track, "is_local": True},
+    lambda track: {"id": track["id"], "uri": track["uri"], "name": track["name"], "type": "episode"},
+], ids=["local file", "episode"])
+def test_a_complete_read_refuses_a_row_that_is_not_a_spotify_track(api, store, monkeypatch, row):
+    track = Renderer.track
+    monkeypatch.setattr(Renderer, "track", lambda self, entry: row(track(self, entry)))
+    with pytest.raises(UnsupportedPlaylistItems):
+        WorkshopCommitService(api).read_complete(pid("alice-morning-mix"), "alice")
 
 
 def test_get_tracks_one_by_one_skipping_ids_spotify_cannot_find(api, store):

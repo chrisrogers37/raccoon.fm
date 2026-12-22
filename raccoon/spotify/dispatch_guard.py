@@ -7,6 +7,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from raccoon.spotify.deadline import SpotifyDeadlineError, check_deadline
 from raccoon.spotify.exceptions import SpotifyAuthError, SpotifyReadTransientError
+from raccoon.spotify.meter import current_meter
 
 
 class SpotifyDispatchBlocked(SpotifyAuthError):
@@ -153,14 +154,17 @@ def cancel_request_when_busy():
 @contextmanager
 def authorize_spotify_wire():
     reserve = _wire_guard.get()
+    meter = current_meter()
     sending = False
     try:
         with ExitStack() as stack:
             with before_spotify_send():
                 if reserve is not None:
-                    stack.enter_context(reserve())
+                    with meter.timing("workspace_seconds"):
+                        stack.enter_context(reserve())
                 check_deadline()
             sending = True
+            meter.requests += 1
             yield
     except Exception as error:
         # Rollback can replace the preflight error when a connection drops. The

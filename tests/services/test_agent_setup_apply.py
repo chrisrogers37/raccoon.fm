@@ -42,7 +42,7 @@ class FakeSpotify(SetupSpotify):
         super().__init__()
         self.snapshot = SNAPSHOT
 
-    def get_playlist_summary(self, playlist_id):
+    def get_playlist_summary(self, playlist_id, **kwargs):
         # Simulate the provider authorization boundary. It uses its own session
         # and must be able to acquire the workspace lock before any admission.
         if db.engine.dialect.name == "postgresql":
@@ -51,13 +51,13 @@ class FakeSpotify(SetupSpotify):
             with Session(db.engine) as provider, provider.begin():
                 lock_control(provider, self.workspace_id, nowait=True)
                 check_spotify_under_lock(provider)
-        return super().get_playlist_summary(playlist_id)
+        return super().get_playlist_summary(playlist_id, **kwargs)
 
     def get_playlist(self, playlist_id, skip_cache=False):
         result = super().get_playlist(playlist_id, skip_cache)
         return {**result, "snapshot_id": self.snapshot}
 
-    def get_playlist_items_raw(self, playlist_id, *, limit, offset):
+    def get_playlist_items_raw(self, playlist_id, *, limit, offset, fields=None):
         self.calls.append(("get_playlist_items_raw", playlist_id, offset))
         tracks = [
             {"added_at": ADDED, "track": {"uri": uri, "name": "Synthetic metadata"}} for uri in TRACK_URIS

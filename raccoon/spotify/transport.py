@@ -12,6 +12,7 @@ from requests.adapters import HTTPAdapter
 
 from .deadline import remaining_seconds
 from .dispatch_guard import authorize_spotify_wire, check_spotify_dispatch, spotify_wire_is_guarded
+from .meter import current_meter
 
 _before_read = ContextVar("before_spotify_read", default=None)
 
@@ -147,7 +148,8 @@ def request_with_deadline(unscoped_request, method, url, **kwargs):
             adapter = DeadlineHTTPAdapter()
             session.mount('http://', adapter)
             session.mount('https://', adapter)
-            response = session.request(method, url, **kwargs)
+            with current_meter().request():
+                response = session.request(method, url, **kwargs)
     if method == "GET":
         check_spotify_dispatch()
     return response

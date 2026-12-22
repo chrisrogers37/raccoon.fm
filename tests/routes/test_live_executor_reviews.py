@@ -76,7 +76,7 @@ class Spotify(MutableSpotify):
         self.track_reads.append(playlist_id)
         return super().get_playlist_tracks(playlist_id, **kwargs)
 
-    def get_playlist_items_raw(self, playlist_id, limit=50, offset=0):
+    def get_playlist_items_raw(self, playlist_id, limit=50, offset=0, fields=None):
         page = super().get_playlist_items_raw(playlist_id, limit=limit, offset=offset)
         if playlist_id in self.occurrence_dates:
             dates = self.occurrence_dates[playlist_id][offset:offset + limit]

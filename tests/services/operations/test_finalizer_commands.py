@@ -209,7 +209,7 @@ def test_confirmed_finalizer_rollback_reports_restored_source_and_no_database_tr
         api = cleanup.factory(workspace)
         original_page = api.get_playlist_items_raw
 
-        def page(resource, limit=100, offset=0):
+        def page(resource, limit=100, offset=0, fields=None):
             value = original_page(resource, limit=limit, offset=offset)
             end = offset + len(value["items"])
             value["next"] = f"https://fixture.invalid/?offset={end}" if end < value["total"] else None
@@ -492,7 +492,7 @@ def test_initial_provider_read_rejection_preserves_authored_source_contract(clea
                 "incomplete": IncompletePlaylistRead,
             }[failure]("private observation error")
 
-        api.get_playlist = fail
+        api.get_playlist_summary = fail
         return api
 
     completed = cleanup.run_cleanup(cleanup.enqueue_cleanup(), factory)

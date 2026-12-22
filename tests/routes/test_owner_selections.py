@@ -63,7 +63,7 @@ class Catalog:
             result.update(snapshot_id=self.snap, items={"total": len(self.rows[playlist])})
         return result
 
-    def get_playlist_items_raw(self, playlist, *, limit, offset):
+    def get_playlist_items_raw(self, playlist, *, limit, offset, fields=None):
         self.pages.append((playlist, offset, limit))
         if self.blocked:
             raise SpotifyForbiddenError(SECRET)

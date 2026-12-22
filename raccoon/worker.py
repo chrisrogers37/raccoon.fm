@@ -18,7 +18,7 @@ from raccoon.enums import ConnectionStatus
 from raccoon.error_reporting import report_failure
 from raccoon.services.blocking_incidents import BlockingIncident, report_blocking_incident
 from raccoon.services.operations.control import has_open_read_retry, propagate_control, read_retry_delay
-from raccoon.services.operations.diagnostics import log_failure
+from raccoon.services.operations.diagnostics import log_attempt, log_failure, note_attempt
 from raccoon.services.operations.journal import NeedsAttention, OperationAborted, OperationDeferred, ReadRetryExhausted
 from raccoon.services.operations.repository import LeaseLost, OperationRepository, ParkedWorkspace
 from raccoon.services.operations.runtime import OperationResult, OperationRuntime
@@ -176,7 +176,7 @@ class OperationWorker:
                 with suppress(LeaseLost):
                     self.repository.defer(lease)
                 return False, True
-            with self._heartbeat(lease) as lost, spotify_deadline(self.operation_timeout):
+            with self._heartbeat(lease) as lost, spotify_deadline(self.operation_timeout), log_attempt(lease):
                 return self._execute(
                     lease, lost, needs_review=(conflict == "needs_attention"), app_broken=app_broken
                 ), True
@@ -186,6 +186,7 @@ class OperationWorker:
         loading_recovery = lease.recovering
         try:
             runtime = OperationRuntime(self.repository, lease, api_factory=self.api_factory, lease_lost=lost)
+            note_attempt(runtime=runtime)
             if app_broken:
                 logger.warning(
                     "Operation %s for workspace %s did not run: its Spotify connection can't act",
@@ -296,6 +297,7 @@ class OperationWorker:
                 self.repository.check_dispatch(lease, runtime.operation)
                 delay = max(0.001, (deferred.next_attempt_at - datetime.now(timezone.utc)).total_seconds())
                 self.repository.defer(lease, delay_seconds=delay)
+                note_attempt(outcome="deferred")
                 return False
             except SpotifyDispatchBlocked:
                 return self._settle_revoked(lease)
@@ -312,6 +314,7 @@ class OperationWorker:
                 # journal can be read. Leave the original direction intact.
                 with suppress(LeaseLost):
                     self.repository.defer(lease, delay_seconds=5)
+                    note_attempt(outcome="deferred")
                 return False
             report_failure(logger.warning, error, "Operation %s did not complete (%s)",
                            lease.operation_id, type(error).__name__)
@@ -346,6 +349,7 @@ class OperationWorker:
                 try:
                     delay = max(0.001, (deferred.next_attempt_at - datetime.now(timezone.utc)).total_seconds())
                     self.repository.defer(lease, delay_seconds=delay)
+                    note_attempt(outcome="deferred")
                     return False
                 except LeaseLost:
                     return False
@@ -383,6 +387,7 @@ class OperationWorker:
             self.repository.finish(lease, state, result=result, error_message=self._error_message(state, result))
         except LeaseLost:
             return False
+        note_attempt(outcome=state)
         if result.get("target_status") == "unknown":
             report_blocking_incident(BlockingIncident.OPERATION_OUTCOME_UNKNOWN)
         return True
@@ -559,6 +564,7 @@ class OperationWorker:
                                    error_message=self._error_message(state, result),
                                    tracks_added=self._count(result.get("tracks_added")),
                                    tracks_total=self._count(result.get("tracks_total")))
+            note_attempt(outcome=state)
         except (LeaseLost, OperationDeferred, SpotifyDispatchBlocked):
             raise
         except Exception as error:

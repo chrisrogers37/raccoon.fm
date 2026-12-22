@@ -127,7 +127,7 @@ def test_partial_cleanup_recovery_keeps_dismissed_rows_and_never_replays_the_ack
         api = inbox.factory(workspace)
         original_items = api.get_playlist_items_raw
 
-        def items(resource, limit=100, offset=0):
+        def items(resource, limit=100, offset=0, fields=None):
             page = original_items(resource, limit=limit, offset=offset)
             page["next"] = (
                 f"https://api.spotify.com/v1/playlists/{resource}/items?offset={offset + len(page['items'])}"
@@ -496,7 +496,7 @@ def test_rejected_later_cleanup_batch_restores_only_source_and_keeps_accepted_db
         api = inbox.factory(workspace)
         read_page, send = api.get_playlist_items_raw, api._http._session.request
 
-        def items(resource, limit=100, offset=0):
+        def items(resource, limit=100, offset=0, fields=None):
             page = read_page(resource, limit=limit, offset=offset)
             end = offset + len(page["items"])
             page["next"] = (

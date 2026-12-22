@@ -61,6 +61,14 @@ class OperationRuntime:
         self._verified_conflict = False
 
     @property
+    def accepted_steps(self):
+        """Count the steps that this and earlier attempts finished, without a database read. None before the
+        journal is loaded."""
+        if self._journal is None:
+            return None
+        return len(self._journal.doc.get("boundaries", {}).get("accepted", []))
+
+    @property
     def verified_step_failure(self):
         """Inspect an unaccepted verified boundary without another database read."""
         if self._verified_step is None:

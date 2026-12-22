@@ -1,6 +1,7 @@
 """A failed read, checkpoint and local acceptance can lead to the same public hold."""
 
 import logging
+import re
 from datetime import datetime, timezone
 
 import pytest
@@ -28,8 +29,17 @@ from tests.services.operations.test_routine_commands import (
 from tests.services.operations.test_routine_commands import (
     routine as rotation,  # noqa: F401
 )
+from tests.services.operations.test_starter_worker_proof import (  # noqa: F401
+    fake_spotify,
+    fake_spotify_server,
+    make_postgres_app,
+    postgres_app,
+    postgres_repository,
+    started,
+)
 
 LOGGER = "raccoon.services.operations.diagnostics"
+WORDS = {"initial", "recovery", "succeeded", "failed", "rolled_back", "needs_attention", "deferred", "interrupted"}
 
 
 @pytest.fixture
@@ -40,10 +50,22 @@ def swap(rotation, caplog):  # noqa: F811
     assert [method for method, _, _ in rotation.world.writes] == ["POST", "POST", "DELETE", "DELETE"]
 
 
-def diagnostics(caplog):
+def logged(caplog):
     records = [record for record in caplog.records if record.name == LOGGER]
     assert all(record.levelno == logging.INFO and record.exc_info is None for record in records)
     return [record.getMessage() for record in records]
+
+
+def diagnostics(caplog):
+    return [message for message in logged(caplog) if " stage=" in message]
+
+
+def attempts(caplog):
+    """The line that ends each attempt, as fields. A value is a number or a fixed word, so never a name or an ID."""
+    lines = [dict(field.split("=") for field in message.split(" "))
+             for message in logged(caplog) if " outcome=" in message]
+    assert all(value in WORDS or re.fullmatch(r"\d+(\.\d)?", value) for line in lines for value in line.values())
+    return lines
 
 
 def expected(row, stage, cause, *, recovering=False, proof=False):
@@ -55,6 +77,49 @@ def test_uninterrupted_swap_is_quiet(swap, caplog):
     routine, row = swap
     assert routine.run(row).state == "succeeded"
     assert not diagnostics(caplog)
+
+
+@pytest.mark.integration
+def test_each_attempt_ends_with_one_line_that_agrees_with_what_spotify_saw(started, monkeypatch, caplog):  # noqa: F811
+    """One attempt that Spotify cuts short, and the next one, which finishes the work."""
+    caplog.set_level(logging.INFO, logger=LOGGER)
+    fake, worker, seen = started.app, started.build(), []
+    answer = fake.wsgi_app
+
+    def watched(environ, start_response):
+        seen.append((environ["REQUEST_METHOD"], environ["PATH_INFO"].rsplit("/", 1)[1]))
+        return answer(environ, start_response)
+
+    monkeypatch.setattr(fake, "wsgi_app", watched)
+    operation_id = started.accept()
+    faults = fake.config["FAULTS"]
+    faults.arm({"operation": "GET /playlists/{playlist_id}", "kind": "slow", "delay": 0.3})
+    faults.arm({"operation": "GET /playlists/{playlist_id}/items", "kind": "rate_limit", "retry_after": 3600,
+                "skip": 4})
+    assert not worker.run_once(operation_id)
+    sent = len(seen)
+    make_due(worker, operation_id)
+    assert worker.run_once(operation_id)
+
+    cut_short, finished = attempts(caplog)
+    assert (cut_short["attempt"], cut_short["outcome"], cut_short["steps_done"]) == ("initial", "deferred", "0")
+    assert (finished["attempt"], finished["outcome"], finished["steps_done"]) == ("recovery", "succeeded", "1")
+    assert cut_short["operation_id"] == finished["operation_id"] == str(operation_id)
+    assert (int(cut_short["requests"]), int(finished["requests"])) == (sent, len(seen) - sent)
+    pages = seen[sent:].count(("GET", "items"))
+    assert (cut_short["pages_read"], cut_short["playlist_reads"]) == ("4", "1")
+    assert (int(finished["pages_read"]), int(finished["playlist_reads"])) == (pages, pages // 3)  # 105 tracks.
+    assert 0.3 <= float(cut_short["slowest_request_seconds"]) <= float(cut_short["spotify_seconds"])
+    for line in (cut_short, finished):
+        spent = sum(float(line[name]) for name in ("spotify_seconds", "workspace_row_seconds", "pause_seconds"))
+        assert spent <= float(line["seconds"]) + 0.2  # Four figures, each rounded to a tenth.
+
+
+def test_an_attempt_that_neither_settles_nor_defers_was_interrupted(swap, monkeypatch, caplog):
+    routine, row = swap
+    crash_after_checkpoint(routine, row, monkeypatch, after_batches(4))
+    (line,) = attempts(caplog)
+    assert (line["attempt"], line["outcome"], line["steps_done"]) == ("initial", "interrupted", "0")
 
 
 def test_old_snapshot_during_reconciliation_is_distinct_from_final_verification(swap, monkeypatch, caplog):
@@ -280,7 +345,7 @@ def test_broken_log_handler_cannot_change_verification_recovery(swap, monkeypatc
         patch.setattr(worker_diagnostics.logger, "info", broken)
         timeout_verification(patch)
         assert routine.run(row, finished=False).state == "running"
-    assert calls == [True]
+    assert calls == [True, True]  # The failed read, then the end of the attempt.
     make_due(routine, row.id)
     assert routine.run(row).state == "succeeded"
 

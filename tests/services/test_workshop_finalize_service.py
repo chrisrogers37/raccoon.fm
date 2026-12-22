@@ -57,7 +57,11 @@ class SourceAPI:
             "items": {"total": len(self.playlists[playlist_id])},
         }
 
-    def get_playlist_items_raw(self, playlist_id, limit=50, offset=0):
+    def get_playlist_summary(self, playlist_id, *, include_revision):
+        assert include_revision
+        return self.get_playlist(playlist_id, skip_cache=True)
+
+    def get_playlist_items_raw(self, playlist_id, limit=50, offset=0, fields=None):
         uris = self.playlists[playlist_id]
         page = uris[offset : offset + limit]
         end = offset + len(page)

@@ -37,12 +37,17 @@ from raccoon.spotify.exceptions import (
     SpotifyRateLimitError,
     SpotifyWriteRejectedError,
 )
+from raccoon.spotify.meter import current_meter
 
 logger = logging.getLogger(__name__)
 _TRACK_URI = re.compile(r"spotify:track:[A-Za-z0-9]{22}")
 _LOCK_WAIT_SECONDS = 2.0
 _BATCH_SIZE = 100
 _READ_PAGE_SIZE = READ_PAGE_SIZE
+# What a complete read uses of each page: the paging keys that prove it whole, and what _represent_track takes from
+# a row. Spotify calls a row's track "item" or "track". A filter that names one strips the other, so this names both.
+_TRACK_FIELDS = "id,uri,type,name,is_local,duration_ms,external_urls(spotify),artists(name),album(name,images(url))"
+_PAGE_FIELDS = f"total,offset,next,items(added_at,is_local,item({_TRACK_FIELDS}),track({_TRACK_FIELDS}))"
 
 
 def _owner_id(playlist):
@@ -498,11 +503,7 @@ class WorkshopCommitService:
 
     def _read_current(self, playlist_id: str, user_spotify_id: str, *, require_owner=False,
                       require_membership=False) -> ObservedPlaylist:
-        before = self.playlists.validate_user_can_edit(
-            playlist_id,
-            user_spotify_id,
-            skip_cache=True,
-        )
+        before = self.playlists.validate_user_can_edit(playlist_id, user_spotify_id, revision=True)
         if require_owner and _owner_id(before) != user_spotify_id:
             raise PlaylistAccessError("Choose a playlist you own.")
         if require_membership:
@@ -512,9 +513,11 @@ class WorkshopCommitService:
             read_pages += 1
             page = self.api.get_playlist_items_raw(
                 playlist_id,
+                fields=_PAGE_FIELDS,
                 limit=_READ_PAGE_SIZE,
                 offset=offset,
             )
+            current_meter().pages += 1
             if not isinstance(page, dict):
                 raise IncompletePlaylistRead()
             items, page_total = page.get("items"), page.get("total")
@@ -550,7 +553,7 @@ class WorkshopCommitService:
             offset = end
 
         # A collaborator can lose edit access without the playlist snapshot changing.
-        after = self.playlists.validate_user_can_edit(playlist_id, user_spotify_id, skip_cache=True)
+        after = self.playlists.validate_user_can_edit(playlist_id, user_spotify_id, revision=True)
         if not isinstance(after, dict):
             raise IncompletePlaylistRead()
         if require_owner and _owner_id(after) != user_spotify_id:
@@ -566,6 +569,7 @@ class WorkshopCommitService:
             count = playlist_item_count(metadata, default=None)
             if count is not None and count != total:
                 raise PlaylistChangedDuringRead()
+        current_meter().playlist_reads += 1
         return ObservedPlaylist(
             name=before.get("name", "Playlist"),
             track_uris=tuple(track["uri"] for track in tracks),
@@ -580,7 +584,7 @@ class WorkshopCommitService:
     def _represent_track(entry: Any) -> dict:
         if not isinstance(entry, dict) or entry.get("is_local"):
             raise UnsupportedPlaylistItems()
-        track = entry.get("item") if "item" in entry else entry.get("track")
+        track = entry.get("item") or entry.get("track")
         if (
             not isinstance(track, dict)
             or track.get("is_local")

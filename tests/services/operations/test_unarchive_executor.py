@@ -263,16 +263,16 @@ def test_real_runtime_freshly_authorizes_both_move_resources_before_dispatch(rou
 
     def api(workspace):
         value = factory(workspace)
-        metadata = value.get_playlist
+        metadata = value.get_playlist_summary
 
         def read(resource, **kwargs):
-            assert kwargs.get("skip_cache") is True
+            assert kwargs == {"include_revision": True}
             result = metadata(resource, **kwargs)
             if resource == denied:
                 result["owner"] = {"id": "somebodyelse"}
             return result
 
-        value.get_playlist = read
+        value.get_playlist_summary = read
         return value
 
     row, _ = routine.enqueue("rotate", params={"target_size": 3})
@@ -295,7 +295,7 @@ def test_real_runtime_verifies_all_pages_and_returns_only_local_action_data(rout
     def api(workspace):
         value = factory(workspace)
 
-        def page(resource, limit=100, offset=0):
+        def page(resource, limit=100, offset=0, fields=None):
             values = routine.world.read(resource)["track_uris"]
             end = min(offset + limit, len(values))
             offsets.append((resource, offset))
