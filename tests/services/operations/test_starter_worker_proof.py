@@ -326,13 +326,21 @@ def test_restart_never_replays_acknowledged_or_inferred_batch(started, monkeypat
 @pytest.mark.parametrize("case", ["matching_foreign", "previous_snapshot", "partial", "persistent_partial"])
 def test_terminal_readback_requires_exact_final_acknowledged_snapshot(started, monkeypatch, case):
     verify = DurableJournal.verify_terminal
-    read = OperationRuntime.read_resource
+    read, ask = OperationRuntime.read_resource, OperationRuntime.read_snapshot
     corrupt_read = False
 
     def observe(runtime, target):
         value = read(runtime, target)
         if corrupt_read and case in {"partial", "persistent_partial"}:
             value["track_uris"] = value["track_uris"][:100]
+        if corrupt_read and case == "previous_snapshot":
+            value["snapshot_id"] = runtime.journal.doc["plans"][0]["batches"][0]["snapshot_id"]
+        return value
+
+    def ask_same(runtime, target):
+        value = ask(runtime, target)
+        if corrupt_read and case in {"partial", "persistent_partial"}:
+            value["track_count"] = 100
         if corrupt_read and case == "previous_snapshot":
             value["snapshot_id"] = runtime.journal.doc["plans"][0]["batches"][0]["snapshot_id"]
         return value
@@ -352,6 +360,7 @@ def test_terminal_readback_requires_exact_final_acknowledged_snapshot(started, m
     with monkeypatch.context() as patch:
         patch.setattr(DurableJournal, "verify_terminal", changed_at_verify)
         patch.setattr(OperationRuntime, "read_resource", observe)
+        patch.setattr(OperationRuntime, "read_snapshot", ask_same)
         assert started.build().run_once(operation_id) is (case == "matching_foreign")
     assert started.writes() == [PUT, APPEND]
     if case == "matching_foreign":
@@ -365,6 +374,7 @@ def test_terminal_readback_requires_exact_final_acknowledged_snapshot(started, m
         with monkeypatch.context() as patch:
             patch.setattr(DurableJournal, "verify_terminal", changed_at_verify)
             patch.setattr(OperationRuntime, "read_resource", observe)
+            patch.setattr(OperationRuntime, "read_snapshot", ask_same)
             assert started.build().run_once(operation_id)
         row = assert_outcome(started, operation_id, "uncertain")
         assert row.state == "needs_attention"

@@ -31,6 +31,45 @@ It compares the frozen actions to the active step's plans in order. A
 every acknowledgement. The protection above applies to **read exhaustion**.
 A [separate domain abort][abort] can still require compensation.
 
+## When is a playlist read completely?
+
+Every command checks its playlists before its first change, before and after
+the writes of each plan, and before it publishes a result. Most commands read
+the whole list at each of these checks. A [routine][kinds] asks only for the
+[revision, the number of tracks and the details][revision] where a complete
+read has already found the expected list. If one of them differs, it reads
+the list completely and judges it as described above.
+
+Right before a batch, every command makes do with the same small request. It
+reads completely for a move of single tracks, and if an earlier write to the
+playlist is still unconfirmed. For a change of name or details it reads what
+the run works on: the whole playlist, or the details alone.
+
+Four of a routine's checks are [always complete reads][known].
+
+- **The last look before a write**, as long as anything is left to write. It
+  covers every playlist in the journal, not only the one being written. For a
+  moment after a change Spotify can return the old list under the new
+  revision, and the small request cannot show that. So this look begins at
+  least [`SPOTIFY_READ_LAG_SECONDS`][lag] after the step's preparation first
+  read each playlist completely. If it did not read one, the time counts from
+  the start of the preparation, or of the attempt that takes a saved one up.
+- **The [dates][dates] of an exact newest-first shuffle** that replaces the
+  whole list. They are compared again right before its first write, and when
+  an attempt takes up a saved plan that has not written yet. The small request
+  does not return them.
+- **The proof after the last write.** The answer to a write names a revision.
+  It does not prove the list.
+- **The final check of collect, add and archive** at the end of their step. It
+  keeps [its own retry limit][parked]. A shuffle that replaces the list uses the
+  proof after its last write for this, where it has one.
+
+`complete_reads` in the journal holds the revision of each proof and a
+fingerprint of its list. The checkpoint that marks a batch as `dispatched`
+also [removes the proof][sent]. A playlist without one is read completely,
+except right before a batch. Compensation reads completely at its checks, as
+most commands do. So does a run that moves single tracks.
+
 ## Follow the failed read
 
 - [`defer_read`][journal] persists the active key, attempts, deadline
@@ -81,7 +120,8 @@ operation_id=42 attempt=recovery outcome=succeeded seconds=12.4 requests=31 spot
 The outcome is the state the attempt saved. It is `deferred` when the
 operation waits for another attempt and `interrupted` when the attempt
 ended without saving either. The seconds for Spotify, the workspace row
-and pauses never overlap. The rest of `seconds` is the worker's own work
+and pauses never overlap. A pause is a wait before a request is repeated or
+before a routine's last look. The rest of `seconds` is the worker's own work
 and its database. `playlist_reads` counts complete reads, so a playlist
 read twice counts twice. `steps_done` includes steps that earlier attempts
 finished. A worker that is killed outright leaves no record, and neither does
@@ -164,6 +204,12 @@ scripts/harness.sh down
 [resources]: ../../raccoon/services/operations/executors/resources.py
 [runtime]: ../../raccoon/services/operations/runtime.py
 [worker]: ../../raccoon/worker.py
+[kinds]: ../../raccoon/services/operations/runtime.py "ROUTINE_KINDS"
+[revision]: ../../raccoon/services/operations/runtime.py "read_snapshot"
+[lag]: ../../config.py "SPOTIFY_READ_LAG_SECONDS"
+[known]: ../../tests/services/operations/test_known_lists.py "test_a_routine_reads_completely_only_before_its_first_write_and_after_its_last"
+[dates]: ../../tests/services/operations/test_routine_complete_reads.py "test_an_exact_newest_first_shuffle_also_reads_its_dates_again_before_its_first_write"
+[sent]: ../../tests/services/operations/test_known_lists.py "test_a_retry_after_a_send_reads_completely_while_spotify_shows_the_old_revision"
 [logs]: ../../raccoon/services/operations/diagnostics.py
 [rotate]: ../../raccoon/services/operations/executors/rotate.py
 [hold]: ../../raccoon/routes/operations.py "playlist_operation_review"

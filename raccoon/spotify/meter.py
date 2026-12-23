@@ -21,7 +21,7 @@ class SpotifyMeter:
     # Waiting to reserve the workspace row, as every request does before it is sent. The row is let go while Spotify
     # is already answering, so that belongs to the answer.
     workspace_seconds: float = 0.0
-    # Backing off before a request is tried again.
+    # Backing off before a request is tried again, and waiting out Spotify's read lag before a last look.
     pause_seconds: float = 0.0
     # Complete reads: a playlist that is read twice counts twice.
     playlist_reads: int = 0

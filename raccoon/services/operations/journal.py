@@ -113,11 +113,16 @@ def _read_retry_cutoff(budget):
     return first + timedelta(seconds=READ_DEFERRAL_WINDOW_SECONDS + budget.get("workspace_wait_seconds", 0))
 
 
+def _proof(state, snapshot):
+    """What the journal keeps of a complete read: the revision, and a fingerprint of the list found under it."""
+    return {"snapshot_id": snapshot, "state": state_hash(state)}
+
+
 class DurableJournal:
     """Persist through injected fenced checkpoints; never hold a transaction over I/O."""
 
     def __init__(self, get_journal, checkpoint, read_resource, dispatch, settle_resource=None, read_metadata=None,
-                 read_snapshot=None, *, diagnose=None, authorize_batch=None):
+                 read_snapshot=None, *, diagnose=None, authorize_batch=None, read_lag=None):
         self.get_journal = get_journal
         self.checkpoint = checkpoint
         self.read_resource = read_resource
@@ -126,11 +131,13 @@ class DurableJournal:
         self.read_metadata = read_metadata
         self.read_snapshot = read_snapshot
         self.authorize_batch = authorize_batch
+        self.read_lag = read_lag  # Only a routine passes one: see _by_revision.
         self.diagnose = diagnose
         self.active_batch = None
         self._prior_dispatch = None
         self.cursor = 0
         self._observation_depth = 0
+        self._complete = {}  # This attempt's last complete read of each playlist.
         self.doc = self._document(get_journal())
         self._persisted_boundary_revision = self.doc.get("boundaries", {}).get("revision", 0)
 
@@ -179,7 +186,7 @@ class DurableJournal:
             if current["name"] != name:
                 raise JournalError("The preceding domain step has not been accepted")
             return deepcopy(current)
-        if any(item["state"] != "acknowledged" for step in self.doc["plans"] for item in step["batches"]):
+        if self._unfinished():
             raise JournalError("A domain step cannot skip unfinished mutation plans")
         latest = self.get_journal() or {}
         current = {"name": name, "state": "active", "start": len(self.doc["plans"]), "baselines": {},
@@ -391,7 +398,7 @@ class DurableJournal:
         self._progress()
         owned = {"version", "phase", "status", "resources", "plans", "compensation", "compensation_resources",
                  "choices", "recovery", "observations", "progress", "abort", "boundaries",
-                 "compensation_scope", "compensation_retry_started", "read_retry", "read_deferrals"}
+                 "compensation_scope", "compensation_retry_started", "read_retry", "read_deferrals", "complete_reads"}
         latest = self.get_journal() or {}
         self._check_publication(latest)
         for key, value in latest.items():
@@ -420,6 +427,9 @@ class DurableJournal:
         return any(item.get("state") == "dispatched"
                    for step in document.get("plans", []) + document.get("compensation", [])
                    for item in step.get("batches", []))
+
+    def _unfinished(self):
+        return any(item["state"] != "acknowledged" for step in self._plans() for item in step["batches"])
 
     def _retry_phase(self):
         # Compensation, including the reconciliation that plans it, owns a
@@ -569,7 +579,7 @@ class DurableJournal:
         return self._read_call(read_current, resource, key=self._read_key("verify", label, resource),
                                stage="spotify_verification")
 
-    def _read_call(self, read, resource, *, key=None, stage="spotify_read"):
+    def _read_call(self, read, resource, *, key=None, stage="spotify_read", release=True):
         self._defer_if_needed()
         key = key or self._read_key("resource", resource)
         try:
@@ -577,7 +587,8 @@ class DurableJournal:
             result = read(resource)
         except Exception as error:
             self.defer_read(error, key, stage=stage)
-        self._release_read_budget(key)
+        if release:
+            self._release_read_budget(key)
         return result
 
     def _settle_lag(self, resource, reason, *, kind="stale", stage="spotify_read"):
@@ -638,7 +649,66 @@ class DurableJournal:
             if self.read_metadata is None:
                 raise JournalError("No authorized metadata reader is configured")
             return self._observed({**self._read_call(self.read_metadata, resource, stage=stage), "scope": "metadata"})
-        return self._observed(self._read_call(self.read_resource, resource, stage=stage))
+        observed = self._observed(self._read_call(self.read_resource, resource, stage=stage))
+        self._complete[resource] = observed
+        return observed
+
+    def _by_revision(self):
+        """True for a routine going forward: its checks go by the revision where they can.
+
+        Its undo and all other commands go by the revision only right before a batch.
+        """
+        return self.read_lag is not None and self._retry_phase() == "forward"
+
+    def _look(self, resource, *, scope=None, frozen=None, stage="spotify_read"):
+        """Observe a playlist: by its revision alone where a complete read has proved its list, otherwise completely.
+
+        The revision cannot show everything: for a moment after a change Spotify can return the old list under the new
+        revision. So as long as anything is left to write, every playlist is read completely.
+        """
+        proved = self._proved(resource, frozen) if self._by_revision() and not self._unfinished() else None
+        if proved is not None:
+            # To the retry budget this request and a complete read after it are one read.
+            observed = self._read_call(self.read_snapshot, resource, stage=stage, release=False)
+            unchanged = self._unchanged(observed, *proved)
+            if unchanged is not None:
+                self._release_read_budget(self._read_key("resource", resource))
+                return unchanged
+        return self._read(resource, scope=scope, stage=stage)
+
+    def _proved(self, resource, frozen=None):
+        """Return the expected list and revision if a complete read has found both and nothing was sent since."""
+        if resource not in self.doc["resources"]:
+            return frozen
+        expected, snapshot, _, _ = walk(*self._resource_ledger(resource))
+        # A send removes the proof. The comparison finds one that a worker without this rule has kept across a send.
+        kept = self.doc.get("complete_reads", {}).get(resource)
+        return (expected, snapshot) if kept == _proof(expected, snapshot) else None
+
+    def _remember(self, resource, observed):
+        """Save the proof of a complete read that found the expected list and revision. One that lags proves nothing."""
+        stored = self.doc["resources"][resource]
+        if self._by_revision() and stored.get("scope") != "metadata" and TRACK_ADDED_AT not in stored["baseline"]:
+            expected, snapshot, _, _ = walk(*self._resource_ledger(resource))
+            if snapshot and observed.get("snapshot_id") == snapshot:
+                self.doc.setdefault("complete_reads", {})[resource] = _proof(expected, snapshot)
+
+    def proved_observation(self, resource):
+        """Return this attempt's complete read behind the saved proof, with its rows' dates, or None."""
+        observed = self._complete.get(resource)
+        if observed is None or self._proved(resource) != (content(observed), observed["snapshot_id"]):
+            return None
+        return deepcopy(observed)
+
+    @staticmethod
+    def _unchanged(observed, state, snapshot):
+        """Return `state` if the small request shows its revision, details and number of tracks, else None."""
+        known = {"snapshot_id": snapshot, "metadata": state["metadata"], "track_count": len(state["track_uris"])}
+        if not isinstance(observed, dict):
+            observed = {**known, "snapshot_id": observed}  # A narrow injected reader provides only the revision.
+        if any(observed.get(name) != value for name, value in known.items()):
+            return None
+        return {**deepcopy(state), "snapshot_id": snapshot}
 
     def _prior_state(self, step, item):
         """Return the state the next batch starts from, proved against the hashes frozen with it."""
@@ -656,13 +726,9 @@ class DurableJournal:
         if (self.read_snapshot is not None and self.doc["resources"][resource].get("scope", "tracks") == "tracks"
                 and not is_move(item) and item["path"].endswith("/items") and item["state"] in {"prepared", "rejected"}
                 and snapshot and not any(batch["state"] == "dispatched" for batch in self._resource_batches(resource))):
-            observed = self._read_call(self.read_snapshot, resource)
-            # Production readers return both fields from one authorized GET.
-            # A narrow injected snapshot reader can provide only the revision.
-            observed_snapshot = observed.get("snapshot_id") if isinstance(observed, dict) else observed
-            metadata_matches = not isinstance(observed, dict) or observed.get("metadata") == before["metadata"]
-            if observed_snapshot == snapshot and metadata_matches:
-                return before, {**deepcopy(before), "snapshot_id": observed_snapshot}
+            unchanged = self._unchanged(self._read_call(self.read_snapshot, resource), before, snapshot)
+            if unchanged is not None:
+                return before, unchanged
         return before, self._read(resource)
 
     def _base(self, resource, *, scope="tracks", expected_baseline=None, occurrences=False):
@@ -683,7 +749,10 @@ class DurableJournal:
             raise NeedsAttention("occurrence_identity_unavailable")
         observed = None
         if resource not in self.doc["resources"]:
-            observed = self._read(resource, scope=scope)
+            frozen = None
+            if expected is not None and not occurrences and scope != "metadata":
+                frozen = expected, expected_baseline.get("snapshot_id")
+            observed = self._look(resource, scope=scope, frozen=frozen)
             observed_content = content(observed, occurrences=occurrences)
             if occurrences and TRACK_ADDED_AT not in observed_content:
                 self._attention("occurrence_identity_unavailable", {resource: observed})
@@ -695,6 +764,7 @@ class DurableJournal:
             self.doc["resources"][resource] = {
                 "baseline": observed_content, "snapshot_id": observed.get("snapshot_id"), "scope": scope,
             }
+            self._remember(resource, observed)  # The preparation read a frozen baseline completely.
         previous = [step for step in self.doc["plans"] if step["resource"] == resource]
         baseline = deepcopy(previous[-1]["desired"] if previous else self.doc["resources"][resource]["baseline"])
         unfinished = any(item["state"] != "acknowledged" for step in previous for item in step["batches"])
@@ -703,7 +773,7 @@ class DurableJournal:
                 self._attention("prepared_baseline_changed")
                 raise NeedsAttention("prepared_baseline_changed")
             if not unfinished:
-                observed = observed or self._read(resource, scope=scope)
+                observed = observed or self._look(resource, scope=scope)
                 if not self.observation_is_current(resource, observed, baseline, expected_baseline.get("snapshot_id")):
                     self._attention("prepared_baseline_changed", {resource: observed})
                     raise NeedsAttention("prepared_baseline_changed")
@@ -738,7 +808,7 @@ class DurableJournal:
                 or scope != "metadata" and expected_baseline.get('snapshot_id') != anchor.get('snapshot_id')):
             self._attention('prepared_baseline_changed')
             raise NeedsAttention('prepared_baseline_changed')
-        observed = self._read(resource)
+        observed = self._look(resource)
         baseline, batches = self._resource_ledger(resource)
         _, reason = reconcile_resource(baseline, batches, observed)
         self._settle_lag(resource, reason)
@@ -896,6 +966,11 @@ class DurableJournal:
         for step in self._plans():
             if step["kind"] == "create" and step["batches"][0]["state"] == "dispatched":
                 return self._attention("unidentified_creation")
+        if self._by_revision() and self._unfinished():
+            # Before the first of these reads, not between them: the time until the write is time for another change.
+            # To the retry budget the wait is a part of that first read.
+            first = min(self.doc["resources"])
+            self._read_call(lambda _: self.read_lag.wait(self.doc["resources"]), first, stage=stage, release=False)
         # Read every resource before acknowledging or dispatching any resumed work.
         for resource, stored in sorted(self.doc["resources"].items()):
             base, batches = self._resource_ledger(resource)
@@ -903,7 +978,7 @@ class DurableJournal:
             if ambiguous and self.settle_resource and stored.get("scope", "tracks") == "tracks":
                 observed = self._observed(self._read_call(self.settle_resource, resource, stage=stage))
             else:
-                observed = self._read(resource, stage=stage)
+                observed = self._look(resource, stage=stage)
             observations[resource] = observed
             acknowledgements, reason = reconcile_resource(base, batches, observed)
             if reason is None and resource == final_snapshot_resource:
@@ -929,6 +1004,7 @@ class DurableJournal:
             acknowledged = [item for item in batches if item["state"] == "acknowledged"]
             if acknowledged and acknowledged[-1].get("snapshot_id") is None:
                 acknowledged[-1]["snapshot_id"] = observations[resource].get("snapshot_id")
+            self._remember(resource, observations[resource])
         # Local publication can fail after every resource was freshly proved.
         # Let the runtime retain that boundary before the first checkpoint.
         if on_verified is not None:
@@ -986,6 +1062,7 @@ class DurableJournal:
         if conflict:
             return conflict
         self.doc["status"] = "running"
+        sent = False
         for step in self._plans():
             for position, item in enumerate(step["batches"]):
                 if item["state"] == "acknowledged":
@@ -1007,6 +1084,8 @@ class DurableJournal:
                     self.defer_read(error, batch_key)
                 prior_attempts = item["attempts"]
                 item.update(state="dispatched", dispatched_at=datetime.now(timezone.utc).isoformat())
+                # No saved journal holds a proof older than a send. A retry has to read what reached Spotify.
+                self.doc.get("complete_reads", {}).pop(resource, None)
                 self._save()
                 self.active_batch = (step, item)
                 self._prior_dispatch = prior_dispatch
@@ -1040,9 +1119,12 @@ class DurableJournal:
                     self.active_batch = None
                     self._prior_dispatch = None
                 self._release_read_budget(batch_key)
-        conflict = self._reconcile(on_verified=on_verified)
-        if conflict:
-            return conflict
+                sent = True
+        if sent or not self._by_revision():
+            # A routine that sent nothing has just looked at everything.
+            conflict = self._reconcile(on_verified=on_verified)
+            if conflict:
+                return conflict
         self.doc["status"] = "rolled_back" if self.doc["phase"] == "compensating" else "succeeded"
         self.doc["recovery"] = {"available": False, "action": None, "reason": None}
         self._save()
@@ -1184,7 +1266,7 @@ class DurableJournal:
                 self._attention("replayed_intent_changed")
                 raise NeedsAttention("replayed_intent_changed")
         else:
-            if any(item["state"] != "acknowledged" for step in self.doc["plans"] for item in step["batches"]):
+            if self._unfinished():
                 raise NeedsAttention("unfinished_plan")
             plan_id = freeze(*args, **kwargs)
         self.cursor += 1

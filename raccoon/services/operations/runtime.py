@@ -5,12 +5,17 @@ from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
 
+from flask import current_app
 from sqlalchemy.exc import SQLAlchemyError
 
 from raccoon.models.db import Workspace, db
 from raccoon.services.operations.diagnostics import log_failure
+from raccoon.services.operations.read_lag import ReadLag
 from raccoon.services.operations.repository import TERMINAL_STATES, LeaseLost
 from raccoon.spotify.dispatch_guard import SpotifyDispatchBlocked, before_spotify_send, check_spotify_dispatch
+
+# The runs that check an unchanged playlist by its revision alone. Other commands do so only right before a batch.
+ROUTINE_KINDS = frozenset(("schedule_run", "raid_now", "drip_now", "raid_and_drip"))
 
 
 class VerifiedStepError(RuntimeError):
@@ -59,6 +64,8 @@ class OperationRuntime:
         self._verified_step = None
         self._verified_resume = None
         self._verified_conflict = False
+        self._routine = self.operation.kind in ROUTINE_KINDS
+        self.read_lag = ReadLag(current_app.config["SPOTIFY_READ_LAG_SECONDS"] if self._routine else 0)
 
     @property
     def accepted_steps(self):
@@ -221,6 +228,7 @@ class OperationRuntime:
         document = self.get_journal()
         prepared = document.setdefault("runtime", {}).setdefault("prepared", {})
         if name not in prepared:
+            self.read_lag.restart()  # What it reads from here on is what the step writes from.
             value = calculate()
             # Reject accidental models, credentials objects, NaN, or mutable aliases.
             prepared[name] = json.loads(json.dumps(value, allow_nan=False))
@@ -424,17 +432,18 @@ class OperationRuntime:
         return {"snapshot_id": second.get("snapshot_id"), "metadata": {name: second.get(name) for name in fields}}
 
     def read_snapshot(self, playlist_id):
-        """Authorize one uncached metadata response for a known track-batch boundary."""
+        """Authorize one small uncached response: the revision, the number of tracks and the details."""
         from raccoon.services.playlist_service import PlaylistService
         from raccoon.services.workshop_commit_service import IncompletePlaylistRead
+        from raccoon.spotify.api import playlist_item_count
 
         metadata = PlaylistService(self.api).validate_user_can_edit(
-            playlist_id, self.workspace.spotify_connection.spotify_id, skip_cache=True,
+            playlist_id, self.workspace.spotify_connection.spotify_id, revision=True,
         )
         snapshot = metadata.get("snapshot_id")
         if not isinstance(snapshot, str) or not snapshot:
             raise IncompletePlaylistRead("Playlist snapshot is unavailable")
-        return {"snapshot_id": snapshot,
+        return {"snapshot_id": snapshot, "track_count": playlist_item_count(metadata, default=None),
                 "metadata": {name: metadata.get(name) for name in ("name", "public", "description")}}
 
     def read_resource(self, playlist_id):
@@ -451,6 +460,7 @@ class OperationRuntime:
         account = self.workspace.spotify_connection.spotify_id
         try:
             first = reader.read_complete(playlist_id, account)
+            self.read_lag.between_halves(playlist_id)
             second = reader.read_complete(playlist_id, account)
         except PlaylistChangedDuringRead as error:
             raise SpotifyPlaylistReadUnsettled("The playlist changed while it was being read") from error
@@ -490,6 +500,7 @@ class OperationRuntime:
                 self.get_journal, self.checkpoint, self.read_resource, self.dispatch,
                 read_metadata=self.read_metadata_resource, read_snapshot=self.read_snapshot, diagnose=self._diagnose,
                 authorize_batch=self._authorize_restore_batch if self.operation.kind == "snapshot_restore" else None,
+                read_lag=self.read_lag if self._routine else None,
             )
             if self._journal.doc.get("boundaries", {}).get("current"):
                 from raccoon.services.operations.executors.resources import recover_verification_boundary
