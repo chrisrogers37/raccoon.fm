@@ -20,7 +20,7 @@ from flask import (
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
-from raccoon.enums import ActivityType, ConnectionStatus
+from raccoon.enums import ActivityType, BrokenReason, ConnectionStatus
 from raccoon.models.db import SpotifyConnection, db
 from raccoon.routes import (
     auth_bp,
@@ -48,11 +48,7 @@ from raccoon.services.auth_notice import (
 )
 from raccoon.services.blocking_incidents import BlockingIncident, report_blocking_incident
 from raccoon.services.spotify_connect_flow import ATTEMPT_TTL_SECONDS, SpotifyConnectFlow, staged_app
-from raccoon.services.spotify_connection_health import (
-    ConnectionRef,
-    SpotifyConnectionHealth,
-    broken_reason_of,
-)
+from raccoon.services.spotify_connection_health import ConnectionRef, SpotifyConnectionHealth
 from raccoon.services.user_service import (
     GoogleInvitationRequired,
     SpotifyAccountInUse,
@@ -139,24 +135,23 @@ def _state_matches(stored, returned):
 
 
 def _mark_broken(connection, failure, generation, control_generation, store, version):
-    """Mark a connection that has connected before broken, when Spotify refused its app or its account.
+    """Mark a connection that has connected before broken, when Spotify refused its app.
 
-    ``invalid_client`` at the code exchange and "not registered" at the
-    profile read mean what they mean on any other call. ``invalid_grant`` at
-    the exchange is a code that expired or was used, never access removed,
-    so it marks nothing. ``generation`` is the one the connect started from.
+    A reconnect goes through the connection's own app, so ``invalid_client``
+    at the code exchange means what it means on any other call. No other
+    failure marks anything: ``invalid_grant`` at the exchange is a code that
+    expired or was used, and "not registered" at the profile read is about
+    the account that has just authorized, which need not be the stored one.
+    ``generation`` is the one the connect started from.
 
     Returns:
         Whether the connection is now broken.
     """
-    if isinstance(failure, SpotifyGrantRevoked):
-        return False
-    reason = broken_reason_of(failure)
-    if reason is None:
+    if not isinstance(failure, SpotifyAppRejected):
         return False
     try:
         return SpotifyConnectionHealth.mark_broken(
-            connection, reason, generation, control_generation=control_generation,
+            connection, BrokenReason.APP_REJECTED, generation, control_generation=control_generation,
             attempt_is_current=lambda storage: store.lock_and_check(storage, version),
         )
     except Exception as error:
