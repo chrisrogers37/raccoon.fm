@@ -4,6 +4,7 @@ import json
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 
+import pytest
 from sqlalchemy import event
 
 from raccoon.models.db import JobExecution, PlaylistSnapshot, Schedule, WorkspaceSettings, db
@@ -20,6 +21,15 @@ from tests.services.operations.test_scheduler_recovery import scheduler_clock as
 
 OLD = datetime.now(timezone.utc) - timedelta(days=91)
 RECENT = OLD + timedelta(days=2)
+
+
+@pytest.fixture
+def file_database(tmp_path, monkeypatch):
+    # Only for the test that runs the scheduler, whose threads need separate transactions.
+    # The others stay in memory, where a second connection could roll back the caller's transaction.
+    from config import TestConfig
+
+    monkeypatch.setattr(TestConfig, "SQLALCHEMY_DATABASE_URI", f"sqlite:///{tmp_path / 'scheduler.db'}")
 
 
 def cleanup(app, *args):
@@ -171,7 +181,7 @@ def test_compacted_scheduled_fire_replays_after_pause(routine):
     assert JobExecution.query.count() == len(routine.world.writes) == 1
 
 
-def test_cleanup_keeps_exact_first_skip_for_cold_starter_registration(accounts, scheduler_clock):
+def test_cleanup_keeps_exact_first_skip_for_cold_starter_registration(file_database, accounts, scheduler_clock):
     owner, alice, _, _ = accounts
     app = alice.application
     due = OLD.replace(second=0, microsecond=0)
@@ -193,7 +203,7 @@ def test_cleanup_keeps_exact_first_skip_for_cold_starter_registration(accounts, 
     assert cleanup(app, "--report")["protected_by"] == {"starter_proof": 1}
     assert cleanup(app)["deleted"] == 0
     with runtime(app, OperationRepository(), scheduler_clock) as worker:
-        assert worker.ready.wait(2)
+        assert worker.ready.wait(10)
         registration = worker.registration_snapshot([schedule_id])["registrations"][str(schedule_id)]
         assert registration["starter_timing"] == {"state": "missed", "scheduled_for": due.isoformat()}
     assert JobExecution.query.one().id == skip_id

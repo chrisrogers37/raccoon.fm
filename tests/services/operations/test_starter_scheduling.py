@@ -31,6 +31,7 @@ from tests.services.operations.test_scheduled_admission import NOW
 from tests.services.operations.test_scheduled_admission import schedule as schedule
 from tests.services.operations.test_scheduler_recovery import executions, runtime
 from tests.services.operations.test_scheduler_recovery import scheduler_clock as scheduler_clock
+from tests.services.operations.test_scheduler_recovery import scheduler_database as scheduler_database
 from tests.services.operations.test_worker_scheduler_postgres import make_schedule
 
 
@@ -118,7 +119,7 @@ def test_crossing_due_between_scan_and_install_keeps_first_slot(schedule, db_app
         assert scanned.wait(2)
         scheduler_clock[0] = NOW + timedelta(seconds=1)
         install.set()
-        assert worker.ready.wait(2) and firing.wait(2)
+        assert worker.ready.wait(10) and firing.wait(2)
         registration = get_schedule_registration(schedule, include_starter_timing=True)
         assert registration["status"] == "registered"
         assert registration["next_run_at"] is None
@@ -148,11 +149,11 @@ def test_startup_recovers_first_at_inclusive_grace_after_delayed_commit_once(sch
     admitted = Event()
     schedule_id = schedule.id
     with runtime(db_app, repository, scheduler_clock, admitted=admitted) as worker:
-        assert worker.ready.wait(2) and admitted.wait(2)
+        assert worker.ready.wait(10) and admitted.wait(2)
         (row,) = executions(repository)
         assert row.scheduled_for == NOW
     with runtime(db_app, repository, scheduler_clock) as worker:
-        assert worker.ready.wait(2)
+        assert worker.ready.wait(10)
         assert worker._scheduler.get_job(worker._first_job_id(schedule_id, worker._generation)) is None
         assert [row.scheduled_for for row in executions(repository)] == [NOW]
 
@@ -170,7 +171,7 @@ def test_pool_checkout_timeout_retries_the_exact_first_slot(schedule, db_app, sc
         return process_scheduled_fire(repository, schedule_id, cadence, due, **kwargs)
 
     with runtime(db_app, repository, scheduler_clock, admitted=admitted, admission_callback=admit) as worker:
-        assert worker.ready.wait(2)
+        assert worker.ready.wait(10)
         scheduler_clock[0] = NOW
         worker._scheduler.wakeup()
         assert admitted.wait(2)
@@ -229,7 +230,7 @@ def test_expired_first_slots_and_history_retry_leave_live_capacity(schedule, db_
     scheduler_clock[0] = NOW
     with runtime(db_app, repository, scheduler_clock, admission_callback=admit, event_callback=observe) as worker:
         try:
-            assert worker.ready.wait(2) and history_started.wait(2)
+            assert worker.ready.wait(10) and history_started.wait(2)
             assert live_finished.wait(2)
             assert set(live_calls) == {(fresh_id, NOW), (legacy_id, NOW)}
             (first_history,) = history_calls
@@ -277,7 +278,7 @@ def test_recurring_slot_is_due_while_submitted_and_deferred(schedule, db_app, sc
 
     with runtime(db_app, repository, scheduler_clock, admitted=admitted, admission_callback=admit) as worker:
         try:
-            assert worker.ready.wait(2)
+            assert worker.ready.wait(10)
             worker._scheduler.add_listener(observe, EVENT_JOB_EXECUTED)
             scheduler_clock[0] = due
             worker._scheduler.wakeup()
@@ -315,13 +316,13 @@ def test_long_outage_records_one_history_skip_and_exposes_next_future(schedule, 
     monkeypatch.setattr("raccoon.services.scheduled_admission.capture_schedule", forbidden)
     monkeypatch.setattr("raccoon.spotify.api.SpotifyAPI.__init__", forbidden)
     with runtime(db_app, repository, scheduler_clock, event_callback=on_event) as worker:
-        assert worker.ready.wait(2) and missed.wait(2)
+        assert worker.ready.wait(10) and missed.wait(2)
         assert worker.wait_applied(worker.request_refresh(), 2)
         registration = _registration(worker.registration_snapshot([schedule_id]), schedule_id)
         assert registration["starter_timing"] == {"state": "missed", "scheduled_for": NOW.isoformat()}
         assert registration["next_run_at"] == (NOW + timedelta(days=31)).isoformat()
     with runtime(db_app, repository, scheduler_clock) as worker:
-        assert worker.ready.wait(2)
+        assert worker.ready.wait(10)
         assert worker._scheduler.get_job(worker._first_job_id(schedule_id, worker._generation)) is None
         (row,) = executions(repository)
         assert row.kind is None and row.scheduled_for is None
@@ -351,7 +352,7 @@ def test_superseded_first_slot_never_enters_queue_or_history(schedule, db_app, s
     )
     assert old.code == ("cadence_changed" if change == "timing_edit" else "eligibility_changed")
     with runtime(db_app, repository, scheduler_clock) as worker:
-        assert worker.ready.wait(2)
+        assert worker.ready.wait(10)
         registration = _registration(worker.registration_snapshot([schedule.id]), schedule.id)
         assert registration["starter_timing"]["state"] == "future"
         assert datetime.fromisoformat(registration["next_run_at"]) > scheduler_clock[0]
@@ -485,7 +486,7 @@ def test_same_worker_reacquires_before_fenced_first_callback_returns(schedule, d
 
     with runtime(db_app, repository, scheduler_clock, admission_callback=admit, admitted=admitted) as worker:
         try:
-            assert worker.ready.wait(2)
+            assert worker.ready.wait(10)
             old_generation = worker._generation
             if not deferred:
                 scheduler_clock[0] = NOW

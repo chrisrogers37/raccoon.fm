@@ -8,6 +8,7 @@ from threading import Event
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
 
 from raccoon.models.db import JobExecution, RoutineActivationReceipt, db
 from raccoon.services.operations.repository import OperationRepository
@@ -16,6 +17,15 @@ from raccoon.services.scheduled_admission import GRACE_SECONDS, admit_scheduled,
 from raccoon.services.worker_scheduler import WorkerScheduler
 from tests.services.operations.test_scheduled_admission import NOW
 from tests.services.operations.test_scheduled_admission import schedule as schedule
+
+
+@pytest.fixture(autouse=True)
+def scheduler_database(tmp_path, monkeypatch):
+    # The scheduler, timer executor and test thread need separate transactions.
+    # A shared in-memory SQLite connection lets a read roll back another thread's admission.
+    from config import TestConfig
+
+    monkeypatch.setattr(TestConfig, "SQLALCHEMY_DATABASE_URI", f"sqlite:///{tmp_path / 'scheduler.db'}")
 
 
 @pytest.fixture
@@ -38,13 +48,13 @@ def executions(repository):
 
 
 def wait_for_fire(repository, admitted):
-    # StaticPool sessions share one SQLite connection. Read after commit so
-    # closing a polling session cannot roll back scheduler admission.
-    assert admitted.wait(2), "Scheduler admission did not commit within the bounded wait"
+    # The event follows the commit, so one read is enough.
+    assert admitted.wait(10), "Scheduler admission did not commit within the bounded wait"
     return executions(repository)
 
 
 def runtime(app, repository, clock, *, admitted=None, **kwargs):
+    assert not isinstance(repository.engine.pool, StaticPool), "Threads share a connection: import scheduler_database"
     app.config["SCHEDULER_ENABLED"] = True
     if admitted is not None:
         def on_event(name, _value):
@@ -72,13 +82,13 @@ def test_restart_recovers_one_daily_slot_inside_grace_and_deduplicates(
     monkeypatch.setattr("raccoon.spotify.api.SpotifyAPI.__init__", forbidden)
     monkeypatch.setattr("requests.sessions.Session.request", forbidden)
     with runtime(db_app, repository, scheduler_clock) as first:
-        assert first.ready.wait(2)
+        assert first.ready.wait(10)
         assert executions(repository) == []
 
     scheduler_clock[0] = NOW + timedelta(minutes=5)
     admitted = Event()
     with runtime(db_app, repository, scheduler_clock, admitted=admitted) as replacement:
-        assert replacement.ready.wait(2)
+        assert replacement.ready.wait(10)
         rows = wait_for_fire(repository, admitted)
         assert len(rows) == 1
         assert rows[0].kind == "schedule_run"
@@ -86,7 +96,7 @@ def test_restart_recovers_one_daily_slot_inside_grace_and_deduplicates(
         operation_id = rows[0].id
 
     with runtime(db_app, repository, scheduler_clock) as restarted:
-        assert restarted.ready.wait(2)
+        assert restarted.ready.wait(10)
         time.sleep(0.03)
         rows = executions(repository)
         assert [(row.id, row.scheduled_for) for row in rows] == [(operation_id, NOW)]
@@ -98,10 +108,10 @@ def test_restart_does_not_admit_a_slot_outside_grace(schedule, db_app, scheduler
     db.session.commit()
     repository = OperationRepository()
     with runtime(db_app, repository, scheduler_clock) as first:
-        assert first.ready.wait(2)
+        assert first.ready.wait(10)
     scheduler_clock[0] = NOW + timedelta(seconds=3601)
     with runtime(db_app, repository, scheduler_clock) as replacement:
-        assert replacement.ready.wait(2)
+        assert replacement.ready.wait(10)
         time.sleep(0.03)
         assert executions(repository) == []
         registration = replacement.registration_snapshot([schedule.id])["registrations"][str(schedule.id)]
@@ -118,7 +128,7 @@ def test_latest_due_is_coalesced_without_changing_the_interval_phase(schedule, d
     repository = OperationRepository()
     admitted = Event()
     with runtime(db_app, repository, scheduler_clock, admitted=admitted) as replacement:
-        assert replacement.ready.wait(2)
+        assert replacement.ready.wait(10)
         rows = wait_for_fire(repository, admitted)
         assert [row.scheduled_for for row in rows] == [NOW + timedelta(hours=1)]
 
@@ -145,7 +155,7 @@ def test_restart_never_backfills_a_slot_before_current_definition_became_eligibl
     scheduler_clock[0] = NOW + timedelta(minutes=5)
     repository = OperationRepository()
     with runtime(db_app, repository, scheduler_clock) as replacement:
-        assert replacement.ready.wait(2)
+        assert replacement.ready.wait(10)
         time.sleep(0.03)
         assert executions(repository) == []
 
@@ -165,7 +175,7 @@ def test_manual_bookkeeping_during_downtime_does_not_hide_current_cadence_fire(
     assert schedule.updated_at > schedule.definition_changed_at
     admitted = Event()
     with runtime(db_app, repository, scheduler_clock, admitted=admitted) as replacement:
-        assert replacement.ready.wait(2)
+        assert replacement.ready.wait(10)
         assert [row.scheduled_for for row in wait_for_fire(repository, admitted)] == [prior, NOW]
 
 
@@ -184,7 +194,7 @@ def test_pause_then_resume_after_due_does_not_backfill_even_with_prior_scheduled
     schedule.is_enabled = True
     db.session.commit()
     with runtime(db_app, repository, scheduler_clock) as replacement:
-        assert replacement.ready.wait(2)
+        assert replacement.ready.wait(10)
         time.sleep(0.03)
         assert [row.id for row in executions(repository)] == [first.operation_id]
 
@@ -197,7 +207,7 @@ def test_legacy_null_floors_use_creation_instead_of_bookkeeping(schedule, db_app
     repository = OperationRepository()
     admitted = Event()
     with runtime(db_app, repository, scheduler_clock, admitted=admitted) as replacement:
-        assert replacement.ready.wait(2)
+        assert replacement.ready.wait(10)
         assert [row.scheduled_for for row in wait_for_fire(repository, admitted)] == [NOW]
 
 
@@ -222,7 +232,7 @@ def test_resume_after_registration_before_catchup_admission_refuses_old_slot(
         return result
 
     with runtime(db_app, repository, scheduler_clock, admission_callback=resume_before_admission) as replacement:
-        assert replacement.ready.wait(2)
+        assert replacement.ready.wait(10)
         deadline = time.monotonic() + 2
         while not results and time.monotonic() < deadline:
             time.sleep(0.005)
@@ -238,7 +248,7 @@ def test_recovery_at_exact_grace_boundary_admits_original_due(schedule, db_app, 
     repository = OperationRepository()
     admitted = Event()
     with runtime(db_app, repository, scheduler_clock, admitted=admitted) as replacement:
-        assert replacement.ready.wait(2)
+        assert replacement.ready.wait(10)
         assert [row.scheduled_for for row in wait_for_fire(repository, admitted)] == [NOW]
 
 
@@ -274,7 +284,7 @@ def test_new_interval_anchor_is_phase_origin_and_first_period_can_recover(schedu
     assert recoverable_fire(schedule, cadence, scheduler_clock[0], grace_seconds=GRACE_SECONDS) is None
     repository = OperationRepository()
     with runtime(db_app, repository, scheduler_clock) as replacement:
-        assert replacement.ready.wait(2)
+        assert replacement.ready.wait(10)
         time.sleep(0.03)
         assert executions(repository) == []
         registration = replacement.registration_snapshot([schedule.id])["registrations"][str(schedule.id)]
@@ -282,7 +292,7 @@ def test_new_interval_anchor_is_phase_origin_and_first_period_can_recover(schedu
     scheduler_clock[0] = NOW + timedelta(days=1, minutes=5)
     admitted = Event()
     with runtime(db_app, repository, scheduler_clock, admitted=admitted) as restarted:
-        assert restarted.ready.wait(2)
+        assert restarted.ready.wait(10)
         assert [row.scheduled_for for row in wait_for_fire(repository, admitted)] == [NOW + timedelta(days=1)]
 
 
@@ -292,7 +302,7 @@ def test_subhour_legacy_cron_is_unregistered_and_a_stale_callback_skips(schedule
     db.session.commit()
     repository = OperationRepository()
     with runtime(db_app, repository, scheduler_clock) as worker:
-        assert worker.ready.wait(2)
+        assert worker.ready.wait(10)
         assert worker.registration_snapshot([schedule.id])["registrations"][str(schedule.id)] is None
         assert worker.metrics["invalid_schedules"] == 1
         stale = admit_scheduled(repository, schedule.id, "previously-installed-cadence", NOW)
@@ -340,7 +350,7 @@ def test_workspace_pause_and_resume_skip_the_paused_slot_across_worker_restart(
         assert status.state == ("paused" if paused else "active")
 
     with runtime(db_app, repository, scheduler_clock) as original:
-        assert original.ready.wait(2)
+        assert original.ready.wait(10)
         assert datetime.fromisoformat(registration(original)["next_run_at"]) == NOW
 
         # Use the postcommit notification path used by the real API.
@@ -354,13 +364,13 @@ def test_workspace_pause_and_resume_skip_the_paused_slot_across_worker_restart(
 
     scheduler_clock[0] = NOW + timedelta(minutes=5)
     with runtime(db_app, repository, scheduler_clock) as restarted:
-        assert restarted.ready.wait(2)
+        assert restarted.ready.wait(10)
         assert registration(restarted) is None
         assert executions(repository) == []
 
     transition(False)
     with runtime(db_app, repository, scheduler_clock) as resumed:
-        assert resumed.ready.wait(2)
+        assert resumed.ready.wait(10)
         assert datetime.fromisoformat(registration(resumed)["next_run_at"]) == NOW + timedelta(days=1)
         assert executions(repository) == []
         with Session(repository.engine) as storage:
