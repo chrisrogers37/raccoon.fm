@@ -62,9 +62,12 @@ covers commits whose notification was missed. Known lease and retry deadlines
 arrange their own wake; there is no idle database polling loop. SIGTERM stops
 new claims and allows the active command to settle.
 
-Before another prepared track batch, an uncached metadata read compares both
-its snapshot and frozen playlist metadata. A mismatch requires a full read;
-initial, recovered and final reconciliation still read complete contents.
+Before another prepared track batch, one small uncached request compares the
+playlist's snapshot, number of tracks and frozen metadata. A mismatch requires
+a full read. Initial, recovered and final reconciliation read complete
+contents, with one exception: when nothing is left to write and a routine's
+journal holds the proof of a complete read, the same small request is enough
+([when a playlist is read completely](../guides/playlist-worker-recovery.md#when-is-a-playlist-read-completely)).
 Unacknowledged dispatched writes cannot use this shortcut. Transient read
 failures and exhausted budgets persist a retry deadline and retain the current
 forward or compensation direction. No provider request runs before that deadline.

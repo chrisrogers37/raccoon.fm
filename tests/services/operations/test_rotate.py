@@ -8,6 +8,7 @@ import pytest
 
 from raccoon.services.executors.base_executor import JobExecutionError
 from raccoon.services.operations.journal import NeedsAttention
+from raccoon.services.operations.read_lag import ReadLag
 from raccoon.services.operations.runtime import OperationRuntime
 from raccoon.spotify.api import SpotifyAPI
 from tests.services.operations.test_crash_recovery import Crash, World, uri
@@ -21,6 +22,7 @@ class RotateRuntime(OperationRuntime):
         self.workspace = SimpleNamespace(id=7)
         self.lease = SimpleNamespace(targets=("target", "archive"))
         self.operation = SimpleNamespace(kind="schedule_run", targets=["target", "archive"])
+        self._routine, self.read_lag = True, ReadLag(0)
         self._lease_lost = None
         self._journal = None
         self._api = object.__new__(SpotifyAPI)
@@ -37,7 +39,8 @@ class RotateRuntime(OperationRuntime):
 
     def read_snapshot(self, resource):
         state = self.world.read(resource)
-        return {"snapshot_id": state["snapshot_id"], "metadata": state["metadata"]}
+        return {"snapshot_id": state["snapshot_id"], "track_count": len(state["track_uris"]),
+                "metadata": state["metadata"]}
 
     def dispatch(self, method, path, body):
         return self.world.dispatch(method, path, body)

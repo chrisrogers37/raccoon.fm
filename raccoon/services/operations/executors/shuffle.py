@@ -137,6 +137,7 @@ def prepare_shuffle(runtime, config, *, prepare_key):
         observed = WorkshopCommitService(runtime.api).read_complete(
             target, runtime.workspace.spotify_connection.spotify_id
         )
+        runtime.read_lag.rows_read(target)
         baseline = runtime.read_resource(target)
         baseline_dates = baseline.get(TRACK_ADDED_AT)
         if (list(observed.track_uris) != baseline["track_uris"]
@@ -252,9 +253,12 @@ def execute_shuffle(runtime, config, *, prepare_key):
         runtime.journal.ensure_replace(target, desired, expected_baseline=baseline)
         require_replacement_source(runtime, target, prepared)
         runtime.api.update_playlist_tracks(target, desired)
-        if exact:
-            return verify_resources(runtime, prepared["desired"], "shuffle")[target]
-        observed = runtime.read_resource(target)
+        # The proof just made holds the rows and their new dates. After a restart they have to be read again.
+        observed = runtime.journal.proved_observation(target)
+        if observed is None:
+            if exact:
+                return verify_resources(runtime, prepared["desired"], "shuffle")[target]
+            observed = runtime.read_resource(target)
         expected = {**baseline, "track_uris": desired}
         if content(observed) != content(expected):
             raise PlaylistVerificationError(target, desired, observed["track_uris"],

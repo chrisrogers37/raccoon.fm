@@ -261,6 +261,10 @@ class Config:
     # module since they're stable algorithmic knobs, not ops controls.
     SOURCE_RESOLVER_TIMEOUT = int(os.getenv("SOURCE_RESOLVER_TIMEOUT", "10"))
 
+    # A routine's last complete read of a playlist before its first write begins at least this long after its first
+    # one. For a moment after a change Spotify can still return the old track list under the new revision.
+    SPOTIFY_READ_LAG_SECONDS = 10
+
     # Database configuration
     SQLALCHEMY_DATABASE_URI = _resolve_database_url("sqlite:///raccoon.db")
     SQLALCHEMY_TRACK_MODIFICATIONS = False
@@ -369,6 +373,7 @@ class TestConfig(Config):
     """
 
     CONFIG_NAME = "testing"
+    SPOTIFY_READ_LAG_SECONDS = 0
     SECRET_KEY = "test-secret-key"
     # Pinned so tests are hermetic regardless of developer env: never an
     # exported key, Redis or Sentry project. The token key is a fixed
@@ -407,6 +412,7 @@ class HarnessConfig(Config):
     """
 
     CONFIG_NAME = "harness"
+    SPOTIFY_READ_LAG_SECONDS = 0.5  # The fake answers without a lag. The wait itself stays part of every journey.
     SECRET_KEY = os.getenv("SECRET_KEY")  # generated per checkout by harness.sh
     DEBUG = False
     TESTING = False

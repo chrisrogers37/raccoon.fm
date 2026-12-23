@@ -336,6 +336,7 @@ def test_paired_reads_that_disagree_after_a_write_defer_instead_of_failing(monke
     from types import SimpleNamespace
 
     from raccoon.services.operations.control import read_retry_delay
+    from raccoon.services.operations.read_lag import ReadLag
     from raccoon.services.operations.runtime import OperationRuntime
     from raccoon.services.workshop_commit_service import WorkshopCommitService
 
@@ -345,6 +346,7 @@ def test_paired_reads_that_disagree_after_a_write_defer_instead_of_failing(monke
 
     class Runtime(OperationRuntime):
         api = object()
+        read_lag = ReadLag(0)
         workspace = SimpleNamespace(spotify_connection=SimpleNamespace(spotify_id="owner"))
 
     with pytest.raises(Exception) as caught:
