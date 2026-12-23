@@ -796,11 +796,19 @@ def test_legacy_commands_without_baseline_added_at_keep_working(queued):
     assert len(queued.world.requests) == 1
 
 
+def test_a_queued_save_runs_with_the_dates_it_carries(queued):
+    dates = ["2026-01-01", "2026-01-02"]
+    queued.world.uris[:], queued.world.stamps[:] = [X, X], dates
+    _operation, lease = queued.accept([X, X], [1, 0], added_at=dates)
+    assert run(queued.runtime(lease)).result["target_status"] == "saved"
+    assert queued.world.stamps == ["2026-01-02", "2026-01-01"]
+
+
 def test_baseline_added_at_must_match_the_baseline_length():
     from raccoon.schemas.requests import WorkshopCommitRequest
 
-    with pytest.raises(ValueError):
-        WorkshopCommitRequest(baseline_track_uris=[X, X], track_uris=[X, X], baseline_added_at=["a"])
+    with pytest.raises(ValueError, match="one date per baseline row"):
+        WorkshopCommitRequest(baseline_track_uris=[X, X], track_uris=[X, X], baseline_added_at=[STAMPS["O"]])
 
 
 def test_a_positional_save_does_not_advertise_restore(queued):

@@ -437,3 +437,25 @@ class TestCommitRowSources:
     def test_sources_that_do_not_match_the_baseline_are_refused(self, sources):
         with pytest.raises(Exception):
             self._request([self.A, self.B], [self.A, self.B], sources)
+
+
+class TestCommitRowDates:
+    """A commit may say when each baseline row was added."""
+
+    def _request(self, date):
+        uri = "spotify:track:" + "a" * 22
+        return WorkshopCommitRequest(baseline_track_uris=[uri], track_uris=[uri], baseline_added_at=[date])
+
+    @pytest.mark.parametrize("date", [
+        "2026-01-31T09:30:00Z", "2026-01-31T09:30:00.123Z", "2026-01-31T04:30:00-05:00", None,
+    ])
+    def test_a_date_has_the_form_spotify_sends_or_is_null(self, date):
+        assert self._request(date).baseline_added_at == [date]
+
+    @pytest.mark.parametrize("date", [
+        "", "yesterday", "2026-01-31", "2026-01-31 09:30:00Z", "2026-01-31T09:30Z", "2026-01-31T09:30:00",
+        "2026-01-31T09:30:00.Z", "2026-01-31T09:30:00.1234567891Z", "2026-01-31T09:30:00Z\n",
+    ])
+    def test_a_date_in_another_form_is_refused(self, date):
+        with pytest.raises(ValidationError, match="Invalid date format"):
+            self._request(date)
