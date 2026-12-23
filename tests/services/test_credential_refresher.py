@@ -10,6 +10,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import create_autospec, patch
 from uuid import uuid4
@@ -18,7 +19,7 @@ import pytest
 import requests
 from flask import session as flask_session
 from flask.sessions import SecureCookieSession
-from sqlalchemy import event, insert, select, text, update
+from sqlalchemy import delete, event, insert, select, text, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from werkzeug.serving import make_server
@@ -30,18 +31,19 @@ from harness.fake_spotify import tokens as fake_tokens
 from raccoon import create_app
 from raccoon.models.db import ActivityLog, PlaylistSnapshot, SpotifyConnection, Workspace, db
 from raccoon.routes import require_auth
-from raccoon.services import credential_refresher
+from raccoon.services import credential_refresher, grant_probe, workspace_control
 from raccoon.services.auth_service import AuthService, session_token, token_binding
 from raccoon.services.credential_refresher import LOCK_TIMEOUT_SECONDS, CredentialRefresher, expired_token
 from raccoon.services.executors import JobExecutorService
 from raccoon.services.operations.control import read_retry_delay
 from raccoon.services.operations.repository import OperationRepository
 from raccoon.services.token_service import TokenEncryptionError, TokenService
+from raccoon.services.user_service import UserService
 from raccoon.services.workshop_commit_service import WorkshopCommitService
 from raccoon.spotify.api import SpotifyAPI
 from raccoon.spotify.auth import DEFAULT_SCOPES, SpotifyAuthManager, TokenInfo
 from raccoon.spotify.credentials import SpotifyCredentials
-from raccoon.spotify.dispatch_guard import guard_spotify_dispatch
+from raccoon.spotify.dispatch_guard import SpotifyDispatchBlocked, guard_spotify_dispatch
 from raccoon.spotify.exceptions import (
     SpotifyAppRejected,
     SpotifyGrantRevoked,
@@ -57,7 +59,7 @@ from tests.queued_operations import post_and_run
 from tests.routes.test_playlist_setup_routes import put_settings, reviewed_body
 from tests.routes.test_routine_policy import SOURCE, create, raid_watch, sign_in
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
-from tests.workspaces import make_workspace, session_values
+from tests.workspaces import break_connection, make_workspace, session_values
 
 
 class RotatingSpotify:
@@ -135,6 +137,22 @@ def bound_refresher(manager, connection_id, *, client_id=FAKE_CLIENT_ID, credent
     )
 
 
+def answering(spotify, meanwhile):
+    """``spotify``'s refresh, with ``meanwhile`` run once it has answered and before the refresher has the answer."""
+
+    def refresh_token(token_info):
+        answer = spotify.refresh_token(token_info)
+        meanwhile()
+        return answer
+
+    return SimpleNamespace(refresh_token=refresh_token)
+
+
+def next_check():
+    """The 12-hour check of the connection that is due next. A connection is first due 12 hours after it was made."""
+    return grant_probe.probe_one(now=datetime.now(timezone.utc) + grant_probe.PROBE_INTERVAL)
+
+
 class TestRefresh:
     def test_a_refresh_uses_the_stored_token_and_stores_the_rotated_one(self, connection):
         spotify = RotatingSpotify()
@@ -208,6 +226,48 @@ class TestRefresh:
         assert refresher.ensure_valid_token(fresh) is fresh
         assert refresher.ensure_valid_token(expired_token()).access_token == "access-1"
         assert spotify.presented == ["refresh-1"]
+
+    def test_a_connection_marked_broken_during_a_refresh_stores_the_new_token_and_gives_no_access(
+        self, connection, monkeypatch,
+    ):
+        spotify = RotatingSpotify()
+        marking = answering(spotify, lambda: break_connection(connection, "user_not_allowed"))
+
+        with pytest.raises(SpotifyDispatchBlocked):
+            bound_refresher(marking, connection.id).refresh_token()
+
+        assert TokenService.decrypt_token(stored(connection.id)) == "refresh-2"
+        # The check every 12 hours includes a broken connection. It sends the stored token.
+        monkeypatch.setattr(SpotifyAuthManager, "refresh_token", lambda self, token: spotify.refresh_token(token))
+        assert next_check()
+        assert spotify.presented == ["refresh-1", "refresh-2"]
+        assert TokenService.decrypt_token(stored(connection.id)) == "refresh-3"
+
+    @pytest.mark.parametrize("change", ["app", "account", "generation"])
+    def test_a_connect_during_a_refresh_keeps_its_own_token(self, connection, change):
+        connection_id, workspace, account = connection.id, connection.workspace, connection.spotify_id
+
+        def connect():
+            grant = {"client_id": FAKE_CLIENT_ID, "expected_version": (FAKE_CLIENT_ID, 0)}
+            spotify_id = account
+            if change == "app":
+                grant["client_id"] = "b" * 32
+            elif change == "account":
+                # Another account can connect once the first one is disconnected and erased.
+                spotify_id = "another_user"
+                with Session(db.engine) as storage, storage.begin():
+                    workspace_control.withdraw_workspace(storage, workspace.id)
+                    storage.execute(delete(SpotifyConnection).where(SpotifyConnection.id == connection_id))
+                    control = workspace_control.reopen_workspace(storage, workspace.id)
+                db.session.expire_all()
+                grant.update(expected_version=(None, None), control_generation=control.generation)
+            UserService.connect_spotify(workspace, {"id": spotify_id}, "connected-since", **grant)
+
+        with pytest.raises(SpotifyRefreshUnavailable):
+            bound_refresher(answering(RotatingSpotify(), connect), connection_id).refresh_token()
+
+        assert TokenService.decrypt_token(stored(connection_id)) == "connected-since"
+        assert credential_refresher._kept == {}
 
     def test_the_row_is_found_only_when_a_refresh_needs_it(self, connection):
         calls = []
@@ -333,6 +393,19 @@ class TestDatabaseErrorsAreTransient:
 
         assert raised.value.__cause__ is failure
 
+    def test_a_database_error_at_the_check_after_the_store_leaves_the_new_token_stored(self, connection, monkeypatch):
+        failure = OperationalError("SELECT current grant", {}, Exception("server closed the connection"))
+
+        def unavailable(engine):
+            raise failure
+
+        monkeypatch.setattr(workspace_control, "Session", unavailable)
+        with pytest.raises(SpotifyRefreshUnavailable) as raised:
+            bound_refresher(auth_manager(RotatingSpotify()), connection.id).refresh_token()
+
+        assert raised.value.__cause__ is failure
+        assert TokenService.decrypt_token(stored(connection.id)) == "refresh-2"
+
 
 class TestFailedSave:
     """A rotated token whose store fails is kept by this process for its next refresh, and only that long."""
@@ -426,6 +499,32 @@ class TestFailedSave:
 
         assert stored(connection_id) == before
         assert credential_refresher._kept == {}
+
+    @pytest.mark.parametrize("retry_fails", [False, True])
+    def test_a_connection_marked_broken_before_the_retry_gives_no_access(
+        self, connection, commits_fail, monkeypatch, retry_fails,
+    ):
+        before = stored(connection.id)
+        store_again = CredentialRefresher._store_again
+
+        def marked_first(connection_id, rotated, error):
+            break_connection(connection, "user_not_allowed")
+            if retry_fails:
+                commits_fail(1)
+            store_again(connection_id, rotated, error)
+
+        monkeypatch.setattr(CredentialRefresher, "_store_again", staticmethod(marked_first))
+        commits_fail(1)
+
+        with pytest.raises(SpotifyDispatchBlocked):
+            bound_refresher(auth_manager(RotatingSpotify()), connection.id).refresh_token()
+
+        if retry_fails:
+            assert stored(connection.id) == before
+            assert credential_refresher._kept[connection.id].token == "refresh-2"
+        else:
+            assert TokenService.decrypt_token(stored(connection.id)) == "refresh-2"
+            assert credential_refresher._kept == {}
 
     def test_new_generation_does_not_inherit_a_kept_token_for_the_same_ciphertext(self, connection, commits_fail):
         commits_fail(2)
@@ -1004,6 +1103,33 @@ def test_a_failed_save_keeps_the_rotated_token_for_the_next_refresh(
     assert first not in raccoon_logs.text and kept not in raccoon_logs.text
 
 
+@pytest.mark.integration
+def test_a_connection_marked_broken_during_a_refresh_keeps_the_token_spotify_answered_with(
+    postgres_app, fake_spotify, postgres_repository,
+):
+    fake_spotify.config["FAULTS"].arm(ROTATE)
+    replaced = fake_spotify.config["STORE"].replaced_refresh_tokens
+    first = fake_refresh_token()
+    ids = add_workspace(refresh_token=first)
+    engine = postgres_repository.engine
+
+    def mark():
+        break_connection(db.session.get(SpotifyConnection, ids.connection), "user_not_allowed")
+
+    marking = answering(SpotifyAuthManager(SpotifyCredentials(FAKE_CLIENT_ID)), mark)
+    with pytest.raises(SpotifyDispatchBlocked):
+        bound_refresher(marking, ids.connection).refresh_token()
+    rotated = stored_token(engine, ids.connection)
+    assert rotated != first and replaced == {first}
+
+    # Spotify takes only the new token now, and that is the one the 12-hour check sends.
+    assert next_check()
+    assert replaced == {first, rotated}
+    with Session(engine) as storage:
+        connection = storage.get(SpotifyConnection, ids.connection)
+        assert (connection.status, connection.broken_reason) == ("broken", "user_not_allowed")
+
+
 class LockProbe:
     """A Spotify stand-in's calls, each checking first whether a transaction holds a workspace row's lock."""
 
@@ -1083,7 +1209,6 @@ def test_a_path_that_locks_the_users_row_ends_its_transaction_before_calling_spo
 @pytest.mark.parametrize("paused", [False, True])
 def test_consent_probe_can_check_broken_retained_grant_without_issuing_access(connection, paused):
     from raccoon.services.workspace_control import set_workspace_paused
-    from raccoon.spotify.dispatch_guard import SpotifyDispatchBlocked
 
     connection.status = "broken"
     connection.broken_reason = "user_not_allowed"

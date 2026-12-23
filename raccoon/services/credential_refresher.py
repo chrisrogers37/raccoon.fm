@@ -302,8 +302,11 @@ class CredentialRefresher:
     grant. A probe returns no access token and cannot back a resource client.
 
     Refreshes serialize on their own lock. The workspace and credential rows
-    are locked for dispatch and again for storing a rotation. A database
-    refusal is transient.
+    are locked for dispatch and again for storing a rotation. A rotation is
+    stored while the grant is retained, also when another call marked the
+    connection broken while Spotify answered. The access token is returned
+    only if the connection is still ok after the store. A database refusal
+    is transient.
 
     ``connection_id`` is the connection row, or a callable that finds it when a
     refresh first needs it and returns None when the workspace has none.
@@ -345,6 +348,8 @@ class CredentialRefresher:
         Raises:
             SpotifyRefreshUnavailable: The client's connection version is stale
                 or a database lock or connection failed.
+            SpotifyDispatchBlocked: The connection can't act, before the send
+                or after Spotify has answered.
             SpotifyAppRejected: Spotify refused the app (``invalid_client``).
             SpotifyGrantRevoked: Spotify refused the stored token (``invalid_grant``).
             SpotifyTokenError: There is no stored token, or Spotify refused
@@ -369,6 +374,7 @@ class CredentialRefresher:
         from raccoon.services.workspace_control import (
             lock_dispatch_control,
             require_current_grant,
+            require_retained_grant,
             require_retained_grant_for_probe,
         )
         from raccoon.spotify.dispatch_guard import (
@@ -393,8 +399,8 @@ class CredentialRefresher:
                     lock_dispatch_control(storage, workspace_id, busy_retry_after=busy_retry_after)
                     return _locked_stored_token(storage, connection_id, self._version)
 
-                def check_grant():
-                    authorize(
+                def check_grant(check=authorize):
+                    check(
                         connection_id, self._version.generation, self._version.control_generation, storage=storage,
                     )
 
@@ -431,7 +437,8 @@ class CredentialRefresher:
                 with (nullcontext() if postgres else storage.begin()):
                     if locked_token() != stored:
                         raise SpotifyRefreshUnavailable("The Spotify connection changed. Refresh through a new client.")
-                    check_grant()
+                    # Another call can have marked the connection broken since the send. Its grant is still retained.
+                    check_grant(require_retained_grant)
                     if rotated is not None:
                         _store(storage, connection_id, rotated.token)
         except (SpotifyDispatchBlocked, SpotifyRefreshUnavailable, SpotifyTokenError):
@@ -446,6 +453,12 @@ class CredentialRefresher:
         else:
             if rotated is not None:
                 _forget(connection_id, rotated)
+        if not self._probe_retained_grant:
+            # Outside the store's transaction, so a refusal of the access token doesn't undo the store.
+            try:
+                require_current_grant(connection_id, self._version.generation, self._version.control_generation)
+            except SQLAlchemyError as error:
+                raise refresh_unavailable(error, connection_id) from error
         return replace(fresh, refresh_token=None)
 
     @staticmethod
