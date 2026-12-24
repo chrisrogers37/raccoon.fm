@@ -30,6 +30,7 @@ from raccoon.services.execution_result_service import SCHEDULE_SKIP_REASONS
 from raccoon.services.operations.repository import ACTIVE_STATES, OperationRepository
 from raccoon.services.operations.wake import direct_engine
 from raccoon.services.routine_graph_runtime import advance_graphs
+from raccoon.services.routine_policy import RoutineCronTrigger, check_next_date
 from raccoon.services.schedule_fire_outcomes import process_scheduled_fire
 from raccoon.services.schedule_utils import schedule_revision
 from raccoon.services.scheduled_admission import (
@@ -409,6 +410,9 @@ class WorkerScheduler:
             for schedule, active_since in eligible:
                 try:
                     cadence = build_cadence(schedule, self.timezone)
+                    if isinstance(cadence.trigger, RoutineCronTrigger):
+                        # Recovery looks back as far, so a slot that has just passed counts too.
+                        check_next_date(cadence.trigger, now - timedelta(seconds=GRACE_SECONDS))
                     activation_at = activations.get(schedule.id)
                     missed = recoverable_fire(
                         schedule, cadence, now, latest=fires.get(schedule.id),
