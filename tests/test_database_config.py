@@ -1,12 +1,21 @@
 """Database URL compatibility with the PostgreSQL driver shipped by raccoon.fm."""
 
+import runpy
+
 import psycopg2
 import pytest
 from flask import Flask
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
+from sqlalchemy.exc import OperationalError
 
+import config
 from config import _resolve_database_url
 from raccoon import _keep_existing_sqlite_database
+from raccoon.models.db import db
+from raccoon.services.blocking_incidents import _incident_postgres_engine
+from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.operations.wake import PostgresWakeListener
+from raccoon.services.worker_scheduler import WorkerScheduler
 
 
 @pytest.mark.parametrize("scheme", ["postgres", "postgresql"])
@@ -97,3 +106,52 @@ def test_default_local_database_retains_the_existing_file(monkeypatch, tmp_path)
     app.config[name] = "sqlite:///raccoon_dev.db"
     _keep_existing_sqlite_database(app)
     assert app.config[name] == "sqlite:///raccoon_dev.db"
+
+
+def _driver_settings(engine):
+    """What the engine hands to the driver for a new connection. Nothing connects."""
+    class Captured(Exception):
+        pass
+
+    def capture(_dialect, _record, _args, settings):
+        raise Captured(settings)
+
+    event.listen(engine, "do_connect", capture)
+    with pytest.raises(Captured) as captured:
+        engine.connect()
+    return captured.value.args[0]
+
+
+@pytest.mark.parametrize(("query", "mode"), [
+    ("", "require"), ("?sslmode=disable", "require"), ("?sslmode=allow", "require"), ("?sslmode=prefer", "require"),
+    ("?sslmode=require", "require"), ("?sslmode=verify-ca", "verify-ca"), ("?sslmode=verify-full", "verify-full"),
+])
+def test_every_production_connection_uses_tls_and_keeps_a_stricter_mode(monkeypatch, query, mode):
+    url = "postgresql://user:p%40ss%2Fword@db.example.invalid/example"
+    monkeypatch.setenv("DATABASE_URL", url + query)
+    app = Flask("production-connections")
+    app.config.from_object(runpy.run_path(config.__file__)["ProdConfig"])
+    db.init_app(app)
+    with app.app_context():
+        repository = OperationRepository()
+        listener = PostgresWakeListener(repository, lambda: None)
+        connections = {
+            "main": db.engine,
+            "incident reporter": _incident_postgres_engine(db.engine),
+            "operation locks": repository._target_lock_engine(),
+            "listener": listener._engine,
+            "scheduler lock": WorkerScheduler(app, repository)._engine,
+        }
+        settings = {name: _driver_settings(engine) for name, engine in connections.items()}
+        listener.close()
+    assert {name: used.get("sslmode") for name, used in settings.items()} == dict.fromkeys(connections, mode)
+    assert {used["password"] for used in settings.values()} == {"p@ss/word"}
+
+
+@pytest.mark.parametrize("modes", ["sslmode=verify_full", "sslmode=require&sslmode=verify-full"])
+def test_a_misspelled_or_repeated_mode_is_left_for_the_driver_to_refuse(monkeypatch, modes):
+    url = f"postgresql+psycopg2://user@db.example.invalid/example?{modes}"
+    monkeypatch.setenv("DATABASE_URL", url)
+    assert runpy.run_path(config.__file__)["ProdConfig"].SQLALCHEMY_DATABASE_URI == url
+    with pytest.raises(OperationalError, match="invalid sslmode value"):
+        create_engine(url).connect()

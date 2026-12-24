@@ -811,8 +811,8 @@ def _register_sentry_secret_values(config_class):
             password = urlsplit(url).password
         except ValueError:
             continue
-        if password and len(password) >= _SENTRY_MIN_SECRET_LEN:
-            values.append(password)
+        if password:
+            values.extend(v for v in {password, unquote(password)} if len(v) >= _SENTRY_MIN_SECRET_LEN)
 
     # Longest first, so a secret containing another is redacted whole.
     _sentry_known_secrets = tuple(sorted(set(values), key=len, reverse=True))
