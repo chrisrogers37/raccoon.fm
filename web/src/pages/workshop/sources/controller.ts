@@ -869,13 +869,15 @@ export function createSourcesController(
     // Recheck even an absent link. Another tab may have linked or replaced the Archive.
     await loadPair();
     const fresh = state.pair.value;
+    const relinked = pair?.id !== fresh?.id || pair?.archive_playlist_id !== fresh?.archive_playlist_id;
     if (
-      pair?.id !== fresh?.id || pair?.archive_playlist_id !== fresh?.archive_playlist_id ||
+      relinked ||
       pair?.archive_playlist_name !== fresh?.archive_playlist_name ||
       pair?.auto_archive_on_remove !== fresh?.auto_archive_on_remove
     ) {
       // A changed playlist ID can already have invalidated the review during read().
-      if (c.getSnapshot().configRevision === before.configRevision) c.configurationChanged();
+      if (c.getSnapshot().configRevision === before.configRevision)
+        c.configurationChanged(relinked ? "sources" : "settings");
       throw Error("The linked Archive or its settings changed. Review the song again.");
     }
     assertCurrent(ticket + 1);
@@ -2333,6 +2335,7 @@ export function createSourcesController(
               update({ url: "" });
               await loadStatus();
             },
+            "settings",
           )
         : Promise.resolve(false),
     saveCount: () => {

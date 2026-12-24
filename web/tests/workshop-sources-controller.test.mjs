@@ -1543,7 +1543,15 @@ test("saving a source setting keeps staged edits undoable, and another Archive e
   archive = { ...pair, auto_archive_on_remove: false };
   assert.equal(await t.toggleArchive(), true);
   assert.equal(t.getSnapshot().pair.value.auto_archive_on_remove, false);
+  t.setURL("not a playlist link");
+  await t.addURL();
+  const prompt = async () => {
+    archive = { ...archive, auto_archive_on_remove: true };
+    return "archive";
+  };
+  await assert.rejects(c.requestRemoval(original[1].key, prompt), /Archive or its settings changed/);
   assert.ok(c.getSnapshot().configRevision > revision);
+  assert.equal(c.getSnapshot().editHistory.labels.length, 1);
   assert.equal(c.undoOrder(), true);
   assert.equal(c.getSnapshot().working, original);
   assert.deepEqual(t.snapshot(), []);
