@@ -73,6 +73,12 @@ class Fake:
     def playlists(self) -> list:
         return self._get("playlists")
 
+    def add_playlists(self, specs: list) -> list:
+        """Give seeded users more playlists until the reset (Store.add_collection); their IDs, in order."""
+        resp = requests.post(f"{FAKE}/_fake/playlists", json={"playlists": specs}, timeout=10)
+        assert resp.status_code == 201, resp.text
+        return resp.json()
+
     def uris(self, playlist_id: str) -> list:
         return self.playlist(playlist_id)["uris"]
 

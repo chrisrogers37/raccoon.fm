@@ -819,6 +819,38 @@ def test_reset_restores_the_seed(client, store):
     assert len(client.get(f"/_fake/playlists/{pid('alice-morning-mix')}").get_json()["uris"]) == 40
 
 
+MIXTAPE = {"key": "mixtape", "owner": "alice", "name": "Mixtape", "rows": [3, 1, 3]}
+
+
+def test_added_playlists_behave_like_seeded_ones_until_the_reset(client, store, alice):
+    seeded = client.get("/_fake/playlists").get_json()
+    added = client.post("/_fake/playlists", json={"playlists": [MIXTAPE, {**MIXTAPE, "key": "empty", "rows": []}]})
+    assert added.status_code == 201 and added.get_json() == [pid("mixtape"), pid("empty")]
+    state = client.get(f"/_fake/playlists/{pid('mixtape')}").get_json()
+    assert state["uris"] == [store.catalog[row].uri for row in (3, 1, 3)]
+    assert len(set(state["added_at"])) == 3, "copies of a song are told apart by when they were added"
+    rows = client.get(f"/v1/playlists/{pid('mixtape')}/items", headers=alice).get_json()["items"]
+    assert [row["added_at"] for row in rows] == state["added_at"]
+    library = client.get("/v1/me/playlists?limit=50", headers=alice).get_json()["items"]
+    assert [playlist["name"] for playlist in library].count("Mixtape") == 2
+    violations(client)
+    client.post("/_fake/reset")
+    assert client.get("/_fake/playlists").get_json() == seeded
+
+
+@pytest.mark.parametrize("specs", [
+    None, [], {}, [None], [{**MIXTAPE, "extra": 1}], [{**MIXTAPE, "name": ""}], [{**MIXTAPE, "owner": "nobody"}],
+    [{**MIXTAPE, "rows": [384]}], [{**MIXTAPE, "rows": [-1]}], [{**MIXTAPE, "rows": [True]}],
+    [{**MIXTAPE, "rows": None}], [{**MIXTAPE, "key": "alice-morning-mix"}], [MIXTAPE, MIXTAPE],
+    [MIXTAPE, {**MIXTAPE, "key": "two", "rows": "3"}],
+])
+def test_a_collection_with_any_mistake_adds_nothing(client, specs):
+    seeded = client.get("/_fake/playlists").get_json()
+    refused = client.post("/_fake/playlists", json={"playlists": specs})
+    assert refused.status_code == 400 and refused.get_json()["error"]
+    assert client.get("/_fake/playlists").get_json() == seeded
+
+
 def test_violations_are_readable_over_http(client, alice):
     assert client.get("/_fake/violations").get_json() == []
     client.get("/v1/me?locale=en", headers=alice)

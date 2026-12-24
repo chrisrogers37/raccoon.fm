@@ -10,7 +10,7 @@ what SPOTIFY_BASE_URL does on the app side:
   open.spotify.com      /embed/playlist/<id>, /playlist/<id>
 
 and /_fake/... lets tests and the harness register Spotify apps (apps.py),
-read and reset its state, and arm faults: a 429, a spent quota, a 5xx, a slow
+read and reset its state, add playlists until the next reset, and arm faults: a 429, a spent quota, a 5xx, a slow
 answer, or a refused app, grant or user, on demand (faults.py).
 
 OAuth is the authorization code flow with PKCE, for public apps: /authorize
@@ -44,7 +44,7 @@ from . import apps as spotify_apps
 from . import fields as fields_filter
 from . import shapes, tokens
 from .faults import SERVER_ERRORS, TOKEN_ANSWERS, TOKEN_OPERATION, TOKEN_REFUSALS, Faults
-from .render import Renderer
+from .render import Renderer, stamp
 from .store import Store
 
 TOKEN_LIFETIME = 3600
@@ -740,6 +740,15 @@ def _register_control(app: Flask) -> None:
     def playlists():
         return jsonify([_playlist_state(p) for p in _store().playlists.values()])
 
+    @app.post("/_fake/playlists")
+    def add_playlists():
+        body = request.get_json(silent=True)
+        try:
+            added = _store().add_collection(body.get("playlists") if isinstance(body, dict) else None)
+        except ValueError as e:
+            return jsonify(error=str(e)), 400
+        return jsonify([p.id for p in added]), 201
+
     @app.get("/_fake/playlists/<playlist_id>")
     def playlist_state(playlist_id):
         playlist = _store().playlists.get(playlist_id)
@@ -759,4 +768,6 @@ def _playlist_state(playlist) -> dict:
         "description": playlist.description,
         "snapshot_id": playlist.snapshot_id,
         "uris": playlist.uris,
+        # Two copies of a song differ only in when they were added.
+        "added_at": [stamp(entry.added_at) for entry in playlist.entries],
     }

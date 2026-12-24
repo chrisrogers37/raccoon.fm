@@ -9,6 +9,7 @@ retain Spotify's public HTTPS origin; guarded clients do not follow them.
 """
 
 import base64
+from datetime import datetime
 from typing import List, Optional
 from urllib.parse import urlencode
 
@@ -24,6 +25,11 @@ def _image(color: str) -> dict:
     svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300">'
            f'<rect width="300" height="300" fill="{color}"/></svg>')
     return {"url": "data:image/svg+xml;base64," + base64.b64encode(svg.encode()).decode(), "height": 300, "width": 300}
+
+
+def stamp(moment: datetime) -> str:
+    """A date and time as Spotify writes them."""
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class Renderer:
@@ -95,7 +101,7 @@ class Renderer:
 
     def _entry(self, playlist: Playlist, entry: Entry) -> dict:
         return {
-            "added_at": entry.added_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "added_at": stamp(entry.added_at),
             "added_by": self.user_ref(entry.added_by),
             "is_local": False,
             # "track" on the legacy shape, "item" otherwise.
