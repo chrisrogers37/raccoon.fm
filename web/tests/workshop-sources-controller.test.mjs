@@ -1621,7 +1621,7 @@ test("reload of a running source save waits for target proof and adopts its veri
 });
 
 const groupIds = [1, 3, 5, 7, 9, 11, 13];
-async function selectionHarness({ allPresent = false } = {}) {
+async function selectionHarness({ allPresent = false, operations = null } = {}) {
   const target = context();
   const rows = Array.from({ length: 50 }, (_, index) => ({
     ...pending(index + 1),
@@ -1641,9 +1641,11 @@ async function selectionHarness({ allPresent = false } = {}) {
       baseline_track_uris: rows.map((row) => row.track_uri),
     },
     pendingRead: null,
+    dismiss: null,
   };
-  const h = await harness(async (path) => {
+  const h = await harness(async (path, init) => {
     if (path === "/api/workshop/target") return json(target);
+    if (path.endsWith("/dismiss")) return live.dismiss?.(JSON.parse(init.body));
     if (path.endsWith("/pending-raids")) {
       await live.pendingRead;
       return json({ success: true, tracks: live.rows });
@@ -1651,7 +1653,7 @@ async function selectionHarness({ allPresent = false } = {}) {
     if (path.endsWith("/raid-status")) return json(raidStatus(live.link));
     if (path.includes("/source-context?"))
       return json({ success: true, target: target.playlist, raid: live.source, archive: null });
-  });
+  }, operations);
   await h.t.initialize();
   const pick = (ids = groupIds) => {
     h.t.startSelection();
@@ -2528,4 +2530,121 @@ test("twenty-one group edits evict only the oldest complete edit without revivin
   assert.deepEqual(t.snapshot(), bindings);
   assert.equal(t.visiblePending().some((row) => row.id === 34), false);
   assert.deepEqual(writes(), []);
+});
+
+async function dismissalHarness(options) {
+  const h = await selectionHarness({ ...options, operations: operationStore() });
+  let id = 900;
+  h.live.dismiss = ({ track_ids }) => {
+    h.live.rows = h.live.rows.filter((row) => !track_ids.includes(row.id));
+    return json({
+      success: true,
+      operation_id: ++id,
+      operation: {
+        id, kind: "pending_dismiss", state: "succeeded", targets: ["target"],
+        started_at: null, completed_at: null, progress: {},
+        result: {
+          success: true, database_status: "complete", source_status: "complete",
+          dismissed_ids: track_ids, dismissed_count: track_ids.length, changed_ids: track_ids,
+          source_removed_count: track_ids.length, message: "Pending tracks dismissed.",
+        },
+        recovery: { available: false, action: null, reason: null },
+      },
+    }, 202, { Location: `/api/operations/${id}` });
+  };
+  const check = (ids) => {
+    h.t.startSelection();
+    ids.forEach((id) => h.t.togglePending(id));
+    return h.t.reviewDismissal();
+  };
+  const checked = () => h.t.getSnapshot().pendingSelection?.map((row) => row.id);
+  const posts = () => h.writes().map(({ init }) => JSON.parse(init.body));
+  return { ...h, check, checked, posts };
+}
+
+test("dismissing checked finds sends exactly the reviewed ids, songs and collection once", async () => {
+  const { c, t, check, checked, posts, writes } = await dismissalHarness();
+  assert.equal(await t.stagePending([21]), true);
+  const draft = c.getSnapshot().working;
+  const staging = t.snapshot();
+  const review = check([9, 3, 5, 21]);
+  assert.deepEqual(review.rows.map((row) => row.id), [3, 5, 9]);
+  assert.deepEqual(review.destination, { id: "target", name: context().playlist.name });
+  assert.equal(review.collection, "Collected discoveries");
+  assert.deepEqual(writes(), []);
+  const results = await Promise.all([t.dismissSelection(review), t.dismissSelection(review)]);
+  assert.deepEqual(results, [true, false]);
+  assert.equal(await t.dismissSelection(review), false);
+  assert.deepEqual(posts(), [{
+    track_ids: [3, 5, 9],
+    reviewed_selection: {
+      track_uris: [uri(103), uri(105), uri(109)],
+      collection: { id: 8, playlist_id: "collection" },
+    },
+  }]);
+  assert.equal(t.getSnapshot().message, `Dismissed 3 finds for ${context().playlist.name}.`);
+  assert.equal(t.getSnapshot().error, "");
+  assert.deepEqual(checked(), []);
+  assert.equal(t.visiblePending().length, 46);
+  assert.equal(t.visiblePending().some((row) => [3, 5, 9, 21].includes(row.id)), false);
+  assert.equal(c.getSnapshot().working, draft);
+  assert.deepEqual(t.snapshot(), staging);
+});
+
+test("an Inbox, link or check change after the review refuses the whole dismissal", async () => {
+  for (const [change, kept] of [
+    [async ({ t, live }) => { live.rows = live.rows.filter((row) => row.id !== 3); await t.loadPending(); }, [5, 9]],
+    [async ({ t, live }) => { live.rows.find((row) => row.id === 9).track_uri = uri(901); await t.loadPending(); }, [3, 5]],
+    [async ({ t, live }) => { live.link = { ...live.link, raid_playlist_id: "other" }; await t.loadStatus(); }, [3, 5, 9]],
+    [async ({ t }) => { t.togglePending(11); }, [3, 5, 9, 11]],
+  ]) {
+    const h = await dismissalHarness();
+    const review = h.check([3, 5, 9]);
+    await change(h);
+    const before = h.checked();
+    assert.equal(await h.t.dismissSelection(review), false, String(change));
+    assert.deepEqual(h.writes(), [], String(change));
+    assert.match(h.t.getSnapshot().error, /review/i);
+    assert.deepEqual(h.checked(), before);
+    assert.ok(before.every((id) => kept.includes(id)));
+  }
+});
+
+test("a server refusal dismisses nothing, rereads the Inbox and keeps the remaining checks", async () => {
+  const { t, live, check, checked, writes } = await dismissalHarness();
+  const review = check([3, 5, 9]);
+  live.dismiss = () => {
+    live.rows = live.rows.filter((row) => row.id !== 5);
+    return json({
+      success: false, category: "error", error_code: "selection_changed", retryable: false,
+      message: "The selected inbox tracks changed. Review the captured selection.",
+    }, 409);
+  };
+  assert.equal(await t.dismissSelection(review), false);
+  assert.equal(writes().length, 1);
+  assert.deepEqual(checked(), [3, 9]);
+  assert.match(t.getSnapshot().error, /^Nothing was dismissed\. Pending finds changed: #5\./);
+  assert.equal(t.getSnapshot().message, "");
+});
+
+test("an unknown dismissal outcome holds the finds, drops their checks and is never repeated", async () => {
+  const { t, live, check, checked, writes } = await dismissalHarness();
+  const review = check([3, 5, 9]);
+  live.dismiss = () => Promise.reject(Error("lost"));
+  assert.equal(await t.dismissSelection(review), false);
+  assert.equal(t.getSnapshot().actions[0].phase, "unknown");
+  assert.equal(writes().length, 1);
+  assert.deepEqual(checked(), []);
+  assert.equal(t.getSnapshot().message, "");
+  assert.equal(t.visiblePending().some((row) => [3, 5, 9].includes(row.id)), false);
+});
+
+test("more than 200 checked finds are sent as reviewed batches of at most 200", async () => {
+  const { t, live, check, posts } = await dismissalHarness();
+  live.rows = Array.from({ length: 201 }, (_, i) => ({ ...pending(i + 1), track_uri: uri(i + 101) }));
+  await t.loadPending();
+  const ids = live.rows.map((row) => row.id);
+  assert.equal(await t.dismissSelection(check(ids)), true);
+  assert.deepEqual(posts().map((body) => body.track_ids.length), [200, 1]);
+  assert.deepEqual(posts()[1].reviewed_selection.track_uris, [uri(301)]);
 });

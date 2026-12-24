@@ -1727,6 +1727,67 @@ test.describe("selected Inbox group", () => {
     expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
   });
 
+  test("dismiss checked finds after confirmation and keep the rest", async ({ page }, info) => {
+    const calls = await start(page, "workshop-sources-selection", "/workshop/target?tool=inbox");
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    const checkbox = (id: number) => panel(page).locator(`[data-pending-id="${id}"] input`);
+    const posts = () => calls.filter((call) => call.method !== "GET");
+    const initial = await page.locator("[data-occurrence]").evaluateAll((nodes) =>
+      nodes.map((node) => node.getAttribute("data-occurrence")));
+    await button("Select finds").click();
+    await expect(button("Dismiss 0 finds now")).toBeDisabled();
+    for (const id of [3, 7, 9]) await checkbox(id).check();
+    await expect(button("Review 3 finds")).toBeVisible();
+    const dismiss = button("Dismiss 3 finds now");
+    expect((await dismiss.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await page.screenshot({ path: info.outputPath("checked.png") });
+    await dismiss.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "Dismiss 3 finds?" });
+    await expect(dialog).toContainText("Destination: Evening Collection. These finds leave the Inbox now. This does not wait for Save.");
+    await expect(dialog).toContainText("Removing them from the linked collection, Collected discoveries, is then attempted. The finds stay dismissed even if that removal fails.");
+    await expect(dialog).toContainText("Finds you did not select and finds already in the draft stay as they are. Your draft does not change.");
+    const listed = dialog.getByRole("list", { name: "Finds to dismiss" }).getByRole("listitem");
+    await expect(listed).toHaveText([
+      /Parallel Signals.*Night Artist.*From .*Pending #3$/,
+      /The Last Train Across the City.*Orchestra for Late Arrivals.*From Night discoveries from late stations.*Pending #7$/,
+      /Discovery 9.*From Unknown source · Pending #9$/,
+    ]);
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(dialog.getByRole("list", { name: "Finds to dismiss" })).toBeFocused();
+    for (const name of ["Cancel", "Dismiss 3 finds"])
+      expect((await dialog.getByRole("button", { name, exact: true }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath("confirm.png") });
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dismiss).toBeFocused();
+    await expect(panel(page).getByRole("checkbox", { checked: true })).toHaveCount(3);
+    expect(posts()).toEqual([]);
+
+    await dismiss.click();
+    await dialog.getByRole("button", { name: "Dismiss 3 finds", exact: true }).click();
+    await expect(panel(page)).toContainText("Dismissed 3 finds for Evening Collection.");
+    await expect(panel(page).getByRole("heading", { name: "Pending tracks (47)" })).toBeFocused();
+    await expect(panel(page).locator("[data-pending-id]")).toHaveCount(47);
+    for (const id of [3, 7, 9]) await expect(checkbox(id)).toHaveCount(0);
+    await expect(button("Done")).toBeVisible();
+    await expect(button("Dismiss 0 finds now")).toBeDisabled();
+    await page.screenshot({ path: info.outputPath("dismissed.png") });
+    expect(posts()).toHaveLength(1);
+    expect(posts()[0]!.path).toBe("/api/playlist/target/pending-raids/dismiss");
+    expect(JSON.parse(posts()[0]!.body!)).toEqual({
+      track_ids: [3, 7, 9],
+      reviewed_selection: {
+        track_uris: [103, 107, 109].map((n) => workshopTrack(n).uri),
+        collection: { id: 8, playlist_id: "collection" },
+      },
+    });
+    await close(page);
+    expect(await page.locator("[data-occurrence]").evaluateAll((nodes) =>
+      nodes.map((node) => node.getAttribute("data-occurrence")))).toEqual(initial);
+    await expect(button("Review changes")).toBeDisabled();
+  });
+
   test("review seven of fifty, cancel and reopen, then undo and redo the same six new copies", async ({ page }) => {
     const calls = await start(page, "workshop-sources-selection", "/workshop/target?tool=inbox");
     const button = (name: string) => page.getByRole("button", { name, exact: true });

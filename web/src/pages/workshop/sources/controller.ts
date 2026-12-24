@@ -55,6 +55,7 @@ import type {
   PendingTrack,
   PendingIdentity,
   SelectionReview,
+  DismissalReview,
   QueuedAction,
   RaidStatus,
   ReadState,
@@ -1799,9 +1800,14 @@ export function createSourcesController(
     );
     return submit(action.id);
   }
-  async function dismissMany(ids: readonly number[], shown = state) {
+  async function dismissMany(
+    ids: readonly number[],
+    shown = state,
+    reviewed: readonly PendingIdentity[] | null = null,
+  ) {
     if (!dismissalCurrent(shown)) return false;
-    if (state.pendingSelection || c.isPublishingInbox()) return false;
+    // While finds are checked, only the dismissal reviewed from those checks may run.
+    if (state.pendingSelection !== reviewed || c.isPublishingInbox()) return false;
     const visible = new Set(visiblePending().map((x) => x.id)),
       selected = [...new Set(ids)];
     if (
@@ -1842,6 +1848,55 @@ export function createSourcesController(
       }
     }
     return true;
+  }
+  function reviewDismissal(): DismissalReview | null {
+    const selection = state.pendingSelection;
+    const rows = selection && matchPendingRows(visiblePending(), selection);
+    if (!canEditInbox() || cooling() || !selection?.length || rows?.length !== selection.length) {
+      update({ error: "Wait for the Inbox and draft to be ready before reviewing." });
+      return null;
+    }
+    // Cleared before capturing: any later update makes the reviewed reads stale.
+    if (state.error || state.message) update({ error: "", message: "" });
+    // Not the copying freeze: confirmation compares the reviewed reads and checks by identity.
+    return Object.freeze({
+      rows,
+      selection,
+      shown: state,
+      destination: { id: c.playlistId, name: c.getSnapshot().context!.playlist.name.trim() || c.playlistId },
+      collection: collection(state)?.name ?? null,
+    });
+  }
+  const sentDismissals = new WeakSet<DismissalReview>();
+  async function dismissSelection(review: DismissalReview) {
+    if (sentDismissals.has(review)) return false;
+    sentDismissals.add(review);
+    const known = new Set(state.actions.map((a) => a.id));
+    const done = await dismissMany(review.rows.map((row) => row.id), review.shown, review.selection);
+    const sent = state.actions.filter((a) => !known.has(a.id) && a.kind === "pending_dismiss");
+    if (!sent.length) {
+      // A changed Inbox or collection has already explained itself.
+      if (!state.error)
+        update({ error: "Your checks or access changed. Review your selection again." });
+      return false;
+    }
+    if (sent.every((a) => a.phase === "refused")) {
+      // The server holds something newer than this screen. Reading it drops checks for lost finds.
+      await Promise.all([loadPending(), loadStatus()]);
+      update({ error: `Nothing was dismissed. ${state.error || sent[0]!.error}` });
+      return false;
+    }
+    const visible = new Set(visiblePending().map((row) => row.id));
+    const kept = state.pendingSelection?.filter((row) => visible.has(row.id));
+    if (kept && kept.length !== state.pendingSelection!.length) update({ pendingSelection: kept });
+    if (done) {
+      const count = review.rows.length;
+      update({
+        message: `Dismissed ${count} ${count === 1 ? "find" : "finds"} for ${review.destination.name}.`,
+        error: "",
+      });
+    }
+    return done;
   }
   async function createAsset(
     purpose: "collection" | "archive",
@@ -2274,6 +2329,8 @@ export function createSourcesController(
     returnReviewed,
     dismiss,
     dismissMany,
+    reviewDismissal,
+    dismissSelection,
     createAsset,
     waitingForRemoval,
     runTask,
