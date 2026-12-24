@@ -85,6 +85,18 @@ function lockedSlots(pins, baseline, dates, snapshot) {
   return savedLockSlots(rows, locks, snapshot);
 }
 
+// The server's lock query leaves expired locks out, so the shared examples cannot hold one.
+test("an expired lock no longer holds its track in place", () => {
+  const now = Date.parse("2026-02-01T00:00:00Z");
+  const rows = ["a", "b"].map((uri, i) => ({ key: `row-${i}`, uri, added_at: `2026-01-0${i + 1}T00:00:00Z` }));
+  const lock = (id, expires_at) => ({
+    id, spotify_playlist_id: "target", track_uri: rows[id].uri, position: id, lock_tier: "standard",
+    created_at: null, expires_at, added_at: rows[id].added_at,
+  });
+  const locks = [lock(0, "2026-01-31T00:00:00Z"), lock(1, "2026-02-02T00:00:00Z")];
+  assert.deepEqual(savedLockSlots(rows, locks, "one", now), [1]);
+});
+
 for (const entry of vectors) {
   test(entry.label, () => {
     const generated = Object.hasOwn(entry, "recipe");

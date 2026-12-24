@@ -14,9 +14,9 @@ const reasons = {
   positional_save_too_large:
     "This reorder needs too many Spotify requests to save safely. Undo the shuffle or save smaller changes.",
   pin_moved:
-    "Keep each locked track in its original position, or unlock it in Track locks, before saving.",
+    "This save cannot keep every locked track in place. Undo the change, or use Unlock all tracks now in Track locks.",
   pin_unresolved:
-    "Replacing this playlist would reset locked tracks. Save additions, removals and reorders separately, or unlock all tracks in Track locks first.",
+    "This save would replace the whole playlist and reset its locked tracks. Undo the change, try a smaller one, or use Unlock all tracks now in Track locks.",
   same_uri_replacement:
     "To replace a track with the same song, save the removal before adding it again.",
 };

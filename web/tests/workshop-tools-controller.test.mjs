@@ -707,7 +707,7 @@ test("a replacement requires unpinning and refreshes duplicate pins and dates af
   assert.deepEqual(JSON.parse(commits[1].init.body).baseline_added_at, saved.map((t) => t.added_at));
 });
 const lockedReason =
-  "Keep each locked track in its original position, or unlock it in Track locks, before saving.";
+  "This save cannot keep every locked track in place. Undo the change, or use Unlock all tracks now in Track locks.";
 // Four dated tracks with one lock on the third row.
 async function lockedThirdRow() {
   const tracks = [1, 2, 3, 4].map((n) => track(n, `2026-01-0${n}T00:00:00Z`));
@@ -718,6 +718,7 @@ async function lockedThirdRow() {
     if (path.includes("/source-context?"))
       return json({ success: true, target: context().playlist, raid: null, archive: null });
     if (path.endsWith("/locks")) return json({ success: true, locks: [pin] });
+    if (path.endsWith("/locks/unlock-all")) return json({ success: true, count: 1 });
     if (path.endsWith("/commit"))
       return json({ success: true, operation_id: 2001, operation: operation() }, 202);
     return null;
@@ -754,7 +755,7 @@ test("unlocking lets the same removal pass review", async () => {
   const h = await lockedThirdRow();
   h.c.removeOccurrence(h.c.getSnapshot().working[0].key);
   assert.equal((await h.c.prepareReview()).preflight.error, "pin_moved");
-  assert.equal(h.c.setLocks({}), true);
+  assert.equal(await h.t.unlockAll(), true);
   const review = await h.c.prepareReview();
   assert.equal(review.preflight.mode, "remove");
   assert.equal(await h.c.submitReviewed(review.id), true);

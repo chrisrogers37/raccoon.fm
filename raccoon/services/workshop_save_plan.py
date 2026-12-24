@@ -141,9 +141,12 @@ SAVE_PLAN_ERRORS = {
     ),
     "same_uri_replacement": "To replace a track with the same song, save the removal before adding it again.",
     "review_mode_changed": "The Spotify save method changed. Review this draft again before saving.",
-    "pin_moved": "Keep each locked track in its original position, or unlock it in Track locks, before saving.",
+    "pin_moved": (
+        "This save cannot keep every locked track in place. "
+        "Undo the change, or use Unlock all tracks now in Track locks."
+    ),
     "pin_unresolved": (
-        "Replacing this playlist would reset locked tracks. "
-        "Save additions, removals and reorders separately, or unlock all tracks in Track locks first."
+        "This save would replace the whole playlist and reset its locked tracks. "
+        "Undo the change, try a smaller one, or use Unlock all tracks now in Track locks."
     ),
 }

@@ -1295,7 +1295,7 @@ test("a removal that would move a locked track is explained in review before any
   await button("Review changes").click();
   const reason = panel(page).getByRole("alert").filter({ hasText: "locked track" });
   await expect(reason).toHaveText(
-    "Keep each locked track in its original position, or unlock it in Track locks, before saving.",
+    "This save cannot keep every locked track in place. Undo the change, or use Unlock all tracks now in Track locks.",
   );
   await reason.scrollIntoViewIfNeeded();
   await expect(reason).toBeInViewport({ ratio: 1 });

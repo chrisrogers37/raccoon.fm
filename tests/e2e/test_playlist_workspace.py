@@ -288,7 +288,8 @@ def test_a_removal_that_moves_a_locked_track_is_refused_before_any_write(fake, o
     _review(page)
     reason = _panel(page).get_by_role("alert").filter(has_text="locked track")
     expect(reason).to_have_text(
-        "Keep each locked track in its original position, or unlock it in Track locks, before saving."
+        "This save cannot keep every locked track in place. "
+        "Undo the change, or use Unlock all tracks now in Track locks."
     )
     expect(_panel(page).get_by_role("button", name="Save to Spotify", exact=True)).to_be_disabled()
     assert s.writes("POST", _commit(MORNING_MIX)) == []
