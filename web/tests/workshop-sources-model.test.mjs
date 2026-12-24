@@ -7,6 +7,7 @@ import {
   cancelArchiveCopies,
   confirmedDismissal,
   sourceResult,
+  unwatchMessage,
 } from "../src/pages/workshop/sources/model.ts";
 import { uri } from "./workshop-data.mjs";
 test("matching reviewed pending rows preserves display order and deduplicates repeated requests", () => {
@@ -30,6 +31,18 @@ test("matching reviewed pending rows rejects stale and ambiguous identities", ()
   assert.equal(matchPendingRows([first, changed], [first, second]), null);
   assert.equal(matchPendingRows([second, changed], [second]), null);
   assert.equal(matchPendingRows([second], [second, changed]), null);
+});
+
+test("unwatching names the routine only if the last source takes it along", () => {
+  const source = { id: 6, source_name: null, search_query: "new instrumental", source_playlist_id: null };
+  assert.equal(
+    unwatchMessage(source, { id: 4, job_type: "raid_and_shuffle" }),
+    "Unwatch new instrumental (#6). This is the last source. The routine “Collect and shuffle” (#4) will be deleted with it. Existing inbox tracks remain.",
+  );
+  assert.equal(
+    unwatchMessage({ ...source, source_name: "Night discoveries" }, null),
+    "Unwatch Night discoveries (#6). Shared routines may change; existing inbox tracks remain.",
+  );
 });
 
 const staging = [

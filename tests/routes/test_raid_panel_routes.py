@@ -122,6 +122,7 @@ class TestRaidSuccessPaths:
         status = data["raid_status"]
         assert "sources" in status
         assert "has_schedule" in status
+        assert "last_source_routine" in status
         assert "source_count" in status
         assert "max_sources" in status
 
