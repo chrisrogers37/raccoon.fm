@@ -12,6 +12,7 @@ import { restoreFocus } from "../../a11y/focus";
 export type ConfirmOptions = {
   title: string;
   message: string;
+  details?: ReactNode;
   confirmLabel?: string;
   cancelLabel?: string;
   danger?: boolean;
@@ -118,6 +119,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
         </div>
         <div className="sh-panel-body">
           <p id="confirm-message">{pending?.message}</p>
+          {pending?.details}
         </div>
         <div className="sh-panel-footer">
           <button

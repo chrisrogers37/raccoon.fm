@@ -99,7 +99,7 @@ jobs:
         working-directory: web
         run: |
           npm run test:routines-browser -- --grep "the first offer enrolls|an expired offscreen offer|weekday and operation filters|expired .*run review|unconfirmed run has"
-          npm run test:workshop-sources-browser -- --grep "expired Workshop run review"
+          npm run test:workshop-sources-browser -- --grep "expired Workshop run review|dismiss checked finds"
 
       - name: Restoration across workspaces and screen sizes
         working-directory: web

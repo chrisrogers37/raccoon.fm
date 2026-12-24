@@ -138,6 +138,13 @@ export type StagedPendingRow = Extract<
 >["pending_rows"][number];
 
 export type PendingIdentity = Pick<PendingTrack, "id" | "track_uri">;
+export interface DismissalReview {
+  readonly rows: readonly PendingTrack[];
+  readonly selection: readonly PendingIdentity[];
+  readonly shown: SourceState;
+  readonly destination: { id: string; name: string };
+  readonly collection: string | null;
+}
 export interface SelectionReview {
   readonly rows: readonly PendingTrack[];
   readonly additions: readonly PendingTrack[];

@@ -471,6 +471,54 @@ def test_dismiss_all_asks_first_and_dismisses_only_the_unstaged_rows(alice, fake
 
 
 @pytest.mark.parametrize("width,height", SIZES)
+def test_dismiss_checked_finds_asks_first_and_leaves_the_rest(alice, fake, open_session, width, height):
+    collection = _collection(alice)
+    alice.write(f"/playlist/{TARGET}/raid-now", json={})
+    pending_path = f"/playlist/{TARGET}/pending-raids"
+    pending = alice.ok("get", pending_path)["tracks"]
+    original = fake.uris(TARGET)
+    assert len(pending) == 5 and len(fake.uris(collection)) == 5
+    session = open_session(width, height)
+    page = session.page
+    page.goto(WORKSHOP, wait_until="networkidle")
+    inbox = _open_tool(page, "inbox")
+    rows = inbox.locator("[data-pending-id]")
+    expect(rows).to_have_count(5)
+    inbox.get_by_role("button", name="Select finds", exact=True).click()
+    chosen = pending[:3]
+    for track in chosen:
+        inbox.locator(f'[data-pending-id="{track["id"]}"]').get_by_role("checkbox").check()
+    dismiss = inbox.get_by_role("button", name="Dismiss 3 finds now", exact=True)
+    dismiss.click()
+    dialog = page.get_by_role("dialog", name="Dismiss 3 finds?", exact=True)
+    expect(dialog).to_contain_text("Destination:")
+    expect(dialog).to_contain_text("linked collection")
+    listed = dialog.get_by_role("list", name="Finds to dismiss").get_by_role("listitem")
+    expect(listed).to_have_count(3)
+    for track in chosen:
+        expect(listed.filter(has_text=f"Pending #{track['id']}")).to_contain_text(track["track_name"])
+    dialog.get_by_role("button", name="Cancel", exact=True).click()
+    expect(dismiss).to_be_focused()
+    dismiss_path = api_path(f"{pending_path}/dismiss")
+    assert session.writes("POST", dismiss_path) == []
+    assert alice.ok("get", pending_path)["tracks"] == pending
+    dismiss.click()
+    with page.expect_response(APP + dismiss_path) as reply:
+        page.get_by_role("dialog").get_by_role("button", name="Dismiss 3 finds", exact=True).click()
+    assert reply.value.status == 202, reply.value.text()
+    operation_id = reply.value.json()["operation_id"]
+    assert alice.wait_operation(api_path(f"/operations/{operation_id}"), operation_id)["state"] == "succeeded"
+    expect(rows).to_have_count(2)
+    expect(inbox.get_by_text(re.compile(r"^Dismissed 3 finds for .+\.$"))).to_be_visible()
+    sent = session.writes("POST", dismiss_path)
+    assert len(sent) == 1 and sorted(json.loads(sent[0])["track_ids"]) == sorted(t["id"] for t in chosen)
+    assert alice.ok("get", pending_path)["tracks"] == pending[3:]
+    assert sorted(fake.uris(collection)) == sorted(t["track_uri"] for t in pending[3:])
+    assert fake.uris(TARGET) == original
+    session.assert_clean()
+
+
+@pytest.mark.parametrize("width,height", SIZES)
 def test_library_favorite_and_hide_update_in_place_beside_a_lost_reply_result(
     alice, fake, open_session, tmp_path, width, height
 ):
