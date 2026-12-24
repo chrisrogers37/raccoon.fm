@@ -1276,3 +1276,39 @@ test("an oversized shuffle with a repeated song warns at preview and blocks Save
   await expect(notice.filter({ hasText: "too many Spotify requests" })).toHaveCount(0);
   expect(calls.some((call) => call.path.endsWith("/commit"))).toBe(false);
 });
+
+test("a removal that would move a locked track is explained in review before anything is sent", async ({
+  page,
+}, info) => {
+  const calls = await start(page);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const rows = page.locator("ol[aria-label='Draft tracks'] > [data-occurrence]");
+  const selection = page.locator("#workshop-selection");
+  await rows.nth(2).getByRole("button", { name: /^Actions for / }).click();
+  await selection.getByRole("button", { name: "Lock for 30 days", exact: true }).click();
+  await expect(selection.getByRole("button", { name: "Lock permanently", exact: true })).toBeVisible();
+  // Rows 1 and 3 are copies of one song, so remove the song between them.
+  await rows.nth(1).getByRole("button", { name: /^Actions for / }).click();
+  await selection.getByRole("button", { name: "Remove from draft", exact: true }).click();
+  await expect(rows).toHaveCount(2);
+
+  await button("Review changes").click();
+  const reason = panel(page).getByRole("alert").filter({ hasText: "locked track" });
+  await expect(reason).toHaveText(
+    "This save cannot keep every locked track in place. Undo the change, or use Unlock all tracks now in Track locks.",
+  );
+  await reason.scrollIntoViewIfNeeded();
+  await expect(reason).toBeInViewport({ ratio: 1 });
+  await expect(button("Save to Spotify")).toBeDisabled();
+  await info.attach("locked-track-refusal", { body: await page.screenshot(), contentType: "image/png" });
+  expect(calls.filter((call) => call.path.endsWith("/commit"))).toEqual([]);
+
+  await close(page);
+  await expect(rows).toHaveCount(2);
+  await button("Undo removal").click();
+  await rows.nth(1).getByRole("button", { name: /^Actions for / }).click();
+  await selection.getByRole("button", { name: "Move up", exact: true }).click();
+  await button("Review changes").click();
+  await expect(panel(page).getByRole("button", { name: "Save to Spotify", exact: true })).toBeEnabled();
+  await expect(reason).toHaveCount(0);
+});

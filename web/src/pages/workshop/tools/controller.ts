@@ -19,6 +19,7 @@ import {
   pinTierChangeNeedsCompleteDates,
   requiresPinSnapshot,
   resolveLocks,
+  savedLockSlots,
 } from "./model.ts";
 import type { PinGroupKnowledge } from "./model.ts";
 import type { ExternalResult, Snapshot, TrackLock } from "./types.ts";
@@ -246,7 +247,11 @@ export function createToolsController(
           installedLocks.facts === facts;
         if (
           core.permission("locks").allowed &&
-          (unchanged || core.setLocks((view) => lockResolution(items, view, groups).held))
+          (unchanged || core.setLocks(
+            (view) => lockResolution(items, view, groups).held,
+            undefined,
+            (view) => savedLockSlots(lockRows(view.baseline), items, view.baselineSnapshotId),
+          ))
         ) {
           installedLocks = { revision: core.getSnapshot().lockRevision, facts };
           confirmedLocks = null;

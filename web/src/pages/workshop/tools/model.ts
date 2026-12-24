@@ -314,6 +314,36 @@ export function resolveLocks(
   }
   return out;
 }
+/**
+ * The baseline slot of each active lock as the save check will see it, including
+ * locks whose row has left the draft. Follows ObservedPinRows.resolve_locks: the
+ * server has no memory of this session, and reads an undated lock only at its
+ * saved slot unless another lock carries a date or revision.
+ */
+export function savedLockSlots(
+  baseline: readonly LockRow[],
+  locks: readonly TrackLock[],
+  baselineSnapshotId?: string,
+  now = Date.now(),
+): (number | null)[] {
+  const active = locks.filter((lock) => lockActive(lock, now));
+  const identified = (lock: TrackLock) =>
+    stamp(lock.added_at) !== null || lock.occurrence_snapshot_id !== undefined;
+  const mixed = active.some(identified);
+  const resolution = resolveLocks(
+    baseline, baseline, active, undefined, now, undefined, baselineSnapshotId,
+  );
+  const positions = new Map(baseline.map((row, position) => [row.key, position]));
+  const slots = active.map((lock) => {
+    const byDate = mixed && lock.created_at !== null &&
+      baseline.some((row) => row.uri === lock.track_uri && stamp(row.added_at) !== null);
+    if (!identified(lock) && !byDate)
+      return baseline[lock.position]?.uri === lock.track_uri ? lock.position : null;
+    return positions.get(resolution.keysByLock[lock.id]?.[0] ?? "") ?? null;
+  });
+  // Two locks on one copy leave the server unable to place either.
+  return slots.map((slot, i) => (slots.indexOf(slot) === i ? slot : null));
+}
 export function lockLabel(
   lock: Pick<TrackLock, "lock_tier" | "expires_at">,
 ): string {
