@@ -16,7 +16,7 @@ from raccoon.services.operations.journal import (
     read_retry_exhausted,
 )
 from raccoon.spotify.dispatch_guard import SpotifyDispatchBlocked, SpotifyDispatchBusy
-from raccoon.spotify.exceptions import SpotifyError
+from raccoon.spotify.exceptions import SpotifyError, spotify_failure_of
 
 FIRST_CHECK_SECONDS = 20  # For each playlist, as one request may spend.
 DETAIL_READS = frozenset(("get_playlist", "get_playlist_summary"))
@@ -70,13 +70,18 @@ class CheckedSpotify:
 
     The handler still decides what a refusal means and words it. It only no longer waits for Spotify to refuse
     again while the run has the playlist's turn. Every other call goes to Spotify.
+
+    ``ended`` is a refusal of the account or its app. It broke the connection, so no call may be sent any more
+    and each one repeats that refusal, which says why.
     """
 
-    def __init__(self, api, refused):
-        self._api, self._refused = api, refused
+    def __init__(self, api, refused, ended=None):
+        self._api, self._refused, self._ended = api, refused, ended
 
     def __getattr__(self, name):
         value = getattr(self._api, name)
+        if self._ended is not None and name != "close" and callable(value):
+            return self._repeat
         if name not in DETAIL_READS and name not in ITEM_READS:
             return value
 
@@ -89,6 +94,9 @@ class CheckedSpotify:
             return value(playlist_id, *args, **kwargs)
 
         return read
+
+    def _repeat(self, *_args, **_kwargs):
+        raise self._ended
 
 
 def check_access(api, account, kind, playlist_ids, unavailable):
@@ -111,6 +119,8 @@ def check_access(api, account, kind, playlist_ids, unavailable):
                 api.get_playlist_items_raw(playlist_id, fields="total", limit=1)
                 continue
         except Exception as failure:
+            if spotify_failure_of(failure) is not None:
+                return CheckedSpotify(api, refused, ended=failure)
             if read_retry_delay(failure) is not None:
                 details, error = None, unavailable(failure)
             elif isinstance(failure, SpotifyError) and not isinstance(failure, SpotifyDispatchBlocked):

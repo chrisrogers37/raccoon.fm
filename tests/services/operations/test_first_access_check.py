@@ -1,19 +1,29 @@
 """A run checks its account's access to its playlists before it takes their locks and its turn."""
 
+import json
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from threading import Event
+from unittest.mock import Mock
 
 import pytest
+import requests
 
 from raccoon.models.db import db
+from raccoon.services.executors.base_executor import JobExecutorService
 from raccoon.services.operations import first_check
 from raccoon.services.operations.commands.registry import COMMAND_HANDLERS
 from raccoon.services.operations.first_check import FIRST_READS
 from raccoon.services.operations.journal import READ_DEFERRAL_LIMIT
+from raccoon.services.token_service import TokenService
 from raccoon.spotify.dispatch_guard import SpotifyDispatchBlocked, SpotifyDispatchBusy
-from raccoon.spotify.exceptions import SpotifyForbiddenError, SpotifyNotFoundError, SpotifyReadTransientError
+from raccoon.spotify.exceptions import (
+    SpotifyForbiddenError,
+    SpotifyNotFoundError,
+    SpotifyReadTransientError,
+    SpotifyUserNotAllowed,
+)
 from raccoon.worker import OperationWorker
 from tests.services.operations.test_crash_recovery import expire_lease, uri
 from tests.services.operations.test_cross_account_admission import accounts as accounts
@@ -278,6 +288,30 @@ def test_a_refused_run_gets_the_same_answer_and_asks_spotify_nothing_more_in_its
     assert routine.world.writes == []
 
 
+@pytest.mark.parametrize("kind", ["raid", "shuffle"])
+def test_a_refused_account_is_named_however_many_playlists_the_run_has(routine, monkeypatch, kind):
+    """The first refusal marks the connection broken, after which nothing more may be sent to Spotify."""
+    def answer(status, body):
+        response = requests.Response()
+        response.status_code, response._content = status, json.dumps(body).encode()
+        return lambda *_args, **_kwargs: response
+
+    routine.workspace.spotify_connection.encrypted_refresh_token = TokenService.encrypt_token("stored-refresh")
+    db.session.commit()
+    monkeypatch.setattr("raccoon.spotify.auth.request_with_deadline", answer(
+        200, {"access_token": "token", "token_type": "Bearer", "expires_in": 3600, "scope": ""},
+    ))
+    monkeypatch.setattr(requests.Session, "request", answer(
+        403, {"error": {"status": 403, "message": "User not registered in the Developer Dashboard"}},
+    ))
+    row, _ = routine.enqueue(kind)
+    runner = OperationWorker(routine.app, repository=routine.repository, handlers=COMMAND_HANDLERS,
+                             api_factory=JobExecutorService._get_spotify_api, heartbeat_interval=0)
+    assert runner.run_once(row.id) is True
+    ended = routine.repository.get(row.id)
+    assert (ended.state, ended.journal["result"]["operation"]["error_code"]) == ("failed", "spotify_user_not_allowed")
+
+
 def test_the_checked_client_passes_everything_else_to_spotify():
     class Api:
         def get_playlist(self, playlist_id, **kwargs):
@@ -292,3 +326,16 @@ def test_the_checked_client_passes_everything_else_to_spotify():
     assert api.playlist_add_items("refused", []) == ("refused", [])
     with pytest.raises(SpotifyForbiddenError):
         api.get_playlist("refused")
+
+
+def test_the_client_of_a_refused_account_repeats_that_refusal_and_can_still_be_closed():
+    refusal, api = SpotifyUserNotAllowed("User not registered"), Mock()
+    api.get_playlist_summary.side_effect = refusal
+    checked = first_check.check_access(api, "owner", "shuffle", ["first", "second"], pytest.fail)
+    assert len(api.mock_calls) == 1
+    for call in (checked.me, checked.get_playlist_tracks, checked.playlist_add_items):
+        with pytest.raises(SpotifyUserNotAllowed) as raised:
+            call("anything")
+        assert raised.value is refusal
+    checked.close()
+    api.close.assert_called_once_with()

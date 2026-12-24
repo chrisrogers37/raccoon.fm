@@ -59,7 +59,7 @@ from tests.workspaces import new_workspace
 
 def asked_only_about_access(routine, row):
     """Whether Spotify was asked for nothing but the details of the run's own playlists, before its turn."""
-    return len(routine.factories) == 1 and routine.reads == sorted(row.targets)
+    return len(routine.factories) == 1 and routine.reads == sorted(row.targets) and routine.world.writes == []
 
 
 def handlers():
