@@ -347,7 +347,9 @@ because a fake built that way agrees with the app's mistakes.
   `/_fake/violations` what it recorded, `/_fake/calls` each Web API call it
   let in with the app its token was issued to, and `POST /_fake/reset`
   restores the seed (keeping the record of violations), forgets the calls and
-  clears any armed faults.
+  clears any armed faults. `POST /_fake/playlists` gives the seeded people more
+  playlists until that reset (`Store.add_collection` has the format), and
+  `/_fake/playlists?dates` adds when each row was added.
   State is in memory, so restarting the fake also resets it; playlists
   created since are gone.
 - **Faults** (`faults.py`). Spotify documents how it answers when it is
@@ -642,11 +644,53 @@ dependencies, SortableJS included. `tests/test_harness_vendor.py`, in the unit
 suite, parses the frontend entry and requires every script to come from the
 app's own origin.
 
+### Large collections
+
+`tests/e2e/large_collection_gate.py` checks everyday journeys with a collection
+the size of a real one. It adds 112 made-up playlists to alice's library, 118 in
+all. Thirteen of them have "Late Drive" in the name, and three are called exactly
+that. One of those three is 555 songs long, with 185 repeats
+(`tests/e2e/large_collection.py`). Pytest does not discover the file, so pass it
+by path:
+
+```bash
+scripts/harness.sh setup --quick
+scripts/harness.sh e2e tests/e2e/large_collection_gate.py --fail-on-skip
+scripts/harness.sh down
+```
+
+Each journey runs in a desktop window (1440x900) and a phone-sized one (360x800):
+find the right playlist and come back to it, edit near the beginning, middle and
+end, return from a review to the same place, and save a large edit. A
+phone-sized window shows the layout, not how a real phone handles touch or its
+keyboard.
+
+The run ends with a report of which journeys ran at which size
+(`tests/journey_report.py`). `--journey-report=FILE` also writes it as Markdown.
+
+| Result | Meaning |
+|---|---|
+| Passed | The listener could do it, and Spotify holds exactly what they reviewed |
+| Refused safely | The app declined a change it cannot make safely and wrote nothing |
+| Known failure | It still fails exactly as the linked issue describes |
+| FAILED: a known failure now passes | The linked issue looks fixed, so remove the check's `known=` mark |
+| FAILED: display or navigation | The listener could not see something or lost their place. Spotify is still as they reviewed it |
+| FAILED: did not refuse an unsafe change | The app offered a change it cannot make safely. The check stops there and does not run it |
+| FAILED: did not save a change it should | The app declined or did not finish a save that should work |
+| FAILED: the checks after the journey | Something failed after the journey ended, such as a save still running or a call Spotify does not document. The comparison with Spotify may not have run |
+| FAILED: wrong tracks on Spotify | Any playlist differs from what was reviewed, down to which copy of a repeated song moved. This one always wins over the others |
+| Not run | Left out, skipped, cut short or failed to start, as the text after it says. Never counted as run |
+
+To add a journey, mark the test with `@journey("what the listener does")`, take
+the `listener` fixture and make every change to Spotify through
+`listener.confirm`. The fixture compares every playlist on Spotify at the end,
+even when the journey failed.
+
 ## CI
 
 `.github/workflows/ci.yml` runs on every pull request and on every push to
-`main`. Besides the `Frontend and Railway config` job, it has the backend jobs
-and the harness job below.
+`main`. Besides the `Frontend and Railway config` job, it has the backend jobs,
+the harness job and the large-collection job below.
 
 ### Skips fail CI
 
@@ -767,6 +811,12 @@ every pull request. It proves:
 
 The backend jobs already cover lint and tests, including both fake Spotify
 suites, so this job skips them.
+
+### Large-collection job
+
+The `large-collections` job sets up the same stack and runs the
+[large-collection journeys](#large-collections). Its report is on the run's
+summary page.
 
 ## Options
 
