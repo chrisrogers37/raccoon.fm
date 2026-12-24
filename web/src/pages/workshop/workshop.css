@@ -238,6 +238,29 @@
 .sh-workshop-draft-footer p {
   margin: 0;
 }
+.sh-workshop-history-open {
+  margin-inline-end: auto;
+  font-weight: 600;
+  text-decoration: underline;
+}
+.sh-workshop-history {
+  display: grid;
+  gap: var(--sh-space-3);
+  margin: 0;
+  padding: 0 0 0 var(--sh-space-3);
+  border-inline-start: 2px solid var(--sh-border);
+  list-style: none;
+}
+.sh-workshop-history li > :is(strong, span) {
+  display: block;
+  font-size: 0.8125rem;
+}
+.sh-workshop-history [aria-current] > strong {
+  color: var(--sh-accent);
+}
+.sh-workshop-history [data-undone] {
+  color: var(--sh-muted);
+}
 .sh-workshop-panel-stack {
   display: flex;
   flex-direction: column;
@@ -670,6 +693,7 @@
 }
 .sh-workshop-draft-footer:has(.sh-workshop-selection) > p,
 .sh-workshop-draft-footer:has(.sh-workshop-selection) .sh-workshop-discard,
+.sh-workshop-draft-footer:has(.sh-workshop-selection) .sh-workshop-history-open,
 .sh-workshop-content:not(:has([data-selected][aria-current]))
   .sh-workshop-draft-footer:not([data-finder-jump]) .sh-workshop-return {
   display: none;

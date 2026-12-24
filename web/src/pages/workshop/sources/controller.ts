@@ -20,6 +20,7 @@ import type {
   InboxEdit,
   ObservedSource,
   PreparedInbox,
+  SourceStep,
   RemovalPrompt,
   SourcePrepareInput,
   SourceContext,
@@ -638,11 +639,60 @@ export function createSourcesController(
       const current = (confirmedPending ?? state.pending.value).find((row) => row.id === edit.findId);
       if (held.has(edit.findId) || (current?.track_uri ?? null) !== edit.observedUri) return null;
     }
+    return prepareStage(target);
+  }
+  function prepareStage(target: Partial<SourceState>): PreparedInbox {
     const next = candidate({ ...target, error: "", message: "" });
     return {
       staging: snapshot(next),
       install: () => { state = next; },
       notify: () => notifyInboxListeners(listeners),
+    };
+  }
+  /** Follow one draft edit through every kind of staging it can change. */
+  function beginStep() {
+    const capture = () => {
+      const { stagedPending, pendingSource, stagedRestore, archiveQueue, archiveSource } = state;
+      return { stagedPending, pendingSource, stagedRestore, archiveQueue, archiveSource };
+    };
+    const same = (a: ReturnType<typeof capture>, b: ReturnType<typeof capture>) =>
+      JSON.stringify(a) === JSON.stringify(b);
+    const previous = capture();
+    return (): SourceStep | null => {
+      const next = capture();
+      if (same(previous, next)) return null;
+      return {
+        prepare(undo) {
+          const from = undo ? next : previous, to = undo ? previous : next;
+          // Loading a review counts as busy too, so this doesn't claim that anything is changing.
+          if (state.busy)
+            return { refused: "Another action for this playlist is still in progress. Try again when it is done." };
+          if (state.configurationUnknown)
+            return { refused: "A change to this playlist’s setup isn’t confirmed yet. Read the current settings before trying again." };
+          if (!same(capture(), from))
+            return { refused: "The staged Inbox or Archive songs changed since then." };
+          const current = new Map(from.stagedPending.map((find) => [find.id, find]));
+          const restoring = to.stagedPending.filter((find) => {
+            const match = current.get(find.id);
+            return !match || match.track_uri !== find.track_uri ||
+              match.draft_occurrence_key !== find.draft_occurrence_key;
+          });
+          const missing = confirmedPending ? mismatches(confirmedPending, restoring) : [];
+          if (missing.length)
+            return { refused: `Inbox ${missing.length === 1 ? "find" : "finds"} #${missing.join(", #")} ${missing.length === 1 ? "is" : "are"} missing or changed. Refresh the Inbox before trying again.` };
+          const held = heldPending();
+          if (restoring.some((find) => held.has(find.id)))
+            return { refused: "An Inbox action holds one of its finds." };
+          const kept = new Set(from.stagedRestore.map((track) => track.uri));
+          const restaged = to.stagedRestore.filter(({ uri }) => !kept.has(uri));
+          if (restaged.length && state.archive.phase !== "ready")
+            return { refused: "The Archive isn’t loaded. Refresh it before trying again." };
+          const archived = state.archive.value.tracks;
+          if (restaged.some(({ uri }) => archived.filter((track) => track.uri === uri).length !== 1))
+            return { refused: "The Archive changed. Review its songs before trying again." };
+          return prepareStage(to);
+        },
+      };
     };
   }
   function canStageArchive() {
@@ -697,18 +747,17 @@ export function createSourcesController(
       update({ message: "Track already in playlist.", error: "" });
       return false;
     }
-    if (!c.appendTracks(ready, { mode: "append-missing", origin: "archive" }))
-      return false;
-    stageUpdate({
-      stagedRestore: restores,
-      archiveSource: state.archiveSource ?? {
-        id: pair.archive_playlist_id,
-        name: pair.archive_playlist_name ?? pair.archive_playlist_id,
-      },
-      message: "Archive tracks staged for restore after saving.",
-      error: "",
-    });
-    return true;
+    return c.appendTracks(ready, { mode: "append-missing", origin: "archive" }, () =>
+      stageUpdate({
+        stagedRestore: restores,
+        archiveSource: state.archiveSource ?? {
+          id: pair.archive_playlist_id,
+          name: pair.archive_playlist_name ?? pair.archive_playlist_id,
+        },
+        message: "Archive tracks staged for restore after saving.",
+        error: "",
+      }),
+    );
   }
   function discard() {
     if (c.isPublishingInbox()) return;
@@ -828,13 +877,15 @@ export function createSourcesController(
     // Recheck even an absent link. Another tab may have linked or replaced the Archive.
     await loadPair();
     const fresh = state.pair.value;
+    const relinked = pair?.id !== fresh?.id || pair?.archive_playlist_id !== fresh?.archive_playlist_id;
     if (
-      pair?.id !== fresh?.id || pair?.archive_playlist_id !== fresh?.archive_playlist_id ||
+      relinked ||
       pair?.archive_playlist_name !== fresh?.archive_playlist_name ||
       pair?.auto_archive_on_remove !== fresh?.auto_archive_on_remove
     ) {
       // A changed playlist ID can already have invalidated the review during read().
-      if (c.getSnapshot().configRevision === before.configRevision) c.configurationChanged();
+      if (c.getSnapshot().configRevision === before.configRevision)
+        c.configurationChanged(relinked ? "sources" : "settings");
       throw Error("The linked Archive or its settings changed. Review the song again.");
     }
     assertCurrent(ticket + 1);
@@ -1642,28 +1693,7 @@ export function createSourcesController(
     snapshot,
     prepareInbox,
     discard,
-    captureRemovalUndo() {
-      const { stagedPending, pendingSource, stagedRestore, archiveQueue, archiveSource } = state;
-      return {
-        check() {
-          if (!stagedPending.length) return null;
-          const current = new Map(state.stagedPending.map((find) => [find.id, find]));
-          const restoring = stagedPending.filter((find) => {
-            const match = current.get(find.id);
-            return !match || match.track_uri !== find.track_uri ||
-              match.draft_occurrence_key !== find.draft_occurrence_key;
-          });
-          const missing = confirmedPending ? mismatches(confirmedPending, restoring) : [];
-          if (missing.length)
-            return `Cannot undo the removal. Inbox ${missing.length === 1 ? "find" : "finds"} #${missing.join(", #")} ${missing.length === 1 ? "is" : "are"} missing or changed. Refresh the Inbox before trying again.`;
-          const held = heldPending();
-          return restoring.some((find) => held.has(find.id))
-            ? "Cannot undo the removal while an Inbox action holds one of its finds."
-            : null;
-        },
-        restore: () => stageUpdate({ stagedPending, pendingSource, stagedRestore, archiveQueue, archiveSource }),
-      };
-    },
+    beginStep,
     subscribe(fn: () => void) {
       stagingListeners.add(fn);
       return () => stagingListeners.delete(fn);
@@ -1678,11 +1708,12 @@ export function createSourcesController(
   async function local(
     run: () => Promise<unknown>,
     refresh: () => Promise<void>,
+    changed: "sources" | "settings" = "sources",
   ) {
     if (state.busy || state.configurationUnknown || !active() || cooling())
       return false;
     update({ busy: true, error: "" });
-    c.configurationChanged();
+    c.configurationChanged(changed);
     try {
       await run();
       assertActor();
@@ -1697,7 +1728,7 @@ export function createSourcesController(
       return false;
     } finally {
       update({ busy: false });
-      c.configurationChanged();
+      c.configurationChanged(changed);
     }
   }
   function returnSelection(positions: number[]) {
@@ -2078,14 +2109,14 @@ export function createSourcesController(
         !row.schedule.is_enabled,
         row.schedule_revision,
       );
-    }, loadRoutines);
+    }, loadRoutines, "settings");
   }
   async function deleteRoutine(row: RoutineRow) {
     if (!c.permission("routine", String(row.schedule_id)).allowed) return false;
     return local(() => routineClient.remove(row), async () => {
       // The status names the routine that goes with the last source.
       await Promise.all([loadRoutines(), loadStatus()]);
-    });
+    }, "settings");
   }
   async function prepareRun(
     kind: "raid" | "drip" | "raid_and_drip" | "schedule",
@@ -2381,6 +2412,7 @@ export function createSourcesController(
               update({ url: "" });
               await loadStatus();
             },
+            "settings",
           )
         : Promise.resolve(false),
     saveCount: () => {
@@ -2398,6 +2430,7 @@ export function createSourcesController(
           if (dripDraft === submitted) dripDraft = null;
           await loadStatus();
         },
+        "settings",
       );
     },
     toggleDrip: () => {
@@ -2410,6 +2443,7 @@ export function createSourcesController(
                 drip,
               ),
             loadStatus,
+            "settings",
           )
         : Promise.resolve(false);
     },
@@ -2434,7 +2468,7 @@ export function createSourcesController(
         });
         return false;
       }
-      const ok = await local(() => client.sourceCount(id, n), loadStatus);
+      const ok = await local(() => client.sourceCount(id, n), loadStatus, "settings");
       if (ok || !state.configurationUnknown)
         update({
           sourceCountInputs: {
@@ -2455,12 +2489,14 @@ export function createSourcesController(
               await loadStatus();
               if (state.routines.phase !== "idle") await loadRoutines();
             },
+            "settings",
           )
         : Promise.resolve(false),
     toggleArchive: () =>
       local(
         () => client.autoArchive(!state.pair.value?.auto_archive_on_remove),
         loadPair,
+        "settings",
       ),
     unlinkCollection: () =>
       !associationAllowed(

@@ -22,12 +22,14 @@ import {
 import { useConfirm } from "../../components/tasks/ConfirmDialog";
 import { useNavigationBlocker } from "../../navigation/NavigationGuard";
 import { useClock } from "../library/hooks";
+import { editName } from "./core/draft-history";
 import { receiptNeedsAttention } from "./core/permissions";
 import { getWorkshopController } from "./core/controller";
 import type { WorkshopController } from "./core/controller";
 import type { ReviewedAction, ToolId } from "./core/types";
 import { useWorkshop, WorkshopWorkspaceContext } from "./workspace";
 import type { WorkshopTool, WorkshopToolContext } from "./workspace";
+import { EditHistory, useEditShortcuts } from "./EditHistory";
 import { TrackList } from "./TrackList";
 import {
   ReviewPanel,
@@ -269,6 +271,9 @@ export function WorkshopPage({
         (active !== document.body && active !== startingFocus)
       )
         return;
+      // Focus outside the footer stays put. When the step removed its row, the
+      // body has it, and the footer takes over.
+      if (active !== document.body && !footer.contains(active)) return;
 
       const songControl = footer.querySelector<HTMLElement>(
         '.sh-workshop-selection [data-group-move]:enabled, .sh-workshop-selection:not(.sh-group-actions) button:enabled:not([aria-disabled="true"])',
@@ -280,6 +285,24 @@ export function WorkshopPage({
       (songControl ?? historyControl ?? status.current)?.focus({
         preventScroll: true,
       });
+    });
+  }
+  useEditShortcuts((direction) => {
+    const footer = status.current?.closest("footer");
+    // A full-width panel hides the draft it would change.
+    if (footer && !footer.closest("[hidden],[inert]")) stepOrderHistory(direction);
+  });
+  function openEditHistory(trigger: HTMLElement) {
+    void tasks.openTask({
+      id: `workshop-${c.actor}-${c.playlistId}-edits`,
+      title: "Edit history",
+      trigger,
+      fallback: heading.current,
+      content: (
+        <ActorTask actor={c.actor}>
+          <EditHistory controller={c} />
+        </ActorTask>
+      ),
     });
   }
   async function review(destination?: PlaylistDestination) {
@@ -557,10 +580,10 @@ export function WorkshopPage({
       (receipt.status === "submitting" || receipt.status === "accepted");
   const undoLabel =
     s.orderUndo && c.canUndoOrder()
-      ? `Undo ${s.orderUndo.kind === "remove" ? "removal" : s.orderUndo.kind}`
+      ? `Undo ${editName(s.orderUndo.kind)}`
       : null;
   const redoLabel =
-    s.orderRedo && c.canRedoOrder() ? `Redo ${s.orderRedo.kind}` : null;
+    s.orderRedo && c.canRedoOrder() ? `Redo ${editName(s.orderRedo.kind)}` : null;
   return (
     <WorkshopWorkspaceContext value={toolContext}>
       <div className="sh-workshop-page">
@@ -730,6 +753,15 @@ export function WorkshopPage({
                               : "No unsaved changes"}
                       </strong>
                     </p>
+                    {s.editHistory.labels.length > 0 && (
+                      <button
+                        type="button"
+                        className="sh-workshop-text sh-workshop-history-open"
+                        onClick={(event) => openEditHistory(event.currentTarget)}
+                      >
+                        Edit history
+                      </button>
+                    )}
                     <div className="sh-workshop-action-buttons">
                       {overviewReturn && tools.some((tool) => tool.id === "overview") && (
                         <Button
@@ -744,6 +776,7 @@ export function WorkshopPage({
                           ref={undoButton}
                           variant="secondary"
                           aria-label={undoLabel}
+                          aria-keyshortcuts="Control+Z Meta+Z"
                           title={undoLabel}
                           onClick={() => stepOrderHistory("undo")}
                         >
@@ -755,6 +788,7 @@ export function WorkshopPage({
                           ref={redoButton}
                           variant="secondary"
                           aria-label={redoLabel}
+                          aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y"
                           title={redoLabel}
                           onClick={() => stepOrderHistory("redo")}
                         >

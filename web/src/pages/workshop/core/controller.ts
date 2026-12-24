@@ -2,10 +2,13 @@ import { createCheckpointSession } from "./checkpoint-session.ts";
 import type { CheckpointSubmission, CheckpointVersion } from "./checkpoint-store.ts";
 import { pendingSave, sourcePlan } from "./recovery.ts";
 import {
+  editName,
   emptyHistory,
   notifyInboxListeners,
   recordEdit,
   redoEntry,
+  summarizeHistory,
+  trackCount,
   undoEntry,
   type DraftHistory,
 } from "./draft-history.ts";
@@ -163,6 +166,7 @@ export function createWorkshopController(
     sourceError: "",
     orderUndo: null,
     orderRedo: null,
+    editHistory: summarizeHistory(emptyHistory),
     reviewing: false,
     review: null,
     receipt: null,
@@ -211,7 +215,7 @@ export function createWorkshopController(
       publishing = null;
     }
   }
-  const update = (patch: Partial<WorkshopState>, replacement?: DraftHistory) => {
+  const update = (patch: Partial<WorkshopState>, replacement?: DraftHistory, relinked = false) => {
     const next = { ...state, ...patch };
     const boundary =
       next.phase !== "ready" ||
@@ -226,8 +230,8 @@ export function createWorkshopController(
       (next.sourceRevision !== state.sourceRevision && !replacement) ||
       (patch.working !== undefined && !replacement);
     const configChanged = next.configRevision !== state.configRevision;
-    const clearSourceEdits = configChanged &&
-      ("kind" in history || history.edits.some((edit) => "previous" in edit));
+    const clearSourceEdits = relinked &&
+      history.edits.some((edit) => edit.kind === "remove" || "previous" in edit || edit.sources);
     const nextHistory = boundary || clearSourceEdits
       ? emptyHistory
       : replacement ?? history;
@@ -235,6 +239,7 @@ export function createWorkshopController(
       const undo = undoEntry(nextHistory), redo = redoEntry(nextHistory);
       next.orderUndo = undo ? { kind: undo.kind } : null;
       next.orderRedo = redo ? { kind: redo.kind } : null;
+      next.editHistory = summarizeHistory(nextHistory);
     }
     // Publish the new rows and their holds together. An observation can reuse a
     // draft key for a different occurrence of the same Spotify track.
@@ -404,7 +409,7 @@ export function createWorkshopController(
   const canUndoOrder = () => !!state.orderUndo && canStep();
   const canRedoOrder = () => !!state.orderRedo && canStep();
   const inboxReleaseChanged = (pending: ReadonlyMap<number, string>) =>
-    "edits" in history && history.edits.some((edit) =>
+    history.edits.some((edit) =>
       edit.kind === "Inbox release" && (pending.get(edit.findId) ?? null) !== edit.observedUri);
   function applyInbox(edit: InboxEdit, undo: boolean, next: DraftHistory, notice: string) {
     if (publishing || !canStep() || state.working !== (undo ? edit.after : edit.before))
@@ -431,78 +436,94 @@ export function createWorkshopController(
   }
   function commitInbox(owner: SourceCoordinator, edit: InboxEdit) {
     if (source !== owner) return false;
-    return applyInbox(edit, false, recordEdit(history, edit),
+    return applyInbox(edit, false, recordEdit(history, edit, !hasDraft()),
       edit.kind === "Inbox release"
         ? "Pending link released. The song stays in the draft."
         : "Inbox finds staged locally. Review and save to apply them.");
   }
   function step(direction: "undo" | "redo") {
     if (publishing || !canStep()) return false;
-    if ("kind" in history) {
-      if (direction === "redo") return false;
-      const removal = history;
-      const blocked = removal.sourceUndo?.check();
-      if (blocked) {
-        update({ notice: blocked });
-        return false;
-      }
-      atomic(() => {
-        changed(removal.before);
-        removal.sourceUndo?.restore();
-        update({ review: null, notice: "Removed song restored to its original position." });
-      });
-      captureOrder(removal.before.find(row => !state.baseline.includes(row))?.key);
-      return true;
-    }
     const undo = direction === "undo";
-    const edit = history.edits[history.cursor - (undo ? 1 : 0)];
+    const edit = undo ? undoEntry(history) : redoEntry(history);
     // Each side is the frozen array installed for that exact draft, including
     // occurrence identities and metadata even when two URIs are identical.
     if (!edit || state.working !== (undo ? edit.after : edit.before)) return false;
-    const name = edit.kind === "move" ? "Move" : edit.kind === "shuffle" ? "Shuffle" : edit.kind;
+    const name = editName(edit.kind);
     const cursor = history.cursor + (undo ? -1 : 1);
     const remaining = undo ? cursor : history.edits.length - cursor;
-    const action = `${name} ${undo ? "undone" : "redone"}.`;
+    const action = `${name[0]!.toUpperCase()}${name.slice(1)} ${undo ? "undone" : "redone"}.`;
     const notice = remaining
       ? `${action} ${remaining} more ${remaining === 1 ? "edit" : "edits"} to ${direction}.`
       : action;
     const nextHistory = { ...history, cursor };
     if ("previous" in edit) return applyInbox(edit, undo, nextHistory, notice);
+    const prepared = edit.sources?.prepare(undo);
+    if (prepared && "refused" in prepared) {
+      update({ notice: `Cannot ${direction} the ${name}. ${prepared.refused}` });
+      return false;
+    }
     const install = () => atomic(() => {
       update(
         {
           working: undo ? edit.before : edit.after,
           selection: undo ? edit.beforeSelection : edit.afterSelection,
           revision: state.revision + 1,
+          ...(prepared && {
+            staging: prepared.staging,
+            sourceRevision: state.sourceRevision + 1,
+          }),
           review: null,
           notice,
         },
         nextHistory,
       );
+      prepared?.install();
+      prepared?.notify();
       if (!undo && edit.kind === "shuffle") warnAboutShuffle(action);
     });
-    if (edit.beforeSelection || edit.afterSelection) publish("move", install);
+    if (prepared) publish("Inbox", install);
+    else if (edit.beforeSelection || edit.afterSelection) publish("move", install);
     else install();
-    captureOrder(state.selection?.active ?? state.working.find((row, i) => row.key !== (undo ? edit.after : edit.before)[i]?.key)?.key);
+    const previous = undo ? edit.after : edit.before;
+    const landed = state.working.find((row, i) => row.key !== previous[i]?.key) ?? state.working.at(-1);
+    captureOrder(state.selection?.active ?? landed?.key);
     return true;
+  }
+  /** Keep one membership edit and any source staging it changes as a single step. */
+  function recordStep(kind: "remove" | "add", label: string, run: () => void) {
+    const prior = history, clean = !hasDraft(), retained = hasRetainedSourceWork();
+    const { working: before, selection: beforeSelection } = state;
+    const finish = source?.beginStep?.();
+    atomic(() => {
+      run();
+      // A coordinator that cannot describe its staging cannot replay it.
+      if (state.sourceError || (!retained && hasRetainedSourceWork()) ||
+          (source?.manualDraftMutation && !finish)) return;
+      const sources = finish?.();
+      update({}, recordEdit(prior, {
+        kind, label, before, after: state.working,
+        beforeSelection, afterSelection: state.selection,
+        ...(sources && { sources }),
+      }, clean));
+    });
   }
   function changed(
     rows: readonly Occurrence[],
-    kind?: "move" | "shuffle",
+    edit?: { readonly kind: "move" | "shuffle"; readonly label: string },
     selection = state.selection,
   ) {
     const working = [...rows];
-    const nextHistory = kind
+    const nextHistory = edit
       ? recordEdit(history, {
-          kind, before: state.working, after: working,
+          ...edit, before: state.working, after: working,
           beforeSelection: state.selection, afterSelection: selection,
-        })
+        }, !hasDraft())
       : undefined;
     update(
       {
         working,
         selection,
-        ...(kind && selection && { review: null }),
+        ...(edit && selection && { review: null }),
         revision: state.revision + 1,
         notice: "Draft changes are local until you review and save.",
       },
@@ -558,7 +579,10 @@ export function createWorkshopController(
     const plan = planMove(state.working, expected.selection.keys, expected.start, state.locks);
     if ("error" in plan || !plan.changed || !sameRows(plan.rows, expected.rows)) return false;
     const first = plan.moved[0]!.key;
-    publish("move", () => changed(plan.rows, "move", {
+    const label = plan.moved.length === 1
+      ? `Moved “${plan.moved[0]!.track.name}” to #${plan.start}`
+      : `Moved ${plan.moved.length} tracks to #${plan.start}–#${plan.end}`;
+    publish("move", () => changed(plan.rows, { kind: "move", label }, {
       keys: plan.moved.map((row) => row.key), active: first, anchor: first,
     }));
     captureOrder(first);
@@ -692,7 +716,10 @@ export function createWorkshopController(
     }
     const next = moveOccurrence(rows, key, position);
     if (!sameRows(rows, next)) {
-      changed(next, "move");
+      changed(next, {
+        kind: "move",
+        label: `Moved “${rows[from]!.track.name}” from #${from + 1} to #${to + 1}`,
+      });
       captureOrder(key);
     }
     return true;
@@ -713,8 +740,9 @@ export function createWorkshopController(
       (r) => r.uri === removed.uri,
     ).length;
     const before = state.working;
-    const sourceUndo = source?.captureRemovalUndo?.();
-    atomic(() => {
+    const slot = before.indexOf(removed);
+    const label = `Removed “${removed.track.name}” from #${slot + 1}${archive ? " and set it to archive on save" : ""}`;
+    recordStep("remove", label, () => {
       manualChange(removeOccurrence(before, key), {
         kind: "remove",
         archive,
@@ -725,10 +753,7 @@ export function createWorkshopController(
         beforeRevision: state.revision,
         afterRevision: state.revision + 1,
       });
-      if (!state.sourceError && (!source?.manualDraftMutation || sourceUndo))
-        update({}, { kind: "remove", before, ...(sourceUndo && { sourceUndo }) });
     });
-    const slot = before.indexOf(removed);
     captureOrder((state.working[slot] ?? state.working[slot - 1])?.key, archive);
     return true;
   }
@@ -771,11 +796,13 @@ export function createWorkshopController(
   function append(
     tracks: readonly DeepReadonly<WorkshopTrack>[],
     args: { mode: "append" | "append-missing"; origin: string },
+    /** Source staging that belongs to the same edit. */
+    stage?: () => void,
   ) {
     if (refuse("draft")) return false;
     const next = appendedRows(state.working, tracks, args.mode);
     const added = next.slice(state.working.length);
-    if (!added.length) return true;
+    if (!added.length && !stage) return true;
     const counts = (rows: readonly Occurrence[]) =>
       Object.fromEntries(
         [...new Set(added.map((r) => r.uri))].map((uri) => [
@@ -783,14 +810,22 @@ export function createWorkshopController(
           rows.filter((r) => r.uri === uri).length,
         ]),
       );
-    manualChange(next, {
-      kind: "append",
-      occurrences: added,
-      origin: args.origin,
-      afterCounts: counts(next),
-      baselineCounts: counts(state.baseline),
-      beforeRevision: state.revision,
-      afterRevision: state.revision + 1,
+    const origin = args.origin === "archive" ? " from the Archive"
+      : args.origin === "external" && added.length > 1 ? " from another playlist" : "";
+    const label = !added.length
+      ? `Set ${trackCount(tracks.length)} already in the draft to leave the Archive on save`
+      : `Added ${added.length === 1 ? `“${added[0]!.track.name}”` : trackCount(added.length)}${origin}`;
+    recordStep("add", label, () => {
+      if (added.length) manualChange(next, {
+        kind: "append",
+        occurrences: added,
+        origin: args.origin,
+        afterCounts: counts(next),
+        baselineCounts: counts(state.baseline),
+        beforeRevision: state.revision,
+        afterRevision: state.revision + 1,
+      });
+      stage?.();
     });
     captureOrder(added.at(-1)?.key, args.origin === "archive");
     return true;
@@ -868,7 +903,7 @@ export function createWorkshopController(
     }
     if (sameRows(current, rows)) return true;
     atomic(() => {
-      changed(rows, "shuffle");
+      changed(rows, { kind: "shuffle", label: "Shuffled the order" });
       warnAboutShuffle("Shuffle preview applied to this draft.");
     });
     captureOrder(rows.find((row, i) => row.key !== current[i]?.key)?.key);
@@ -897,8 +932,10 @@ export function createWorkshopController(
     });
     return true;
   }
-  const configurationChanged = () =>
-    update({ configRevision: state.configRevision + 1 });
+  // Every change here makes an open review stale. Only a changed Inbox or
+  // Archive can also invalidate recorded edits.
+  const configurationChanged = (changed: "sources" | "settings" = "sources") =>
+    update({ configRevision: state.configRevision + 1 }, undefined, changed === "sources");
   const validateReview = (review: Parameters<typeof reviewMatches>[1]) =>
     reviewMatches(state, review);
   const snapshotReviewBase = () =>

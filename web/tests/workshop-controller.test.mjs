@@ -1021,13 +1021,12 @@ test("a held destination and a rejected shuffle preserve redo, while a valid shu
   assert.equal(calls.length, size);
 });
 
-test("neither direction crosses a lock, staging, membership, baseline, editor or session boundary", async () => {
+test("neither direction crosses a lock, staging, baseline, editor or session boundary", async () => {
   for (const mutate of [
     (c) => c.setLocks({}),
     (c) => c.discardLocal(),
     (c) => c.clearOrderUndo(),
     (c) => c.invalidateBaselineSnapshot(c.getSnapshot().baseline),
-    (c) => c.appendTracks([track(3)], { mode: "append", origin: "test" }),
     (c) => c.replaceDraftOrder([uri(2)], { expectedRevision: c.getSnapshot().revision }),
     (_, change) => change("another"),
     (c) =>
@@ -1068,22 +1067,99 @@ test("leaving with only redo clears it and expires a pending preview on the reta
   assert.equal(c.hasDraft(), false);
 });
 
-test("removal keeps its one-shot undo and cannot replay or cross earlier moves", async () => {
-  const { c, calls } = await harness();
+test("a move, two removals and a shuffle step back to just after the move, then forward one at a time", async () => {
+  const { c, calls } = await harness((path) => path === "/api/workshop/target"
+    ? json({ ...context(), tracks: [track(1), track(2), track(1), track(3), track(4)] }) : null);
   const size = calls.length;
-  const [a, , twin] = c.getSnapshot().working;
-  c.moveOccurrence(twin.key, 1);
-  const moved = c.getSnapshot().working;
-  c.moveOccurrence(a.key, 3);
-  c.undoOrder();
+  const [a, b, twin, d, e] = c.getSnapshot().working;
+  const revision = c.getSnapshot().revision;
+  const states = [c.getSnapshot().working];
+  const record = () => states.push(c.getSnapshot().working);
+  c.moveOccurrence(e.key, 1);
+  record();
+  // The two copies share a Spotify track. Only the second one leaves.
   assert.equal(c.removeOccurrence(twin.key), true);
-  assert.equal(c.getSnapshot().orderUndo.kind, "remove");
+  record();
+  assert.equal(c.removeOccurrence(b.key), true);
+  record();
+  const input = c.getPreviewInput();
+  assert.equal(c.applyPreview(input, [...input.track_uris].reverse(), [2, 1, 0]), true);
+  record();
+  assert.deepEqual(states.at(-1), [d, a, e]);
+  assert.deepEqual(c.getSnapshot().editHistory, {
+    labels: [
+      "Moved “Track 4” from #5 to #1",
+      "Removed “Track 1” from #4",
+      "Removed “Track 2” from #3",
+      "Shuffled the order",
+    ],
+    applied: 4,
+    fromSaved: true,
+  });
+  for (const index of [3, 2, 1]) {
+    assert.equal(c.undoOrder(), true);
+    assert.equal(c.getSnapshot().working, states[index]);
+    assert.equal(c.getSnapshot().editHistory.applied, index);
+  }
+  assert.deepEqual(c.getSnapshot().working, [e, a, b, twin, d]);
+  assert.equal(c.getSnapshot().notice, "Removal undone. 1 more edit to undo.");
+  assert.equal(c.getSnapshot().orderRedo.kind, "remove");
+  for (const index of [2, 3, 4]) {
+    assert.equal(c.redoOrder(), true);
+    assert.equal(c.getSnapshot().working, states[index]);
+  }
   assert.equal(c.redoOrder(), false);
-  assert.equal(c.undoOrder(), true);
-  assert.deepEqual(c.getSnapshot().working, moved);
+  for (const index of [3, 2, 1, 0]) {
+    assert.equal(c.undoOrder(), true);
+    assert.equal(c.getSnapshot().working, states[index]);
+  }
   assert.equal(c.undoOrder(), false);
-  assert.equal(c.redoOrder(), false);
+  assert.equal(c.hasDraft(), false);
+  assert.equal(c.getSnapshot().revision, revision + 14);
   assert.equal(calls.length, size);
+});
+
+test("a removal or an addition after undo starts a new branch from the current point", async () => {
+  for (const [branch, label] of [
+    [(c) => c.removeOccurrence(c.getSnapshot().working[0].key), /^Removed “Track 2” from #1$/],
+    [(c) => c.appendTracks([track(3)], { mode: "append", origin: "catalog" }), /^Added “Track 3”$/],
+    [(c) => c.appendTracks([track(3), track(4)], { mode: "append", origin: "external" }), /^Added 2 tracks from another playlist$/],
+  ]) {
+    const { c, calls } = await harness();
+    const size = calls.length;
+    const [a] = c.getSnapshot().working;
+    c.moveOccurrence(a.key, 2);
+    const moved = c.getSnapshot().working;
+    c.moveOccurrence(a.key, 3);
+    c.undoOrder();
+    assert.equal(branch(c), true);
+    const branched = c.getSnapshot().working;
+    assert.equal(c.redoOrder(), false);
+    const { labels, applied } = c.getSnapshot().editHistory;
+    assert.equal(applied, 2);
+    assert.match(labels[1], label);
+    assert.equal(c.undoOrder(), true);
+    assert.equal(c.getSnapshot().working, moved);
+    assert.equal(c.redoOrder(), true);
+    assert.equal(c.getSnapshot().working, branched);
+    assert.equal(calls.length, size);
+  }
+});
+
+test("history says whether its first edit started from the playlist on Spotify", async () => {
+  const { c } = await harness();
+  const move = () => c.moveOccurrence(c.getSnapshot().working[0].key, 3);
+  move();
+  c.setLocks({});
+  assert.deepEqual(c.getSnapshot().editHistory, { labels: [], applied: 0, fromSaved: false });
+  move();
+  assert.equal(c.getSnapshot().editHistory.fromSaved, false);
+  c.discardLocal();
+  for (let i = 0; i < 20; i++) move();
+  assert.equal(c.getSnapshot().editHistory.fromSaved, true);
+  move();
+  assert.equal(c.getSnapshot().editHistory.labels.length, 20);
+  assert.equal(c.getSnapshot().editHistory.fromSaved, false);
 });
 
 test("draft resource claims block both directions while unrelated claims leave them usable", async () => {

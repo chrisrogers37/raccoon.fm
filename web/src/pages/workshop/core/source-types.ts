@@ -45,6 +45,11 @@ export interface PreparedInbox {
   install(): void;
   notify(): void;
 }
+/** The Inbox and Archive staging that one draft edit changed. */
+export interface SourceStep {
+  /** Check the current staging and sources without changing them. */
+  prepare(undo: boolean): PreparedInbox | { readonly refused: string };
+}
 export interface SourceRemovalReview {
   readonly snapshot_id: string;
   readonly track_uris: readonly string[];
