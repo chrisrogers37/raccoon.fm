@@ -40,7 +40,7 @@ function expandRecipe({ size, duplicate, order, left, prefix }) {
     assert.equal(prefix, undefined);
   } else {
     assert.equal(left, undefined);
-    assert.ok(prefix === undefined || prefix === 20 || prefix === 21);
+    assert.ok(prefix === undefined || prefix === 39 || prefix === 40);
   }
 
   const positions = Array.from({ length: size }, (_, i) => i);
@@ -50,8 +50,8 @@ function expandRecipe({ size, duplicate, order, left, prefix }) {
 
   const dates = positions.map((i) => `2026-01-01T00:${pad(Math.floor(i / 60))}:${pad(i % 60)}Z`);
   const reverseLength = prefix ?? size;
-  // Reversing the first 20 or 21 rows takes 19 or 20 range moves.
-  // Rotating by those amounts takes just one.
+  // Reversing the first 39 or 40 rows takes 38 or 39 range moves.
+  // Rotating takes just one.
   const sources = order === "reverse"
     ? [...positions.slice(0, reverseLength).reverse(), ...positions.slice(reverseLength)]
     : [...positions.slice(left), ...positions.slice(0, left)];

@@ -303,7 +303,7 @@ def test_registered_worker_moves_contiguous_blocks_with_snapshot_and_dated_dupli
     ]
     # Each scan has 20 item pages and 2 metadata reads. Include the paired
     # snapshot checks and the actual write, independent of the planner's estimate.
-    assert len(queued.world.reads) + len(queued.world.requests) == (315 if amount == 50 else 361)
+    assert len(queued.world.reads) + len(queued.world.requests) == (292 if amount == 50 else 315)
 
 
 @pytest.mark.usefixtures("fixed_lease_clock")
@@ -329,12 +329,12 @@ def test_registered_worker_verifies_one_move_within_the_request_budget(queued, r
         ("PUT", expected_write),
     ]
     assert queued.world.rows() == desired
-    assert len(queued.world.reads) + len(queued.world.requests) == 749
+    assert len(queued.world.reads) + len(queued.world.requests) == 695
     assert request_trace == [
         *_expected_scan("prepare", 2_550),
         *_expected_pair("freeze"),
         *_expected_pair("open dispatch"),
-        *_expected_pair("before move"),
+        *_expected_scan("before move", 2_550),
         (1, "dispatch", "PUT", expected_write),
         *_expected_pair("close dispatch"),
         *_expected_scan("Workshop readback", 2_550),
@@ -413,7 +413,7 @@ def test_worker_waits_for_final_revision_without_resending_either_move(queued, m
 
 @pytest.mark.usefixtures("fixed_lease_clock")
 def test_short_pages_recheck_the_budget_before_the_first_move(queued):
-    before = _large_duplicate_playlist(queued.world, size=2_550)
+    before = _large_duplicate_playlist(queued.world, size=2_750)
     sources = [*range(1, len(before)), 0]
     desired = [before[source][0] for source in sources]
     queued.api.get_playlist_items_raw = lambda target, fields, limit, offset: queued.world.get_playlist_items_raw(
@@ -696,6 +696,37 @@ def test_each_positional_put_carries_the_snapshot_its_preflight_verified(queued)
         {"range_start": 4, "insert_before": 0, "range_length": 1},
         {"range_start": 2, "insert_before": 1, "range_length": 1},
     ]
+
+
+@pytest.mark.parametrize("lag", ["revision", "rows"])
+def test_a_lagging_look_before_the_second_move_is_followed_by_a_complete_read(queued, request_trace, lag):
+    before, stamped = queued.world.rows(), queued.world.page_transform
+    _operation, lease = queued.accept([X, X, K, H, FOURTH], [4, 1, 0, 2, 3], added_at=list(queued.world.stamps))
+
+    def looks():
+        return [entry for entry in request_trace if entry[1] == "before move"]
+
+    def at(request):
+        # One look is three requests: the revision, the rows, the revision. The second look begins with the fourth.
+        return len(looks()) == request and request_trace[-1][1] == "before move"
+
+    def old_revision(metadata):
+        if lag == "revision" and at(6):
+            metadata["snapshot_id"] = "1"
+        return metadata
+
+    def old_rows(page):
+        page = stamped(page)
+        if lag == "rows" and at(5):
+            for entry, (track, stamp) in zip(page["items"], before):
+                entry["item"]["uri"], entry["added_at"] = track, stamp
+        return page
+
+    queued.world.metadata_transform, queued.world.page_transform = old_revision, old_rows
+    assert run(queued.runtime(lease)).result["target_status"] == "saved"
+    assert queued.world.stamps == [STAMPS[name] for name in "NOKHI"]
+    assert [body["snapshot_id"] for _, body in queued.world.requests] == ["1", "2"]
+    assert len(looks()) == 3 + 3 + 7
 
 
 def test_a_copy_swap_between_preview_and_save_is_refused_without_writes(queued):
