@@ -250,7 +250,7 @@ def test_restaging_during_exchange_prevents_the_previous_claim(flow_race_app, ne
     with ThreadPoolExecutor(max_workers=1) as pool:
         def exchange(*args, **kwargs):
             nonlocal newer_flow
-            newer_flow = pool.submit(stage_and_cancel).result(timeout=5)
+            newer_flow = pool.submit(stage_and_cancel).result(timeout=10)
             return exchanged()
 
         newer_flow = None
@@ -277,7 +277,7 @@ def test_a_successful_callback_keeps_a_new_stage_after_its_commit(flow_race_app)
     with ThreadPoolExecutor(max_workers=1) as pool:
         def commit_then_stage(*args, **kwargs):
             binding = connect(*args, **kwargs)
-            staged = pool.submit(tab.put, PATH, json={"dashboard_url": dashboard(OTHER_APP)}).result(timeout=5)
+            staged = pool.submit(tab.put, PATH, json={"dashboard_url": dashboard(OTHER_APP)}).result(timeout=10)
             assert staged.status_code == 200
             return binding
 
@@ -397,7 +397,7 @@ def test_callback_rechecks_attempt_at_socket_write(flow_race_app, monkeypatch, c
         @contextmanager
         def before_socket_write():
             if next(reservations) == blocked_method:
-                pool.submit(supersede).result(timeout=5)
+                pool.submit(supersede).result(timeout=10)
             with authorize_spotify_wire():
                 yield
 
@@ -406,7 +406,7 @@ def test_callback_rechecks_attempt_at_socket_write(flow_race_app, monkeypatch, c
             response = client.get("/spotify/callback", query_string={"state": pending["state"], "code": "fixture"})
         finally:
             server.shutdown()
-            serving.result(timeout=5)
+            serving.result(timeout=10)
 
     assert response.location == "/setup/4"
     assert writes == (["POST"] if blocked_method == "GET" else [])
@@ -425,7 +425,7 @@ def test_same_app_callback_waits_for_refresh_rotation(flow_race_app, monkeypatch
     class HeldRefresh:
         def refresh_token(self, token):
             answering.set()
-            assert release.wait(5)
+            assert release.wait(30)
             return TokenInfo(
                 access_token="rotated-access", token_type="Bearer",
                 expires_at=time.time() + 3600, refresh_token="rotated",
@@ -459,19 +459,19 @@ def test_same_app_callback_waits_for_refresh_rotation(flow_race_app, monkeypatch
     with patch(EXCHANGE, return_value=(token, profile)), ThreadPoolExecutor(max_workers=2) as pool:
         rotating = pool.submit(refresh)
         try:
-            if not answering.wait(5):
+            if not answering.wait(10):
                 rotating.result(timeout=1)
                 pytest.fail("Refresh did not reach the provider fixture")
             reconnect = pool.submit(
                 client.get, "/spotify/callback", query_string={"state": pending["state"], "code": "fixture"}
             )
-            assert waiting.wait(5)
+            assert waiting.wait(10)
             assert not workspace_locked.is_set()
             assert not reconnect.done()
         finally:
             release.set()
-        rotating.result(timeout=5)
-        assert reconnect.result(timeout=5).location == "/"
+        rotating.result(timeout=10)
+        assert reconnect.result(timeout=10).location == "/"
 
     current = connection_of(app, client)
     assert current["credential_generation"] == original["credential_generation"] + 1

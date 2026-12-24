@@ -1891,8 +1891,11 @@ test("a restored page stays hidden when the session cannot be read, then returns
 
 test("a restored page for the same person keeps its unsaved edit and scroll position", async ({ page }) => {
   await setup(page);
-  await limit(page).fill("17");
+  await expect(limit(page)).toBeVisible();
   await page.evaluate(() => window.scrollTo({ top: 200, behavior: "instant" }));
+  // Filling a field out of view starts a smooth scroll, which could still move the page once its position is read.
+  await expect(limit(page)).toBeInViewport({ ratio: 1 });
+  await limit(page).fill("17");
   const scrolled = await page.evaluate(() => window.scrollY);
   expect(scrolled).toBeGreaterThan(0);
   await pageHidden(page);

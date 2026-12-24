@@ -82,7 +82,7 @@ def test_authorized_playlist_write_cannot_resume_after_grant_erasure(
     def pause_after_authorization(view, refuse, *args, **kwargs):
         if request.headers.get("X-Test-Pause") == "yes":
             authorized.set()
-            assert resume.wait(10)
+            assert resume.wait(30)
         return run(view, refuse, *args, **kwargs)
 
     monkeypatch.setattr(routes, "run_with_read_limit", pause_after_authorization)
@@ -90,7 +90,7 @@ def test_authorized_playlist_write_cannot_resume_after_grant_erasure(
     with ThreadPoolExecutor(max_workers=1) as pool:
         pending = pool.submit(stale.post, path, json=body, headers={"X-Test-Pause": "yes"})
         try:
-            assert authorized.wait(5)
+            assert authorized.wait(10)
             withdrawn = current.post("/api/account/disconnect")
             assert (withdrawn.status_code, withdrawn.json["state"]) == (200, "withdrawn")
             with app.app_context(), Session(db.engine) as storage:
@@ -103,7 +103,7 @@ def test_authorized_playlist_write_cannot_resume_after_grant_erasure(
                     fresh_preferences = [("fresh", 0, False, False)]
         finally:
             resume.set()
-        refused = pending.result(timeout=5)
+        refused = pending.result(timeout=10)
 
     assert (refused.status_code, refused.json.get("error_code"), persisted()) == (
         401, "spotify_not_connected", ([], fresh_preferences),

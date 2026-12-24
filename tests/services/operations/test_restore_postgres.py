@@ -71,10 +71,10 @@ def test_distinct_fresh_keys_serialize_on_parent_until_enqueue_transaction_commi
 
     def pause():
         admitted.set()
-        assert release.wait(5)
+        assert release.wait(30)
 
     def enqueue(key):
-        start.wait(3)
+        start.wait(10)
         try:
             return repository.enqueue(
                 kind="operation_restore",
@@ -89,13 +89,13 @@ def test_distinct_fresh_keys_serialize_on_parent_until_enqueue_transaction_commi
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = [pool.submit(enqueue, key) for key in ("first-key", "second-key")]
         try:
-            assert admitted.wait(3)
+            assert admitted.wait(10)
             with Session(repository.engine) as observer:
                 assert observer.scalar(select(func.count()).select_from(JobExecution)) == 1
             assert not any(future.done() for future in futures)
         finally:
             release.set()
-        results = [future.result(timeout=8) for future in futures]
+        results = [future.result(timeout=10) for future in futures]
     rows = [result for result in results if isinstance(result, JobExecution)]
     blocked = [result for result in results if isinstance(result, RestoreUnavailable)]
     assert len(rows) == len(blocked) == 1

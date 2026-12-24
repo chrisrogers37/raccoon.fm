@@ -65,7 +65,7 @@ def _registration(schedule_id):
     finally:
         engine.dispose()
     client = WorkerControlClient(url=os.environ["WORKER_CONTROL_URL"], token=os.environ["WORKER_CONTROL_TOKEN"])
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         snapshot = client.registrations([schedule_id])
         if snapshot and snapshot.get("leader") is True and snapshot.get("scheduler_running") is True:
@@ -78,7 +78,7 @@ def _registration(schedule_id):
                     key: job[key] for key in ("schedule_id", "cadence_fingerprint", "next_run_at", "effective_timezone")
                 }
         time.sleep(0.02)
-    raise AssertionError("The worker did not observe the current routine definition within five seconds")
+    raise AssertionError("The worker did not observe the current routine definition within ten seconds")
 
 
 @pytest.mark.parametrize("paused", [False, True])

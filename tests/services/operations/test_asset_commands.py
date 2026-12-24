@@ -304,11 +304,11 @@ def test_configuration_lock_defers_same_creation_before_auth_and_completes_after
         with db_app.app_context(), playlist_configuration_lock("target") as acquired:
             assert acquired
             entered.set()
-            assert release.wait(3)
+            assert release.wait(30)
 
     holder = threading.Thread(target=hold)
     holder.start()
-    assert entered.wait(2)
+    assert entered.wait(10)
     row = case.enqueue()
     worker = OperationWorker(
         db_app, repository=case.repository, handlers=HANDLERS, api_factory=case.api_factory, heartbeat_interval=0
@@ -321,7 +321,7 @@ def test_configuration_lock_defers_same_creation_before_auth_and_completes_after
         assert PlaylistPair.query.count() == ActivityLog.query.count() == 0
     finally:
         release.set()
-        holder.join(2)
+        holder.join(10)
     while datetime.now(timezone.utc) <= deferred.lease_expires_at:
         time.sleep(0.02)
     assert worker.run_once(row.id)

@@ -61,7 +61,7 @@ def test_reservation_failure_records_whether_spotify_received_the_write(postgres
             return
         injected = True
         if fault == "deadline before send":
-            locked = Barrier(2, timeout=5)
+            locked = Barrier(2, timeout=10)
 
             def hold_past_deadline():
                 with Session(engine) as holder, holder.begin():

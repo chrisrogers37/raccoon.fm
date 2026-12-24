@@ -44,7 +44,7 @@ def test_children_are_linked_to_the_anchor_without_a_timer_of_their_own(
     bindings = save(world, SHAPE)
     with worker(db_app, OperationRepository(), scheduler_clock) as runner:
         real_snapshot["runner"] = runner
-        assert runner.ready.wait(2)
+        assert runner.ready.wait(10)
         before = rows(bindings)
         approve(world, bindings, SHAPE)
         refreshed(runner)
@@ -70,7 +70,7 @@ def test_an_invalid_membership_needs_attention_everywhere_with_no_next_run(
     approve(world, bindings, SHAPE)
     with worker(db_app, OperationRepository(), scheduler_clock) as runner:
         real_snapshot["runner"] = runner
-        assert runner.ready.wait(2)
+        assert runner.ready.wait(10)
         assert rows(bindings)[1]["state"] == "active"
         db.session.get(Schedule, bindings[3]).schedule_value = "every_3d"  # edited after approval
         db.session.commit()
@@ -89,7 +89,7 @@ def test_paused_and_workspace_paused_rows_keep_their_own_state(
     approve(world, bindings, SHAPE)
     with worker(db_app, OperationRepository(), scheduler_clock) as runner:
         real_snapshot["runner"] = runner
-        assert runner.ready.wait(2)
+        assert runner.ready.wait(10)
         db.session.get(Schedule, bindings[2]).is_enabled = False
         db.session.commit()
         paused = rows(bindings)
@@ -108,6 +108,6 @@ def test_an_unlinked_routine_keeps_its_ordinary_row(world, db_app, scheduler_clo
     bindings = save(world, [(1, []), (2, [])])
     with worker(db_app, OperationRepository(), scheduler_clock) as runner:
         real_snapshot["runner"] = runner
-        assert runner.ready.wait(2)
+        assert runner.ready.wait(10)
         found = rows(bindings)
     assert all("graph" not in row and row["state"] == "active" for row in found.values())

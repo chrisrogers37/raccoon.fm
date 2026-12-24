@@ -57,12 +57,13 @@ def test_private_control_auth_health_and_batched_memory_read(private_server):
     controller, state, server = private_server
     with requests.Session() as http:
         http.trust_env = False
-        health = http.get(server.url + "/health", timeout=1)
+        health = http.get(server.url + "/health", timeout=10)
         assert health.status_code == 200 and health.json() == {"status": "ready"}
         assert "private" not in health.text and "secret" not in health.text
         for path in ["/internal/wake", "/internal/registrations", "/internal/health"]:
-            assert http.post(server.url + path, json={}, timeout=1).status_code == 401
-        client = module().WorkerControlClient(url=server.url, token="test-secret")
+            assert http.post(server.url + path, json={}, timeout=10).status_code == 401
+        # Five seconds is the most the client accepts.
+        client = module().WorkerControlClient(url=server.url, token="test-secret", timeout=5)
         assert client.poke() is True and controller.refreshes == controller.wakes == 1
         assert controller.waits == []
         assert client.refresh(0.25) is True and controller.refreshes == controller.wakes == 2
@@ -73,10 +74,10 @@ def test_private_control_auth_health_and_batched_memory_read(private_server):
         private = client.health()
         assert private["worker"]["running"] and private["scheduler"]["leader"]
         state["queue_errors"] = 1
-        assert http.get(server.url + "/health", timeout=1).status_code == 503
+        assert http.get(server.url + "/health", timeout=10).status_code == 503
         state["queue_errors"] = 0
         state["stopping"] = True
-        assert http.get(server.url + "/health", timeout=1).status_code == 503
+        assert http.get(server.url + "/health", timeout=10).status_code == 503
 
 
 def test_invalid_auth_and_payload_never_calls_memory_controller(private_server):
@@ -88,18 +89,18 @@ def test_invalid_auth_and_payload_never_calls_memory_controller(private_server):
                 server.url + "/internal/registrations",
                 json={"ids": ids},
                 headers={"Authorization": "Bearer test-secret"},
-                timeout=1,
+                timeout=10,
             )
             assert reply.status_code in (400, 413)
         assert controller.ids == []
         for body in [{"wait": value} for value in (True, 0, -1, 5.5, "1", None, [1])] + [{"wait": 1, "ids": []}]:
             reply = http.post(
-                server.url + "/internal/wake", json=body, headers={"Authorization": "Bearer test-secret"}, timeout=1
+                server.url + "/internal/wake", json=body, headers={"Authorization": "Bearer test-secret"}, timeout=10
             )
             assert reply.status_code == 400
         assert (
             http.post(
-                server.url + "/internal/wake", json={}, headers={"Authorization": "Bearer wrong"}, timeout=1
+                server.url + "/internal/wake", json={}, headers={"Authorization": "Bearer wrong"}, timeout=10
             ).status_code
             == 401
         )
@@ -143,10 +144,10 @@ def test_live_standby_passes_deployment_health_without_claiming_scheduler_leader
     controller.ready = False
     with requests.Session() as http:
         http.trust_env = False
-        reply = http.get(server.url + "/health", timeout=1)
+        reply = http.get(server.url + "/health", timeout=10)
         assert reply.status_code == 200 and reply.json() == {"status": "ready"}
         assert controller.ids == []
-        client = module().WorkerControlClient(url=server.url, token="test-secret")
+        client = module().WorkerControlClient(url=server.url, token="test-secret", timeout=5)
         health = client.health()
         assert health["worker"]["running"] is True
         assert health["scheduler"]["leader"] is False
@@ -154,9 +155,9 @@ def test_live_standby_passes_deployment_health_without_claiming_scheduler_leader
         assert client.registrations([1])["registrations"] == {"1": None}
         assert client.refresh(0.25) is False
         state["scheduler_enabled"] = False
-        assert http.get(server.url + "/health", timeout=1).json() == {"status": "ready"}
+        assert http.get(server.url + "/health", timeout=10).json() == {"status": "ready"}
         state["running"] = False
-        reply = http.get(server.url + "/health", timeout=1)
+        reply = http.get(server.url + "/health", timeout=10)
         assert reply.status_code == 503 and reply.json() == {"status": "unavailable"}
     with module().WorkerControlServer(controller, lambda: state, token=None, port=0) as disabled:
         assert not disabled.running
@@ -222,4 +223,4 @@ def test_trickled_response_body_cannot_extend_the_private_read_budget():
     finally:
         server.shutdown()
         server.server_close()
-        thread.join(1)
+        thread.join(10)

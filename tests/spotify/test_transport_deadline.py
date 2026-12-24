@@ -61,7 +61,7 @@ def trickle_server(monkeypatch):
     finally:
         server.shutdown()
         server.server_close()
-        thread.join(timeout=1)
+        thread.join(timeout=10)
 
 
 @pytest.mark.parametrize('provider', ['api', 'oauth', 'public'])

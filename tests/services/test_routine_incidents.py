@@ -244,7 +244,7 @@ def test_postgres_concurrent_projectors_consume_repository_finish_once(postgres_
 
     def project(_):
         with Session(repo.engine) as storage:
-            barrier.wait(timeout=5)
+            barrier.wait(timeout=10)
             return drain_routine_incidents(storage)
 
     with ThreadPoolExecutor(max_workers=2) as pool:

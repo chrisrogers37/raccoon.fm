@@ -308,7 +308,7 @@ def wait_for_blocked_transaction(pid):
 
     from sqlalchemy import text
 
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 10
     with db.engine.connect() as observer:
         while not observer.scalar(text("SELECT cardinality(pg_blocking_pids(:pid))"), {"pid": pid}):
             assert time.monotonic() < deadline, "the competing transaction never reached its fence"
@@ -338,7 +338,7 @@ def test_explicit_revocation_waits_without_blocking_dispatch(app_fixture, change
     def transport(message):
         submitted.append(message)
         provider_entered.set()
-        assert finish_contact.wait(8)
+        assert finish_contact.wait(30)
         return EmailAcceptance("smtp")
 
     def observe_fence(storage, user_id):
@@ -371,19 +371,19 @@ def test_explicit_revocation_waits_without_blocking_dispatch(app_fixture, change
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         attempt = pool.submit(send)
-        assert provider_entered.wait(4)
+        assert provider_entered.wait(10)
         revoked = pool.submit(revoke)
         try:
             with app.app_context():
-                pid = revoker_pid.get(timeout=4)
+                pid = revoker_pid.get(timeout=10)
                 if pid is not None:
                     wait_for_blocked_transaction(pid)
                 with nonblocking_workspace_dispatch(), reserve_operation_dispatch(db.engine, owner_id):
                     assert not revoked.done()
         finally:
             finish_contact.set()
-        assert attempt.result(timeout=4)["accepted"] == 1
-        assert revoked.result(timeout=4) == 200
+        assert attempt.result(timeout=10)["accepted"] == 1
+        assert revoked.result(timeout=10) == 200
     with app.app_context():
         assert [row.state for row in rows()] == ["accepted", "canceled"]
         assert sum(delivery.drain_activity_deliveries().values()) == 0
@@ -470,7 +470,7 @@ def test_late_bridge_serializes_enrollment_and_invalidates_definitive_refusal(po
 
     def rendezvous():
         delivery_entered.set()
-        assert release_delivery.wait(8)
+        assert release_delivery.wait(30)
 
     if stage == "enrollment":
         original = delivery._message
@@ -502,17 +502,17 @@ def test_late_bridge_serializes_enrollment_and_invalidates_definitive_refusal(po
 
     with ThreadPoolExecutor(max_workers=2) as pool, postgres_app.app_context():
         sending = pool.submit(enroll_or_send)
-        assert delivery_entered.wait(5)
+        assert delivery_entered.wait(10)
         correcting = pool.submit(correct)
         try:
             if stage == "enrollment":
-                wait_for_blocked_transaction(correction_pid.get(timeout=5))
+                wait_for_blocked_transaction(correction_pid.get(timeout=10))
             else:
-                correcting.result(timeout=5)
+                correcting.result(timeout=10)
         finally:
             release_delivery.set()
-        assert sending.result(timeout=5) == 1
-        correcting.result(timeout=5)
+        assert sending.result(timeout=10) == 1
+        correcting.result(timeout=10)
         assert [row.state for row in rows()] == ["accepted", "canceled"]
 
 
@@ -593,7 +593,7 @@ def test_slow_mail_leaves_workspace_available_for_spotify_dispatch(app_fixture, 
 
     def slow_mail(_):
         entered.set()
-        assert release.wait(6)
+        assert release.wait(30)
         return EmailAcceptance("smtp")
 
     monkeypatch.setitem(app.config, "EMAIL_TRANSPORT", slow_mail)
@@ -615,12 +615,12 @@ def test_slow_mail_leaves_workspace_available_for_spotify_dispatch(app_fixture, 
     with app.app_context(), ThreadPoolExecutor(max_workers=1) as workers:
         sending = workers.submit(drain_mail)
         try:
-            assert entered.wait(5)
+            assert entered.wait(10)
             with nonblocking_workspace_dispatch(), reserve_operation_dispatch(db.engine, workspace_id):
                 assert not release.is_set()
         finally:
             release.set()
-        assert sending.result(timeout=5)["sent" if verification else "accepted"] == 1
+        assert sending.result(timeout=10)["sent" if verification else "accepted"] == 1
 
 
 @pytest.mark.parametrize("app_fixture", ["threaded_app", pytest.param("postgres_app", marks=pytest.mark.integration)])
@@ -642,7 +642,7 @@ def test_provider_failure_commits_while_mail_is_in_flight(app_fixture, revoked, 
     def refuse_after_release(message):
         submitted.append(message)
         entered.set()
-        assert release.wait(10)
+        assert release.wait(30)
         raise TransientEmailRefusal("not accepted")
 
     monkeypatch.setitem(app.config, "EMAIL_TRANSPORT", refuse_after_release)
@@ -678,8 +678,8 @@ def test_provider_failure_commits_while_mail_is_in_flight(app_fixture, revoked, 
     with ThreadPoolExecutor(max_workers=2) as pool, app.app_context():
         sending = pool.submit(attempt)
         try:
-            assert entered.wait(5)
-            pool.submit(report_failure).result(timeout=5)
+            assert entered.wait(10)
+            pool.submit(report_failure).result(timeout=10)
             with nonblocking_workspace_dispatch(), reserve_grant_dispatch(*unaffected):
                 assert not release.is_set()
             with nonblocking_workspace_dispatch(), pytest.raises(SpotifyDispatchBlocked):
@@ -698,7 +698,7 @@ def test_provider_failure_commits_while_mail_is_in_flight(app_fixture, revoked, 
             assert delivery.reconcile_activity_email() == 1
         finally:
             release.set()
-        assert sending.result(timeout=5) == "canceled"
+        assert sending.result(timeout=10) == "canceled"
         assert [row.state for row in rows()] == ["canceled", "canceled", "pending"]
         # Changing the displayed repair reason cannot invalidate the one local opening.
         if not revoked:

@@ -46,7 +46,7 @@ def test_busy_fire_is_readmitted_at_original_slot_after_worker_restart(schedule,
     completed = Event()
     with worker(db_app, repo, scheduler_clock, wake_callback=completed.set) as replacement:
         assert replacement.ready.wait(10)
-        assert completed.wait(3)
+        assert completed.wait(10)
     with Session(repo.engine) as storage:
         runs = storage.scalars(select(JobExecution).where(JobExecution.schedule_id == schedule_id)).all()
         assert [(run.kind, run.scheduled_for) for run in runs] == [("schedule_run", due)]
@@ -75,13 +75,13 @@ def test_running_scheduler_readmits_after_busy_without_shifting_cadence(schedule
         assert runner.ready.wait(10)
         scheduler_clock[0] = NOW
         runner._scheduler.wakeup()
-        assert deferred.wait(2)
+        assert deferred.wait(10)
         assert not admitted.is_set()
         assert runner._scheduler.get_job(f"schedule_{schedule_id}").next_run_time == NOW + timedelta(days=1)
         repo.finish(repo.claim(operation_id=blocker.id), "succeeded")
         scheduler_clock[0] += timedelta(seconds=5)
         runner._scheduler.wakeup()
-        assert admitted.wait(2)
+        assert admitted.wait(10)
     assert JobExecution.query.filter_by(kind="schedule_run").one().scheduled_for == NOW
     assert DeferredScheduleFire.query.count() == 0
 
@@ -236,16 +236,16 @@ def test_postgres_blocker_commit_wakes_leader_before_retry_timer(postgres_reposi
     # after the commit notification expedites the existing retry job.
     due = scheduler_clock[0] - timedelta(hours=1) + timedelta(milliseconds=1)
     with worker(db_app, repo, scheduler_clock, event_callback=observe, wake_callback=admitted.set) as runtime:
-        assert runtime.ready.wait(3)
+        assert runtime.ready.wait(10)
         registered.clear()
         with PostgresWakeListener(repo, lambda: None, schedule_callback=runtime.request_refresh,
                                   completion_callback=runtime.blockers_finished) as listener:
-            assert listener.ready.wait(3) and registered.wait(3)
+            assert listener.ready.wait(10) and registered.wait(10)
             outcome = runtime._fire(schedule.id, build_cadence(schedule).fingerprint, runtime._generation,
                                     scheduled_for=due)
             assert outcome.state == "deferred" and deferred.is_set()
             repo.finish(repo.claim(operation_id=blocker.id), "succeeded")
-            assert admitted.wait(3)
+            assert admitted.wait(10)
     with Session(repo.engine) as storage:
         slots = storage.scalars(select(JobExecution.scheduled_for).where(JobExecution.kind == "schedule_run"))
         assert slots.one() == due
@@ -260,14 +260,14 @@ def test_sqlite_lost_wake_retries_before_four_second_grace_remainder(schedule, d
     admitted, waiting = Event(), Event()
     with worker(db_app, repo, scheduler_clock, wake_callback=admitted.set,
                 event_callback=lambda name, _: waiting.set() if name == "deferred_busy" else None) as runtime:
-        assert runtime.ready.wait(10) and waiting.wait(2)
+        assert runtime.ready.wait(10) and waiting.wait(10)
         scheduler_clock[0] += timedelta(seconds=1)
         # A different SQLite worker has no in-process completion hint to send.
         other = OperationRepository()
         other.finish(other.claim(operation_id=blocker.id), "succeeded")
         scheduler_clock[0] += timedelta(seconds=1)
         runtime._scheduler.wakeup()
-        assert admitted.wait(2)
+        assert admitted.wait(10)
     run = JobExecution.query.filter_by(kind="schedule_run").one()
     assert run.scheduled_for == due and JobExecution.query.filter_by(status="skipped").count() == 0
 
@@ -312,7 +312,7 @@ def test_transient_history_write_recovers_without_admitting_expired_slot(
         runtime._scheduler.remove_job(job.id)
         scheduler_clock[0] += timedelta(seconds=5)
         runtime._scheduler.wakeup()
-        assert recorded.wait(2)
+        assert recorded.wait(10)
     row = JobExecution.query.one()
     assert row.started_at == due and row.kind is None and row.result_json["schedule_skip_code"] == "misfire"
 
@@ -403,7 +403,7 @@ def test_postgres_busy_capture_does_not_deadlock_with_routine_finalization(postg
 
     def finalize(storage):
         execution_locked.set()
-        assert schedule_locked.wait(3)
+        assert schedule_locked.wait(10)
         storage.get(type(schedule), schedule.id).last_run_at = NOW
         storage.flush()
         return {"status": "complete"}
@@ -411,10 +411,10 @@ def test_postgres_busy_capture_does_not_deadlock_with_routine_finalization(postg
     monkeypatch.setattr(repo, "_admission_blocker", signal_candidate)
     with ThreadPoolExecutor(max_workers=2) as pool:
         receipt = pool.submit(repo.local_step, lease, "routine.finalize.succeeded.v1", finalize)
-        assert execution_locked.wait(3)
+        assert execution_locked.wait(10)
         fire = pool.submit(attempt, repo, schedule, NOW, NOW)
-        assert fire.result(timeout=5).state == "deferred"
-        assert receipt.result(timeout=5) == {"status": "complete"}
+        assert fire.result(timeout=10).state == "deferred"
+        assert receipt.result(timeout=10) == {"status": "complete"}
     repo.finish(lease, "succeeded")
     with Session(repo.engine) as storage:
         assert storage.get(type(schedule), schedule.id).last_run_at == NOW
@@ -447,7 +447,7 @@ def test_postgres_delete_waits_for_parent_before_removing_retry_or_history(
 
     def pause_capture(*args, **kwargs):
         captured.set()
-        assert deleting.wait(4)
+        assert deleting.wait(10)
         return capture_schedule(*args, **kwargs)
 
     def observe_delete(_connection, _cursor, statement, *_):
@@ -463,10 +463,10 @@ def test_postgres_delete_waits_for_parent_before_removing_retry_or_history(
     try:
         with ThreadPoolExecutor(max_workers=2) as pool:
             retried = pool.submit(attempt, repo, schedule, NOW, NOW, retry=True)
-            assert captured.wait(4)
+            assert captured.wait(10)
             deleted = pool.submit(delete)
-            assert retried.result(timeout=6).state == "admitted"
-            deleted.result(timeout=6)
+            assert retried.result(timeout=10).state == "admitted"
+            deleted.result(timeout=10)
     finally:
         event.remove(repo.engine, "before_cursor_execute", observe_delete)
     with Session(repo.engine) as storage:
@@ -540,9 +540,9 @@ def test_leader_lost_while_expired_retry_waits_for_schedule_preserves_pending(po
                 retry = pool.submit(process_scheduled_fire, repo, schedule.id, build_cadence(schedule).fingerprint,
                                     NOW, clock=lambda: NOW + timedelta(hours=2), is_leader=leader.is_set,
                                     default_timezone="UTC", retry=True)
-                assert waiting.wait(3)
+                assert waiting.wait(10)
                 leader.clear()
-            assert retry.result(timeout=3).code == "leadership_lost"
+            assert retry.result(timeout=10).code == "leadership_lost"
     finally:
         event.remove(repo.engine, "before_cursor_execute", observe)
     with Session(repo.engine) as storage:

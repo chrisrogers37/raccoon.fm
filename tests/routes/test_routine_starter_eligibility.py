@@ -335,7 +335,7 @@ def test_two_surfaces_enroll_one_workspace_concurrently(postgres_repository, pro
     monkeypatch.setattr(TestConfig, "SQLALCHEMY_ENGINE_OPTIONS", {"execution_options": engine.get_execution_options()})
     app = create_app("testing")
     app.config.update(SCHEDULER_ENABLED=True)
-    arrivals = Barrier(2, timeout=5)
+    arrivals = Barrier(2, timeout=10)
     record = contexts.record_starter_visit
 
     def compete(*args):

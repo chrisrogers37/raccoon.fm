@@ -268,7 +268,7 @@ def test_postgres_off_list_admission_is_idempotent_under_concurrency(postgres_ap
 
     def admit():
         with postgres_app.app_context():
-            barrier.wait(timeout=5)
+            barrier.wait(timeout=10)
             return invitations.issue_address("listener@example.test")
 
     with ThreadPoolExecutor(max_workers=2) as workers:

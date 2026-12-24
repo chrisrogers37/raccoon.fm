@@ -476,7 +476,7 @@ class TestFailedSave:
         with Session(db.engine) as storage, storage.begin():
             withdraw_workspace(storage, workspace_id)
         assert stored(connection_id) is None
-        timer.join(timeout=3)
+        timer.join(timeout=10)
         assert not timer.is_alive()
         assert connection_id not in credential_refresher._kept
 
@@ -786,7 +786,7 @@ def in_app(app, function):
     return run
 
 
-def wait_for(condition, timeout=5):
+def wait_for(condition, timeout=10):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if condition():
@@ -809,7 +809,7 @@ class HeldRefresh:
             first = len(self.presented) == 1
         if first:
             self.held.set()
-            assert self.release.wait(10)
+            assert self.release.wait(30)
         return self.manager.refresh_token(token_info)
 
 

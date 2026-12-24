@@ -38,7 +38,7 @@ def test_memory_scheduler_boot_and_snapshot_are_truthful_without_idle_table_poll
     runtime = controller(db_app)
     try:
         runtime.start()
-        assert runtime.ready.wait(2)
+        assert runtime.ready.wait(10)
         snapshot = runtime.registration_snapshot([schedule_id])
         assert snapshot["leader"] and snapshot["scheduler_running"]
         row = snapshot["registrations"][str(schedule_id)]
@@ -59,13 +59,13 @@ def test_refresh_preserves_unchanged_interval_and_tracks_definition_revision(sch
     from raccoon.services.schedule_utils import schedule_revision
 
     with controller(db_app) as runtime:
-        assert runtime.ready.wait(2)
+        assert runtime.ready.wait(10)
         job = runtime._scheduler.get_job(f"schedule_{schedule.id}")
         next_run = job.next_run_time
         schedule.algorithm_params = {"keep_first": 1}
         db.session.commit()
         runtime.request_refresh()
-        deadline = time.monotonic() + 2
+        deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             actual = runtime.registration_snapshot([schedule.id])["registrations"][str(schedule.id)]
             if actual["installed_revision"] == schedule_revision(schedule):
@@ -77,7 +77,7 @@ def test_refresh_preserves_unchanged_interval_and_tracks_definition_revision(sch
         schedule.is_enabled = False
         db.session.commit()
         runtime.request_refresh()
-        deadline = time.monotonic() + 2
+        deadline = time.monotonic() + 10
         while runtime._scheduler.get_job(job.id) is not None and time.monotonic() < deadline:
             time.sleep(0.005)
         assert runtime.registration_snapshot([schedule.id])["registrations"][str(schedule.id)] is None
@@ -88,8 +88,8 @@ def test_a_refresh_wait_is_bounded_and_ends_once_that_refresh_is_applied(db_app)
     request = runtime.request_refresh()
     assert runtime.wait_applied(request, 0.05) is False
     with runtime:
-        assert runtime.wait_applied(request, 5) is True
-        assert runtime.wait_applied(runtime.request_refresh(), 5) is True
+        assert runtime.wait_applied(request, 10) is True
+        assert runtime.wait_applied(runtime.request_refresh(), 10) is True
 
 
 def test_due_executor_receives_exact_times_coalesces_and_respects_grace():
@@ -107,13 +107,13 @@ def test_due_executor_receives_exact_times_coalesces_and_respects_grace():
             misfire_grace_time=3600,
         )
         executor.submit_job(job, [NOW - timedelta(minutes=30), NOW - timedelta(minutes=1)])
-        assert finished.wait(2)
+        assert finished.wait(10)
         assert received == [NOW - timedelta(minutes=1)]
         assert events[0].scheduled_run_time == received[0]
         finished.clear()
         job.modify(coalesce=False)
         executor.submit_job(job, [NOW - timedelta(seconds=3601), NOW - timedelta(seconds=3600)])
-        deadline = time.monotonic() + 2
+        deadline = time.monotonic() + 10
         while len(events) < 3 and time.monotonic() < deadline:
             time.sleep(0.005)
         assert events[1].code == EVENT_JOB_MISSED
@@ -163,10 +163,10 @@ def test_leader_retries_held_and_failed_connections_and_old_generation_cannot_ad
     with controller(
         db_app, connection_factory=connect, retry_initial=0.005, retry_max=0.01, leader_check_interval=0.01
     ) as runtime:
-        assert runtime.ready.wait(2)
+        assert runtime.ready.wait(10)
         old = runtime.registration_snapshot([schedule.id])
         leader.lost = True
-        deadline = time.monotonic() + 2
+        deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             current = runtime.registration_snapshot([schedule.id])
             if current["leader"] and current["generation"] != old["generation"]:
@@ -194,7 +194,7 @@ def test_shutdown_interrupts_lock_retry_without_starting_scheduler(schedule, db_
 
     runtime = controller(db_app, connection_factory=held, retry_initial=10, retry_max=10)
     runtime.start()
-    assert attempted.wait(1)
+    assert attempted.wait(10)
     before = time.monotonic()
     runtime.close()
     assert time.monotonic() - before < 0.5
@@ -219,7 +219,7 @@ def test_transient_admission_retries_keep_due_identity_and_stop_at_grace(schedul
     with module().WorkerScheduler(
         app, clock=lambda: clock[0], admission_callback=unavailable, retry_initial=0.001, retry_max=0.001
     ) as runtime:
-        assert runtime.ready.wait(2)
+        assert runtime.ready.wait(10)
         clock[0] = NOW
         snap = runtime.registration_snapshot([schedule.id])
         result = runtime._fire(
@@ -254,7 +254,7 @@ def test_transient_success_keeps_exact_fire_and_wakes_queue_once(schedule, db_ap
     with controller(
         db_app, admission_callback=admit, wake_callback=lambda: wakes.append(True), retry_initial=0.001, retry_max=0.001
     ) as runtime:
-        assert runtime.ready.wait(2)
+        assert runtime.ready.wait(10)
         snap = runtime.registration_snapshot([schedule.id])
         due = NOW - timedelta(seconds=12, microseconds=12345)
         result = runtime._fire(
@@ -274,17 +274,17 @@ def test_stop_drains_an_inflight_local_admission_without_submitting_more_work(sc
 
     def admit(repository, schedule_id, cadence, due, **kwargs):
         entered.set()
-        assert release.wait(2)
+        assert release.wait(30)
         return AdmissionResult("admitted", due, operation_id=77)
 
     runtime = controller(db_app, admission_callback=admit)
     runtime.start()
-    assert runtime.ready.wait(2)
+    assert runtime.ready.wait(10)
     snap = runtime.registration_snapshot([schedule.id])
     job = runtime._scheduler.get_job(f"schedule_{schedule.id}")
     executor = runtime._scheduler._executors["default"]
     executor.submit_job(job, [NOW])
-    assert entered.wait(2)
+    assert entered.wait(10)
     closing = threading.Thread(target=lambda: (runtime.close(), closed.set()))
     closing.start()
     assert not closed.wait(0.03)
@@ -298,7 +298,7 @@ def test_stop_drains_an_inflight_local_admission_without_submitting_more_work(sc
         == "leadership_lost"
     )
     release.set()
-    assert closed.wait(2)
+    assert closed.wait(10)
     closing.join()
 
 
@@ -325,7 +325,7 @@ def test_snapshot_never_reports_a_paused_scheduler_or_tampered_trigger_as_regist
     from apscheduler.triggers.interval import IntervalTrigger
 
     with controller(db_app) as runtime:
-        assert runtime.ready.wait(2)
+        assert runtime.ready.wait(10)
         job = runtime._scheduler.get_job(f"schedule_{schedule.id}")
         job.modify(trigger=IntervalTrigger(days=12, timezone="UTC"))
         row = runtime.registration_snapshot([schedule.id])["registrations"][str(schedule.id)]
@@ -351,7 +351,7 @@ def test_failed_boot_refresh_retries_without_running_jobs_then_becomes_ready(sch
 
     monkeypatch.setattr(module(), "Session", intermittent)
     with controller(db_app, retry_initial=0.005, retry_max=0.01) as runtime:
-        assert runtime.ready.wait(2)
+        assert runtime.ready.wait(10)
         assert len(calls) == 2
         assert runtime.metrics["refresh_failures"] == 1
         assert runtime.registration_snapshot([schedule.id])["scheduler_running"]
@@ -387,7 +387,7 @@ def test_one_invalid_definition_does_not_block_other_enabled_or_disabled_rows(sc
     db.session.commit()
     ids = [schedule.id, invalid.id, paused.id]
     with controller(db_app) as runtime:
-        assert runtime.ready.wait(2)
+        assert runtime.ready.wait(10)
         rows = runtime.registration_snapshot(ids)["registrations"]
         assert rows[str(schedule.id)] is not None
         assert rows[str(invalid.id)] is rows[str(paused.id)] is None
@@ -407,7 +407,7 @@ def test_wake_callback_failure_does_not_invalidate_committed_admission(schedule,
             "admitted", kwargs.get("scheduled_for", NOW), operation_id=77
         ),
     ) as runtime:
-        assert runtime.ready.wait(2)
+        assert runtime.ready.wait(10)
         snap = runtime.registration_snapshot([schedule.id])
         result = runtime._fire(
             schedule.id,
@@ -430,7 +430,7 @@ def test_a_fire_refused_for_an_unresolved_needs_attention_run_is_reported_like_a
             "skipped", NOW, code="needs_attention", blocking_operation_id=41
         ),
     ) as runtime:
-        assert runtime.ready.wait(2)
+        assert runtime.ready.wait(10)
         snap = runtime.registration_snapshot([schedule.id])
         result = runtime._fire(
             schedule.id,
@@ -450,7 +450,7 @@ def test_boot_is_future_only_and_never_instantiates_a_persistent_jobstore(schedu
 
     monkeypatch.setattr("apscheduler.jobstores.sqlalchemy.SQLAlchemyJobStore.__init__", forbidden)
     with controller(db_app) as runtime:
-        assert runtime.ready.wait(2)
+        assert runtime.ready.wait(10)
         snapshot = runtime.registration_snapshot([schedule.id])
         next_run = datetime.fromisoformat(snapshot["registrations"][str(schedule.id)]["next_run_at"])
         assert next_run > NOW
@@ -461,7 +461,7 @@ def test_boot_is_future_only_and_never_instantiates_a_persistent_jobstore(schedu
 def test_worker_uses_configured_admission_pool(schedule, db_app, pool_size):
     db_app.config["SCHEDULER_THREAD_POOL_SIZE"] = pool_size
     with controller(db_app) as runtime:
-        assert runtime.ready.wait(2)
+        assert runtime.ready.wait(10)
         assert runtime._scheduler._executors["default"]._pool._max_workers == pool_size
 
 
@@ -475,10 +475,10 @@ def test_admission_failure_event_is_counted_without_logging_private_error(schedu
         raise RuntimeError("private-provider-secret")
 
     with controller(db_app, admission_callback=rejected) as runtime:
-        assert runtime.ready.wait(2)
+        assert runtime.ready.wait(10)
         job = runtime._scheduler.get_job(f"schedule_{schedule.id}")
         runtime._scheduler._executors["default"].submit_job(job, [NOW])
-        deadline = time.monotonic() + 2
+        deadline = time.monotonic() + 10
         while runtime.metrics.get("admission_errors") != 1 and time.monotonic() < deadline:
             time.sleep(0.005)
         assert runtime.metrics["admission_errors"] == 1

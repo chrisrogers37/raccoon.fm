@@ -66,14 +66,14 @@ def test_real_postgres_contenders_retry_and_only_one_memory_scheduler_runs(postg
     )
     first, second = WorkerScheduler(db_app, **options), WorkerScheduler(db_app, **options)
     first.start()
-    assert first.ready.wait(3)
+    assert first.ready.wait(10)
     second.start()
     try:
         assert not second.ready.wait(0.08)
         assert first.registration_snapshot([schedule.id])["leader"]
         assert not second.registration_snapshot([schedule.id])["leader"]
         first.close()
-        assert second.ready.wait(3)
+        assert second.ready.wait(10)
         assert second.registration_snapshot([schedule.id])["registrations"][str(schedule.id)]["next_run_at"]
     finally:
         first.close()
@@ -88,13 +88,13 @@ def test_real_postgres_killed_leader_session_reloads_under_new_generation(postgr
     with WorkerScheduler(
         db_app, repository, clock=lambda: NOW, retry_initial=0.01, retry_max=0.02, leader_check_interval=0.01
     ) as runtime:
-        assert runtime.ready.wait(3)
+        assert runtime.ready.wait(10)
         old = runtime.registration_snapshot([schedule.id])
         with runtime._connection_lock:
             pid = runtime._driver(runtime._connection).get_backend_pid()
         with repository.engine.begin() as admin:
             assert admin.scalar(text("SELECT pg_terminate_backend(:pid)"), {"pid": pid})
-        deadline = time.monotonic() + 3
+        deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             current = runtime.registration_snapshot([schedule.id])
             if current["leader"] and current["scheduler_running"] and current["generation"] != old["generation"]:

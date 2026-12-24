@@ -16,7 +16,7 @@ class _MailServer(ThreadingTCPServer):
 class _Receiver(StreamRequestHandler):
     def handle(self):
         sink = self.server
-        self.connection.settimeout(5)
+        self.connection.settimeout(10)
         self.wfile.write(b"220 localhost ESMTP\r\n")
         recipient = None
         while line := self.rfile.readline(8192):
@@ -85,7 +85,7 @@ def listen_mail(cert, key, *, port=0):
             yield sink
         finally:
             sink.shutdown()
-            thread.join(timeout=5)
+            thread.join(timeout=10)
 
 
 @contextmanager

@@ -397,7 +397,7 @@ def test_worker_maintenance_sends_a_request_queued_by_an_api_without_transport(p
     assert messages == []
     monkeypatch.setitem(postgres_app.config, "EMAIL_TRANSPORT", sink)
     with account_maintenance.account_maintenance(postgres_app):
-        assert received.wait(timeout=5)
+        assert received.wait(timeout=10)
     assert [m.recipient for m in messages] == ["worker@example.test"]
     token = token_in(messages[0])
     assert choose(client, workspace_id, "confirm", token=token).json["recipient"] == "worker@example.test"

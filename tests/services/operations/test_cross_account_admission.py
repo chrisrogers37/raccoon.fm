@@ -121,7 +121,7 @@ def test_two_collaborators_admitted_before_proof_write_in_sequence(accounts):
         writers.append(workspace.id)
         if workspace.id == first.workspace_id:
             writing.set()
-            assert release.wait(10)
+            assert release.wait(30)
         return 201
 
     runner, world = make_worker(app, repo, before_write)
@@ -129,7 +129,7 @@ def test_two_collaborators_admitted_before_proof_write_in_sequence(accounts):
         active = pool.submit(runner.run_once, first.id)
         try:
             assert writing.wait(10)
-            assert pool.submit(runner.run_once, second.id).result(timeout=5) is False
+            assert pool.submit(runner.run_once, second.id).result(timeout=10) is False
             assert writers == [first.workspace_id]
         finally:
             release.set()

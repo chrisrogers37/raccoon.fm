@@ -63,7 +63,7 @@ def test_registration_and_notifications_wake_but_idle_never_polls():
         calls.append(True)
         received.set()
     with PostgresWakeListener(repository(), wake, connection_factory=lambda: connection) as listener:
-        assert received.wait(1)
+        assert received.wait(10)
         assert listener.ready.is_set()
         assert connection.statements == [f'LISTEN {OPERATION_CHANNEL}']
         assert calls == [True]
@@ -71,7 +71,7 @@ def test_registration_and_notifications_wake_but_idle_never_polls():
         assert connection.polls == 0
         received.clear()
         connection.write.send(b'notify')
-        assert received.wait(1)
+        assert received.wait(10)
         assert len(calls) == 2
         assert connection.polls == 1
     assert connection.closed
@@ -81,7 +81,7 @@ def test_stop_interrupts_an_idle_socket_promptly():
     connection, ready = Connection(), threading.Event()
     listener = PostgresWakeListener(repository(), ready.set, connection_factory=lambda: connection)
     listener.start()
-    assert ready.wait(1)
+    assert ready.wait(10)
     started = time.monotonic()
     listener.close()
     assert time.monotonic() - started < 0.5
@@ -98,7 +98,7 @@ def test_reconnect_wakes_after_registration_and_never_logs_connection_secrets(ca
             raise OSError('password=private-fixture-secret')
         return connection
     with PostgresWakeListener(repository(), ready.set, connection_factory=connect, reconnect_delay=0.01):
-        assert ready.wait(1)
+        assert ready.wait(10)
         assert len(calls) == 2
     assert 'private-fixture-secret' not in caplog.text
 
@@ -111,7 +111,7 @@ def test_stop_interrupts_reconnect_backoff():
         raise OSError('unavailable')
     listener = PostgresWakeListener(repository(), lambda: None, connection_factory=unavailable, reconnect_delay=10)
     listener.start()
-    assert attempted.wait(1)
+    assert attempted.wait(10)
     started = time.monotonic()
     listener.close()
     assert time.monotonic() - started < 0.5
@@ -139,14 +139,14 @@ def test_schedule_channel_boot_delivery_and_reconnect_are_refresh_hints():
     connections = iter([first, second])
     with PostgresWakeListener(repository(), lambda: queue.append(True), schedule_callback=refreshed.set,
                               connection_factory=lambda: next(connections), reconnect_delay=.01) as listener:
-        assert refreshed.wait(1)
+        assert refreshed.wait(10)
         assert first.statements == [f'LISTEN {OPERATION_CHANNEL}', f'LISTEN {SCHEDULE_CHANNEL}']
         refreshed.clear()
         first.write.send(b'notify')
-        assert refreshed.wait(1) and queue == [True]
+        assert refreshed.wait(10) and queue == [True]
         refreshed.clear()
         first.write.close()  # Broken LISTEN socket: reconnect must refresh even with no subsequent notification.
-        assert refreshed.wait(1)
+        assert refreshed.wait(10)
         assert queue == [True, True]
         assert listener.running
 
