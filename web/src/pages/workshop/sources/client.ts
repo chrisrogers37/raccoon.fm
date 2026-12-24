@@ -12,6 +12,7 @@ import {
   trackURI as uri,
 } from "../../../api/guards.ts";
 import type { CountRange } from "../../../api/guards.ts";
+import { labels } from "../../routines/model.ts";
 import { playlistId, sourceResult, taskPath } from "./model.ts";
 import type {
   ArchivePair,
@@ -75,6 +76,9 @@ export function createSourcesClient(api: ApiClient, target: string) {
       );
     return v as unknown as RaidLink;
   }
+  const lastSourceRoutine = (v: unknown): v is RaidStatus["last_source_routine"] =>
+    v === null ||
+    (record(v) && positive(v.id) && typeof v.job_type === "string" && Object.hasOwn(labels, v.job_type));
   const write = (path: string, method: string, json?: unknown) =>
     completed(base + path, { method, ...(json === undefined ? {} : { json }) });
   return {
@@ -104,7 +108,9 @@ export function createSourcesClient(api: ApiClient, target: string) {
       )
         return invalid("The source status is incomplete.");
       const raid = v.raid_count_range,
-        drip = v.drip_count_range;
+        drip = v.drip_count_range,
+        routine = v.last_source_routine ?? null;
+      if (!lastSourceRoutine(routine)) return invalid("The source status is incomplete.");
       const sources = v.sources.map((s) => {
         if (
           !record(s) ||
@@ -131,6 +137,7 @@ export function createSourcesClient(api: ApiClient, target: string) {
       return {
         sources,
         raid_link: link(v.raid_link, drip),
+        last_source_routine: routine,
         source_count: v.source_count,
         max_sources: v.max_sources,
         raid_count_range: raid,

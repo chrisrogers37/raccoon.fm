@@ -2017,7 +2017,10 @@ export function createSourcesController(
   }
   async function deleteRoutine(row: RoutineRow) {
     if (!c.permission("routine", String(row.schedule_id)).allowed) return false;
-    return local(() => routineClient.remove(row), loadRoutines);
+    return local(() => routineClient.remove(row), async () => {
+      // The status names the routine that goes with the last source.
+      await Promise.all([loadRoutines(), loadStatus()]);
+    });
   }
   async function prepareRun(
     kind: "raid" | "drip" | "raid_and_drip" | "schedule",

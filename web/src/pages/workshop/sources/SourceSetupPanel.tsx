@@ -5,6 +5,7 @@ import { useConfirm } from "../../../components/tasks/ConfirmDialog";
 import type { WorkshopToolContext } from "../workspace";
 import { inRange } from "../../../api/guards";
 import type { CountRange } from "../../../api/guards";
+import { unwatchMessage } from "./model";
 import type { UpstreamSource } from "./types";
 import {
   ActionReceipt,
@@ -308,7 +309,7 @@ export function SourceSetupPanel(context: WorkshopToolContext) {
                 if (
                   await confirm.confirm({
                     title: "Unwatch this source?",
-                    message: `Unwatch ${source.source_name ?? source.search_query ?? source.source_playlist_id} (#${source.id}). Shared routines may change; existing inbox tracks remain.`,
+                    message: unwatchMessage(source, status.last_source_routine),
                     confirmLabel: "Unwatch source",
                     danger: true,
                   })
