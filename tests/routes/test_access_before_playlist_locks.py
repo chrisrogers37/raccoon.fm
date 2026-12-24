@@ -114,7 +114,7 @@ ANSWERS = {
     ("setup_save", "gone"): (404, "playlist_not_found", "That playlist doesn't exist or was deleted."),
     ("setup_save", "not_yours"): (403, "access_denied", "You can only set up your own or collaborative playlists."),
     ("activation", "gone"): (404, "playlist_not_found", "That playlist doesn't exist or was deleted."),
-    ("activation", "not_yours"): (403, "access_denied", "You can only set up your own or collaborative playlists."),
+    ("activation", "not_yours"): (403, "access_denied", "You can only set up routines on playlists you can edit."),
     ("current_state", "not_an_editor"): (403, "forbidden", "Spotify refused access to this playlist."),
     **{(name, reason): (403, "forbidden", message) for name in ("dated_pin", "copy_pin", "current_state")
        for reason, message in (("gone", GONE), ("not_yours", NOT_YOURS))},

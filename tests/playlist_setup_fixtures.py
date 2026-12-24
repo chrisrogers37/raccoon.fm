@@ -28,7 +28,7 @@ PLAYLISTS = {
     "col2": {"name": "Collection Two"},
     "arc1": {"name": "Archive One"},
     "arc2": {"name": "Archive Two"},
-    "collab": {"name": "Shared Collab", "owner": "friend", "collaborative": True},
+    "collab": {"name": "Shared Collab", "owner": "friend", "collaborative": True, "collaborators": ("user123",)},
     "foreign": {"name": "Not Mine", "owner": "stranger"},
 }
 # Every path that creates, syncs, enables, disables or deletes a scheduled job.
