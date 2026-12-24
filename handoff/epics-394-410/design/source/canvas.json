@@ -1,0 +1,126 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-24T03:07:19.022Z"
+ },
+ "title": "Workshop picker and Playlist tools designs",
+ "launch": {
+  "view": "canvas",
+  "page": "picker"
+ },
+ "pages": [
+  {
+   "id": "picker",
+   "name": "Picker (issue 399)"
+  },
+  {
+   "id": "tools",
+   "name": "Playlist tools (issue 402)"
+  }
+ ],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1440,
+   "h": 1130,
+   "title": "Picker, desktop",
+   "page": "picker"
+  },
+  "PickerPhone.dc.html": {
+   "x": 1520,
+   "y": 0,
+   "w": 390,
+   "h": 1680,
+   "title": "Picker, phone",
+   "page": "picker"
+  },
+  "PickerSearchPhone.dc.html": {
+   "x": 1990,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "While searching, phone",
+   "page": "picker"
+  },
+  "PickerStalePhone.dc.html": {
+   "x": 2460,
+   "y": 0,
+   "w": 390,
+   "h": 1060,
+   "title": "Status can’t be checked, phone",
+   "page": "picker"
+  },
+  "SwitchPlaylist.dc.html": {
+   "x": 0,
+   "y": 1250,
+   "w": 1440,
+   "h": 1000,
+   "title": "Switch playlist, desktop",
+   "page": "picker"
+  },
+  "ToolsDesktop.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1440,
+   "h": 1480,
+   "title": "Playlist tools, desktop",
+   "page": "tools"
+  },
+  "ToolsPhone.dc.html": {
+   "x": 1520,
+   "y": 0,
+   "w": 390,
+   "h": 1430,
+   "title": "Playlist tools, phone",
+   "page": "tools"
+  },
+  "ToolOpenPhone.dc.html": {
+   "x": 1990,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "One tool open, phone",
+   "page": "tools"
+  },
+  "ToolClosedPhone.dc.html": {
+   "x": 2460,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "After closing, phone",
+   "page": "tools"
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "PickerPhone.dc.html",
+  "PickerSearchPhone.dc.html",
+  "PickerStalePhone.dc.html",
+  "SwitchPlaylist.dc.html",
+  "ToolsDesktop.dc.html",
+  "ToolsPhone.dc.html",
+  "ToolOpenPhone.dc.html",
+  "ToolClosedPhone.dc.html"
+ ],
+ "notes": {
+  "t1": {
+   "x": 0,
+   "y": -320,
+   "text": "Find a playlist or carry on with unfinished work",
+   "kind": "title1",
+   "maxW": 2850,
+   "page": "picker"
+  },
+  "t2": {
+   "x": 0,
+   "y": -320,
+   "text": "Playlist tools grouped by what you want to do",
+   "kind": "title1",
+   "maxW": 2850,
+   "page": "tools"
+  }
+ },
+ "designSystems": []
+}
