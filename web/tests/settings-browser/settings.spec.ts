@@ -1860,6 +1860,17 @@ test("a restored page shows no account details until the session is read again",
   await expect(page).toHaveTitle("Sign in to continue · raccoon.fm");
 });
 
+test("a restored page keeps no message for screen readers", async ({ page }) => {
+  await setup(page);
+  const live = page.locator("[aria-live] > span");
+  await limit(page).fill("17");
+  await page.getByRole("button", { name: "Save settings", exact: true }).click();
+  await expect(live.filter({ hasText: /./ })).toHaveCount(1);
+  await heldSession(page);
+  await pageHidden(page);
+  await expect(live).toHaveText(["", ""]);
+});
+
 test("a restored page stays hidden when the session cannot be read, then returns with its unsaved edit", async ({ page }) => {
   await setup(page);
   await limit(page).fill("17");

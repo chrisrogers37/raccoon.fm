@@ -11,6 +11,7 @@ import {
 import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { Link, useLocation } from "react-router";
+import { useAnnouncer } from "../a11y/Announcer";
 import type { ApiClient } from "../api/client";
 import type { AuthNotice } from "../api/contracts";
 import type { SessionState, SessionStore } from "./session-store";
@@ -85,11 +86,16 @@ function useRestoreCheck(session: SessionStore) {
   const ticket = useRef(0);
   // What hiding the page disturbs: the reader's place, and a title that may name a playlist.
   const before = useRef<{ scroll: number; title: string } | null>(null);
+  const announce = useAnnouncer(), hides = useRef(0);
   const hide = useCallback(() => {
+    // The last message to screen readers stays on the page, and can name a playlist.
+    const id = `hidden-page-${++hides.current}`;
+    announce("", `${id}-polite`);
+    announce("", `${id}-assertive`, "assertive");
     before.current ??= { scroll: window.scrollY, title: document.title };
     document.title = "raccoon.fm";
     setState("checking");
-  }, []);
+  }, [announce]);
   const check = useCallback(async () => {
     const current = ++ticket.current;
     hide();
