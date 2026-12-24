@@ -73,8 +73,10 @@ arrange their own wake; there is no idle database polling loop. SIGTERM stops
 new claims and allows the active command to settle.
 
 Before another prepared track batch, one small uncached request compares the
-playlist's snapshot, number of tracks and frozen metadata. A mismatch requires
-a full read. Initial, recovered and final reconciliation read complete
+playlist's snapshot, number of tracks and frozen metadata. Before a move of
+single tracks, one read of the list and its dates takes its place. A mismatch
+requires a full read, which means two reads that agree.
+Initial, recovered and final reconciliation read complete
 contents, with one exception: when nothing is left to write and a routine's
 journal holds the proof of a complete read, the same small request is enough
 ([when a playlist is read completely](../guides/playlist-worker-recovery.md#when-is-a-playlist-read-completely)).

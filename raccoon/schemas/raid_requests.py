@@ -39,6 +39,7 @@ class AddRaidUrlRequest(BaseModel):
     auto_schedule: bool = True
     schedule_value: str = "daily"
     schedule_time: Optional[str] = None
+    target_playlist_name: Optional[str] = Field(default=None, max_length=255)
 
     @field_validator("url")
     @classmethod

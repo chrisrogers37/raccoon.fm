@@ -244,3 +244,15 @@ def test_a_broken_app_stays_paused_through_its_fix_until_a_connect_succeeds(
 
     assert health(app) == ("ok", None)
     assert next_fire(app, daily_schedule) == "admitted"
+
+
+def test_a_reconnect_with_an_account_that_is_not_on_the_apps_list_leaves_the_schedules_running(
+    auth_client, public_origin, daily_schedule
+):
+    app = auth_client.application
+
+    refused = spotify_callback(auth_client, failure=SpotifyUserNotAllowed("not registered"))
+
+    assert refused.headers["Location"] == "/setup/4"
+    assert health(app) == ("ok", None)
+    assert next_fire(app, daily_schedule) == "admitted"

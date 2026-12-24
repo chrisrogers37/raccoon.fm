@@ -23,6 +23,7 @@ from raccoon.services.upstream_source_service import (
     UpstreamSourceNotFoundError,
     UpstreamSourceService,
 )
+from tests.playlist_setup_fixtures import TARGET, add_routine, add_source
 from tests.workspaces import saved_workspace, workspace_of
 
 # An id no workspace in these tests has.
@@ -249,6 +250,65 @@ class TestUnwatchPlaylist:
         assert "source2" in schedule.source_playlist_ids
         assert "source1" not in schedule.source_playlist_ids
 
+    @pytest.mark.parametrize(("job_type", "enabled"), [
+        (JobType.RAID, True), (JobType.RAID_AND_SHUFFLE, True), (JobType.RAID_AND_DRIP, False),
+    ])
+    def test_unwatching_one_of_three_sources_leaves_the_routine_as_it_was(self, workspace, job_type, enabled):
+        gone = add_source(workspace, "source1")
+        add_source(workspace, "source2")
+        add_source(workspace, query="new instrumental")
+        # A routine saved on its page lists no source of its own, because it reads every saved one.
+        before = add_routine(workspace, job_type, [], enabled=enabled, kind="cron", value="0 9 * * *").to_dict()
+
+        RaidSyncService.unwatch_playlist(workspace.id, gone.id, TARGET)
+
+        db.session.expire_all()
+        routine = db.session.get(Schedule, before["id"])
+        assert routine is not None and routine.to_dict() == before
+        assert {source.source_playlist_id for source in UpstreamSource.query} == {"source2", None}
+
+    def test_unwatching_a_listed_source_changes_nothing_but_the_list(self, workspace):
+        gone = add_source(workspace, "source1")
+        add_source(workspace, "source2")
+        before = add_routine(workspace, JobType.RAID, ["source1"], enabled=False).to_dict()
+
+        RaidSyncService.unwatch_playlist(workspace.id, gone.id, TARGET)
+
+        db.session.expire_all()
+        after = db.session.get(Schedule, before["id"]).to_dict()
+        assert after == {**before, "source_playlist_ids": [], "updated_at": after["updated_at"]}
+
+    @pytest.mark.parametrize(("others", "listed", "goes"), [
+        ([], [], True),
+        ([], ["source1"], True),
+        ([], ["source1", "its-own"], False),
+        (["source2"], [], False),
+        (["source2"], ["source1"], False),
+    ])
+    def test_the_status_names_the_routine_exactly_when_unwatching_deletes_it(self, workspace, others, listed, goes):
+        source = add_source(workspace, "source1")
+        for playlist_id in others:
+            add_source(workspace, playlist_id)
+        routine_id = add_routine(workspace, JobType.RAID_AND_SHUFFLE, listed).id
+
+        named = RaidSyncService.get_raid_status(workspace.id, TARGET)["last_source_routine"]
+        RaidSyncService.unwatch_playlist(workspace.id, source.id, TARGET)
+
+        db.session.expire_all()
+        assert named == ({"id": routine_id, "job_type": "raid_and_shuffle"} if goes else None)
+        assert (db.session.get(Schedule, routine_id) is None) is goes
+
+    def test_with_two_collect_routines_the_named_one_is_the_one_that_goes(self, workspace):
+        source = add_source(workspace, "source1")
+        first = add_routine(workspace, JobType.RAID_AND_SHUFFLE, []).id
+        second = add_routine(workspace, JobType.RAID, []).id
+
+        named = RaidSyncService.get_raid_status(workspace.id, TARGET)["last_source_routine"]
+        RaidSyncService.unwatch_playlist(workspace.id, source.id, TARGET)
+
+        assert named["id"] == first
+        assert [routine.id for routine in Schedule.query] == [second]
+
 
 # =============================================================================
 # Get Raid Status
@@ -283,6 +343,7 @@ class TestGetRaidStatus:
         )
         assert status["source_count"] == 0
         assert status["has_schedule"] is False
+        assert status["last_source_routine"] is None
         assert status["sources"] == []
         assert status["raid_count_range"] == list(RAID_COUNT_RANGE)
         assert status["drip_count_range"] == list(DRIP_COUNT_RANGE)
@@ -294,6 +355,7 @@ class TestGetRaidStatus:
             )
             assert status["source_count"] == 0
             assert status["has_schedule"] is False
+            assert status["last_source_routine"] is None
             assert status["raid_count_range"] == list(RAID_COUNT_RANGE)
             assert status["drip_count_range"] == list(DRIP_COUNT_RANGE)
 

@@ -55,8 +55,8 @@ def commit_failure(exception_class: Type[Exception], operation_name: str) -> Exc
     """
     Build the exception for a failed commit, marked as one.
 
-    The text names only the operation. The driver's message (SQL, bound
-    values, host and port) stays in the log and the ``__cause__`` chain, so
+    The text names only the operation. The driver's message (SQL, host and
+    port) stays in the log and the ``__cause__`` chain, so
     nothing that echoes ``str(error)`` can pass it to a client. Routes tell
     a failed commit from the same class's deliberate messages with
     ``is_commit_failure``.

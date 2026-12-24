@@ -10,6 +10,7 @@ export function createSessionStore(
   let pending: Promise<void> | undefined;
   let revalidating: Promise<SessionContext | null> | undefined;
   let generation = 0;
+  let published = 0;
   const listeners = new Set<() => void>();
   const update = (value: SessionState) => {
     state = value;
@@ -37,9 +38,26 @@ export function createSessionStore(
     const started = ++generation;
     return fetchSession(signal).then((session) => {
       if (started !== generation || signal?.aborted || !isCurrent()) return null;
+      published = started;
       update({ status: "ready", session });
       return session;
     });
+  }
+  /** Reads again without passing through pending, so mounted pages keep their state.
+   * A newer read cancels this one only once that read has answered. Rejects when
+   * neither has, leaving the last session in place. */
+  async function reread(): Promise<void> {
+    if (pending) await pending;
+    revalidating = undefined;
+    const started = ++generation;
+    try {
+      const session = await fetchSession();
+      if (published >= started) return;
+      published = started;
+      update({ status: "ready", session });
+    } catch (error) {
+      if (published < started) throw error;
+    }
   }
   function revalidateOrThrow(): Promise<SessionContext | null> {
     if (pending)
@@ -64,6 +82,7 @@ export function createSessionStore(
       };
     },
     load,
+    reread,
     refresh: () => {
       generation++;
       revalidating = undefined;

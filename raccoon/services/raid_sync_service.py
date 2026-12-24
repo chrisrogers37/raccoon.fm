@@ -147,7 +147,10 @@ class RaidSyncService:
         workspace=None,
     ):
         """
-        Remove a source and update/delete the raid schedule.
+        Remove a source.
+
+        The raid schedule is deleted only if this leaves it nothing to
+        read. Otherwise its own list loses the source, if it is there.
         """
         from raccoon.services.scheduler_service import (
             SchedulerService,
@@ -164,6 +167,9 @@ class RaidSyncService:
                 source_id, workspace_id, target_playlist_id
             )
             source_playlist_id = source.source_playlist_id
+            sources = UpstreamSourceService.list_sources(
+                workspace_id, target_playlist_id
+            )
 
             # Delete the upstream source
             UpstreamSourceService.delete_source(
@@ -180,24 +186,21 @@ class RaidSyncService:
             schedule = RaidSyncService._find_raid_schedule(
                 workspace.id, target_playlist_id
             )
-            if schedule:
-                current_ids = schedule.source_playlist_ids or []
-                remaining = [
-                    sid for sid in current_ids
-                    if sid != source_playlist_id
-                ]
-                if not remaining:
-                    # delete_schedule removes the APScheduler job after the DB
-                    # delete commits.
-                    SchedulerService.delete_schedule(
-                        schedule.id, workspace.id
-                    )
-                else:
-                    SchedulerService.update_schedule(
-                        schedule.id,
-                        workspace.id,
-                        source_playlist_ids=remaining,
-                    )
+            if RaidSyncService._last_source_routine(schedule, sources):
+                # delete_schedule removes the APScheduler job after the DB
+                # delete commits.
+                SchedulerService.delete_schedule(
+                    schedule.id, workspace.id
+                )
+            elif schedule and source_playlist_id in (schedule.source_playlist_ids or []):
+                SchedulerService.update_schedule(
+                    schedule.id,
+                    workspace.id,
+                    source_playlist_ids=[
+                        sid for sid in schedule.source_playlist_ids
+                        if sid != source_playlist_id
+                    ],
+                )
             else:
                 db.session.commit()
 
@@ -227,6 +230,7 @@ class RaidSyncService:
             return {
                 "sources": [],
                 "schedule": None,
+                "last_source_routine": None,
                 "raid_link": None,
                 "drip_schedule": None,
                 "source_count": 0,
@@ -251,11 +255,19 @@ class RaidSyncService:
         drip_schedule = RaidSyncService._find_drip_schedule(
             workspace.id, target_playlist_id
         )
+        last_source_routine = RaidSyncService._last_source_routine(
+            schedule, sources
+        )
 
         return {
             "sources": [s.to_dict() for s in sources],
             "schedule": (
                 schedule.to_dict() if schedule else None
+            ),
+            # The routine that unwatching the only source also deletes.
+            "last_source_routine": (
+                {"id": last_source_routine.id, "job_type": last_source_routine.job_type}
+                if last_source_routine else None
             ),
             "raid_link": (
                 raid_link.to_dict()
@@ -284,8 +296,19 @@ class RaidSyncService:
         }
 
     @staticmethod
+    def _last_source_routine(schedule, sources):
+        """The raid schedule, if the only saved source is all it reads, else None.
+
+        A raid schedule reads every saved source and the playlists on its own list.
+        """
+        if schedule is None or len(sources) != 1:
+            return None
+        own = set(schedule.source_playlist_ids or [])
+        return schedule if own <= {sources[0].source_playlist_id} else None
+
+    @staticmethod
     def _find_raid_schedule(workspace_id, target_playlist_id):
-        """Find a raid schedule for workspace + target playlist."""
+        """Find the oldest raid schedule for workspace + target playlist."""
         return Schedule.query.filter(
             Schedule.workspace_id == workspace_id,
             Schedule.target_playlist_id == target_playlist_id,
@@ -294,7 +317,7 @@ class RaidSyncService:
                 JobType.RAID_AND_SHUFFLE,
                 JobType.RAID_AND_DRIP,
             ]),
-        ).first()
+        ).order_by(Schedule.id).first()
 
     @staticmethod
     def _find_drip_schedule(workspace_id, target_playlist_id):

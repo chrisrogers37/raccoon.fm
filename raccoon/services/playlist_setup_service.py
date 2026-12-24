@@ -561,15 +561,18 @@ def _read_refusal(error):
     return refusal("spotify_unavailable", 502, "Spotify could not be reached. Nothing was changed.", retryable=True)
 
 
-def _editable_name(playlists, workspace, playlist_id, *, missing, not_editable):
+def _editable_name(playlists, workspace, playlist_id, *, missing, not_editable, prove_editor=False):
     """The playlist's fresh name when the user can edit it, from one lean read.
 
+    ``prove_editor`` adds the item read of ``validate_user_can_edit``.
     Raises PlaylistNotFoundError(missing) when Spotify does not have it and
     PlaylistAccessError(not_editable) when the user cannot edit it or Spotify
     refuses it. Any other failure propagates.
     """
     try:
-        metadata = playlists.validate_user_can_edit(playlist_id, workspace.spotify_connection.spotify_id, lean=True)
+        metadata = playlists.validate_user_can_edit(
+            playlist_id, workspace.spotify_connection.spotify_id, lean=True, prove_editor=prove_editor,
+        )
     except PlaylistAccessError as error:
         if failure := spotify_failure_of(error):
             raise failure
@@ -579,12 +582,13 @@ def _editable_name(playlists, workspace, playlist_id, *, missing, not_editable):
     return _name(metadata.get("name") if isinstance(metadata, dict) else None, playlist_id)
 
 
-def _target_name(api, workspace, target_id):
+def _target_name(api, workspace, target_id, *, prove_editor=False):
     """The target's fresh name. Raises PlaylistNotFoundError or PlaylistAccessError unless the user can edit it."""
     if not is_playlist_id(target_id):
         raise PlaylistNotFoundError(TARGET_NOT_FOUND)
     return _editable_name(
-        PlaylistService(api), workspace, target_id, missing=TARGET_NOT_FOUND, not_editable=TARGET_NOT_EDITABLE
+        PlaylistService(api), workspace, target_id, missing=TARGET_NOT_FOUND, not_editable=TARGET_NOT_EDITABLE,
+        prove_editor=prove_editor,
     )
 
 
@@ -1177,14 +1181,14 @@ class PlaylistSetupService:
         return context
 
     @staticmethod
-    def check_target(workspace, target_id, api):
-        """Raise PlaylistNotFoundError or PlaylistAccessError for a target the user cannot edit, from one read."""
-        _target_name(api, workspace, target_id)
+    def check_target(workspace, target_id, api, *, prove_editor=False):
+        """Raise PlaylistNotFoundError or PlaylistAccessError for a target the user cannot edit."""
+        _target_name(api, workspace, target_id, prove_editor=prove_editor)
 
     @staticmethod
-    def get_context_and_state(workspace, target_id, api):
+    def get_context_and_state(workspace, target_id, api, *, prove_editor=False):
         """Return setup context and its exact source rows from one validated read."""
-        target_name = _target_name(api, workspace, target_id)
+        target_name = _target_name(api, workspace, target_id, prove_editor=prove_editor)
         state = read_state(workspace.id, target_id)
         return _context(state, target_name), state
 

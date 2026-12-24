@@ -110,6 +110,55 @@ class TestPlaylistServiceLeanEditability:
         assert error.value.__cause__ is cause
 
 
+class TestPlaylistServiceEditorProof:
+    """validate_user_can_edit(prove_editor=True): a collaborative mark needs an item read to back it."""
+
+    @staticmethod
+    def api(owner="bob", items=None, error=None):
+        from unittest.mock import Mock
+
+        from raccoon.spotify.api import SpotifyAPI
+
+        api = Mock(spec=SpotifyAPI)
+        api.get_playlist_summary.return_value = {
+            "id": "p1", "name": "Shared", "owner": {"id": owner}, "collaborative": True,
+        }
+        api.get_playlist_items_raw.return_value = items
+        api.get_playlist_items_raw.side_effect = error
+        return api
+
+    @staticmethod
+    def check(api):
+        return PlaylistService(api).validate_user_can_edit("p1", "alice", lean=True, prove_editor=True)
+
+    def test_the_owner_needs_no_further_read(self):
+        api = self.api(owner="alice")
+        assert self.check(api)["id"] == "p1"
+        api.get_playlist_items_raw.assert_not_called()
+
+    @pytest.mark.parametrize("total", [0, 40])
+    def test_an_editor_can_read_the_items(self, total):
+        api = self.api(items={"total": total})
+        assert self.check(api)["id"] == "p1"
+        api.get_playlist_items_raw.assert_called_once_with("p1", fields="total", limit=1)
+
+    @pytest.mark.parametrize("failure", ["SpotifyNotFoundError", "SpotifyForbiddenError"])
+    def test_an_account_that_cannot_read_the_items_is_refused(self, failure):
+        from raccoon.spotify import exceptions
+
+        cause = getattr(exceptions, failure)("API error")
+        with pytest.raises(PlaylistAccessError, match="permission") as error:
+            self.check(self.api(error=cause))
+        assert error.value.__cause__ is cause
+
+    @pytest.mark.parametrize("items", [None, {}, {"total": None}, {"total": True}, {"total": -1}])
+    def test_an_answer_without_a_count_proves_nothing(self, items):
+        from raccoon.spotify.exceptions import SpotifyAPIError
+
+        with pytest.raises(SpotifyAPIError, match="could not confirm"):
+            self.check(self.api(items=items))
+
+
 class TestPlaylistServiceInit:
     """Tests for PlaylistService initialization."""
 

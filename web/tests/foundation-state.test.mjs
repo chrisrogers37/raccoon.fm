@@ -149,3 +149,34 @@ test("task scroll restoration is explicit, actor scoped, and absent for ordinary
   view.scroll = 0;
   assert.equal(cache.read("alice:playlist:history").scroll, 431);
 });
+
+test("rereading keeps the session ready, publishes the new answer and leaves it alone on failure", async () => {
+  const { createSessionStore } = await import("../src/auth/session-store.ts");
+  const reads = [];
+  const store = createSessionStore(() => new Promise((resolve, reject) => reads.push({ resolve, reject })));
+  const loading = store.load();
+  reads[0].resolve({ signed_in: true });
+  await loading;
+  const states = [];
+  store.subscribe(() => states.push(store.getSnapshot().status));
+
+  const failed = store.reread();
+  reads[1].reject(new Error("offline"));
+  await assert.rejects(failed, /offline/);
+  assert.equal(store.getSnapshot().session.signed_in, true);
+
+  // A later read still in flight does not discard this answer.
+  const reread = store.reread();
+  const later = store.revalidate();
+  reads[2].resolve({ signed_in: false });
+  await reread;
+  assert.equal(store.getSnapshot().session.signed_in, false);
+  reads[3].resolve({ signed_in: false });
+  await later;
+  assert.deepEqual([...new Set(states)], ["ready"]);
+});
+
+test("the startup order sweep is silent where browser storage is missing", async () => {
+  const { sweepStoredOrders } = await import("../src/pages/workshop/core/checkpoint-store.ts");
+  assert.equal(await sweepStoredOrders(), undefined);
+});

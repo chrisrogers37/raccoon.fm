@@ -5,7 +5,11 @@ import { Button, Field, Input, Toggle } from "../../../components/ui/controls";
 import { useConfirm } from "../../../components/tasks/ConfirmDialog";
 import { useTasks } from "../../../components/tasks/TaskPanel";
 import type { WorkshopToolContext } from "../workspace";
-import { PendingFindChoices, useSelectedFindsReview } from "./SelectedFinds";
+import {
+  PendingFindChoices,
+  dismissalConfirmation,
+  useSelectedFindsReview,
+} from "./SelectedFinds";
 import { SourceSetupPanel } from "./SourceSetupPanel";
 import {
   SourceActor,
@@ -32,7 +36,11 @@ export function InboxPanel(context: WorkshopToolContext) {
     reviewed = staged || awaitingUpdate,
     showActionHelp = !reviewed || pending.length > 0,
     selection = state.pendingSelection,
-    selectedCount = selection?.length ?? 0,
+    // A find that is being dismissed leaves the list before its check is dropped.
+    checked =
+      selection?.filter((row) => pending.some((find) => find.id === row.id)) ??
+      null,
+    selectedCount = checked?.length ?? 0,
     link = state.status.value?.raid_link,
     drip = state.status.value?.drip_count_range,
     canDraft = c.permission("draft"),
@@ -72,6 +80,14 @@ export function InboxPanel(context: WorkshopToolContext) {
       rowReturn.fallback.current?.focus();
     }
   };
+  const dismissChecked = async () => {
+    const review = t.reviewDismissal();
+    if (review && (await confirm.confirm(dismissalConfirmation(review)))) {
+      void t.dismissSelection(review);
+      // The dialog returns focus to its trigger on the next frame; move on after that.
+      requestAnimationFrame(() => rowReturn.fallback.current?.focus());
+    }
+  };
   return (
     <div className="sh-sources-stack">
       <SourceFeedback controller={c} />
@@ -101,6 +117,8 @@ export function InboxPanel(context: WorkshopToolContext) {
               " Workshop hasn’t confirmed the Inbox update. See Saved source work below."}
             {!selection && showActionHelp &&
               " Dismiss now confirms inbox removal first, then attempts cleanup of its captured collection."}
+            {selection && showActionHelp &&
+              " Dismissed finds leave the Inbox as soon as you confirm."}
           </p>
         </div>
         {state.missingPending.length > 0 && (
@@ -184,6 +202,15 @@ export function InboxPanel(context: WorkshopToolContext) {
                 >
                   Review {selectedCount} {selectedCount === 1 ? "find" : "finds"}
                 </Button>
+                <Button
+                  variant="secondary"
+                  aria-disabled={!selectedCount || !canSelect}
+                  onClick={() => {
+                    void dismissChecked();
+                  }}
+                >
+                  Dismiss {selectedCount} {selectedCount === 1 ? "find" : "finds"} now
+                </Button>
               </>
             )}
           </div>
@@ -196,7 +223,7 @@ export function InboxPanel(context: WorkshopToolContext) {
         {selection ? (
           <PendingFindChoices
             pending={pending}
-            checked={selection}
+            checked={checked!}
             disabled={!canSelect}
             onToggle={(id) => t.togglePending(id)}
           />

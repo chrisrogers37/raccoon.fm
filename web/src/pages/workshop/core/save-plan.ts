@@ -13,8 +13,10 @@ const reasons = {
     "Spotify did not provide the playlist version needed to identify these copies. Your edits are still here.",
   positional_save_too_large:
     "This reorder needs too many Spotify requests to save safely. Undo the shuffle or save smaller changes.",
+  pin_moved:
+    "This save cannot keep every locked track in place. Undo the change, or use Unlock all tracks now in Track locks.",
   pin_unresolved:
-    "Replacing this playlist would reset pinned copies. Save additions, removals and reorders separately or unpin the affected tracks.",
+    "This save would replace the whole playlist and reset its locked tracks. Undo the change, try a smaller one, or use Unlock all tracks now in Track locks.",
   same_uri_replacement:
     "To replace a track with the same song, save the removal before adding it again.",
 };
@@ -85,14 +87,17 @@ function fitsPositionalBudget(sources: readonly number[]) {
   }
   const moves = blocks - tails.length;
   const scan = Math.max(1, Math.ceil(sources.length / 50)) + 2;
-  return 2 * scan + (5 + moves) * (2 * scan + 1) + moves <= 750;
+  return 2 * scan + 5 * (2 * scan + 1) + moves * (scan + 1) <= 750;
 }
 
 const inBaselineOrder = (sources: readonly number[]) =>
   sources.every((source, index) => index === 0 || sources[index - 1]! < source);
 
+/** One entry per active lock: its baseline slot, or null when no copy matches it. */
+export type LockedSlots = readonly (number | null)[];
+
 /** The queue and worker repeat these rules in workshop_save_plan.py. */
-export function commitPreflight(body: CommitBody, pinned = false): CommitPreflight {
+export function commitPreflight(body: CommitBody, locked: LockedSlots = []): CommitPreflight {
   const {
     baseline_track_uris: baseline,
     track_uris: desired,
@@ -100,6 +105,9 @@ export function commitPreflight(body: CommitBody, pinned = false): CommitPreflig
     baseline_added_at: dates,
     baseline_snapshot_id: snapshot,
   } = body;
+  const pinned = locked.length > 0;
+  const lockMoved = () =>
+    locked.some((slot) => slot === null || slot >= sources!.length || sources![slot] !== slot);
   if (!sources || !dates) return blocked("missing_row_provenance");
   if (sources.length === baseline.length && sources.every((source, i) => source === i))
     return { mode: "unchanged" };
@@ -125,13 +133,13 @@ export function commitPreflight(body: CommitBody, pinned = false): CommitPreflig
     const start = sources.indexOf(null);
     const stop = start + desired.length - baseline.length;
     if (sources.slice(start, stop).every((source) => source === null))
-      return { mode: "add" };
+      return lockMoved() ? blocked("pin_moved") : { mode: "add" };
   }
   if (retained.length === desired.length && inBaselineOrder(retained)) {
     const remaining = new Set(desired);
     const retainedSources = new Set(retained);
     if (!baseline.some((uri, i) => !retainedSources.has(i) && remaining.has(uri)))
-      return { mode: "remove" };
+      return lockMoved() ? blocked("pin_moved") : { mode: "remove" };
   }
   return pinned ? blocked("pin_unresolved") : { mode: "replace" };
 }

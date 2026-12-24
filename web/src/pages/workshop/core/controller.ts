@@ -15,7 +15,7 @@ import {
   rememberDraftWrite,
   restoreDraft,
 } from "./draft-identity.ts";
-import { commitPreflight } from "./save-plan.ts";
+import { commitPreflight, type LockedSlots } from "./save-plan.ts";
 import { validateSourceReview, continuationRequests } from "./source-review.ts";
 import type {
   ManualDraftMutation,
@@ -34,6 +34,7 @@ import type { AdmissionRequest } from "../../../operations/admissions.ts";
 import type { ApiClient } from "../../../api/client.ts";
 import { terminalOperationStates } from "../../../api/contracts.ts";
 import type { Operation, WorkshopTrack } from "../../../api/contracts.ts";
+import { SAVED_DRAFT_KEY } from "../../../auth/browser-storage.ts";
 import { confirmedWorkspace } from "../../../auth/workspace.ts";
 import type { SessionStore } from "../../../auth/session-store.ts";
 import {
@@ -82,6 +83,9 @@ import type {
   ToolId,
   WorkshopState,
 } from "./types.ts";
+type ResolveLockedSlots = (
+  view: Pick<WorkshopState, "baseline" | "baselineSnapshotId">,
+) => LockedSlots;
 type ResolveHeldRows = (
   view: Pick<WorkshopState, "baseline" | "working" | "baselineSnapshotId">,
 ) => WorkshopState["locks"];
@@ -133,7 +137,7 @@ export function createWorkshopController(
     listeners = new Set<() => void>(),
     baselineReplacementListeners = new Set<BaselineReplacementListener>(),
     tools = new Map<ToolId | "named-drafts", object>();
-  const draftStorageKey = `workshop.saved-draft.v1:${JSON.stringify([actor, workspaceId, playlistId])}`;
+  const draftStorageKey = `${SAVED_DRAFT_KEY}:${JSON.stringify([actor, workspaceId, playlistId])}`;
   let pendingDraft = workspaceId == null ? null : recoverDraftWrite(draftStorageKey);
   function retainPendingDraft(write: NamedDraftWrite | null) {
     pendingDraft = write;
@@ -188,6 +192,7 @@ export function createWorkshopController(
   let atomicDepth = 0,
     notificationPending = false;
   let resolveHeldRows: ResolveHeldRows | null = null;
+  let resolveLockedSlots: ResolveLockedSlots | null = null;
   // Keep the sequence outside the recursively frozen, observable snapshot.
   // Only the current actions are public. Submit can end an edit lifetime
   // without advancing the draft revision used to reconcile its receipt.
@@ -274,6 +279,7 @@ export function createWorkshopController(
       if (baselineReplacementListeners.size) {
         const previous = state.baseline;
         resolveHeldRows = null;
+        resolveLockedSlots = null;
         update({ ...patch, locks: {} });
         baselineReplacementListeners.forEach((fn) => fn(previous, reason));
       } else update(patch);
@@ -875,6 +881,7 @@ export function createWorkshopController(
   function setLocks(
     locks: WorkshopState["locks"] | ResolveHeldRows,
     expectedRevision?: number,
+    lockedSlots?: ResolveLockedSlots,
   ) {
     if (
       refuse("locks") ||
@@ -883,6 +890,7 @@ export function createWorkshopController(
     )
       return false;
     resolveHeldRows = typeof locks === "function" ? locks : null;
+    resolveLockedSlots = lockedSlots ?? null;
     update({
       locks: typeof locks === "function" ? locks(state) : { ...locks },
       lockRevision: state.lockRevision + 1,
@@ -906,7 +914,11 @@ export function createWorkshopController(
       ...(state.baselineSnapshotId ? { baseline_snapshot_id: state.baselineSnapshotId } : {}),
     };
   }
-  const getCommitPreflight = () => commitPreflight(commitBody(), Object.keys(state.locks).length > 0);
+  // Held rows cover only the draft. A removed row's lock still binds the save.
+  const lockedSlots = () =>
+    resolveLockedSlots?.(state) ??
+    state.baseline.flatMap((row, position) => (state.locks[row.key] ? [position] : []));
+  const getCommitPreflight = () => commitPreflight(commitBody(), lockedSlots());
   // An operation already complete on entry must not overwrite a later Spotify
   // read. If it finishes while we're watching the old baseline, adopt the
   // verified result exactly as for a save started on this page.
@@ -935,7 +947,7 @@ export function createWorkshopController(
     const desired = remap(state.baseline, track_uris);
     const review: ReviewedAction = freeze({
       ...snapshotReviewBase(), key, kind: "commit" as const, sourceReview, body,
-      preflight: pending.reviewed_mode ? { mode: pending.reviewed_mode } : commitPreflight(body, Object.keys(state.locks).length > 0),
+      preflight: pending.reviewed_mode ? { mode: pending.reviewed_mode } : commitPreflight(body, lockedSlots()),
       baseline, desired, summary: summarizeRows(baseline, desired),
     });
     reviewCoordinators.set(review.id, coordinator);
@@ -972,7 +984,7 @@ export function createWorkshopController(
       throw Error(message);
     }
     const body = commitBody();
-    const preflight = commitPreflight(body, Object.keys(state.locks).length > 0);
+    const preflight = commitPreflight(body, lockedSlots());
     const captured = freeze({
       ...snapshotReviewBase(),
       kind: "commit" as const,

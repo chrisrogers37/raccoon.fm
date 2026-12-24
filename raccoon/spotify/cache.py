@@ -326,13 +326,14 @@ class SpotifyCache:
     # =========================================================================
 
     def get_search_results(
-        self, query: str, offset: int = 0
+        self, query: str, limit: int, offset: int
     ) -> Optional[List[Dict[str, Any]]]:
         """
         Get cached search results.
 
         Args:
             query: The search query string (lowercased for cache key).
+            limit: Page size the search asked for.
             offset: Pagination offset.
 
         Returns:
@@ -340,7 +341,7 @@ class SpotifyCache:
         """
         try:
             normalized_query = query.strip().lower()
-            key = self._make_key("search", normalized_query, str(offset))
+            key = self._make_key("search", normalized_query, str(limit), str(offset))
             data = self._redis.get(key)
             if data:
                 logger.debug("Track search cache hit at offset %d", offset)
@@ -354,6 +355,7 @@ class SpotifyCache:
     def set_search_results(
         self,
         query: str,
+        limit: int,
         offset: int,
         results: List[Dict[str, Any]],
         ttl: Optional[int] = None,
@@ -363,6 +365,7 @@ class SpotifyCache:
 
         Args:
             query: The search query string.
+            limit: Page size the search asked for.
             offset: Pagination offset.
             results: List of track data from Spotify search.
             ttl: Time-to-live in seconds (default: 120s).
@@ -372,7 +375,7 @@ class SpotifyCache:
         """
         try:
             normalized_query = query.strip().lower()
-            key = self._make_key("search", normalized_query, str(offset))
+            key = self._make_key("search", normalized_query, str(limit), str(offset))
             ttl = ttl or 120
             self._redis.setex(key, ttl, self._serialize(results))
             logger.debug("Cached %d track results at offset %d (TTL %ds)", len(results), offset, ttl)

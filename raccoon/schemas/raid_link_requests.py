@@ -4,7 +4,7 @@ Pydantic schemas for raid playlist link API endpoints.
 
 from typing import Optional
 
-from pydantic import BaseModel, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from raccoon.schemas.playlist_setup_requests import DRIP_COUNT_RANGE, RAID_COUNT_RANGE
 
@@ -23,7 +23,9 @@ class CreateRaidLinkRequest(BaseModel):
 
     model_config = {"extra": "ignore"}
 
+    target_playlist_name: Optional[str] = Field(default=None, max_length=255)
     raid_playlist_id: Optional[str] = None
+    raid_playlist_name: Optional[str] = Field(default=None, max_length=255)
     create_new: bool = True
     drip_count: int = 3
     drip_enabled: bool = False

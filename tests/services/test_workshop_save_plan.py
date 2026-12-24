@@ -2,11 +2,13 @@
 
 import hashlib
 import json
+from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from raccoon.services.workshop_save_plan import plan_workshop_save
+from raccoon.services.workshop_save_plan import SAVE_PLAN_ERRORS, pinned_save_error, plan_workshop_save
 
 VECTORS = json.loads(
     (Path(__file__).parents[1] / "fixtures" / "workshop_save_preflight.json").read_text()
@@ -35,9 +37,9 @@ def _expand_recipe(case):
         assert set(recipe) - {"prefix"} == {"size", "duplicate", "order"}
         prefix = recipe.get("prefix", size)
         if "prefix" in recipe:
-            assert type(prefix) is int and prefix in {20, 21}
-        # Reversing 20 or 21 rows takes 19 or 20 range moves, respectively.
-        # That puts the estimates at 743 and 773 requests around the 750 limit.
+            assert type(prefix) is int and prefix in {39, 40}
+        # Reversing 39 or 40 rows takes 38 or 39 range moves, respectively.
+        # That puts the estimates at 743 and 758 requests around the 750 limit.
         sources = [*reversed(range(prefix)), *range(prefix, size)]
     else:
         assert recipe["order"] == "rotate"
@@ -63,11 +65,32 @@ def _expand_recipe(case):
     return baseline, desired, sources, dates, snapshot
 
 
+def _swapped_rows(size):
+    baseline = [f"t{i}" for i in range(size)]
+    dates = [f"2026-01-01T00:{i // 60:02d}:{i % 60:02d}Z" for i in range(size)]
+    sources = [1, 0, *range(2, size)]
+    return baseline, [baseline[i] for i in sources], sources, dates
+
+
+def _pin(row):
+    """A stored lock as the commit route reads it."""
+    def instant(value):
+        return datetime.fromisoformat(value) if value else None
+
+    return SimpleNamespace(
+        position=row["position"], track_uri=row["uri"], occurrence_added_at=instant(row.get("added_at")),
+        occurrence_snapshot_id=row.get("snapshot"), created_at=instant(row.get("created_at")),
+    )
+
+
 @pytest.mark.parametrize("case", VECTORS, ids=[case["label"] for case in VECTORS])
 def test_shared_preflight(case):
     is_recipe = "recipe" in case
     if is_recipe:
         baseline, desired, sources, dates, snapshot = _expand_recipe(case)
+    elif "swap_first_two" in case:
+        baseline, desired, sources, dates = _swapped_rows(case["swap_first_two"])
+        snapshot = case["snapshot"]
     else:
         baseline = case["baseline"]
         desired = case["desired"]
@@ -83,6 +106,13 @@ def test_shared_preflight(case):
     plan = plan_workshop_save(baseline, desired, sources, dates, snapshot, reviewed_mode=case.get("reviewed_mode"))
     expected = case["result"]
     outcome = (plan.mode, plan.error)
+    if plan.error is None:
+        pins = [_pin(row) for row in case.get("pins", [])]
+        refused = pinned_save_error(plan.mode, baseline, dates, snapshot, sources, pins)
+        if refused:
+            outcome = (None, refused)
+    if outcome[1]:
+        assert SAVE_PLAN_ERRORS[outcome[1]] == case["message"]
     if expected in _MODES:
         assert outcome == (expected, None)
     else:

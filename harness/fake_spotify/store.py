@@ -191,12 +191,47 @@ class Store:
             followers=set(spec.get("followers", [])),
             legacy_shape=spec.get("shape") == "legacy",
         )
-        adders = [spec["owner"], *sorted(playlist.collaborators)]
+        self._fill(playlist, uris)
+        self.playlists[playlist.id] = playlist
+
+    @staticmethod
+    def _fill(playlist: Playlist, uris: List[str]) -> None:
+        """Rows added one a day, so two copies of a song never share a date."""
+        adders = [playlist.owner, *sorted(playlist.collaborators)]
         playlist.entries = [
             Entry(uri, _ADDED_AT_EPOCH + timedelta(days=i, minutes=i), adders[i % len(adders)])
             for i, uri in enumerate(uris)
         ]
-        self.playlists[playlist.id] = playlist
+
+    def add_collection(self, specs) -> List[Playlist]:
+        """Give seeded users more playlists until the next reset: all of ``specs``, or none and a ValueError.
+
+        Each spec is ``{"key", "owner", "name", "rows"}``. ``key`` makes the ID,
+        as a seeded playlist's does, and ``rows`` are catalogue indexes in
+        playlist order, where an index given twice is a repeated song."""
+        if not isinstance(specs, list) or not specs:
+            raise ValueError("playlists must be a non-empty list")
+        with self.lock:
+            added: Dict[str, Playlist] = {}
+            for spec in specs:
+                if not isinstance(spec, dict) or set(spec) != {"key", "owner", "name", "rows"}:
+                    raise ValueError("a playlist has exactly key, owner, name and rows")
+                key, owner, name, rows = spec["key"], spec["owner"], spec["name"], spec["rows"]
+                if not all(isinstance(value, str) and value for value in (key, owner, name)):
+                    raise ValueError("key, owner and name must be non-empty strings")
+                if owner not in self.users:
+                    raise ValueError(f"no seeded user {owner!r}")
+                if not isinstance(rows, list) or not all(
+                    type(row) is int and 0 <= row < len(self.catalog) for row in rows
+                ):
+                    raise ValueError(f"rows must be catalogue indexes, 0 to {len(self.catalog) - 1}")
+                playlist = Playlist(spotify_id("playlist", key), name, owner, description="", public=False)
+                if playlist.id in self.playlists or playlist.id in added:
+                    raise ValueError(f"the key {key!r} is taken")
+                self._fill(playlist, [self.catalog[row].uri for row in rows])
+                added[playlist.id] = playlist
+            self.playlists.update(added)
+            return list(added.values())
 
     def playlists_for(self, user_id: str) -> List[Playlist]:
         """A user's library: playlists they own, collaborate on or follow."""
@@ -207,7 +242,7 @@ class Store:
 
     @staticmethod
     def can_read_items(playlist: Playlist, user_id: str) -> bool:
-        # Spotify: items are only returned to the owner or a collaborator.
+        # This fake gives items only to the owner and the collaborators.
         return playlist.owner == user_id or user_id in playlist.collaborators
 
     @staticmethod

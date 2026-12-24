@@ -5,7 +5,12 @@ import type { Occurrence } from "../core/types";
 import type { WorkshopToolContext } from "../workspace";
 import type { SourcesController } from "./controller";
 import { SourceActor, SourceFeedback } from "./hooks";
-import type { PendingIdentity, PendingTrack, SelectionReview } from "./types";
+import type {
+  DismissalReview,
+  PendingIdentity,
+  PendingTrack,
+  SelectionReview,
+} from "./types";
 import { useWorkshop } from "../workspace";
 
 export function PendingFindChoices({
@@ -59,6 +64,42 @@ export function PendingFindChoices({
       </ul>
     </>
   );
+}
+
+export function dismissalConfirmation({ rows, destination, collection }: DismissalReview) {
+  const one = rows.length === 1,
+    finds = one ? "1 find" : `${rows.length} finds`;
+  return {
+    title: `Dismiss ${finds}?`,
+    message: [
+      `Destination: ${destination.name}. ${one ? "This find leaves" : "These finds leave"} the Inbox now. This does not wait for Save. This cannot be undone, and ${one ? "this song" : "these songs"} will not be collected for this playlist again.`,
+      collection
+        ? `Workshop then removes ${one ? "it" : "them"} from the linked collection, ${collection}. If that fails, ${one ? "the find stays" : "the finds stay"} dismissed.`
+        : "No collection is linked, so only the Inbox changes.",
+      "Finds you did not select and finds already in the draft stay as they are. Your draft does not change.",
+    ].join("\n\n"),
+    details: (
+      <ul
+        className="sh-sources-list sh-selected-list sh-dismiss-finds"
+        role="list"
+        aria-label="Finds to dismiss"
+        tabIndex={0}
+      >
+        {rows.map((row) => (
+          <li key={row.id}>
+            <strong>{row.track_name}</strong>
+            <p>{row.track_artists?.trim() || "Artist unavailable"}</p>
+            <p className="sh-sources-muted">
+              From {row.source_name?.trim() || "Unknown source"} · Pending #
+              {row.id}
+            </p>
+          </li>
+        ))}
+      </ul>
+    ),
+    confirmLabel: `Dismiss ${finds}`,
+    danger: true,
+  };
 }
 
 export function useSelectedFindsReview(

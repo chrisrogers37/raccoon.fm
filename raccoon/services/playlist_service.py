@@ -200,6 +200,7 @@ class PlaylistService:
         skip_cache: bool = False,
         lean: bool = False,
         revision: bool = False,
+        prove_editor: bool = False,
     ) -> Dict[str, Any]:
         """
         Defense-in-depth guard: raise unless the user can edit the playlist.
@@ -219,12 +220,17 @@ class PlaylistService:
                 no ``/me`` read and no cache write.
             revision: The same read, with the snapshot, item count,
                 visibility and description that bind it to one revision.
+            prove_editor: For a collaborative playlist of someone else,
+                also read its item count, as the playlist editor does.
+                The collaborative mark alone says nothing about an
+                account.
 
         Returns:
             The metadata used to authorize access.
 
         Raises:
             PlaylistAccessError: If the playlist cannot be edited or accessed.
+            SpotifyAPIError: If ``prove_editor`` gets no valid item count.
         """
         try:
             if revision:
@@ -244,10 +250,22 @@ class PlaylistService:
             bool(raw.get("collaborative")) if isinstance(raw, dict) else False
         )
 
-        if owner_id == user_spotify_id or collaborative:
-            return raw
+        if owner_id != user_spotify_id:
+            if not collaborative:
+                raise PlaylistAccessError("You do not have permission to modify this playlist.")
+            if prove_editor:
+                self._prove_editor(playlist_id)
+        return raw
 
-        raise PlaylistAccessError("You do not have permission to modify this playlist.")
+    def _prove_editor(self, playlist_id: str) -> None:
+        """Raise unless Spotify shows this account the playlist's items. A total of zero counts too."""
+        try:
+            items = self._api.get_playlist_items_raw(playlist_id, fields="total", limit=1)
+        except (SpotifyNotFoundError, SpotifyForbiddenError) as e:
+            raise PlaylistAccessError("You do not have permission to modify this playlist.") from e
+        total = items.get("total") if isinstance(items, dict) else None
+        if type(total) is not int or total < 0:
+            raise SpotifyAPIError("Spotify could not confirm playlist access.")
 
     def get_user_playlists(
         self, skip_cache: bool = False

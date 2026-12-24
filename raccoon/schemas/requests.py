@@ -15,6 +15,11 @@ from raccoon.shuffle_algorithms.registry import ShuffleRegistry
 from raccoon.spotify.api import MAX_PLAYLIST_TRACKS
 
 TRACK_URI_RE = re.compile(r"^spotify:track:[a-zA-Z0-9]{22}$")
+# A row's added_at as Spotify sends it, such as 2026-01-31T09:30:00Z. A fraction
+# of a second and a numeric offset pass too: workshop_save_plan reads both.
+ADDED_AT_RE = re.compile(
+    r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})$"
+)
 
 # Measure each value as compact UTF-8 JSON, independent of request whitespace or escapes.
 MAX_JSON_BYTES = 16 * 1024
@@ -253,6 +258,15 @@ class WorkshopCommitRequest(BaseModel):
         for uri in v:
             if not TRACK_URI_RE.fullmatch(uri):
                 raise ValueError(f"Invalid track URI format: {uri}")
+        return v
+
+    @field_validator("baseline_added_at")
+    @classmethod
+    def validate_baseline_added_at(cls, v: Optional[List[Optional[str]]]) -> Optional[List[Optional[str]]]:
+        """Ensure each known date has the form Spotify sends."""
+        for date in v or ():
+            if date is not None and not ADDED_AT_RE.fullmatch(date):
+                raise ValueError("Invalid date format, use one such as 2026-01-31T09:30:00Z or null")
         return v
 
 

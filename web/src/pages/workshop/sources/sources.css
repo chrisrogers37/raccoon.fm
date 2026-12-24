@@ -241,3 +241,12 @@
 .sh-selected-join-new {
   border-block-start: 1px solid var(--sh-border);
 }
+.sh-confirm-dialog:has(.sh-dismiss-finds) #confirm-message {
+  white-space: pre-line;
+}
+.sh-dismiss-finds {
+  margin-block-start: var(--sh-space-3);
+}
+.sh-dismiss-finds p {
+  margin: 0;
+}

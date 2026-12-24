@@ -807,3 +807,29 @@ test("suspending after a fence put prevents dispatch and releases the marker on 
   assert.equal(await page.evaluate(() => fenceEditor("fresh-review")), true);
   assert.equal((await page.evaluate(() => read())).submission.key, "fresh-review");
 });
+
+test("sign-out clears every sign-in's orders and an open tab cannot write one back", async t => {
+  const context = await isolated(t);
+  const earlier = await tab(context, { grantScope: "b".repeat(64) });
+  await earlier.evaluate(async v => write(v), await optIn(earlier));
+  const open = await tab(context);
+  const written = await open.evaluate(async v => write(v), await optIn(open));
+  assert.equal(written.kind, "committed");
+  await open.evaluate(async () => {
+    const db = await openCheckpointDb();
+    const tx = db.transaction("consent", "readwrite");
+    tx.objectStore("consent").put("unreadable", "damaged");
+    await new Promise(resolve => { tx.oncomplete = resolve; });
+    db.close();
+  });
+  const closing = await tab(context);
+  await closing.evaluate(async () => {
+    const { clearStoredOrders } = await import("/src/pages/workshop/core/checkpoint-store.ts");
+    await clearStoredOrders();
+  });
+  assert.deepEqual(await open.evaluate(v => write(v), written.version), { kind: "off" });
+  assert.deepEqual(await open.evaluate(() => store.optIn()), { kind: "off" });
+  const raw = await open.evaluate(() => dump());
+  assert.deepEqual(raw.orders, []);
+  assert.deepEqual(raw.consent.filter(row => row.activation), []);
+});

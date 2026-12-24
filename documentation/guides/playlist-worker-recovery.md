@@ -40,10 +40,14 @@ the whole list at each of these checks. A [routine][kinds] asks only for the
 read has already found the expected list. If one of them differs, it reads
 the list completely and judges it as described above.
 
-Right before a batch, every command makes do with the same small request. It
-reads completely for a move of single tracks, and if an earlier write to the
-playlist is still unconfirmed. For a change of name or details it reads what
-the run works on: the whole playlist, or the details alone.
+Right before a batch, every command makes do with the same small request,
+except before a move of single tracks. There it reads the whole list once,
+because the request does not return the dates. If that look does not show
+exactly the expected list, with its dates, its details and its revision, the
+command reads it completely: two reads that have to agree. It also does so if
+an earlier write to the playlist is still unconfirmed. For a change of name or
+details it reads what the run works on: the whole playlist, or the details
+alone.
 
 Four of a routine's checks are [always complete reads][known].
 
@@ -162,6 +166,9 @@ The completed swap preserves both counts. Compare full order and revisions.
 
 - **After two adds**, exhausted recovery reads followed by safe reconciliation
   can produce two compensating PUTs, archive then target, and `rolled_back`.
+- **After the first removal**, the archive's PUT would take B out of the only
+  playlist it is in. So the rollback first adds B back to the target. Then the
+  same two PUTs follow.
 - **After all four acknowledgements, while still running**, a timeout can
   defer [verification][resume]. If the playlists still match on retry, expect
   four writes total and one acceptance. A conflicting edit instead leaves

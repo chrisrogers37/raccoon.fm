@@ -4,6 +4,7 @@ import type {
   WorkshopTrack,
   RoutineRow,
   JobExecution,
+  JobType,
 } from "../../../api/contracts.ts";
 import type { SourceStagingSnapshot } from "../core/types.ts";
 import type { CountRange } from "../../../api/guards.ts";
@@ -65,6 +66,8 @@ export interface ArchivePair {
 export interface RaidStatus {
   sources: UpstreamSource[];
   raid_link: RaidLink | null;
+  // The routine that unwatching the only source also deletes.
+  last_source_routine: { id: number; job_type: JobType } | null;
   source_count: number;
   max_sources: number;
   raid_count_range: CountRange;
@@ -135,6 +138,13 @@ export type StagedPendingRow = Extract<
 >["pending_rows"][number];
 
 export type PendingIdentity = Pick<PendingTrack, "id" | "track_uri">;
+export interface DismissalReview {
+  readonly rows: readonly PendingTrack[];
+  readonly selection: readonly PendingIdentity[];
+  readonly shown: SourceState;
+  readonly destination: { id: string; name: string };
+  readonly collection: string | null;
+}
 export interface SelectionReview {
   readonly rows: readonly PendingTrack[];
   readonly additions: readonly PendingTrack[];

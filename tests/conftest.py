@@ -15,13 +15,15 @@ import pytest
 # runs the guard's own teardown check in a nested session;
 # tests/playlist_setup_fixtures.py holds the playlist setup tests' fixtures;
 # tests/postgres_server.py provides the test PostgreSQL the integration tests use;
-# tests/fail_on_skip.py adds the --fail-on-skip flag.
+# tests/fail_on_skip.py adds the --fail-on-skip flag;
+# tests/journey_report.py reports the journeys a run covered.
 pytest_plugins = [
     "tests.network_guard",
     "pytester",
     "tests.playlist_setup_fixtures",
     "tests.postgres_server",
     "tests.fail_on_skip",
+    "tests.journey_report",
 ]
 
 # =============================================================================

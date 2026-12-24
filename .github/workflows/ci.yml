@@ -99,7 +99,7 @@ jobs:
         working-directory: web
         run: |
           npm run test:routines-browser -- --grep "the first offer enrolls|an expired offscreen offer|weekday and operation filters|expired .*run review|unconfirmed run has"
-          npm run test:workshop-sources-browser -- --grep "expired Workshop run review"
+          npm run test:workshop-sources-browser -- --grep "expired Workshop run review|dismiss checked finds"
 
       - name: Restoration across workspaces and screen sizes
         working-directory: web
@@ -433,7 +433,7 @@ jobs:
   harness:
     name: Harness (fresh PostgreSQL migrations + app boot)
     runs-on: ubuntu-latest
-    env:
+    env: &harness-env
       HARNESS_SERVICES: external
       HARNESS_PYTHON: python
       DATABASE_URL: postgresql://raccoon@127.0.0.1:5432/raccoon_harness
@@ -446,7 +446,7 @@ jobs:
     # The behaviour tests (tests/e2e) then drive that app against the fake
     # Spotify and the fake Google, a browser pass included, whose screenshots
     # are kept as an artifact.
-    services:
+    services: &harness-services
       postgres:
         image: postgres:16-alpine@sha256:1d5b02d3a9941fbd52437db4107f8c52d6297dac553ca1e5c299ebb3756b4857
         env:
@@ -465,31 +465,37 @@ jobs:
           --health-cmd "redis-cli ping"
           --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7, v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7, v7.0.1
 
-      - name: Set up Python 3.12
+      - &python
+        name: Set up Python 3.12
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7, v7.1.0
         with:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: requirements/dev.txt
 
-      - name: Install dependencies
+      - &dependencies
+        name: Install dependencies
         run: pip install --require-hashes -r requirements/dev.txt
 
       # The harness builds the React frontend, which requires Node 24.
-      - name: Set up Node 24
+      - &node
+        name: Set up Node 24
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7, v7.2.0
         with:
           node-version: '24'
           cache: npm
           cache-dependency-path: web/package-lock.json
 
-      - name: Harness setup
+      - &harness-setup
+        name: Harness setup
         run: scripts/harness.sh setup --quick
 
       # The browser pass (tests/e2e/test_pages.py) drives headless Chromium.
-      - name: Install headless Chromium
+      - &chromium
+        name: Install headless Chromium
         run: python -m playwright install --with-deps --only-shell chromium
 
       # --fail-on-skip: every behaviour test must run, the browser pass included.
@@ -538,7 +544,8 @@ jobs:
           include-hidden-files: true
           if-no-files-found: ignore
 
-      - name: Harness logs
+      - &harness-logs
+        name: Harness logs
         if: failure()
         run: |
           cat .harness/migrate.log || true
@@ -546,3 +553,35 @@ jobs:
           cat .harness/fake-spotify.log || true
           cat .harness/fake-google.log || true
           cat .harness/netguard-violations.log || true
+
+  large-collections:
+    name: Large collections (desktop and phone sizes)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env: *harness-env
+    # Everyday journeys with 118 made-up playlists, one of them 555 songs long
+    # (tests/e2e/large_collection_gate.py). Beside the harness job rather than
+    # in it, so that they do not lengthen it. The run's summary page shows which
+    # journeys ran at which size, and how each one ended.
+    services: *harness-services
+    steps:
+      - *checkout
+      - *python
+      - *dependencies
+      - *node
+      - *harness-setup
+      - *chromium
+
+      - name: Large-collection journeys
+        timeout-minutes: 15
+        run: |
+          scripts/harness.sh e2e tests/e2e/large_collection_gate.py --fail-on-skip \
+            --journey-report="$RUNNER_TEMP/large-collections.md"
+
+      - name: Journey report
+        if: always()
+        run: |
+          cat "$RUNNER_TEMP/large-collections.md" >> "$GITHUB_STEP_SUMMARY" \
+            || echo "No large-collection journey ran." >> "$GITHUB_STEP_SUMMARY"
+
+      - *harness-logs

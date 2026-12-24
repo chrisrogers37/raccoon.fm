@@ -450,6 +450,16 @@ class OperationRuntime:
         return {"snapshot_id": snapshot, "track_count": playlist_item_count(metadata, default=None),
                 "metadata": {name: metadata.get(name) for name in ("name", "public", "description")}}
 
+    def read_once(self, playlist_id):
+        """Authorize one complete uncached read. None means that the playlist changed while it was being read."""
+        from raccoon.services.workshop_commit_service import PlaylistChangedDuringRead, WorkshopCommitService
+
+        reader = WorkshopCommitService(self.api)
+        try:
+            return reader.read_complete(playlist_id, self.workspace.spotify_connection.spotify_id).journal_observation()
+        except PlaylistChangedDuringRead:
+            return None
+
     def read_resource(self, playlist_id):
         """Authorize two complete uncached reads with a stable snapshot and occurrence order.
 
@@ -504,7 +514,7 @@ class OperationRuntime:
                 self.get_journal, self.checkpoint, self.read_resource, self.dispatch,
                 read_metadata=self.read_metadata_resource, read_snapshot=self.read_snapshot, diagnose=self._diagnose,
                 authorize_batch=self._authorize_restore_batch if self.operation.kind == "snapshot_restore" else None,
-                read_lag=self.read_lag if self._routine else None,
+                read_lag=self.read_lag if self._routine else None, read_once=self.read_once,
             )
             if self._journal.doc.get("boundaries", {}).get("current"):
                 from raccoon.services.operations.executors.resources import recover_verification_boundary

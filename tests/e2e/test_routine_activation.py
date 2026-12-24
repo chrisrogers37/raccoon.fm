@@ -12,7 +12,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.pool import NullPool
 
 from config import HarnessConfig
-from tests.e2e.conftest import APP, hold_playlist_lock, pid
+from tests.e2e.conftest import APP, App, hold_playlist_lock, pid
 from tests.e2e.test_live_operation_outcomes import _registration
 from tests.paths import api_path
 from tests.routine_flow import add_playlist_source
@@ -275,3 +275,25 @@ def test_state_and_compatible_settings_remain_available_during_execution(alice, 
         assert fake.playlist(TARGET) == spotify
     finally:
         alice.delete_routine(sid)
+
+
+def test_only_editors_of_a_collaborative_playlist_can_save_a_routine(alice, fake):
+    shared = pid("bob-road-trip")  # Bob's collaborative playlist: Alice edits it, Carol only follows it.
+    spotify, before = fake.playlist(shared), _counts()
+    carol = App("carol", fake.display_name("carol"))
+    refused = carol.request("POST", api_path(f"/playlist/{shared}/routines/review"), json={
+        "request_key": "harness-reader", "definition": {
+            "job_type": "shuffle", "algorithm_name": "BasicShuffle", "algorithm_params": {},
+            "timing": {"kind": "interval", "interval": "daily", "timezone": "UTC"},
+        },
+    })
+    assert (refused.status_code, refused.json()["error_code"]) == (403, "access_denied"), refused.text
+    assert _counts() == before
+
+    accepted = _activate(alice, _review(alice, "harness-editor", shared), shared)
+    try:
+        assert accepted["accepted"] and accepted["state"] == "active"
+        assert _counts() == tuple(n + 1 for n in before)
+        assert fake.playlist(shared) == spotify
+    finally:
+        alice.delete_routine(accepted["schedule_id"])
