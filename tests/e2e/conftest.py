@@ -166,8 +166,11 @@ def reset_harness() -> None:
 
     # The worker keeps the jobs it installed for the last test's routines until it refreshes from the emptied
     # tables, and RESTART IDENTITY gives the next test's routines the same ids.
-    worker = WorkerControlClient(url=os.environ["WORKER_CONTROL_URL"], token=os.environ["WORKER_CONTROL_TOKEN"])
-    assert worker.refresh(), "the worker did not refresh its routines from the emptied tables"
+    # Five seconds is the most that the client and the worker accept.
+    worker = WorkerControlClient(
+        url=os.environ["WORKER_CONTROL_URL"], token=os.environ["WORKER_CONTROL_TOKEN"], timeout=5,
+    )
+    assert worker.refresh(wait=5), "the worker did not refresh its routines from the emptied tables"
 
     # Every test request comes from 127.0.0.1, so a fast suite would trip
     # per-minute limits meant for one person; the limiter itself stays on.

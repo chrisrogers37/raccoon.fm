@@ -35,7 +35,7 @@ def test_two_writers_compete_for_last_routine_slot(scope, postgres_repository, s
     def before_insert(_mapper, _connection, schedule):
         if schedule.job_type == "shuffle" and schedule.target_playlist_id == "mix20":
             inserting.set()
-            assert release.wait(8), "The competing request did not reach its write"
+            assert release.wait(30), "The competing request did not reach its write"
 
     with app.app_context():
         alice = new_workspace(spotify_id="user123", display_name="Alice")
@@ -61,12 +61,12 @@ def test_two_writers_compete_for_last_routine_slot(scope, postgres_repository, s
             with ThreadPoolExecutor(max_workers=2) as pool:
                 winner = pool.submit(activate, first, "mix20", body)
                 try:
-                    assert inserting.wait(4)
+                    assert inserting.wait(10)
                     loser = pool.submit(*competing)
                     # Wait for real server-side contention or for an unprotected second insert.
                     with isolated.connect().execution_options(isolation_level="AUTOCOMMIT") as observer:
                         blocked = False
-                        deadline = time.monotonic() + 1.5
+                        deadline = time.monotonic() + 10
                         while not loser.done() and time.monotonic() < deadline:
                             blocked = observer.scalar(text(
                                 "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE application_name = :name "

@@ -128,30 +128,38 @@ def test_stop_prevents_new_claims_and_does_not_interrupt_the_active_command(db_a
     assert running.run_once() is False
 
 
-def test_worker_wakes_at_a_known_lease_expiry_without_an_external_poke(db_app, queue):
+def test_worker_wakes_at_a_known_lease_expiry_without_an_external_poke(db_app, queue, monkeypatch):
+    # The idle poll finds an expired lease too, so it must come later than this test waits.
+    monkeypatch.setattr("raccoon.worker.IDLE_POLL_SECONDS", 60)
     repository, workspace_id = queue
-    accepted = repository.enqueue(
-        kind="example", workspace_id=workspace_id, targets=["playlist-a"], payload={"version": 1},
-    )
-    repository.claim(operation_id=accepted.id, lease_seconds=0.08)
-    calls = []
+    known_deadline, accepted, calls = repository.next_ready_at, [], []
+
+    def next_ready_at():
+        # The other worker's lease starts after the first look at the queue, so that look cannot find it expired.
+        if not accepted:
+            accepted.append(repository.enqueue(
+                kind="example", workspace_id=workspace_id, targets=["playlist-a"], payload={"version": 1},
+            ).id)
+            repository.claim(operation_id=accepted[0], lease_seconds=0.08)
+        return known_deadline()
 
     def execute(runtime):
         calls.append(runtime.operation.id)
         runner.request_stop()
         return {"success": True}
 
+    monkeypatch.setattr(repository, "next_ready_at", next_ready_at)
     runner = worker(db_app, repository, {"example": execute})
     thread = threading.Thread(target=runner.serve)
     thread.start()
     try:
-        thread.join(timeout=2)
+        thread.join(timeout=10)
         assert not thread.is_alive(), "An observed lease deadline must arrange its own wake"
-        assert calls == [accepted.id]
-        assert repository.get(accepted.id).state == "succeeded"
+        assert calls == accepted
+        assert repository.get(accepted[0]).state == "succeeded"
     finally:
         runner.request_stop()
-        thread.join(timeout=2)
+        thread.join(timeout=10)
 
 
 def test_recovered_compensation_never_restarts_the_original_command(db_app, queue):
@@ -303,7 +311,7 @@ def test_heartbeat_retries_a_failed_renewal_before_giving_up_the_lease(db_app, q
         renewed.set()
 
     def execute(runtime):
-        renewed.wait(timeout=2)
+        renewed.wait(timeout=10)
         return {"success": True}
 
     monkeypatch.setattr(repository, "renew", renew)
@@ -393,12 +401,12 @@ def test_health_is_ready_once_the_first_claim_query_returns(monkeypatch):
 
     def slow_claim(**kwargs):
         claiming.set()
-        release.wait(timeout=10)
+        release.wait(timeout=30)
         return claim(**kwargs)
 
     def execute(runtime):
         running.set()
-        finish.wait(timeout=10)
+        finish.wait(timeout=30)
         return {"success": True}
 
     monkeypatch.setattr(repository, "claim", slow_claim)
@@ -406,20 +414,20 @@ def test_health_is_ready_once_the_first_claim_query_returns(monkeypatch):
     thread = threading.Thread(target=runner.serve)
     thread.start()
     try:
-        assert claiming.wait(timeout=5)
+        assert claiming.wait(timeout=10)
         with requests.Session() as http:
             http.trust_env = False
             url = runner._control_server.url + "/health"
-            assert http.get(url, timeout=2).status_code == 503
+            assert http.get(url, timeout=10).status_code == 503
             release.set()
             # The operation that the first claim returned is still running.
-            assert running.wait(timeout=5)
-            assert http.get(url, timeout=2).status_code == 200
+            assert running.wait(timeout=10)
+            assert http.get(url, timeout=10).status_code == 200
     finally:
         release.set()
         finish.set()
         runner.request_stop()
-        thread.join(timeout=5)
+        thread.join(timeout=10)
         with db_app.app_context():
             db.engine.dispose()
 

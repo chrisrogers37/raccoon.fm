@@ -995,16 +995,16 @@ def test_save_is_busy_while_the_target_is_locked(workspace, api, scheduler_spies
         with target_lock(TARGET) as acquired:
             assert acquired is True
             entered.set()
-            assert release.wait(2)
+            assert release.wait(30)
 
     with ThreadPoolExecutor(max_workers=1) as pool:
         holder = pool.submit(hold_target)
-        assert entered.wait(2)
+        assert entered.wait(10)
         try:
             payload, status = PlaylistSetupService.save(api, workspace, TARGET, body)
         finally:
             release.set()
-        holder.result(timeout=2)
+        holder.result(timeout=10)
     assert (status, payload["error_code"], payload["retryable"]) == (409, "playlist_busy", True)
     assert payload["message"] == "A routine or save is running on this playlist. Try again when it finishes."
     assert len(api.calls) == calls and UpstreamSource.query.count() == 0

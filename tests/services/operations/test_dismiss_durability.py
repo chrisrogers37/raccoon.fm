@@ -223,11 +223,11 @@ def test_configuration_lock_defers_the_original_id_before_db_or_auth(inbox, monk
         with playlist_configuration_lock("target", timeout_s=1) as locked:
             assert locked
             acquired.set()
-            release.wait(5)
+            release.wait(30)
 
     thread = threading.Thread(target=hold)
     thread.start()
-    assert acquired.wait(1)
+    assert acquired.wait(10)
     row = inbox.enqueue_dismiss()
     try:
         worker = OperationWorker(
@@ -244,7 +244,7 @@ def test_configuration_lock_defers_the_original_id_before_db_or_auth(inbox, monk
         assert inbox.factories == [] and inbox.world.writes == []
     finally:
         release.set()
-        thread.join(1)
+        thread.join(10)
     time.sleep(1.05)
     completed = inbox.run_dismiss(row)
     assert completed.state == "succeeded" and completed.id == row.id

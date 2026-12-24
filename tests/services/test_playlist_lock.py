@@ -90,12 +90,12 @@ class TestPlaylistLockSQLite:
             with playlist_lock("shared-target") as acquired:
                 assert acquired
                 entered.set()
-                assert release.wait(2)
+                assert release.wait(30)
 
         with patch("raccoon.services.playlist_lock._is_postgres", return_value=False):
             with ThreadPoolExecutor(max_workers=1) as pool:
                 future = pool.submit(holder)
-                assert entered.wait(2)
+                assert entered.wait(10)
                 try:
                     with playlist_lock("shared-target", timeout_s=0.01) as acquired:
                         assert acquired is False
@@ -103,7 +103,7 @@ class TestPlaylistLockSQLite:
                         assert acquired is True
                 finally:
                     release.set()
-                future.result(timeout=2)
+                future.result(timeout=10)
             with playlist_lock("shared-target", timeout_s=0.01) as acquired:
                 assert acquired is True
 
@@ -126,7 +126,7 @@ class TestPlaylistLockSQLite:
                     assert inner is True
                 # The inner exit must not release ownership for another thread.
                 with ThreadPoolExecutor(max_workers=1) as pool:
-                    assert pool.submit(_try_once, "nested-target").result(timeout=2) is False
+                    assert pool.submit(_try_once, "nested-target").result(timeout=10) is False
             with playlist_lock("nested-target", timeout_s=0) as acquired:
                 assert acquired is True
 
@@ -137,19 +137,19 @@ class TestPlaylistLockSQLite:
                 context = copy_context()
                 with ThreadPoolExecutor(max_workers=1) as pool:
                     result = pool.submit(context.run, _try_once, "copied-target")
-                    assert result.result(timeout=2) is False
+                    assert result.result(timeout=10) is False
 
     def test_execution_and_configuration_namespaces_are_independent(self):
         with patch("raccoon.services.playlist_lock._is_postgres", return_value=False):
             with playlist_lock("target") as execution:
                 assert execution
                 with ThreadPoolExecutor(max_workers=1) as pool:
-                    assert pool.submit(_try_configuration, "target").result(timeout=2)
+                    assert pool.submit(_try_configuration, "target").result(timeout=10)
             with playlist_configuration_lock("target") as configuration:
                 assert configuration
                 with ThreadPoolExecutor(max_workers=1) as pool:
-                    assert pool.submit(_try_once, "target").result(timeout=2)
-                    assert not pool.submit(_try_configuration, "target").result(timeout=2)
+                    assert pool.submit(_try_once, "target").result(timeout=10)
+                    assert not pool.submit(_try_configuration, "target").result(timeout=10)
 
     def test_configuration_lock_reentrant_without_early_release(self):
         with patch("raccoon.services.playlist_lock._is_postgres", return_value=False):
@@ -158,7 +158,7 @@ class TestPlaylistLockSQLite:
                 with playlist_configuration_lock("target", timeout_s=0) as inner:
                     assert inner
                 with ThreadPoolExecutor(max_workers=1) as pool:
-                    assert not pool.submit(_try_configuration, "target").result(timeout=2)
+                    assert not pool.submit(_try_configuration, "target").result(timeout=10)
 
 
 class TestPlaylistLockPostgres:

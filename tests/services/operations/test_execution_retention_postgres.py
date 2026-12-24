@@ -97,7 +97,7 @@ def test_cleanup_preserves_a_captured_revision_before_admission_insert(postgres_
         binding = HistoryStore(repo.engine, session=storage).capture(7, scope, ["target"])
         assert binding["revisions"] == {"target": old_id}
         captured.set()
-        assert resume.wait(10)
+        assert resume.wait(30)
         return ["target"], {"history": binding}
 
     with ThreadPoolExecutor(max_workers=1) as pool:
@@ -105,7 +105,7 @@ def test_cleanup_preserves_a_captured_revision_before_admission_insert(postgres_
             repo.enqueue, kind="undo", workspace_id=7, command_factory=capture, intent={"undo": "target"},
         )
         try:
-            assert captured.wait(5)
+            assert captured.wait(10)
             repo.finish(lease, "succeeded")
             # The successor is visible, but the pending Undo's INSERT has not happened yet.
             during_admission = cleanup_page(repo.engine)

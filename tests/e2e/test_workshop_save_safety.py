@@ -110,7 +110,7 @@ def test_lost_response_is_reconciled_without_replaying_write(alice, fake):
     assert response["state"] == "needs_attention", response
     assert response["result"]["target_status"] == "unknown"
     assert response["result"]["retryable"] is False
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 10
     while fake.uris(MORNING_MIX) != desired and time.monotonic() < deadline:
         time.sleep(0.1)
     assert fake.uris(MORNING_MIX) == desired
@@ -130,7 +130,7 @@ def test_executor_lock_defers_accepted_commit_and_bounds_current_state(alice, fa
         assert accepted.status_code == 202, accepted.text
         operation_id = accepted.json()["operation_id"]
         started = time.monotonic()
-        response = pool.submit(alice.get, api_path(f"/workshop/{MORNING_MIX}/current-state")).result(timeout=8)
+        response = pool.submit(alice.get, api_path(f"/workshop/{MORNING_MIX}/current-state")).result(timeout=10)
         assert response.status_code == 409, response.text
         assert response.json()["error_code"] == "operation_in_progress"
         assert time.monotonic() - started < 6

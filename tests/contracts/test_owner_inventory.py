@@ -215,6 +215,27 @@ def test_checker_rejects_a_clean_revision_change_during_verification(monkeypatch
         contract.main()
 
 
+def test_checker_refuses_a_review_inside_the_checkout_unread(monkeypatch):
+    import sys
+
+    # There is no such file, so reading it would end with another message.
+    monkeypatch.setattr(sys, "argv", ["check_owner_contract", "--review", str(contract.ROOT / "owner-review.json")])
+    with pytest.raises(SystemExit, match="Keep private owner evidence outside the checkout"):
+        contract.main()
+
+
+def test_harness_refuses_a_results_folder_inside_the_checkout_before_it_starts(monkeypatch):
+    from scripts import owner_harness
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("The harness created a folder or started a command")
+
+    monkeypatch.setattr(owner_harness.tempfile, "mkdtemp", forbidden)
+    monkeypatch.setattr(owner_harness.subprocess, "run", forbidden)
+    with pytest.raises(ValueError, match="Choose a private directory outside the checkout"):
+        owner_harness.collect(contract.ROOT / "tests")
+
+
 def test_general_collection_retains_parameters_and_rejects_truncation(monkeypatch):
     from scripts import owner_acceptance
 
@@ -276,9 +297,10 @@ def test_release_review_is_bound_to_all_four_actual_reports(tmp_path, monkeypatc
     receipt = tmp_path / "harness.json"
     with pytest.raises(ValueError, match="Missing successful"):
         check_harness(rows, reports, "head", review=review)
-    receipt.write_text(json.dumps({**review, "revision": "previous"}))
-    with pytest.raises(ValueError, match="receipt differs"):
-        check_harness(rows, reports, "head", review=review)
+    for other in ({"revision": "previous"}, {"harness": {**hashes, reports[0].name: "0" * 64}}):
+        receipt.write_text(json.dumps({**review, **other}))
+        with pytest.raises(ValueError, match="receipt differs"):
+            check_harness(rows, reports, "head", review=review)
     receipt.write_text(json.dumps(review))
     read = Path.read_bytes
     reads = []

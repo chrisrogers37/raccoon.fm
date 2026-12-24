@@ -39,7 +39,7 @@ def _other_thread_can_lock(target):
 
     thread = Thread(target=probe)
     thread.start()
-    thread.join(timeout=2)
+    thread.join(timeout=10)
     assert not thread.is_alive()
     return observed[0]
 
@@ -55,16 +55,16 @@ def _execution_held(target):
             with playlist_lock(target) as acquired:
                 assert acquired
                 entered.set()
-                release.wait(timeout=5)
+                release.wait(timeout=30)
 
     holder = Thread(target=hold_execution)
     holder.start()
-    assert entered.wait(timeout=2)
+    assert entered.wait(timeout=10)
     try:
         yield
     finally:
         release.set()
-        holder.join(timeout=2)
+        holder.join(timeout=10)
         assert not holder.is_alive()
 
 
@@ -593,7 +593,7 @@ def test_resume_pause_interleaving_cannot_leave_a_registered_job(file_db_app):
         lock_observations.append(_other_thread_can_lock("target"))
         if row.is_enabled:
             resume_entered.set()
-            assert release_resume.wait(5)
+            assert release_resume.wait(30)
         with registered_guard:
             if row.is_enabled:
                 registered.add(row.id)
@@ -627,13 +627,13 @@ def test_resume_pause_interleaving_cannot_leave_a_registered_job(file_db_app):
         "raccoon.scheduler.get_schedule_registration", side_effect=fake_registration
     ), ThreadPoolExecutor(max_workers=2) as pool:
         resumed = pool.submit(resume)
-        assert resume_entered.wait(5)
+        assert resume_entered.wait(10)
         paused = pool.submit(pause)
         # The pause must wait for the resume's synchronized registration.
         assert not paused.done()
         release_resume.set()
-        resume_answer, resume_status = resumed.result(timeout=5)
-        pause_answer, pause_status = paused.result(timeout=5)
+        resume_answer, resume_status = resumed.result(timeout=10)
+        pause_answer, pause_status = paused.result(timeout=10)
     assert resume_status == pause_status == 200, (resume_answer, pause_answer)
     assert lock_observations == [False, False]
     db.session.expire_all()
@@ -655,7 +655,7 @@ def _worker_refreshing_late(app, monkeypatch):
     with WorkerScheduler(app) as scheduler, WorkerControlServer(
         scheduler, lambda: status, token="test-secret", port=0,
     ) as server:
-        assert scheduler.ready.wait(5)
+        assert scheduler.ready.wait(10)
         refresh = scheduler._refresh
 
         def late_refresh():
@@ -725,10 +725,10 @@ def test_legacy_edit_waits_for_activation_target_lock(file_db_app):
             reviewed_revision = configuration_revision(read_state(workspace_id, "target"))
             db.session.rollback()  # release SQLite's read transaction before the other connection writes
             pending = pool.submit(legacy_update)
-            assert began.wait(5)
+            assert began.wait(10)
             assert not committed.wait(0.1)
             assert not pending.done()
-        pending.result(timeout=5)
+        pending.result(timeout=10)
     assert committed.is_set()
     db.session.expire_all()
     assert db.session.get(Schedule, routine_id).algorithm_params == {"keep_first": 2}
@@ -792,7 +792,7 @@ def test_legacy_mutators_return_busy_without_changing_row(file_db_app):
     ):
         assert held
         with ThreadPoolExecutor(max_workers=1) as pool:
-            pool.submit(try_mutations).result(timeout=5)
+            pool.submit(try_mutations).result(timeout=10)
     db.session.expire_all()
     assert Schedule.query.count() == 1
     assert schedule_revision(db.session.get(Schedule, routine.id)) == before

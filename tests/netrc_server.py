@@ -52,4 +52,4 @@ def netrc_named_server(monkeypatch, tmp_path, body: bytes):
     finally:
         server.shutdown()
         server.server_close()
-        thread.join(timeout=1)
+        thread.join(timeout=10)

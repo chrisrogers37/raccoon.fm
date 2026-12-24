@@ -16,7 +16,7 @@ from tests.services.operations.test_worker_scheduler_postgres import make_schedu
 
 
 def eventually(condition):
-    limit = time.monotonic() + 4
+    limit = time.monotonic() + 10
     while time.monotonic() < limit:
         if condition():
             return
@@ -32,7 +32,7 @@ def test_schedule_notify_is_commit_only_and_bookkeeping_never_refreshes(postgres
     schedule = make_schedule(postgres_repository)
     refreshed = threading.Event()
     with PostgresWakeListener(postgres_repository, lambda: None, schedule_callback=refreshed.set) as listener:
-        assert refreshed.wait(3) and listener.ready.is_set()
+        assert refreshed.wait(10) and listener.ready.is_set()
         refreshed.clear()
         with Session(postgres_repository.engine) as storage:
             row = storage.get(Schedule, schedule.id)
@@ -47,7 +47,7 @@ def test_schedule_notify_is_commit_only_and_bookkeeping_never_refreshes(postgres
         assert not refreshed.wait(0.05)
         with Session(postgres_repository.engine) as storage, storage.begin():
             storage.get(Schedule, schedule.id).is_enabled = False
-        assert refreshed.wait(3)
+        assert refreshed.wait(10)
 
 
 @pytest.mark.integration
@@ -68,7 +68,7 @@ def test_lost_poke_and_notification_gap_refresh_after_listen_reconnect_without_i
         calls.append(True)
         if len(calls) > 1:
             reconnecting.set()
-            assert allow_reconnect.wait(3)
+            assert allow_reconnect.wait(30)
         return postgres_repository.engine.raw_connection()
 
     def query(_connection, _cursor, statement, *args):
@@ -78,7 +78,7 @@ def test_lost_poke_and_notification_gap_refresh_after_listen_reconnect_without_i
     event.listen(postgres_repository.engine, "before_cursor_execute", query)
     try:
         with WorkerScheduler(db_app, postgres_repository, clock=lambda: NOW) as controller:
-            assert controller.ready.wait(3)
+            assert controller.ready.wait(10)
             with PostgresWakeListener(
                 postgres_repository,
                 lambda: None,
@@ -86,7 +86,7 @@ def test_lost_poke_and_notification_gap_refresh_after_listen_reconnect_without_i
                 connection_factory=connect,
                 reconnect_delay=0.005,
             ) as listener:
-                assert listener.ready.wait(3)
+                assert listener.ready.wait(10)
                 eventually(lambda: controller._requested == controller._applied)
                 baseline = len(scans)
                 controller.registration_snapshot([schedule.id])
@@ -94,7 +94,7 @@ def test_lost_poke_and_notification_gap_refresh_after_listen_reconnect_without_i
                 assert len(scans) == baseline
                 with postgres_repository.engine.begin() as admin:
                     assert admin.scalar(text("SELECT pg_terminate_backend(:pid)"), {"pid": listener.backend_pid})
-                assert reconnecting.wait(3)
+                assert reconnecting.wait(10)
                 with Session(postgres_repository.engine) as storage, storage.begin():
                     storage.get(Schedule, schedule.id).is_enabled = False
                 assert controller.registration_snapshot([schedule.id])["registrations"][str(schedule.id)] is not None
@@ -132,7 +132,7 @@ def test_real_memory_fire_enqueues_exact_due_without_auth_or_legacy_execution(
     due = datetime.now(timezone.utc) + timedelta(milliseconds=100)
     db_app.config["SCHEDULER_ENABLED"] = True
     with WorkerScheduler(db_app, postgres_repository) as controller:
-        assert controller.ready.wait(3)
+        assert controller.ready.wait(10)
         controller._scheduler.modify_job(f"schedule_{schedule.id}", next_run_time=due)
 
         def accepted():

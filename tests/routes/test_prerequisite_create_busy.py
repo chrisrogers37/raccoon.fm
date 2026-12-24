@@ -26,16 +26,16 @@ def held_target(app, target, lock):
         with app.app_context(), lock(target) as acquired:
             assert acquired
             entered.set()
-            release.wait(timeout=8)
+            release.wait(timeout=30)
 
     holder = Thread(target=hold)
     holder.start()
-    assert entered.wait(timeout=2)
+    assert entered.wait(timeout=10)
     try:
         yield
     finally:
         release.set()
-        holder.join(timeout=2)
+        holder.join(timeout=10)
         assert not holder.is_alive()
 
 

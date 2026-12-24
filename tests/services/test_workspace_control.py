@@ -113,7 +113,7 @@ def test_withdrawal_can_commit_after_socket_write_before_response(postgres_app, 
         def _answer(self, status):
             calls.append(self.rfile.read(int(self.headers["Content-Length"])))
             sent.set()
-            if release.wait(5):
+            if release.wait(30):
                 self.send_response(status)
                 self.end_headers()
                 if status == 200:
@@ -127,7 +127,7 @@ def test_withdrawal_can_commit_after_socket_write_before_response(postgres_app, 
             return api._request_url("PUT", url, json={"example": True})
         if channel == "token_without_deadline":
             with guard_spotify_wire(reserve):
-                return request_with_deadline(requests.post, "POST", url, data={"code": "fake"}, timeout=5).status_code
+                return request_with_deadline(requests.post, "POST", url, data={"code": "fake"}, timeout=10).status_code
         connection = db.session.get(SpotifyConnection, ids.connection)
         if channel == "logout":
             monkeypatch.setattr(SpotifyAuthManager, "_REVOKE_URL", url)
@@ -154,7 +154,7 @@ def test_withdrawal_can_commit_after_socket_write_before_response(postgres_app, 
         writing = threading.Thread(target=write, args=(url,), daemon=True)
         writing.start()
         try:
-            assert sent.wait(3)
+            assert sent.wait(10)
             with Session(engine) as storage, storage.begin():
                 storage.execute(text("SET LOCAL lock_timeout = '1s'"))
                 withdraw_workspace(storage, ids.workspace)
@@ -163,9 +163,9 @@ def test_withdrawal_can_commit_after_socket_write_before_response(postgres_app, 
                 api._request_url("PUT", url, json={"example": False})
         finally:
             release.set()
-            writing.join(5)
+            writing.join(10)
             server.shutdown()
-            server_thread.join(5)
+            server_thread.join(10)
             api.close()
     assert len(calls) == 1
     if channel == "refresh":

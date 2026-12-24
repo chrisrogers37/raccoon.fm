@@ -72,7 +72,10 @@ def database(record_property):
 
 
 def control():
-    return WorkerControlClient(url=os.environ["WORKER_CONTROL_URL"], token=os.environ["WORKER_CONTROL_TOKEN"])
+    # Five seconds is the most the client accepts.
+    return WorkerControlClient(
+        url=os.environ["WORKER_CONTROL_URL"], token=os.environ["WORKER_CONTROL_TOKEN"], timeout=5,
+    )
 
 
 def three_days():
@@ -107,7 +110,7 @@ def existing_before_monday(engine, ids, monday):
     # The test provisions these real, API-activated definitions today. Seed
     # only their eligibility dates to model routines already active last week.
     # Executions, holds, feed entries and outbox data all come from producers.
-    assert control().refresh()
+    assert control().refresh(wait=5)
     since = monday - DAY
     with Session(engine) as storage, storage.begin():
         for routine in storage.scalars(select(Schedule).where(Schedule.id.in_(ids))):

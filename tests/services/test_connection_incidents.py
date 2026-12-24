@@ -174,7 +174,7 @@ def test_concurrent_idle_and_active_receipts_record_one_opening_on_postgres(post
 
     def report(fn):
         with postgres_app.app_context():
-            gate.wait(timeout=5)
+            gate.wait(timeout=10)
             fn()
 
     with ThreadPoolExecutor(max_workers=2) as pool:

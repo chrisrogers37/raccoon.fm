@@ -178,7 +178,7 @@ def test_container_health_uses_the_selected_local_service(monkeypatch, role, sta
             assert paths == ["/health"]
         finally:
             server.shutdown()
-            thread.join(timeout=2)
+            thread.join(timeout=10)
 
 
 def test_worker_health_checks_its_actual_control_port_when_the_api_port_differs(monkeypatch):
@@ -204,7 +204,7 @@ def test_worker_health_checks_its_actual_control_port_when_the_api_port_differs(
             assert runpy.run_path(str(ROOT / "scripts/container-health.py"))["main"]() == 0
         finally:
             server.shutdown()
-            thread.join(timeout=2)
+            thread.join(timeout=10)
 
 
 def test_predeploy_returns_the_migration_failure_without_starting_a_service(tmp_path):

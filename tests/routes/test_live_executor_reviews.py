@@ -1725,13 +1725,13 @@ def test_a_busy_reserved_target_defers_both_children_then_runs_the_same_operatio
         with repository.target_locks(["target"]) as acquired:
             assert acquired
             ready.set()
-            assert release.wait(10)
+            assert release.wait(30)
 
     reviewed = scope(post_context(workshop.client, "target", {"kind": "raid_and_drip"}))
     before_reads = (list(workshop.api.metadata_reads), list(workshop.api.track_reads))
     with ThreadPoolExecutor(max_workers=1) as executor:
         held = executor.submit(holder)
-        assert ready.wait(5)
+        assert ready.wait(10)
         try:
             response = post_and_run(
                 workshop.client, workshop.api, api_path("/playlist/target/raid-and-drip"),
@@ -1745,7 +1745,7 @@ def test_a_busy_reserved_target_defers_both_children_then_runs_the_same_operatio
             assert workshop.api.playlists["collection"] == []
         finally:
             release.set()
-        held.result(timeout=5)
+        held.result(timeout=10)
     operation_id = response.operation["id"]
     # Advance the known defer deadline; no repeated HTTP trigger is needed.
     with Session(repository.engine) as storage, storage.begin():

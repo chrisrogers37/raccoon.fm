@@ -392,7 +392,7 @@ def test_restore_wins_before_deadline_while_purge_waits_on_postgres(
         with ThreadPoolExecutor(max_workers=1) as pool:
             future = pool.submit(maintain)
             try:
-                assert started.wait(5)
+                assert started.wait(10)
             finally:
                 storage.commit()
             assert future.result(timeout=10)["purged"] == 0

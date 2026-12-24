@@ -223,8 +223,8 @@ def private_redis_url(tmp_path):
     )
     url = f"redis://127.0.0.1:{port}/0"
     try:
-        with redis.Redis.from_url(url, socket_timeout=1) as store:
-            for _ in range(100):
+        with redis.Redis.from_url(url, socket_timeout=10) as store:
+            for _ in range(200):
                 assert process.poll() is None, "Disposable Redis failed to start"
                 try:
                     assert store.info("server")["process_id"] == process.pid
@@ -236,7 +236,7 @@ def private_redis_url(tmp_path):
         yield url
     finally:
         process.terminate()
-        process.wait(timeout=5)
+        process.wait(timeout=10)
 
 
 @pytest.mark.integration

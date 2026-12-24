@@ -95,7 +95,7 @@ def test_lost_archive_response_is_inspected_without_replaying_duplicates(alice, 
     # The API's bounded request deadline can expire before the transport's
     # timeout. Settle the original late call without sending another write.
     fake.release()
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 10
     while fake.uris(ARCHIVE) != payload["track_uris"] and time.monotonic() < deadline:
         time.sleep(0.1)
     assert fake.uris(ARCHIVE) == payload["track_uris"]

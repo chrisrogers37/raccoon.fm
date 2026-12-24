@@ -60,6 +60,11 @@ def test_a_scheduled_shuffle_that_spotify_refuses_says_why_and_breaks_the_app(al
             # The maintenance worker can erase the settled run before this poll sees it.
             assert alice.ok("get", "/account/status")["reconnect_ready"] is True
             break
+        if (receipt.status_code == 409 and receipt.json().get("error_code") == "session_changed"
+                and time.monotonic() < deadline):
+            # The worker recorded the refusal during this read. The app discards such a read and asks for a new one.
+            time.sleep(.05)
+            continue
         assert receipt.status_code == 200, receipt.text
         operation = receipt.json()["operation"]
         assert operation["id"] == operation_id

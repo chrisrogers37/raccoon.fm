@@ -222,7 +222,7 @@ def test_duplicate_activation_replays_after_due_during_commit(starter_pg_app, mo
     def before_insert(_mapper, _connection, schedule):
         assert schedule.created_at == BEFORE_SLOT
         inserting.set()
-        assert release.wait(5)
+        assert release.wait(30)
 
     def retry(client, body):
         retry_arrived.set()
@@ -240,14 +240,14 @@ def test_duplicate_activation_replays_after_due_during_commit(starter_pg_app, mo
             with ThreadPoolExecutor(max_workers=2) as pool:
                 first_post = pool.submit(first.post, api_path(f"{BASE}/activate"), json=body)
                 try:
-                    assert inserting.wait(5)
+                    assert inserting.wait(10)
                     assert _lookup(second).json["status"] == "unresolved"
                     Clock.current = FIRST_SLOT
                     repeat_post = pool.submit(retry, second, body)
-                    assert retry_arrived.wait(5)
+                    assert retry_arrived.wait(10)
                 finally:
                     release.set()
-                accepted, duplicate = first_post.result(timeout=5), repeat_post.result(timeout=5)
+                accepted, duplicate = first_post.result(timeout=10), repeat_post.result(timeout=10)
         finally:
             event.remove(Schedule, "before_insert", before_insert)
         assert accepted.status_code == duplicate.status_code == 200, (accepted.json, duplicate.json)

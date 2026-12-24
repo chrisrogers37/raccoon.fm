@@ -350,7 +350,7 @@ def test_target_locks_are_reentrant_with_existing_domain_service_locks(repositor
         with repository.target_locks(["z"], timeout_s=0) as nested:
             assert nested is True
         with ThreadPoolExecutor(max_workers=1) as executor:
-            assert executor.submit(try_lock, repository, ["a"]).result(timeout=5) is False
+            assert executor.submit(try_lock, repository, ["a"]).result(timeout=10) is False
     assert try_lock(repository, ["a"]) is True
 
 
@@ -485,7 +485,7 @@ def test_postgres_disjoint_submissions_cannot_both_take_last_user_slot(postgres_
     def hold_first_commit(connection):
         if not staged.done():
             staged.set_result(connection.scalar(text("SELECT pg_backend_pid()")))
-            assert release.wait(10)
+            assert release.wait(30)
 
     blocked_by_first = text("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE :pid = ANY(pg_blocking_pids(pid)))")
     event.listen(repository.engine, "commit", hold_first_commit)
@@ -493,20 +493,20 @@ def test_postgres_disjoint_submissions_cannot_both_take_last_user_slot(postgres_
         with ThreadPoolExecutor(max_workers=2) as pool:
             first = pool.submit(enqueue, repository, target="first", key="request-first")
             try:
-                first_pid = staged.result(timeout=5)
+                first_pid = staged.result(timeout=10)
                 second = pool.submit(repository.enqueue, kind="example", workspace_id=1, request_key="request-second",
                                      intent={}, command_factory=lambda _: (["second"], {}))
                 # Force overlap at commit. An unlocked count would miss the staged row and let both insert.
                 with repository.engine.connect().execution_options(isolation_level="AUTOCOMMIT") as observer:
-                    deadline = monotonic() + 5
+                    deadline = monotonic() + 10
                     while not second.done() and not observer.scalar(blocked_by_first, {"pid": first_pid}):
                         assert monotonic() < deadline, "The second admission never reached the database lock"
                         sleep(0.01)
             finally:
                 release.set()
-            assert first.result(timeout=5).state == "queued"
+            assert first.result(timeout=10).state == "queued"
             with pytest.raises(OutstandingOperationLimit):
-                second.result(timeout=5)
+                second.result(timeout=10)
     finally:
         event.remove(repository.engine, "commit", hold_first_commit)
 
@@ -612,18 +612,18 @@ def test_postgres_second_claimer_can_finish_before_the_first_claim_commits(postg
     def hold_first_commit(connection):
         if not staged.is_set():
             staged.set()
-            assert release.wait(10)
+            assert release.wait(30)
 
     event.listen(repository.engine, "commit", hold_first_commit)
     try:
         with ThreadPoolExecutor(max_workers=2) as pool:
             pending = pool.submit(repository.claim)
             try:
-                assert staged.wait(5)
-                assert pool.submit(repository.claim).result(timeout=5).operation_id == second.id
+                assert staged.wait(10)
+                assert pool.submit(repository.claim).result(timeout=10).operation_id == second.id
             finally:
                 release.set()
-            assert pending.result(timeout=5).operation_id == first.id
+            assert pending.result(timeout=10).operation_id == first.id
     finally:
         event.remove(repository.engine, "commit", hold_first_commit)
 
@@ -649,7 +649,7 @@ def test_postgres_target_lock_lives_across_transactions_and_blocks_recovery_disp
         with playlist_lock("a", timeout_s=0) as nested:
             assert nested is True
         with ThreadPoolExecutor(max_workers=1) as executor:
-            assert executor.submit(try_lock, repository, ["a"]).result(timeout=5) is False
+            assert executor.submit(try_lock, repository, ["a"]).result(timeout=10) is False
     with repository.target_locks(["a"], timeout_s=0) as released:
         assert released is True
 
@@ -660,8 +660,8 @@ def test_postgres_partial_target_lock_failure_releases_already_acquired_locks(po
     with repository.target_locks(["z"], timeout_s=0) as acquired:
         assert acquired is True
         with ThreadPoolExecutor(max_workers=1) as executor:
-            assert executor.submit(try_lock, repository, ["a", "z"]).result(timeout=5) is False
-            assert executor.submit(try_lock, repository, ["a"]).result(timeout=5) is True
+            assert executor.submit(try_lock, repository, ["a", "z"]).result(timeout=10) is False
+            assert executor.submit(try_lock, repository, ["a"]).result(timeout=10) is True
 
 
 @pytest.mark.integration

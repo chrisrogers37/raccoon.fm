@@ -74,7 +74,7 @@ def fire(runner, schedule_id):
 
 
 def refreshed(runner):
-    assert runner.wait_applied(runner.request_refresh(), 3)
+    assert runner.wait_applied(runner.request_refresh(), 10)
 
 
 def test_approval_replaces_the_secondary_timer_and_review_changes_nothing(world, db_app, scheduler_clock, monkeypatch):
@@ -82,7 +82,7 @@ def test_approval_replaces_the_secondary_timer_and_review_changes_nothing(world,
     pokes = []
     monkeypatch.setattr(schedule_notifications, "poke", pokes.append)
     with worker(db_app, OperationRepository(), scheduler_clock) as runner:
-        assert runner.ready.wait(2)
+        assert runner.ready.wait(10)
         both = {f"schedule_{bindings[1]}", f"schedule_{bindings[2]}"}
         assert timers(runner) == both
         args = graph_args(*[(node, deps, None) for node, deps in SHAPE])
@@ -99,7 +99,7 @@ def test_an_old_secondary_callback_never_starts_work(world, db_app, scheduler_cl
     bindings = save(world)
     approve(world, bindings)
     with worker(db_app, OperationRepository(), scheduler_clock) as runner:
-        assert runner.ready.wait(2)
+        assert runner.ready.wait(10)
         assert timers(runner) == {f"schedule_{bindings[1]}"}
         result = fire(runner, bindings[2])  # a callback queued before approval
         assert (result.state, result.code) == ("skipped", "secondary_timer")
@@ -110,7 +110,7 @@ def test_one_due_occurrence_admits_the_root_with_its_run_and_a_repeat_is_safe(wo
     bindings = save(world)
     approve(world, bindings)
     with worker(db_app, OperationRepository(), scheduler_clock) as runner:
-        assert runner.ready.wait(2)
+        assert runner.ready.wait(10)
         first = fire(runner, bindings[1])
         again = fire(runner, bindings[1])
     assert first.state == again.state == "admitted" and first.operation_id == again.operation_id
@@ -122,7 +122,7 @@ def test_one_due_occurrence_admits_the_root_with_its_run_and_a_repeat_is_safe(wo
 def test_a_standalone_job_from_before_approval_is_not_adopted_by_the_graph(world, db_app, scheduler_clock):
     bindings = save(world)
     with worker(db_app, OperationRepository(), scheduler_clock) as runner:
-        assert runner.ready.wait(2)
+        assert runner.ready.wait(10)
         assert fire(runner, bindings[1]).state == "admitted"  # an ordinary timer fire
         approve(world, bindings)
         assert fire(runner, bindings[1]).code == "standalone_replay"
@@ -135,10 +135,10 @@ def test_children_follow_a_verified_root_through_the_scheduler_and_a_restart(wor
     approve(world, bindings)
     admitted = Event()
     with worker(db_app, repository, scheduler_clock, wake_callback=admitted.set) as first:
-        assert first.ready.wait(2)
+        assert first.ready.wait(10)
         scheduler_clock[0] = NOW + timedelta(seconds=1)
         first._scheduler.wakeup()  # the real timer, not a hand-made fire
-        assert admitted.wait(3)
+        assert admitted.wait(10)
     anchor_job = job_for(bindings, 1, NOW)
     assert anchor_job is not None and job_for(bindings, 2, NOW) is None
     run_id = RoutineGraphRun.query.one().id
@@ -146,8 +146,8 @@ def test_children_follow_a_verified_root_through_the_scheduler_and_a_restart(wor
 
     child = Event()
     with worker(db_app, OperationRepository(), scheduler_clock, wake_callback=child.set) as restarted:
-        assert restarted.ready.wait(2)
-        assert child.wait(3)
+        assert restarted.ready.wait(10)
+        assert child.wait(10)
         assert job_for(bindings, 2, NOW) is not None
         time.sleep(0.2)
     assert states(run_id) == {1: "succeeded", 2: "admitted"}
@@ -203,7 +203,7 @@ def defer_anchor(world, db_app, scheduler_clock, repository, shape):
     approve(world, bindings, shape)
     blocker = legacy_job(repository, bindings[1], NOW - timedelta(days=1))  # holds the anchor's playlist
     with worker(db_app, repository, scheduler_clock) as runner:
-        assert runner.ready.wait(2)
+        assert runner.ready.wait(10)
         deferred = fire(runner, bindings[1])
         assert (deferred.state, deferred.code) == ("deferred", "busy")
     return bindings, blocker

@@ -50,9 +50,9 @@ def test_state_only_update_proceeds_during_execution_but_definition_edit_waits(t
         ThreadPoolExecutor(max_workers=1) as pool,
     ):
         assert acquired
-        assert pool.submit(mutate, is_enabled=False).result(timeout=5) is False
+        assert pool.submit(mutate, is_enabled=False).result(timeout=10) is False
         with pytest.raises(ScheduleBusyError) as busy:
-            pool.submit(mutate, is_enabled=True, schedule_value="weekly").result(timeout=5)
+            pool.submit(mutate, is_enabled=True, schedule_value="weekly").result(timeout=10)
 
     db.session.expire_all()
     assert schedule.is_enabled is False

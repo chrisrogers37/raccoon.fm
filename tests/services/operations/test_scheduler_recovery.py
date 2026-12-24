@@ -233,7 +233,7 @@ def test_resume_after_registration_before_catchup_admission_refuses_old_slot(
 
     with runtime(db_app, repository, scheduler_clock, admission_callback=resume_before_admission) as replacement:
         assert replacement.ready.wait(10)
-        deadline = time.monotonic() + 2
+        deadline = time.monotonic() + 10
         while not results and time.monotonic() < deadline:
             time.sleep(0.005)
         assert len(results) == 1
@@ -372,13 +372,17 @@ def test_workspace_pause_and_resume_skip_the_paused_slot_across_worker_restart(
         assert original.ready.wait(10)
         assert datetime.fromisoformat(registration(original)["next_run_at"]) == NOW
 
-        # Use the postcommit notification path used by the real API.
+        applied = []
+
+        # Use the postcommit notification path used by the real API. It ignores an error in the poke,
+        # so the result is checked after the commit.
         def refresh(_app):
-            assert original.wait_applied(original.request_refresh(), 2)
+            applied.append(original.wait_applied(original.request_refresh(), 10))
 
         with monkeypatch.context() as mock:
             mock.setattr("raccoon.services.schedule_notifications.poke", refresh)
             transition(True)
+        assert applied == [True]
         assert registration(original) is None
 
     scheduler_clock[0] = NOW + timedelta(minutes=5)

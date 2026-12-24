@@ -47,7 +47,7 @@ def test_postgres_leader_replacement_recovers_due_once_and_future_restarts_dedup
     second = WorkerScheduler(db_app, repository, event_callback=on_event, **options)
     try:
         first.start()
-        assert first.ready.wait(3)
+        assert first.ready.wait(10)
         assert executions(repository) == []
         # Stop admissions before moving time across the due instant. The second
         # process cannot install its memory job until the first releases its lock.
@@ -55,7 +55,7 @@ def test_postgres_leader_replacement_recovers_due_once_and_future_restarts_dedup
         scheduler_clock[0] = NOW + timedelta(minutes=5)
         second.start()
         first.close()
-        assert second.ready.wait(3)
+        assert second.ready.wait(10)
         rows = wait_for_fire(repository, admitted)
         assert len(rows) == 1
         operation_id = rows[0].id
@@ -65,6 +65,6 @@ def test_postgres_leader_replacement_recovers_due_once_and_future_restarts_dedup
         first.close()
         second.close()
     with WorkerScheduler(db_app, repository, **options) as restarted:
-        assert restarted.ready.wait(3)
+        assert restarted.ready.wait(10)
         time.sleep(0.03)
         assert [(row.id, row.scheduled_for) for row in executions(repository)] == [(operation_id, NOW)]

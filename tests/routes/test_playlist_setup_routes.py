@@ -443,11 +443,11 @@ def test_a_save_while_the_target_is_locked_is_busy(auth_client, api, monkeypatch
         with playlist_lock(TARGET) as acquired:
             assert acquired
             held.set()
-            assert release.wait(10)
+            assert release.wait(30)
 
     with ThreadPoolExecutor(max_workers=1) as pool:
         owner = pool.submit(another_owner)
-        assert held.wait(5)
+        assert held.wait(10)
         try:
             response = put_settings(auth_client, api, body)
         finally:

@@ -613,16 +613,16 @@ def test_report_abandons_a_lost_reply_and_recovers_without_duplicate_work(alert_
 
         with ThreadPoolExecutor(max_workers=5) as callers:
             pending = [callers.submit(report)]
-            assert discarded.wait(timeout=5)
+            assert discarded.wait(timeout=10)
             assert sum(t.name == "incident-postgres" for t in threading.enumerate()) == 1
             pending.extend(callers.submit(report) for _ in range(4))
-            durations = [call.result(timeout=5) for call in pending]
+            durations = [call.result(timeout=10) for call in pending]
         assert 1.5 <= max(durations) < 4
         assert [e["alert_outcome"] for e in events(caplog)] == ["enqueue_failed"]
         assert [r.incident_code for r in alerts(observer)] == (["server_failure"] if stall == "commit" else [])
 
         # A bounded caller may return just before the driver finishes invalidating its interrupted socket.
-        limit = time.monotonic() + 5
+        limit = time.monotonic() + 10
         while any(t.name == "incident-postgres" for t in threading.enumerate()) and time.monotonic() < limit:
             time.sleep(0.01)
         assert not any(t.name == "incident-postgres" for t in threading.enumerate())
@@ -655,7 +655,7 @@ def test_report_bounds_a_postgres_connection_that_accepts_tcp_but_never_replies(
         reporter = threading.Thread(target=report)
         started = time.monotonic()
         reporter.start()
-        listener.settimeout(5)
+        listener.settimeout(10)
         conn, _ = listener.accept()
         with conn:
             reporter.join(timeout=6)

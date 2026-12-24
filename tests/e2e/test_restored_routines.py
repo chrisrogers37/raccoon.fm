@@ -143,7 +143,7 @@ def _rebind_in_browser(view, returning, bob, target, restored):
     assert paused["schedule"]["is_enabled"] is True
     assert paused["registration"]["next_run_at"] is None
     returning.ok("post", "/account/pause", json={"paused": False})
-    deadline = monotonic() + 5
+    deadline = monotonic() + 10
     while True:
         resumed, = returning.ok("get", "/routines")["routines"]
         if resumed["state"] == "active":

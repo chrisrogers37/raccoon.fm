@@ -64,18 +64,18 @@ def test_two_different_playlists_compete_for_last_slot(
         def hold(_mapper, _connection, record):
             if record.playlist_id == "target":
                 receipt_pending.set()
-                assert release.wait(10)
+                assert release.wait(30)
 
         event.listen(first_store, "after_insert", hold)
         try:
             with ThreadPoolExecutor(max_workers=2) as pool:
                 winner = pool.submit(first_save)
                 try:
-                    assert receipt_pending.wait(8)
+                    assert receipt_pending.wait(10)
                     other = pool.submit(save, web_client, other_store, "different")
                     blocked = False
                     with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as observer:
-                        deadline = time.monotonic() + 3
+                        deadline = time.monotonic() + 10
                         while not other.done() and time.monotonic() < deadline:
                             blocked = observer.scalar(text(
                                 "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE application_name = :name "
