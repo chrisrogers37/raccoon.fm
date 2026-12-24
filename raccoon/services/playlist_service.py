@@ -221,9 +221,9 @@ class PlaylistService:
             revision: The same read, with the snapshot, item count,
                 visibility and description that bind it to one revision.
             prove_editor: For a collaborative playlist of someone else,
-                also read its item count. The collaborative mark says
-                nothing about an account, but Spotify shows a playlist's
-                items only to its editors.
+                also read its item count, as the playlist editor does.
+                The collaborative mark alone says nothing about an
+                account.
 
         Returns:
             The metadata used to authorize access.

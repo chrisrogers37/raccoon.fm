@@ -207,7 +207,7 @@ class Store:
 
     @staticmethod
     def can_read_items(playlist: Playlist, user_id: str) -> bool:
-        # Spotify: items are only returned to the owner or a collaborator.
+        # This fake gives items only to the owner and the collaborators.
         return playlist.owner == user_id or user_id in playlist.collaborators
 
     @staticmethod

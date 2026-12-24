@@ -41,7 +41,7 @@ def read_editor_playlist(api, playlist_id, spotify_id, *, with_snapshot=False):
         if owner.get("id") != spotify_id:
             if playlist.get("collaborative") is not True:
                 raise SpotifyForbiddenError("Not a collaborative playlist")
-            # Spotify restricts /items to editors. A valid total of zero proves access too.
+            # The mark says nothing about this account, so read the item count too. A total of zero counts.
             items = api.get_playlist_items_raw(playlist_id, fields="total", limit=1)
             total = items.get("total") if isinstance(items, dict) else None
             if type(total) is not int or total < 0:
