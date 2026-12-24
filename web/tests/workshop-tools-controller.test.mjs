@@ -706,6 +706,60 @@ test("a replacement requires unpinning and refreshes duplicate pins and dates af
   const commits = h.calls.filter((c) => c.path.endsWith("/commit"));
   assert.deepEqual(JSON.parse(commits[1].init.body).baseline_added_at, saved.map((t) => t.added_at));
 });
+const lockedReason =
+  "Keep each locked track in its original position, or unlock it in Track locks, before saving.";
+// Four dated tracks with one lock on the third row.
+async function lockedThirdRow() {
+  const tracks = [1, 2, 3, 4].map((n) => track(n, `2026-01-0${n}T00:00:00Z`));
+  const pin = { ...lock(3), added_at: tracks[2].added_at };
+  const h = await harness((path) => {
+    if (path === "/api/workshop/target")
+      return json({ ...context(), algorithms, tracks, snapshot_id: "locked-revision" });
+    if (path.includes("/source-context?"))
+      return json({ success: true, target: context().playlist, raid: null, archive: null });
+    if (path.endsWith("/locks")) return json({ success: true, locks: [pin] });
+    if (path.endsWith("/commit"))
+      return json({ success: true, operation_id: 2001, operation: operation() }, 202);
+    return null;
+  });
+  await h.t.initialize();
+  assert.equal(Object.keys(h.c.getSnapshot().locks).length, 1);
+  const commits = () => h.calls.filter((c) => c.path.endsWith("/commit")).length;
+  return { ...h, commits };
+}
+for (const [name, removed] of [["an earlier row", 0], ["the locked row itself", 2]]) {
+  test(`removing ${name} is refused at review without a commit and keeps the draft`, async () => {
+    const h = await lockedThirdRow();
+    h.c.removeOccurrence(h.c.getSnapshot().working[removed].key);
+    const draft = h.c.getSnapshot().working.map((row) => row.key);
+    const review = await h.c.prepareReview();
+    assert.equal(review.preflight.error, "pin_moved");
+    assert.equal(review.preflight.message, lockedReason);
+    assert.equal(await h.c.submitReviewed(review.id), false);
+    assert.equal(h.c.getSnapshot().notice, lockedReason);
+    assert.equal(h.commits(), 0);
+    assert.deepEqual(h.c.getSnapshot().working.map((row) => row.key), draft);
+
+    assert.equal(h.c.undoOrder(), true);
+    const restored = await h.c.prepareReview();
+    assert.equal(restored.preflight.mode, "unchanged");
+    h.c.removeOccurrence(h.c.getSnapshot().working[3].key);
+    const allowed = await h.c.prepareReview();
+    assert.equal(allowed.preflight.mode, "remove");
+    assert.equal(await h.c.submitReviewed(allowed.id), true);
+    assert.equal(h.commits(), 1);
+  });
+}
+test("unlocking lets the same removal pass review", async () => {
+  const h = await lockedThirdRow();
+  h.c.removeOccurrence(h.c.getSnapshot().working[0].key);
+  assert.equal((await h.c.prepareReview()).preflight.error, "pin_moved");
+  assert.equal(h.c.setLocks({}), true);
+  const review = await h.c.prepareReview();
+  assert.equal(review.preflight.mode, "remove");
+  assert.equal(await h.c.submitReviewed(review.id), true);
+  assert.equal(h.commits(), 1);
+});
 test("a retried snapshot list is fetched even while its form defers installing the result", async () => {
   let reads = 0;
   const h = await harness(path => path.includes("/snapshots?")

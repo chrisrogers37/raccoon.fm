@@ -271,6 +271,45 @@ def test_long_haul_scrolls_with_the_page_and_its_last_row_clears_the_footer(fake
 
 
 @pytest.mark.parametrize("width,height", SIZES)
+def test_a_removal_that_moves_a_locked_track_is_refused_before_any_write(fake, open_session, width, height):
+    before = fake.uris(MORNING_MIX)
+    assert len(set(before)) == len(before)
+    s = open_session(width, height)
+    page = s.page
+    page.goto(WORKSHOP, wait_until="networkidle")
+    cursor = len(fake.calls())
+    selection = page.locator("#workshop-selection")
+    _rows(page).nth(2).get_by_role("button", name=re.compile("^Actions for ")).click()
+    selection.get_by_role("button", name="Lock for 30 days", exact=True).click()
+    expect(selection.get_by_role("button", name="Lock permanently", exact=True)).to_be_visible()
+    _remove_row(page, 0)
+    assert _uris(page) == before[1:]
+
+    _review(page)
+    reason = _panel(page).get_by_role("alert").filter(has_text="locked track")
+    expect(reason).to_have_text(
+        "Keep each locked track in its original position, or unlock it in Track locks, before saving."
+    )
+    expect(_panel(page).get_by_role("button", name="Save to Spotify", exact=True)).to_be_disabled()
+    assert s.writes("POST", _commit(MORNING_MIX)) == []
+    assert [call for call in fake.calls()[cursor:] if not call["operation"].startswith("GET ")] == []
+    assert fake.uris(MORNING_MIX) == before
+    _close_tool(page)
+    assert _uris(page) == before[1:]
+
+    # Removing a track below the lock leaves it in place, so the same lock allows the save.
+    page.get_by_role("button", name="Undo removal", exact=True).click()
+    expect(_rows(page)).to_have_count(len(before))
+    _remove_row(page, 5)
+    _review(page)
+    expect(reason).to_have_count(0)
+    _save_to_spotify(page)
+    assert fake.uris(MORNING_MIX) == before[:5] + before[6:]
+    assert len(s.writes("POST", _commit(MORNING_MIX))) == 1
+    s.assert_clean()
+
+
+@pytest.mark.parametrize("width,height", SIZES)
 @pytest.mark.parametrize("kind,title", [("raids", "Source setup"), ("archive", "Archive setup")])
 def test_setup_deep_links_open_their_task_and_return_focus_to_its_tool(fake, open_session, width, height, kind, title):
     unchanged = fake.playlist(MORNING_MIX)

@@ -104,6 +104,27 @@ def plan_workshop_save(baseline, desired, sources, added_at, snapshot_id, *, rev
     return SavePlan(mode="replace")
 
 
+def pinned_save_error(mode, baseline, added_at, snapshot_id, sources, pins):
+    """Refuse a save that cannot keep every locked copy. Keep in sync with core/save-plan.ts."""
+    if not pins or mode not in ("add", "remove", "replace"):
+        return None
+    if mode == "replace":
+        return "pin_unresolved"
+    from raccoon.services.track_lock_service import ObservedPinRows, TrackLockConflict
+
+    rows = ObservedPinRows(
+        [{"uri": uri, "added_at": stamp} for uri, stamp in zip(baseline, added_at, strict=True)],
+        snapshot_id,
+    )
+    try:
+        locked = rows.resolve_locks(pins)
+    except TrackLockConflict:
+        locked = {}
+    if len(locked) != len(pins) or any(i >= len(sources) or sources[i] != i for i in locked):
+        return "pin_moved"
+    return None
+
+
 SAVE_PLAN_ERRORS = {
     "missing_row_provenance": "The exact draft rows could not be verified. Your edits are still here.",
     "indistinguishable_occurrences": (
@@ -120,4 +141,9 @@ SAVE_PLAN_ERRORS = {
     ),
     "same_uri_replacement": "To replace a track with the same song, save the removal before adding it again.",
     "review_mode_changed": "The Spotify save method changed. Review this draft again before saving.",
+    "pin_moved": "Keep each locked track in its original position, or unlock it in Track locks, before saving.",
+    "pin_unresolved": (
+        "Replacing this playlist would reset locked tracks. "
+        "Save additions, removals and reorders separately, or unlock all tracks in Track locks first."
+    ),
 }

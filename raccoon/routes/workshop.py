@@ -57,7 +57,12 @@ from raccoon.services.workshop_draft_identity import valid_map
 from raccoon.services.workshop_finalize_service import WorkshopFinalizeService
 from raccoon.services.workshop_recovery import capture_source_plan, pending_source_save
 from raccoon.services.workshop_request_status import lookup_request_status
-from raccoon.services.workshop_save_plan import large_workshop_order, plan_workshop_save
+from raccoon.services.workshop_save_plan import (
+    SAVE_PLAN_ERRORS,
+    large_workshop_order,
+    pinned_save_error,
+    plan_workshop_save,
+)
 from raccoon.services.workshop_session_service import WorkshopSessionConflict
 from raccoon.spotify.api import MAX_PLAYLIST_TRACKS, TOO_MANY_TRACKS, unsupported_item
 from raccoon.spotify.exceptions import (
@@ -202,29 +207,17 @@ def workshop_commit(playlist_id, workspace=None):
         captured = command
         if incremental or replacement:
             from raccoon.services.agent_reorder_review import pin_evidence
-            from raccoon.services.track_lock_service import ObservedPinRows, TrackLockConflict, TrackLockService
+            from raccoon.services.track_lock_service import TrackLockService
 
             pins = storage.scalars(select(TrackLock).where(
                 TrackLock.workspace_id == workspace.id, TrackLock.spotify_playlist_id == playlist_id,
                 TrackLockService._active_filter(),
             )).all()
-            if pins and replacement:
-                raise AdmissionRejected(_commit_preflight_error(
-                    "Replacing the playlist would reset pinned copies. Review the pinned tracks first.", 409,
-                ))
-            if pins:
-                rows = ObservedPinRows(
-                    [{"uri": uri, "added_at": stamp} for uri, stamp in zip(baseline, dates, strict=True)],
-                    command.baseline_snapshot_id,
-                )
-                try:
-                    locked = rows.resolve_locks(pins)
-                except TrackLockConflict:
-                    locked = {}
-                if len(locked) != len(pins) or any(i >= len(sources) or sources[i] != i for i in locked):
-                    raise AdmissionRejected(_commit_preflight_error(
-                        "Keep each pinned copy in its original position or unpin it before saving.", 409,
-                    ))
+            refused = pinned_save_error(
+                command.reviewed_mode, baseline, dates, command.baseline_snapshot_id, sources, pins,
+            )
+            if refused:
+                raise AdmissionRejected(_commit_preflight_error(SAVE_PLAN_ERRORS[refused], 409))
             captured = command.model_copy(update={"membership_pin_revision": fingerprint(pin_evidence(pins))})
         binding, _mapping = capture_direct_history(workspace, playlist_id, "workshop_commit", storage=storage)
         return captured, binding
