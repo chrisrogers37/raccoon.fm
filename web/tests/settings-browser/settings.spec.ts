@@ -1753,3 +1753,246 @@ test("revision-aware Settings submit only edits and keep a stale draft for revie
   await expect(limit(page)).toHaveValue("13");
   expect(requests).toEqual([{ expected_revision: revision, max_snapshots_per_playlist: 13 }]);
 });
+
+// What can outlast a sign-out on a shared browser: a restored page, stored
+// Workshop orders and an unconfirmed saved draft.
+const checkpoints = "raccoon.fm.workshop.checkpoints";
+const day = 24 * 60 * 60 * 1000;
+const disconnected = { ...signedIn, setup: { ...signedIn.setup, spotify_connected: false } };
+
+/** Rows in the shape the Workshop checkpoint store keeps them. */
+async function seedOrders(page: Page, orders: { owner: string; ageDays: number }[]) {
+  await page.evaluate(async ({ name, day, orders }) => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open(name, 1);
+      request.onupgradeneeded = () => {
+        request.result.createObjectStore("consent");
+        request.result.createObjectStore("orders").createIndex("editedAt", "editedAt");
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const tx = db.transaction(["consent", "orders"], "readwrite");
+    for (const { owner, ageDays } of orders) {
+      tx.objectStore("consent").put({ epoch: 1, activation: `activation-${owner}` }, owner);
+      tx.objectStore("orders").put(
+        { revision: 1, order: null, incomplete: true, editedAt: Date.now() - ageDays * day },
+        [owner, "playlist"],
+      );
+    }
+    tx.objectStore("consent").put("unreadable", "damaged");
+    await new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+    });
+    db.close();
+  }, { name: checkpoints, day, orders });
+}
+
+/** Which owners still have order content, and which still have recovery switched on. */
+function storedOrders(page: Page) {
+  return page.evaluate(async (name) => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open(name);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const tx = db.transaction(["consent", "orders"]);
+    const rows = <T>(request: IDBRequest<T>) => new Promise<T>((resolve) => {
+      request.onsuccess = () => resolve(request.result);
+    });
+    const [keys, values, owners, consents] = await Promise.all([
+      rows(tx.objectStore("orders").getAllKeys()),
+      rows(tx.objectStore("orders").getAll()),
+      rows(tx.objectStore("consent").getAllKeys()),
+      rows(tx.objectStore("consent").getAll()),
+    ]);
+    db.close();
+    return {
+      orders: keys.flatMap((key, i) => values[i].editedAt === undefined ? [] : [(key as string[])[0]]),
+      active: owners.filter((_, i) => !!consents[i]?.activation),
+    };
+  }, checkpoints);
+}
+
+const signedOutPage = (page: Page) => page.route("**/logout", (route) => route.fulfill({
+  contentType: "text/html",
+  body: '<!doctype html><html lang="en"><title>Signed out</title><h1>Signed out</h1></html>',
+}));
+const signedOutHeading = (page: Page) => page.getByRole("heading", { name: "Signed out" });
+const logOut = (page: Page) => page.getByRole("button", { name: "Log out", exact: true });
+const earlierOrders = [{ owner: "current", ageDays: 1 }, { owner: "earlier", ageDays: 2 }];
+
+const pageHidden = (page: Page) => page.evaluate(() =>
+  window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })));
+const pageRestored = (page: Page) => page.evaluate(() =>
+  window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+
+/** Session reads wait until released, then answer with the latest reply. */
+async function heldSession(page: Page) {
+  const held = { gate: deferred(), reads: 0, reply: { json: signedIn } as { status?: number; json: unknown } };
+  await page.route("**/api/session", async (route) => {
+    held.reads++;
+    await held.gate.promise;
+    await route.fulfill(held.reply);
+  });
+  return held;
+}
+
+test("a restored page shows no account details until the session is read again", async ({ page }) => {
+  await setup(page);
+  const name = page.locator(".sh-settings-account-name");
+  await expect(name).toBeVisible();
+  const session = await heldSession(page);
+  await pageHidden(page);
+  await expect(name).toBeHidden();
+  await expect(limit(page)).toBeHidden();
+  await expect(page).toHaveTitle("raccoon.fm");
+  session.reply = { json: signedOut };
+  await pageRestored(page);
+  await expect.poll(() => session.reads).toBe(1);
+  await expect(page.getByText("Connecting your session…")).toBeVisible();
+  await expect(name).toBeHidden();
+  await expect(page.getByRole("navigation", { name: "Main navigation" })).toHaveCount(0);
+  session.gate.resolve();
+  await expect(page.getByRole("heading", { name: "Sign in to continue" })).toBeVisible();
+  await expect(page.getByText("Alice")).toHaveCount(0);
+  await expect(page).toHaveTitle("Sign in to continue · raccoon.fm");
+});
+
+test("a restored page stays hidden when the session cannot be read, then returns with its unsaved edit", async ({ page }) => {
+  await setup(page);
+  await limit(page).fill("17");
+  const session = await heldSession(page);
+  session.reply = { status: 503, json: error("Session unavailable.") };
+  session.gate.resolve();
+  await pageHidden(page);
+  await pageRestored(page);
+  await expect(page.getByRole("heading", { name: "Your session could not be loaded" })).toBeVisible();
+  await expect(limit(page)).toBeHidden();
+  await expect(page.locator(".sh-settings-account-name")).toBeHidden();
+  session.reply = { json: signedIn };
+  await page.getByRole("button", { name: "Try again", exact: true }).click();
+  await expect(limit(page)).toBeVisible();
+  await expect(limit(page)).toHaveValue("17");
+  await expect(page.getByRole("heading", { name: "Your session could not be loaded" })).toHaveCount(0);
+});
+
+test("a restored page for the same person keeps its unsaved edit and scroll position", async ({ page }) => {
+  await setup(page);
+  await limit(page).fill("17");
+  await page.evaluate(() => window.scrollTo({ top: 200, behavior: "instant" }));
+  const scrolled = await page.evaluate(() => window.scrollY);
+  expect(scrolled).toBeGreaterThan(0);
+  await pageHidden(page);
+  await expect(limit(page)).toBeHidden();
+  await pageRestored(page);
+  await expect(limit(page)).toBeVisible();
+  await expect(limit(page)).toHaveValue("17");
+  expect(await page.evaluate(() => window.scrollY)).toBe(scrolled);
+  await expect(page).toHaveTitle("Settings · raccoon.fm");
+});
+
+test("sign-out removes unconfirmed saved drafts from this tab", async ({ page }) => {
+  await setup(page);
+  await signedOutPage(page);
+  await page.evaluate(() => {
+    sessionStorage.setItem('workshop.saved-draft.v1:["alice",1,"first"]', "draft");
+    sessionStorage.setItem('workshop.saved-draft.v1:["someone",2,"second"]', "draft");
+    sessionStorage.setItem("unrelated-test", "keep");
+  });
+  await logOut(page).click();
+  await expect(signedOutHeading(page)).toBeVisible();
+  expect(await page.evaluate(() => Object.keys(sessionStorage))).toEqual(["unrelated-test"]);
+});
+
+for (const [state, reply] of [["connected", signedIn], ["disconnected", disconnected]] as const) {
+  test(`sign-out from a ${state} session removes every stored Workshop order`, async ({ page }) => {
+    await setup(page);
+    await page.route("**/api/session", (route) => route.fulfill({ json: reply }));
+    await page.reload();
+    await expect(logOut(page)).toBeVisible();
+    await seedOrders(page, earlierOrders);
+    await signedOutPage(page);
+    await logOut(page).click();
+    await expect(signedOutHeading(page)).toBeVisible();
+    expect(await storedOrders(page)).toEqual({ orders: [], active: [] });
+  });
+}
+
+for (const [state, reply, shown] of [
+  ["expired", { json: signedOut }, "Sign in to continue"],
+  ["failed", { status: 503, json: error("Session unavailable.") }, "Your session could not be loaded"],
+  ["pending", null, "Connecting your session…"],
+] as const) {
+  test(`sign-out while the session is ${state} removes every stored Workshop order`, async ({ page }) => {
+    const gate = deferred();
+    await page.route("**/api/session", async (route) => {
+      if (!reply) await gate.promise;
+      await route.fulfill(reply ?? { json: signedOut });
+    });
+    await page.goto("/settings");
+    await expect(page.getByText(shown, { exact: true })).toBeVisible();
+    await seedOrders(page, earlierOrders);
+    await signedOutPage(page);
+    // These states offer no Log out button; a form posting the same request stands in.
+    await page.evaluate(() => {
+      const form = document.createElement("form");
+      form.method = "post";
+      form.action = "/logout";
+      form.setAttribute("data-navigation", "");
+      document.body.append(form);
+      form.requestSubmit();
+    });
+    await expect(signedOutHeading(page)).toBeVisible();
+    gate.resolve();
+    expect(await storedOrders(page)).toEqual({ orders: [], active: [] });
+  });
+}
+
+test("choosing Stay at sign-out keeps stored orders and saved drafts", async ({ page }) => {
+  await setup(page);
+  await seedOrders(page, earlierOrders);
+  await page.evaluate(() => sessionStorage.setItem('workshop.saved-draft.v1:["alice",1,"first"]', "draft"));
+  await limit(page).fill("17");
+  await logOut(page).click();
+  await page.getByRole("button", { name: "Stay", exact: true }).click();
+  expect(await storedOrders(page)).toEqual({
+    orders: ["current", "earlier"], active: ["current", "earlier"],
+  });
+  expect(await page.evaluate(() => sessionStorage.length)).toBe(1);
+});
+
+test("a stuck order cleanup cannot hold sign-out back", async ({ page }) => {
+  await setup(page);
+  await signedOutPage(page);
+  await page.evaluate((name) => {
+    void navigator.locks.request(name, () => new Promise(() => {}));
+  }, checkpoints);
+  await logOut(page).click();
+  await expect(signedOutHeading(page)).toBeVisible({ timeout: 3000 });
+});
+
+test("unavailable order storage cannot block sign-out", async ({ page }) => {
+  await setup(page);
+  await signedOutPage(page);
+  await page.evaluate(() => {
+    Object.defineProperty(window, "indexedDB", { get() { throw new Error("Storage disabled"); } });
+  });
+  await logOut(page).click();
+  await expect(signedOutHeading(page)).toBeVisible();
+});
+
+test("opening any page removes stored orders over seven days old", async ({ page }) => {
+  await setup(page);
+  await seedOrders(page, [{ owner: "old", ageDays: 8 }, { owner: "recent", ageDays: 6 }]);
+  await page.goto("/privacy");
+  await expect(page.getByRole("heading", { name: "Privacy Policy", exact: true })).toBeVisible();
+  await expect.poll(async () => (await storedOrders(page)).orders).toEqual(["recent"]);
+});
+
+test("starting the app creates no order storage of its own", async ({ page }) => {
+  await setup(page);
+  await expect(limit(page)).toBeVisible();
+  expect(await page.evaluate(async () => (await indexedDB.databases()).map((db) => db.name))).toEqual([]);
+});

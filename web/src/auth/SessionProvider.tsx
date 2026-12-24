@@ -1,12 +1,15 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
 import type { ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { Link, useLocation } from "react-router";
 import type { ApiClient } from "../api/client";
 import type { AuthNotice } from "../api/contracts";
@@ -46,20 +49,96 @@ export function SessionProvider({
       services.session.consumeNotice();
     }
   }, [snapshot, services, pathname, hash, search]);
+  const restore = useRestoreCheck(services.session);
   return (
     <Context value={services}>
-      {children}
-      {notice && (
-        <Toast
-          id={`auth-${notice.code}`}
-          kind={notice.category === "error" ? "error" : "success"}
-          message={notice.code === "invitation_required"
-            ? "This Google account doesn’t have an invitation. Reopen the invitation from your email and sign in with the Google account that received it."
-            : notice.message}
-          onDismiss={() => setNotice(null)}
-        />
+      {/* Hidden rather than unmounted: the same person returns to their unsaved work. */}
+      <div hidden={!!restore.state} inert={!!restore.state}>
+        {children}
+        {notice && (
+          <Toast
+            id={`auth-${notice.code}`}
+            kind={notice.category === "error" ? "error" : "success"}
+            message={notice.code === "invitation_required"
+              ? "This Google account doesn’t have an invitation. Reopen the invitation from your email and sign in with the Google account that received it."
+              : notice.message}
+            onDismiss={() => setNotice(null)}
+          />
+        )}
+      </div>
+      {restore.state && (
+        <div className="sh-shell">
+          <main className="sh-container sh-foundation-page">
+            {restore.state === "checking"
+              ? <State kind="loading" title="Connecting your session…" />
+              : <SessionError retry={restore.retry} />}
+          </main>
+        </div>
       )}
     </Context>
+  );
+}
+/** The back/forward cache brings a page back as it was left, perhaps after a
+ * sign-out. Keep it out of view until the session has been read again. */
+function useRestoreCheck(session: SessionStore) {
+  const [state, setState] = useState<"checking" | "failed" | null>(null);
+  const ticket = useRef(0);
+  // What hiding the page disturbs: the reader's place, and a title that may name a playlist.
+  const before = useRef<{ scroll: number; title: string } | null>(null);
+  const hide = useCallback(() => {
+    before.current ??= { scroll: window.scrollY, title: document.title };
+    document.title = "raccoon.fm";
+    setState("checking");
+  }, []);
+  const check = useCallback(async () => {
+    const current = ++ticket.current;
+    hide();
+    try {
+      await session.reread();
+      if (current === ticket.current) setState(null);
+    } catch {
+      if (current === ticket.current) setState("failed");
+    }
+  }, [session, hide]);
+  useLayoutEffect(() => {
+    if (state || !before.current) return;
+    document.title = before.current.title;
+    window.scrollTo({ top: before.current.scroll, behavior: "instant" });
+    before.current = null;
+  }, [state]);
+  useEffect(() => {
+    // A page already known to be signed out has nothing to keep out of view.
+    const personal = () => {
+      const snapshot = session.getSnapshot();
+      return snapshot.status !== "ready" || snapshot.session.signed_in;
+    };
+    // pagehide can freeze this document immediately, so hide before it returns.
+    const leave = (event: PageTransitionEvent) => {
+      if (event.persisted && personal()) flushSync(hide);
+    };
+    const restored = (event: PageTransitionEvent) => {
+      if (event.persisted && personal()) void check();
+    };
+    // Capture runs before the pages' own listeners, so their reads follow this one.
+    window.addEventListener("pagehide", leave, true);
+    window.addEventListener("pageshow", restored, true);
+    return () => {
+      window.removeEventListener("pagehide", leave, true);
+      window.removeEventListener("pageshow", restored, true);
+    };
+  }, [session, hide, check]);
+  return { state, retry: () => void check() };
+}
+function SessionError({ retry }: { retry: () => void }) {
+  return (
+    <State
+      heading="h1"
+      kind="error"
+      title="Your session could not be loaded"
+      action={<Button onClick={retry}>Try again</Button>}
+    >
+      Please try again.
+    </State>
   );
 }
 export function useServices() {
@@ -100,22 +179,7 @@ export function AuthGuard({ children, returnTo, signedOutHint }: {
           {snapshot.status === "pending" ? (
             <State kind="loading" title="Connecting your session…" />
           ) : snapshot.status === "error" ? (
-            <State
-              heading="h1"
-              kind="error"
-              title="Your session could not be loaded"
-              action={
-                <Button
-                  onClick={() => {
-                    void session.refresh();
-                  }}
-                >
-                  Try again
-                </Button>
-              }
-            >
-              Please try again.
-            </State>
+            <SessionError retry={() => void session.refresh()} />
           ) : signedIn ? (
             <State heading="h1" kind="empty" title="Connect Spotify">
               <p>Check your account status and Spotify setup in Settings.</p>

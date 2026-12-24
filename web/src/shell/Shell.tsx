@@ -135,7 +135,8 @@ function RouteFocus() {
     };
     apply();
     const observer = new MutationObserver(apply);
-    observer.observe(main, {
+    // The whole page can be hidden from above main while a restored page is checked.
+    observer.observe(document.body, {
       childList: true,
       subtree: true,
       attributes: true,
