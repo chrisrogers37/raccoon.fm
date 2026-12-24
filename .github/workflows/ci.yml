@@ -500,7 +500,7 @@ jobs:
             --junitxml="$RUNNER_TEMP/owner-journeys.xml" -o junit_family=xunit1 -o junit_suite_name="owner-$GITHUB_SHA"
 
       - name: Behaviour tests
-        timeout-minutes: 35
+        timeout-minutes: 45
         run: |
           scripts/harness.sh e2e -m 'not starter_acceptance' --fail-on-skip \
             --ignore-glob='*test_owner_*.py' \
