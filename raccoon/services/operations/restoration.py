@@ -104,7 +104,7 @@ def _refuse():
 def _validate_plans(plans, targets, *, compensation=False):
     for plan in plans:
         kind, resource = plan["kind"], plan["resource"]
-        allowed = {"compensate"} if compensation else {"replace", "add", "remove", "details"}
+        allowed = {"compensate", "add"} if compensation else {"replace", "add", "remove", "details"}
         if kind not in allowed or resource not in targets:
             raise _refuse()
         resource_path = f"/playlists/{resource}"
