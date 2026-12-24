@@ -33,9 +33,9 @@ export function EditHistory({ controller }: { controller: WorkshopController }) 
         <p>There are no edits to undo or redo.</p>
       )}
       <p>
-        Keeps your last 20 edits. A new history starts when you save, change a
-        track lock, load another order or leave this playlist. Changing the
-        linked Inbox or Archive can also start one.
+        Keeps your last 20 edits. A new history starts when you save to Spotify,
+        discard the draft or leave this playlist, and after some other changes,
+        such as to a track lock.
       </p>
       <p>
         On a keyboard, press Ctrl+Z or ⌘Z to undo. Add Shift to redo.

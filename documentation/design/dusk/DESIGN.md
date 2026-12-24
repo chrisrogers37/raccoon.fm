@@ -210,7 +210,7 @@ results and scroll position, and return focus to their trigger.
 
 Find in playlist highlights one copy in the full draft. A search like #12 addresses a position. Return to matches brings focus back to search. After a move, keep the selected song between the navigation and footer. Focus stays on the action in the footer.
 
-Undo and Redo step through the last 20 draft edits: moves, removals, additions and shuffles, with any Inbox or Archive staging each one changed. A group edit is one step. A new edit after Undo replaces the undone ones. Ctrl+Z or ⌘Z undoes and adding Shift redoes, except while a field or dialog has focus. **Edit history** lists the steps in playlist terms and marks where the draft is now. Saving, changing a track lock, loading another order or leaving the playlist starts a new history. Neither action writes to Spotify.
+Undo and Redo step through the last 20 draft edits: moves, removals, additions and shuffles, with any Inbox or Archive staging each one changed. A group edit is one step. A new edit after Undo replaces the undone ones. Ctrl+Z or ⌘Z undoes and adding Shift redoes, except while a field or dialog has focus. **Edit history** lists the steps in playlist terms and marks where the draft is now. Saving, discarding the draft, changing a track lock, loading another order or leaving the playlist starts a new history. Neither action writes to Spotify.
 
 The ordered list scrolls with the page. A compact row shows the position, 40 px
 artwork (36 px on phones), title, artist, duration, held status, Spotify link, drag grip and **Actions**.

@@ -663,7 +663,12 @@ export function createSourcesController(
       return {
         prepare(undo) {
           const from = undo ? next : previous, to = undo ? previous : next;
-          if (state.busy || state.configurationUnknown || !same(capture(), from))
+          // Loading a review counts as busy too, so this doesn't claim that anything is changing.
+          if (state.busy)
+            return { refused: "Another action for this playlist is still in progress. Try again when it is done." };
+          if (state.configurationUnknown)
+            return { refused: "A change to this playlist’s setup isn’t confirmed yet. Read the current settings before trying again." };
+          if (!same(capture(), from))
             return { refused: "The staged Inbox or Archive songs changed since then." };
           const current = new Map(from.stagedPending.map((find) => [find.id, find]));
           const restoring = to.stagedPending.filter((find) => {
@@ -678,9 +683,11 @@ export function createSourcesController(
           if (restoring.some((find) => held.has(find.id)))
             return { refused: "An Inbox action holds one of its finds." };
           const kept = new Set(from.stagedRestore.map((track) => track.uri));
+          const restaged = to.stagedRestore.filter(({ uri }) => !kept.has(uri));
+          if (restaged.length && state.archive.phase !== "ready")
+            return { refused: "The Archive isn’t loaded. Refresh it before trying again." };
           const archived = state.archive.value.tracks;
-          if (state.archive.phase === "ready" && to.stagedRestore.some(({ uri }) =>
-            !kept.has(uri) && archived.filter((track) => track.uri === uri).length !== 1))
+          if (restaged.some(({ uri }) => archived.filter((track) => track.uri === uri).length !== 1))
             return { refused: "The Archive changed. Review its songs before trying again." };
           return prepareStage(to);
         },
@@ -2415,6 +2422,7 @@ export function createSourcesController(
               await loadStatus();
               if (state.routines.phase !== "idle") await loadRoutines();
             },
+            "settings",
           )
         : Promise.resolve(false),
     toggleArchive: () =>

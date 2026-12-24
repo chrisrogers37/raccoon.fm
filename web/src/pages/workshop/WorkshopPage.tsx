@@ -271,6 +271,9 @@ export function WorkshopPage({
         (active !== document.body && active !== startingFocus)
       )
         return;
+      // Focus outside the footer stays put. When the step removed its row, the
+      // body has it, and the footer takes over.
+      if (active !== document.body && !footer.contains(active)) return;
 
       const songControl = footer.querySelector<HTMLElement>(
         '.sh-workshop-selection [data-group-move]:enabled, .sh-workshop-selection:not(.sh-group-actions) button:enabled:not([aria-disabled="true"])',

@@ -221,8 +221,23 @@ def test_a_sequence_of_edits_steps_back_and_forward_then_saves_the_order_on_scre
     expect(steps.nth(1)).to_contain_text("Draft is here")
     expect(steps.nth(4)).to_contain_text("Undone")
     _close_tool(page)
+    expect(page.get_by_role("button", name="Edit history", exact=True)).to_be_focused()
+
+    # The keys leave the focus on a row that stays. When a step removes the row, the footer takes it.
+    leaving, staying = (
+        page.locator(f'[data-occurrence="{states[1][i][0]}"]').get_by_role("button", name=re.compile("^Actions for "))
+        for i in (4, 0)
+    )
+    leaving.focus()
     page.keyboard.press("Control+Shift+Z")
     assert _shown(page) == states[2]
+    expect(page.get_by_role("button", name="Redo removal", exact=True)).to_be_focused()
+    staying.focus()
+    for keys, state in (("Control+z", 1), ("Control+Shift+Z", 2)):
+        page.keyboard.press(keys)
+        assert _shown(page) == states[state]
+        _settle(page)
+        expect(staying).to_be_focused()
     assert not s.writes("POST", _commit(ON_REPEAT))
     assert fake.playlist(ON_REPEAT) == unchanged
 

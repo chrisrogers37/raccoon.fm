@@ -1581,6 +1581,28 @@ test("saving a source setting keeps staged edits undoable, and another Archive e
   assert.deepEqual(c.getSnapshot().editHistory.labels, []);
 });
 
+test("unwatching a source keeps an edit that used the Archive", async () => {
+  const source = { id: 5, target_playlist_id: "target", source_type: "external", source_playlist_id: "upstream",
+    source_name: "Upstream", source_url: null, search_query: null, raid_count: 5, last_track_count: null, last_resolve_status: null };
+  let sources = [source];
+  const { c, t } = await harness((path) => {
+    if (path.endsWith("/raid-unwatch")) sources = [];
+    const { raid_status } = raidStatus();
+    return path.endsWith("/raid-status")
+      ? json({ success: true, raid_status: { ...raid_status, sources, source_count: sources.length } }) : null;
+  });
+  await t.initialize();
+  const original = c.getSnapshot().working;
+  assert.equal(await c.requestRemoval(original[0].key, async () => "archive"), true);
+  const staged = t.snapshot();
+  assert.equal(await t.unwatch(5), true);
+  assert.deepEqual(t.getSnapshot().status.value.sources, []);
+  assert.deepEqual(t.snapshot(), staged);
+  assert.equal(c.undoOrder(), true);
+  assert.equal(c.getSnapshot().working, original);
+  assert.deepEqual(t.snapshot(), []);
+});
+
 test("Archive restores and catalog additions replay with the staging they changed", async () => {
   const { c, t, calls } = await harness((path) => path.endsWith("/archive-tracks")
     ? json({ success: true, tracks: [track(6), track(7)], total: 2 }) : null);
@@ -1633,6 +1655,68 @@ test("redo keeps the draft when an Archive song it would restore is gone", async
   await t.loadArchive();
   assert.equal(c.redoOrder(), true);
   assert.equal(c.getSnapshot().working.at(-1).uri, uri(6));
+});
+
+test("a staged step names the action or setting it waits for, not changed songs", async () => {
+  const review = Promise.withResolvers(), setting = Promise.withResolvers();
+  const { c, t } = await harness((path, init) => path.endsWith("/live-context") ? review.promise
+    : path.endsWith("/pair") && init.method === "PATCH" ? setting.promise : null);
+  await t.initialize();
+  const original = c.getSnapshot().working;
+  assert.equal(await c.requestRemoval(original[0].key, async () => "archive"), true);
+  const removed = c.getSnapshot().working, staged = t.snapshot();
+  const refused = (reason) => {
+    assert.equal(c.undoOrder(), false);
+    assert.equal(c.getSnapshot().notice, `Cannot undo the removal. ${reason}`);
+    assert.equal(c.getSnapshot().working, removed);
+    assert.deepEqual(t.snapshot(), staged);
+  };
+  const running = "Another action for this playlist is still in progress. Try again when it is done.";
+  // Loading the review of a run changes nothing.
+  const loading = t.prepareRun("raid");
+  refused(running);
+  review.reject(Error("offline"));
+  assert.equal(await loading, false);
+  const saving = t.toggleArchive();
+  refused(running);
+  setting.reject(Error("lost"));
+  assert.equal(await saving, false);
+  refused("A change to this playlist’s setup isn’t confirmed yet. Read the current settings before trying again.");
+  await t.refreshConfiguration();
+  assert.equal(c.undoOrder(), true);
+  assert.equal(c.getSnapshot().working, original);
+  assert.deepEqual(t.snapshot(), []);
+});
+
+test("only a step that stages an Archive song again needs the loaded Archive", async () => {
+  const list = () => json({ success: true, tracks: [track(6)], total: 1 });
+  let read = list;
+  const { c, t } = await harness((path) => path.endsWith("/archive-tracks") ? read() : null);
+  await t.initialize();
+  await t.loadArchive();
+  assert.equal(await t.stageArchive(true), true);
+  const staged = t.snapshot(), reload = Promise.withResolvers();
+  read = () => reload.promise;
+  const loading = t.loadArchive();
+  assert.equal(t.getSnapshot().archive.phase, "loading");
+  assert.equal(c.undoOrder(), true);
+  const before = c.getSnapshot().working;
+  const refused = () => {
+    assert.equal(c.redoOrder(), false);
+    assert.equal(c.getSnapshot().notice,
+      "Cannot redo the addition. The Archive isn’t loaded. Refresh it before trying again.");
+    assert.equal(c.getSnapshot().working, before);
+    assert.deepEqual(t.snapshot(), []);
+  };
+  refused();
+  reload.reject(Error("offline"));
+  await loading;
+  assert.equal(t.getSnapshot().archive.phase, "error");
+  refused();
+  read = list;
+  await t.loadArchive();
+  assert.equal(c.redoOrder(), true);
+  assert.deepEqual(t.snapshot(), staged);
 });
 
 test("returning clean reloads the playlist while returning dirty preserves the edits", async () => {
