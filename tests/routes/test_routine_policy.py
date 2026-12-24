@@ -136,6 +136,61 @@ def test_presets_still_activate_with_their_original_timing(accounts):
         assert (schedule["schedule_type"], schedule["schedule_value"]) == (kind, value)
 
 
+def shared_playlist(monkeypatch, account, *, collaborators=()):
+    """Sign requests with one account's view of mix0, a collaborative playlist that user123 owns."""
+    spotify = SetupSpotify(owner=account, playlists={
+        "mix0": {"name": "Mix 0", "owner": "user123", "collaborative": True, "collaborators": collaborators},
+    })
+    monkeypatch.setattr("raccoon.routes.require_auth", lambda: spotify)
+    return spotify
+
+
+def test_reading_a_collaborative_playlist_does_not_allow_a_routine(accounts, provider, monkeypatch):
+    alice, bob = accounts
+    shared_playlist(monkeypatch, "bob", collaborators=("bob",))
+    reviewed, body = review(bob, "mix0")
+    assert reviewed.status_code == 200, reviewed.json
+    before = inventory(provider)
+
+    # The playlist stays collaborative and readable, but this account is no longer an editor.
+    shared_playlist(monkeypatch, "bob")
+    for response in (review(bob, "mix0")[0], activate(bob, "mix0", body)):
+        assert response.status_code == 403, response.json
+        assert response.json["error_code"] == "access_denied"
+        assert response.json["message"] == "You can only set up routines on playlists you can edit."
+        assert inventory(provider) == before
+
+    shared_playlist(monkeypatch, "user123")
+    for i in range(6):
+        accepted, _ = create(alice, "mix0", create_another=i > 0)
+        assert accepted.status_code == 200, accepted.json
+
+
+def test_an_editor_of_a_collaborative_playlist_can_save_a_routine(accounts, monkeypatch):
+    _, bob = accounts
+    spotify = shared_playlist(monkeypatch, "bob", collaborators=("bob",))
+    accepted, _ = create(bob, "mix0")
+    assert accepted.status_code == 200, accepted.json
+    row = db.session.get(Schedule, accepted.json["schedule_id"])
+    assert (row.workspace_id, row.target_playlist_id) == (workspace_of("bob").id, "mix0")
+    assert spotify.writes == []
+
+
+def test_a_person_who_lost_edit_access_can_still_see_pause_and_delete_their_routine(accounts, monkeypatch):
+    _, bob = accounts
+    shared_playlist(monkeypatch, "bob", collaborators=("bob",))
+    row = db.session.get(Schedule, create(bob, "mix0")[0].json["schedule_id"])
+
+    shared_playlist(monkeypatch, "bob")
+    edit, _ = review(bob, "mix0", {"timing": HOURLY}, schedule_id=row.id, expected_revision=schedule_revision(row))
+    assert (edit.status_code, edit.json["error_code"]) == (403, "access_denied")
+    context = bob.get("/api/playlist/mix0/routines/context")
+    assert context.status_code == 200 and [item["schedule_id"] for item in context.json["routines"]] == [row.id]
+    assert state(bob, row, False).status_code == 200
+    assert bob.delete(f"/api/schedules/{row.id}", json=reviewed_delete(row)).status_code == 200
+    assert Schedule.query.count() == 0
+
+
 @pytest.mark.parametrize("scope,limit", [("user", 20), ("target", 6)])
 def test_exact_capacity_replay_pause_one_over_and_other_owner(accounts, scope, limit, provider):
     alice, bob = accounts

@@ -16,7 +16,7 @@
     {"key": "alice-morning-archive", "owner": "alice", "name": "Morning Mix [Archive]", "description": "", "public": false, "tracks": [0, 0]},
     {"key": "alice-old-faithful", "owner": "alice", "name": "Old Faithful", "description": "Served in the legacy response shape (tracks / track keys).", "public": false, "shape": "legacy", "tracks": [290, 302]},
     {"key": "alice-on-repeat", "owner": "alice", "name": "On Repeat", "description": "Every track twice.", "public": false, "tracks": [302, 307], "repeat": 2},
-    {"key": "bob-road-trip", "owner": "bob", "name": "Road Trip", "description": "Collaborative: Alice can edit it.", "public": false, "collaborative": true, "collaborators": ["alice"], "tracks": [100, 130]},
+    {"key": "bob-road-trip", "owner": "bob", "name": "Road Trip", "description": "Collaborative: Alice can edit it.", "public": false, "collaborative": true, "collaborators": ["alice"], "followers": ["carol"], "tracks": [100, 130]},
     {"key": "bob-finds", "owner": "bob", "name": "Bob's Finds", "description": "Public, followed by Alice: a raid source she cannot edit.", "public": true, "followers": ["alice"], "tracks": [150, 210]},
     {"key": "carol-late-night", "owner": "carol", "name": "Late Night", "description": "", "public": true, "tracks": [210, 240]},
     {"key": "dave-private-stash", "owner": "dave", "name": "Dave's Private Stash", "description": "", "public": false, "tracks": [240, 250]},
