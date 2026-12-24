@@ -8,7 +8,9 @@ import type {
   RemovalPrompt,
   InboxEdit,
   PreparedInbox,
+  SourceStep,
 } from "./source-types.ts";
+import type { DraftEdit } from "./draft-history.ts";
 import type {
   JsonRecord,
   Operation,
@@ -67,12 +69,9 @@ export interface SourceCoordinator {
     ask: RemovalPrompt,
     apply: (archive: boolean) => boolean,
   ): Promise<boolean>;
-  captureRemovalUndo?(): RemovalUndo;
+  /** Start one draft edit. Call the result after it settles; null means staging did not change. */
+  beginStep?(): () => SourceStep | null;
   prepareInbox?(edit: InboxEdit, undo: boolean): PreparedInbox | null;
-}
-export interface RemovalUndo {
-  check(): string | null;
-  restore(): void;
 }
 export type PermissionGroup =
   | "draft"
@@ -297,10 +296,18 @@ export interface TrackSelection {
   readonly anchor: string | null;
   readonly active: string | null;
 }
+/** The replayable edits in this draft, oldest first. */
+export interface DraftEditSummary {
+  readonly labels: readonly string[];
+  /** Edits from this index onward are undone. */
+  readonly applied: number;
+  readonly fromSaved: boolean;
+}
 export interface WorkshopState {
   readonly selection: TrackSelection | null;
-  readonly orderUndo: { readonly kind: "move" | "shuffle" | "remove" | InboxEdit["kind"] } | null;
-  readonly orderRedo: { readonly kind: "move" | "shuffle" | InboxEdit["kind"] } | null;
+  readonly orderUndo: { readonly kind: DraftEdit["kind"] } | null;
+  readonly orderRedo: { readonly kind: DraftEdit["kind"] } | null;
+  readonly editHistory: DraftEditSummary;
   readonly phase: "idle" | "loading" | "ready" | "error";
   readonly context: WorkshopContext | null;
   readonly error: Error | null;

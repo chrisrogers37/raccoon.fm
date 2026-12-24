@@ -1498,7 +1498,7 @@ test("undo removal restores the exact duplicate and cancels just its auto-archiv
   assert.equal(h.c.hasRetainedWork(), false);
 });
 
-test("Archive removal after a group move undoes only the removal and its staging", async () => {
+test("Archive removals replay with their staging and leave an earlier group move in place", async () => {
   const { c, t, calls } = await harness();
   await t.initialize();
   const [first, second, duplicate] = c.getSnapshot().working;
@@ -1509,13 +1509,81 @@ test("Archive removal after a group move undoes only the removal and its staging
   const moved = c.getSnapshot().working;
   assert.deepEqual(moved, [second, duplicate, first]);
   assert.equal(await c.requestRemoval(duplicate.key, async () => "archive"), true);
-  assert.deepEqual(t.getSnapshot().archiveQueue, [uri(1)]);
-  assert.equal(c.undoOrder(), true);
-  assert.deepEqual(c.getSnapshot().working, moved);
-  assert.deepEqual(t.getSnapshot().archiveQueue, []);
-  assert.equal(c.canUndoOrder(), false);
-  assert.equal(c.canRedoOrder(), false);
+  assert.equal(await c.requestRemoval(second.key, async () => "archive"), true);
+  const queued = t.snapshot();
+  assert.deepEqual(t.getSnapshot().archiveQueue, [uri(1), uri(2)]);
+  assert.match(c.getSnapshot().editHistory.labels[1], /^Removed “Track 1” from #2 and set it to archive on save$/);
+  for (let round = 0; round < 2; round++) {
+    assert.equal(c.undoOrder(), true);
+    assert.deepEqual(t.getSnapshot().archiveQueue, [uri(1)]);
+    assert.equal(c.undoOrder(), true);
+    assert.deepEqual(c.getSnapshot().working, moved);
+    assert.deepEqual(t.snapshot(), []);
+    assert.deepEqual(c.getSnapshot().staging, []);
+    assert.equal(c.redoOrder(), true);
+    assert.equal(c.redoOrder(), true);
+    assert.deepEqual(c.getSnapshot().working, [first]);
+    assert.deepEqual(t.snapshot(), queued);
+    assert.deepEqual(c.getSnapshot().staging, queued);
+  }
+  for (let i = 0; i < 3; i++) assert.equal(c.undoOrder(), true);
+  assert.deepEqual(c.getSnapshot().working, [first, second, duplicate]);
+  assert.equal(c.hasDraft(), false);
   assert.deepEqual(calls.filter(({ init }) => init.method !== "GET"), []);
+});
+
+test("Archive restores and catalog additions replay with the staging they changed", async () => {
+  const { c, t, calls } = await harness((path) => path.endsWith("/archive-tracks")
+    ? json({ success: true, tracks: [track(6), track(7)], total: 2 }) : null);
+  await t.initialize();
+  await t.loadArchive();
+  const original = c.getSnapshot().working;
+  assert.equal(await c.requestRemoval(original[1].key, async () => "archive"), true);
+  assert.equal(await t.stageArchive(true), true);
+  const restored = { rows: c.getSnapshot().working, staging: t.snapshot() };
+  assert.deepEqual(restored.staging.map((entry) => entry.kind), ["archive_restore", "archive_append"]);
+  // Adding the removed song back cancels its Archive copy in the same edit.
+  assert.equal(c.appendTracks([track(2)], { mode: "append", origin: "catalog" }), true);
+  const added = { rows: c.getSnapshot().working, staging: t.snapshot() };
+  assert.deepEqual(added.staging.map((entry) => entry.kind), ["archive_restore"]);
+  assert.deepEqual(c.getSnapshot().editHistory.labels.slice(1), ["Added 2 tracks from the Archive", "Added “Track 2”"]);
+  const matches = ({ rows, staging }) => {
+    assert.equal(c.getSnapshot().working, rows);
+    assert.deepEqual(t.snapshot(), staging);
+    assert.deepEqual(c.getSnapshot().staging, staging);
+  };
+  assert.equal(c.undoOrder(), true);
+  matches(restored);
+  assert.equal(c.undoOrder(), true);
+  assert.deepEqual(c.getSnapshot().working, [original[0], original[2]]);
+  assert.deepEqual(t.getSnapshot().stagedRestore, []);
+  assert.equal(t.visibleArchive().length, 2);
+  assert.equal(c.redoOrder(), true);
+  matches(restored);
+  assert.equal(c.redoOrder(), true);
+  matches(added);
+  assert.ok(calls.every(({ init }) => init.method === "GET"));
+});
+
+test("redo keeps the draft when an Archive song it would restore is gone", async () => {
+  let tracks = [track(6)];
+  const { c, t } = await harness((path) => path.endsWith("/archive-tracks")
+    ? json({ success: true, tracks, total: tracks.length }) : null);
+  await t.initialize();
+  await t.loadArchive();
+  assert.equal(await t.stageArchive(true), true);
+  assert.equal(c.undoOrder(), true);
+  const before = c.getSnapshot().working;
+  tracks = [];
+  await t.loadArchive();
+  assert.equal(c.redoOrder(), false);
+  assert.match(c.getSnapshot().notice, /^Cannot redo the addition\. The Archive changed\./);
+  assert.equal(c.getSnapshot().working, before);
+  assert.deepEqual(t.snapshot(), []);
+  tracks = [track(6)];
+  await t.loadArchive();
+  assert.equal(c.redoOrder(), true);
+  assert.equal(c.getSnapshot().working.at(-1).uri, uri(6));
 });
 
 test("returning clean reloads the playlist while returning dirty preserves the edits", async () => {

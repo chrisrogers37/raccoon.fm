@@ -41,6 +41,94 @@ test("move and shuffle replay the same copies with one preview and no writes", a
     .toEqual(["/api/workshop/target/preview-shuffle"]);
 });
 
+test("a move, two removals and a shuffle step back and forward by button and keyboard", async ({ page }) => {
+  const calls = await start(page);
+  const context = workshopContext();
+  context.tracks = Array.from({ length: 8 }, (_, i) => workshopTrack(i + 1));
+  context.playlist.total_tracks = context.tracks.length;
+  context.algorithms = [{
+    class_name: "BasicShuffle", name: "Basic", description: "Shuffle tracks.", parameters: {},
+  }];
+  await page.route("**/api/workshop/target", (route) => route.fulfill({ json: context }));
+  await page.reload();
+  const rows = page.locator("[data-occurrence]");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const order = () => rows.evaluateAll((items) => items.map((item) => item.getAttribute("data-occurrence")!));
+  const remove = async (index: number) => {
+    const count = await rows.count();
+    await rows.nth(index).locator("[data-row-actions]").click();
+    await button("Remove from draft").click();
+    await expect(rows).toHaveCount(count - 1);
+    await page.keyboard.press("Escape");
+  };
+  await expect(rows).toHaveCount(8);
+  const states = [await order()];
+  await expect(button("Edit history")).toHaveCount(0);
+
+  await rows.nth(3).locator("[data-row-actions]").click();
+  await button("Move up").click();
+  await expect(rows.nth(2)).toHaveAttribute("data-occurrence", states[0]![3]!);
+  await page.keyboard.press("Escape");
+  states.push(await order());
+  await remove(5);
+  states.push(await order());
+  await remove(0);
+  states.push(await order());
+  await button("Preview shuffle").click();
+  await expect.poll(order).not.toEqual(states[3]);
+  states.push(await order());
+
+  await button("Undo shuffle").click();
+  await expect.poll(order).toEqual(states[3]);
+  await expect(button("Undo removal")).toBeFocused();
+  // Fields keep their own Undo.
+  const search = page.getByRole("searchbox", { name: /Find song/ });
+  await search.fill("x");
+  await search.press("Control+z");
+  expect(await order()).toEqual(states[3]);
+  await search.fill("");
+  await button("Undo removal").focus();
+  await page.keyboard.press("Control+z");
+  await expect.poll(order).toEqual(states[2]);
+  await page.keyboard.press("Meta+z");
+  await expect.poll(order).toEqual(states[1]);
+  await expect(button("Undo move")).toBeVisible();
+
+  const opener = button("Edit history");
+  await opener.click();
+  const steps = panel(page).getByRole("listitem");
+  await expect(steps).toHaveCount(5);
+  await expect(steps.nth(0)).toContainText("The playlist as saved on Spotify");
+  await expect(steps.nth(1)).toHaveText(/^Moved “.+” from #4 to #3Draft is here$/);
+  await expect(steps.nth(2)).toHaveText(/^Removed “.+” from #6Undone$/);
+  await expect(steps.nth(3)).toHaveText(/^Removed “.+” from #1Undone$/);
+  await expect(steps.nth(4)).toHaveText(/^Shuffled the orderUndone$/);
+  await expect(panel(page).locator('[aria-current="step"]')).toHaveCount(1);
+  if (test.info().project.name.includes("360")) {
+    // The panel covers the draft here, so its keys must not change hidden rows.
+    await page.keyboard.press("Control+Shift+z");
+    await expect(steps.nth(1)).toContainText("Draft is here");
+  }
+  await page.keyboard.press("Escape");
+  await expect(opener).toBeFocused();
+  expect(await order()).toEqual(states[1]);
+
+  await page.keyboard.press("Control+Shift+Z");
+  await expect.poll(order).toEqual(states[2]);
+  await page.keyboard.press("Control+y");
+  await expect.poll(order).toEqual(states[3]);
+  await expect(button("Redo shuffle")).toBeVisible();
+  // A new edit from here replaces the shuffle that was undone.
+  await remove(0);
+  await expect(button("Redo shuffle")).toHaveCount(0);
+  for (const expected of [states[3], states[2], states[1], states[0]]) {
+    await page.keyboard.press("Control+z");
+    await expect.poll(order).toEqual(expected);
+  }
+  await expect(button("Discard draft changes")).toHaveCount(0);
+  expect(calls.filter(({ method, path }) => method !== "GET" && !path.endsWith("/preview-shuffle"))).toEqual([]);
+});
+
 test("a busy Workshop save displays refusal without the other operation's result", async ({ page }, info) => {
   await start(page);
   let blockerObserved = false;

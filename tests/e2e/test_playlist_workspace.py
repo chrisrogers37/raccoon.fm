@@ -194,6 +194,49 @@ def test_group_move_and_undo_keep_exact_copies_local(fake, open_session, playlis
 
 
 @pytest.mark.parametrize("width,height", SIZES)
+def test_a_sequence_of_edits_steps_back_and_forward_then_saves_the_order_on_screen(fake, open_session, width, height):
+    unchanged = fake.playlist(ON_REPEAT)
+    s = open_session(width, height)
+    page = s.page
+    page.goto(f"{APP}/workshop/{ON_REPEAT}", wait_until="networkidle")
+    states = [_shown(page)]
+    _rows(page).nth(1).get_by_role("button", name=re.compile("^Actions for ")).click()
+    page.locator("#workshop-selection").get_by_role("button", name="Move down", exact=True).click()
+    page.keyboard.press("Escape")
+    states.append(_shown(page))
+    for index in (4, 0):
+        _remove_row(page, index)
+        states.append(_shown(page))
+    _preview(page)
+    states.append(_shown(page))
+    assert len({json.dumps(state) for state in states}) == 5
+
+    for name, state in (("shuffle", 3), ("removal", 2), ("removal", 1)):
+        page.get_by_role("button", name=f"Undo {name}", exact=True).click()
+        assert _shown(page) == states[state]
+    page.get_by_role("button", name="Edit history", exact=True).click()
+    steps = _panel(page).get_by_role("listitem")
+    expect(steps).to_have_count(5)
+    expect(steps.nth(1)).to_contain_text("from #2 to #3")
+    expect(steps.nth(1)).to_contain_text("Draft is here")
+    expect(steps.nth(4)).to_contain_text("Undone")
+    _close_tool(page)
+    page.keyboard.press("Control+Shift+Z")
+    assert _shown(page) == states[2]
+    assert not s.writes("POST", _commit(ON_REPEAT))
+    assert fake.playlist(ON_REPEAT) == unchanged
+
+    _review(page)
+    _save_to_spotify(page, ON_REPEAT)
+    assert fake.uris(ON_REPEAT) == [uri for _, uri in states[2]]
+    assert len(s.writes("POST", _commit(ON_REPEAT))) == 1
+    _close_tool(page)
+    for name in (re.compile("^Undo "), re.compile("^Redo "), "Edit history"):
+        expect(page.get_by_role("button", name=name)).to_have_count(0)
+    s.assert_clean()
+
+
+@pytest.mark.parametrize("width,height", SIZES)
 def test_on_repeat_moves_and_removes_one_occurrence_by_keyboard(fake, open_session, width, height):
     unchanged = fake.playlist(ON_REPEAT)
     before = unchanged["uris"]

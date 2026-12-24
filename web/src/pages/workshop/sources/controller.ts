@@ -20,6 +20,7 @@ import type {
   InboxEdit,
   ObservedSource,
   PreparedInbox,
+  SourceStep,
   RemovalPrompt,
   SourcePrepareInput,
   SourceContext,
@@ -637,11 +638,53 @@ export function createSourcesController(
       const current = (confirmedPending ?? state.pending.value).find((row) => row.id === edit.findId);
       if (held.has(edit.findId) || (current?.track_uri ?? null) !== edit.observedUri) return null;
     }
+    return prepareStage(target);
+  }
+  function prepareStage(target: Partial<SourceState>): PreparedInbox {
     const next = candidate({ ...target, error: "", message: "" });
     return {
       staging: snapshot(next),
       install: () => { state = next; },
       notify: () => notifyInboxListeners(listeners),
+    };
+  }
+  /** Follow one draft edit through every kind of staging it can change. */
+  function beginStep() {
+    const capture = () => {
+      const { stagedPending, pendingSource, stagedRestore, archiveQueue, archiveSource } = state;
+      return { stagedPending, pendingSource, stagedRestore, archiveQueue, archiveSource };
+    };
+    const same = (a: ReturnType<typeof capture>, b: ReturnType<typeof capture>) =>
+      JSON.stringify(a) === JSON.stringify(b);
+    const previous = capture();
+    return (): SourceStep | null => {
+      const next = capture();
+      if (same(previous, next)) return null;
+      return {
+        prepare(undo) {
+          const from = undo ? next : previous, to = undo ? previous : next;
+          if (state.busy || state.configurationUnknown || !same(capture(), from))
+            return { refused: "The staged Inbox or Archive songs changed since then." };
+          const current = new Map(from.stagedPending.map((find) => [find.id, find]));
+          const restoring = to.stagedPending.filter((find) => {
+            const match = current.get(find.id);
+            return !match || match.track_uri !== find.track_uri ||
+              match.draft_occurrence_key !== find.draft_occurrence_key;
+          });
+          const missing = confirmedPending ? mismatches(confirmedPending, restoring) : [];
+          if (missing.length)
+            return { refused: `Inbox ${missing.length === 1 ? "find" : "finds"} #${missing.join(", #")} ${missing.length === 1 ? "is" : "are"} missing or changed. Refresh the Inbox before trying again.` };
+          const held = heldPending();
+          if (restoring.some((find) => held.has(find.id)))
+            return { refused: "An Inbox action holds one of its finds." };
+          const kept = new Set(from.stagedRestore.map((track) => track.uri));
+          const archived = state.archive.value.tracks;
+          if (state.archive.phase === "ready" && to.stagedRestore.some(({ uri }) =>
+            !kept.has(uri) && archived.filter((track) => track.uri === uri).length !== 1))
+            return { refused: "The Archive changed. Review its songs before trying again." };
+          return prepareStage(to);
+        },
+      };
     };
   }
   function canStageArchive() {
@@ -696,18 +739,17 @@ export function createSourcesController(
       update({ message: "Track already in playlist.", error: "" });
       return false;
     }
-    if (!c.appendTracks(ready, { mode: "append-missing", origin: "archive" }))
-      return false;
-    stageUpdate({
-      stagedRestore: restores,
-      archiveSource: state.archiveSource ?? {
-        id: pair.archive_playlist_id,
-        name: pair.archive_playlist_name ?? pair.archive_playlist_id,
-      },
-      message: "Archive tracks staged for restore after saving.",
-      error: "",
-    });
-    return true;
+    return c.appendTracks(ready, { mode: "append-missing", origin: "archive" }, () =>
+      stageUpdate({
+        stagedRestore: restores,
+        archiveSource: state.archiveSource ?? {
+          id: pair.archive_playlist_id,
+          name: pair.archive_playlist_name ?? pair.archive_playlist_id,
+        },
+        message: "Archive tracks staged for restore after saving.",
+        error: "",
+      }),
+    );
   }
   function discard() {
     if (c.isPublishingInbox()) return;
@@ -1641,28 +1683,7 @@ export function createSourcesController(
     snapshot,
     prepareInbox,
     discard,
-    captureRemovalUndo() {
-      const { stagedPending, pendingSource, stagedRestore, archiveQueue, archiveSource } = state;
-      return {
-        check() {
-          if (!stagedPending.length) return null;
-          const current = new Map(state.stagedPending.map((find) => [find.id, find]));
-          const restoring = stagedPending.filter((find) => {
-            const match = current.get(find.id);
-            return !match || match.track_uri !== find.track_uri ||
-              match.draft_occurrence_key !== find.draft_occurrence_key;
-          });
-          const missing = confirmedPending ? mismatches(confirmedPending, restoring) : [];
-          if (missing.length)
-            return `Cannot undo the removal. Inbox ${missing.length === 1 ? "find" : "finds"} #${missing.join(", #")} ${missing.length === 1 ? "is" : "are"} missing or changed. Refresh the Inbox before trying again.`;
-          const held = heldPending();
-          return restoring.some((find) => held.has(find.id))
-            ? "Cannot undo the removal while an Inbox action holds one of its finds."
-            : null;
-        },
-        restore: () => stageUpdate({ stagedPending, pendingSource, stagedRestore, archiveQueue, archiveSource }),
-      };
-    },
+    beginStep,
     subscribe(fn: () => void) {
       stagingListeners.add(fn);
       return () => stagingListeners.delete(fn);

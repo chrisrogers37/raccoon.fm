@@ -73,6 +73,11 @@ for (const automatic of [true, false]) {
     expect(await keys()).toEqual(original);
     await open(page, "Archive");
     await expect(panel(page)).not.toContainText("queued for the next save");
+    await close(page);
+    await page.getByRole("button", { name: "Redo removal" }).click();
+    expect(await keys()).toEqual(original.slice(0, 2));
+    await open(page, "Archive");
+    await expect(panel(page)).toContainText("1 removed copy queued for the next save.");
     expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
   });
 }
