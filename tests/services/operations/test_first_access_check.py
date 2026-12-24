@@ -76,7 +76,7 @@ def test_an_editors_run_goes_through_while_another_accounts_check_waits(accounts
         if workspace_id == ALICE:
             asked.set()
             assert release.wait(20)
-            raise SpotifyForbiddenError("Playlist items are restricted to editors")
+            raise SpotifyForbiddenError("The item read was refused")
 
     on_access_read(runner, answer)
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -229,7 +229,7 @@ def refuse(api, how, refused):
 
     def read_items(playlist_id, **kwargs):
         if playlist_id == refused:
-            raise SpotifyForbiddenError("Playlist items are restricted to editors")
+            raise SpotifyForbiddenError("The item read was refused")
         return items(playlist_id, **kwargs)
 
     api.get_playlist = api.get_playlist_summary = read_details

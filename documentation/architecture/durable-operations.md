@@ -34,8 +34,8 @@ Flask session nor credentials. Public response schemas are generated from
 
 The worker owns a renewable lease and sorted playlist locks, plus a credential
 lock for the user. Everyone who edits a playlist shares its locks, whatever their
-workspace. Before the worker takes them for a new command, it asks Spotify
-whether the account can edit each playlist. If Spotify cannot answer, the command
+workspace. Before the worker takes them for a new command, it makes the reads
+that Spotify could refuse the account. If Spotify cannot answer, the command
 goes back to the queue without a turn. If Spotify refuses, the command still
 takes its turn to record its own result, and gets the same refusal without
 another read. The command authorizes its reads again under the locks.

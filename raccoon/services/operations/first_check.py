@@ -1,7 +1,7 @@
 """Prove a run's access to its playlists before it takes their locks and its turn.
 
 Everyone who edits a playlist shares its locks and waits for the run that has its turn, whatever their
-workspace. So a run first asks Spotify whether its account can edit the playlist, while others go on. Its
+workspace. So a run first makes the reads that Spotify could refuse its account, while others go on. Its
 handler still authorizes every read under the locks.
 """
 
@@ -100,7 +100,7 @@ class CheckedSpotify:
 
 
 def check_access(api, account, kind, playlist_ids, unavailable):
-    """Ask whether ``account`` can edit each playlist, and return the client that the run goes on with.
+    """Make the first reads of each playlist for ``account``, and return the client that the run goes on with.
 
     ``unavailable(error)`` decides about a playlist that Spotify could not answer for: it raises to try again
     later, or returns the error that the run ends with. An unexpected failure is raised.
@@ -115,7 +115,7 @@ def check_access(api, account, kind, playlist_ids, unavailable):
             if details.get("collaborative"):
                 if FIRST_READS[kind] == "details":
                     continue
-                # That mark says nothing about this account. Spotify shows the items only to editors.
+                # That mark says nothing about this account, so read the item count too.
                 api.get_playlist_items_raw(playlist_id, fields="total", limit=1)
                 continue
         except Exception as failure:

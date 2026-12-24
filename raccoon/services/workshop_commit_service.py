@@ -155,7 +155,7 @@ class WorkshopCommitService:
         """
         metadata = self.playlists.validate_user_can_edit(playlist_id, user_spotify_id, revision=True)
         if _owner_id(metadata) != user_spotify_id:
-            # The collaborative mark says nothing about this account. Spotify shows the items only to editors.
+            # The collaborative mark says nothing about this account, so read the item count too.
             self.api.get_playlist_items_raw(playlist_id, fields="total", limit=1)
 
     def read_current(self, playlist_id: str, workspace) -> WorkshopTargetResult:
