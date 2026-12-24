@@ -118,6 +118,14 @@ FAILURES = {
     "wrong tracks after a display failure": (
         "assert not screen", "raise WrongTracks", "FAILED: wrong tracks on Spotify",
     ),
+    "checks after an unsaved change": (
+        "raise NotSaved", "assert not 'tidy'", "FAILED: did not save a change it should",
+    ),
+    "checks after a missing refusal": (
+        "raise NotRefused", "assert not 'tidy'", "FAILED: did not refuse an unsafe change",
+    ),
+    "wrong tracks after an unsaved change": ("raise NotSaved", "raise WrongTracks", "FAILED: wrong tracks on Spotify"),
+    "wrong tracks after a skip": ("pytest.skip()", "raise WrongTracks", "FAILED: wrong tracks on Spotify"),
     "a later failure": ("raise WrongTracks", "assert not 'tidy'", "FAILED: wrong tracks on Spotify"),
     "checks afterwards": ("pass", "assert not 'tidy'", "FAILED: the checks after the journey"),
     "checks after a display failure": (

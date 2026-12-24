@@ -24,6 +24,7 @@ import pytest
 
 PASSED = "Passed"
 NOT_RUN = "Not run"  # and any longer text that starts with it
+DISPLAY = "FAILED: display or navigation"
 
 
 class WrongTracks(AssertionError):
@@ -106,12 +107,13 @@ class JourneyReport:
             elif call.excinfo is None:  # a strict xfail that passed
                 outcome = "FAILED: a known failure now passes, so remove its mark"
             else:
-                usual = "display or navigation" if report.when == "call" else "the checks after the journey"
-                outcome = _outcome(call.excinfo.value, f"FAILED: {usual}")
-            # What went wrong after a journey says more than how it failed on screen, and wrong tracks say most.
-            # A journey that never ran stays that way, whatever fails while it is cleared up.
-            cleanup = report.when == "teardown" and row["outcome"].startswith(NOT_RUN)
-            if row["outcome"] != WrongTracks.journey_outcome and not cleanup:
+                usual = DISPLAY if report.when == "call" else "FAILED: the checks after the journey"
+                outcome = _outcome(call.excinfo.value, usual)
+            # Wrong tracks say most, whenever they are found. Any other failure after the journey replaces only a
+            # pass or a display failure, never a more exact one, and never makes a journey that did not run count.
+            earlier = row["outcome"]
+            exact = earlier.startswith(NOT_RUN) or ("FAILED" in earlier and earlier != DISPLAY)
+            if outcome == WrongTracks.journey_outcome or report.when != "teardown" or not exact:
                 row["outcome"] = outcome
         elif hasattr(report, "wasxfail"):
             row["outcome"] = f"Known failure: {report.wasxfail.removeprefix('reason: ')}"
