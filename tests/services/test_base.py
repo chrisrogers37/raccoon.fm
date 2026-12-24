@@ -5,13 +5,18 @@ Tests cover safe_commit, commit_or_stage, get_workspace_or_raise,
 get_owned_entity and ensure_private.
 """
 
+import logging
+import traceback
 from unittest.mock import Mock, patch
 
 import pytest
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError, ProgrammingError
 
 from raccoon.models.db import (
     SpotifyConnection,
+    UpstreamSource,
+    User,
     WorkshopSession,
     db,
 )
@@ -23,6 +28,10 @@ from raccoon.services.base import (
     safe_commit,
 )
 from raccoon.spotify.api import SpotifyAPI
+from tests.services.operations.test_repository import postgres_repository as postgres_repository
+from tests.services.test_credential_refresher import make_postgres_app as make_postgres_app
+from tests.test_sentry_egress import _init_recording, _RecordedConfig
+from tests.test_sentry_egress import sentry_client_teardown as sentry_client_teardown
 from tests.workspaces import new_workspace, workspace_of, workspace_or_none
 
 
@@ -342,3 +351,41 @@ class TestCommitFailureText:
             SchedulerService.delete_schedule(schedule.id, workspace.id)
         assert str(raised.value) == f"Failed to delete schedule {schedule.id}"
         assert raised.value.__cause__ is failure
+
+
+# Two lines: a text cut at the end of a line would still show the second one.
+VALUE = "Marker name 7e2a\nand its second line 7e2a"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("rows", "kind", "reason"), [
+    (lambda: [User(google_sub=VALUE), User(google_sub=VALUE)], "UniqueViolation", "uq_users_google_sub"),
+    (lambda: [UpstreamSource(
+        workspace=new_workspace(), target_playlist_id="target", source_type="other", source_name=VALUE,
+    )], "CheckViolation", "ck_upstream_source_type"),
+    (lambda: [User(display_name=VALUE)], "NotNullViolation", "violates not-null constraint"),
+], ids=["duplicate", "failed-check", "empty-column"])
+def test_a_rejected_save_is_logged_and_reported_without_its_values(
+    make_postgres_app, sentry_client_teardown, raccoon_logs, rows, kind, reason,
+):
+    app = make_postgres_app(hide_parameters=True)
+    _, transport = _init_recording(_RecordedConfig)
+    with app.app_context():
+        db.session.add_all(rows())
+        with pytest.raises(FakeError) as raised:
+            safe_commit("save the rows", FakeError)
+    [record] = [r for r in raccoon_logs.records if r.name == "raccoon.services.base" and r.levelname == "ERROR"]
+    logged = logging.Formatter().format(record)
+    assert "Failed to save the rows" in logged and "Traceback (most recent call last)" in logged
+    for written in (logged, transport.payload(), "".join(traceback.format_exception(raised.value))):
+        assert kind in written and reason in written
+        assert "7e2a" not in written
+
+
+@pytest.mark.integration
+def test_a_rejected_statement_is_not_quoted_with_its_values(make_postgres_app):
+    app = make_postgres_app(hide_parameters=True)
+    with app.app_context(), pytest.raises(ProgrammingError) as raised:
+        db.session.execute(text("SELECT :name, no_such_column"), {"name": VALUE})
+    assert 'column "no_such_column" does not exist' in str(raised.value)
+    assert "7e2a" not in str(raised.value)
