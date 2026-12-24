@@ -362,7 +362,7 @@ export function createToolsController(
       .context?.algorithms.find((a) => a.class_name === name);
     if (!a) return;
     algorithmRevision++;
-    core.configurationChanged();
+    core.configurationChanged("settings");
     update("algorithm", {
       selected: name,
       values: parameterDefaults(a as Algorithm),
@@ -373,7 +373,7 @@ export function createToolsController(
   }
   function setParameter(name: string, value: string) {
     algorithmRevision++;
-    core.configurationChanged();
+    core.configurationChanged("settings");
     update("algorithm", {
       values: { ...state.algorithm.values, [name]: value },
       errors: {},

@@ -34,7 +34,8 @@ export function EditHistory({ controller }: { controller: WorkshopController }) 
       )}
       <p>
         Keeps your last 20 edits. A new history starts when you save, change a
-        track lock, load another order or leave this playlist.
+        track lock, load another order or leave this playlist. Changing the
+        linked Inbox or Archive can also start one.
       </p>
       <p>
         On a keyboard, press Ctrl+Z or ⌘Z to undo. Add Shift to redo.

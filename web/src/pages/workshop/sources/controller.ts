@@ -1698,11 +1698,12 @@ export function createSourcesController(
   async function local(
     run: () => Promise<unknown>,
     refresh: () => Promise<void>,
+    changed: "sources" | "settings" = "sources",
   ) {
     if (state.busy || state.configurationUnknown || !active() || cooling())
       return false;
     update({ busy: true, error: "" });
-    c.configurationChanged();
+    c.configurationChanged(changed);
     try {
       await run();
       assertActor();
@@ -1717,7 +1718,7 @@ export function createSourcesController(
       return false;
     } finally {
       update({ busy: false });
-      c.configurationChanged();
+      c.configurationChanged(changed);
     }
   }
   function returnSelection(positions: number[]) {
@@ -2034,11 +2035,11 @@ export function createSourcesController(
         !row.schedule.is_enabled,
         row.schedule_revision,
       );
-    }, loadRoutines);
+    }, loadRoutines, "settings");
   }
   async function deleteRoutine(row: RoutineRow) {
     if (!c.permission("routine", String(row.schedule_id)).allowed) return false;
-    return local(() => routineClient.remove(row), loadRoutines);
+    return local(() => routineClient.remove(row), loadRoutines, "settings");
   }
   async function prepareRun(
     kind: "raid" | "drip" | "raid_and_drip" | "schedule",
@@ -2349,6 +2350,7 @@ export function createSourcesController(
           if (dripDraft === submitted) dripDraft = null;
           await loadStatus();
         },
+        "settings",
       );
     },
     toggleDrip: () => {
@@ -2361,6 +2363,7 @@ export function createSourcesController(
                 drip,
               ),
             loadStatus,
+            "settings",
           )
         : Promise.resolve(false);
     },
@@ -2385,7 +2388,7 @@ export function createSourcesController(
         });
         return false;
       }
-      const ok = await local(() => client.sourceCount(id, n), loadStatus);
+      const ok = await local(() => client.sourceCount(id, n), loadStatus, "settings");
       if (ok || !state.configurationUnknown)
         update({
           sourceCountInputs: {
@@ -2412,6 +2415,7 @@ export function createSourcesController(
       local(
         () => client.autoArchive(!state.pair.value?.auto_archive_on_remove),
         loadPair,
+        "settings",
       ),
     unlinkCollection: () =>
       !associationAllowed(

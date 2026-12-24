@@ -1532,6 +1532,28 @@ test("Archive removals replay with their staging and leave an earlier group move
   assert.deepEqual(calls.filter(({ init }) => init.method !== "GET"), []);
 });
 
+test("saving a source setting keeps staged edits undoable, and another Archive ends them", async () => {
+  let archive = null;
+  const { c, t } = await harness((path) => archive && path.endsWith("/pair")
+    ? json({ success: true, paired: true, pair: archive }) : null);
+  await t.initialize();
+  const original = c.getSnapshot().working;
+  assert.equal(await c.requestRemoval(original[0].key, async () => "archive"), true);
+  const revision = c.getSnapshot().configRevision;
+  archive = { ...pair, auto_archive_on_remove: false };
+  assert.equal(await t.toggleArchive(), true);
+  assert.equal(t.getSnapshot().pair.value.auto_archive_on_remove, false);
+  assert.ok(c.getSnapshot().configRevision > revision);
+  assert.equal(c.undoOrder(), true);
+  assert.equal(c.getSnapshot().working, original);
+  assert.deepEqual(t.snapshot(), []);
+  assert.equal(c.canRedoOrder(), true);
+  archive = { ...archive, archive_playlist_id: "another" };
+  await t.refreshConfiguration();
+  assert.equal(c.canRedoOrder(), false);
+  assert.deepEqual(c.getSnapshot().editHistory.labels, []);
+});
+
 test("Archive restores and catalog additions replay with the staging they changed", async () => {
   const { c, t, calls } = await harness((path) => path.endsWith("/archive-tracks")
     ? json({ success: true, tracks: [track(6), track(7)], total: 2 }) : null);

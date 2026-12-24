@@ -210,7 +210,7 @@ export function createWorkshopController(
       publishing = null;
     }
   }
-  const update = (patch: Partial<WorkshopState>, replacement?: DraftHistory) => {
+  const update = (patch: Partial<WorkshopState>, replacement?: DraftHistory, relinked = false) => {
     const next = { ...state, ...patch };
     const boundary =
       next.phase !== "ready" ||
@@ -225,7 +225,7 @@ export function createWorkshopController(
       (next.sourceRevision !== state.sourceRevision && !replacement) ||
       (patch.working !== undefined && !replacement);
     const configChanged = next.configRevision !== state.configRevision;
-    const clearSourceEdits = configChanged &&
+    const clearSourceEdits = relinked &&
       history.edits.some((edit) => edit.kind === "remove" || "previous" in edit || edit.sources);
     const nextHistory = boundary || clearSourceEdits
       ? emptyHistory
@@ -924,8 +924,10 @@ export function createWorkshopController(
     });
     return true;
   }
-  const configurationChanged = () =>
-    update({ configRevision: state.configRevision + 1 });
+  // Every change here makes an open review stale. Only a changed Inbox or
+  // Archive can also invalidate recorded edits.
+  const configurationChanged = (changed: "sources" | "settings" = "sources") =>
+    update({ configRevision: state.configRevision + 1 }, undefined, changed === "sources");
   const validateReview = (review: Parameters<typeof reviewMatches>[1]) =>
     reviewMatches(state, review);
   const snapshotReviewBase = () =>

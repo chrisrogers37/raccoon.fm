@@ -1053,6 +1053,21 @@ test("pinning the second copy asks for a new pin and leaves the first pin alone"
   await h.t.toggleLock(first.key);
   assert.equal(toggled.lock_id, 1);
 });
+test("changing shuffle options keeps every earlier edit, removals included", async () => {
+  const { c, t } = await harness();
+  await t.initialize();
+  const original = c.getSnapshot().working;
+  c.moveOccurrence(original[2].key, 1);
+  const moved = c.getSnapshot().working;
+  assert.equal(await c.requestRemoval(original[0].key, async () => "remove"), true);
+  t.selectAlgorithm(algorithms[1].class_name);
+  t.setParameter("shuffle_percentage", "75");
+  assert.equal(c.getSnapshot().editHistory.labels.length, 2);
+  assert.equal(c.undoOrder(), true);
+  assert.equal(c.getSnapshot().working, moved);
+  assert.equal(c.undoOrder(), true);
+  assert.deepEqual(c.getSnapshot().working, original);
+});
 test("changing shuffle options keeps the last move or shuffle undoable", async () => {
   const { c, t, calls } = await harness((path) =>
     path.endsWith("/preview-shuffle")
