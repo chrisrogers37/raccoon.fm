@@ -37,9 +37,9 @@ def _expand_recipe(case):
         assert set(recipe) - {"prefix"} == {"size", "duplicate", "order"}
         prefix = recipe.get("prefix", size)
         if "prefix" in recipe:
-            assert type(prefix) is int and prefix in {20, 21}
-        # Reversing 20 or 21 rows takes 19 or 20 range moves, respectively.
-        # That puts the estimates at 743 and 773 requests around the 750 limit.
+            assert type(prefix) is int and prefix in {39, 40}
+        # Reversing 39 or 40 rows takes 38 or 39 range moves, respectively.
+        # That puts the estimates at 743 and 758 requests around the 750 limit.
         sources = [*reversed(range(prefix)), *range(prefix, size)]
     else:
         assert recipe["order"] == "rotate"

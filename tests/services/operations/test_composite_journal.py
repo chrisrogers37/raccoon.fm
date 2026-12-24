@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from raccoon.services.operations import journal as journal_module
 from raccoon.services.operations.journal import JournalError, NeedsAttention, OperationAborted, OperationDeferred
 from raccoon.spotify.api import SpotifyAPI
 from tests.services.operations.test_crash_recovery import World, uri
@@ -88,6 +89,30 @@ def test_acceptance_builder_is_pure_and_a_later_step_rollback_preserves_collect(
     assert world.saved['runtime']['local_steps']['collect.stage'] == {'staged_ids': [11, 12]}
     assert journal.accepted_step('collect')['result'] == {'staged_ids': [11, 12]}
     assert journal.compensation_scope()['retained_steps'] == ['collect']
+
+
+@pytest.mark.parametrize('archive,limit,returned', [
+    ('archive', 3, True),  # The archive is rewritten first and would take the track out.
+    ('archive', 2, False),  # The playlist has no room for it.
+    ('zarchive', 3, False),  # The playlist is rewritten first and has it back before the archive.
+])
+def test_a_rollback_first_returns_a_track_that_an_earlier_rewrite_takes_out(monkeypatch, archive, limit, returned):
+    world = World([uri(1), uri(2), uri(2)])
+    world.playlists[archive] = {**deepcopy(world.playlists['target']), 'track_uris': [uri(3)]}
+    original = {resource: state['track_uris'] for resource, state in deepcopy(world.playlists).items()}
+    journal = world.journal()
+    journal.begin_step('rotate')
+    journal.freeze_add(archive, [uri(2)])
+    journal.freeze_add('target', [uri(3)])
+    journal.freeze_remove('target', [uri(2)])
+    assert journal.resume()['state'] == 'succeeded'
+    monkeypatch.setattr(journal_module, 'MAX_PLAYLIST_TRACKS', limit)
+    assert journal.compensate()['state'] == 'rolled_back'
+    adds = [('POST', '/playlists/target/items', {'uris': [uri(2)]})] if returned else []
+    assert world.writes[3:] == adds + [
+        ('PUT', f'/playlists/{resource}/items', {'uris': original[resource]}) for resource in sorted(original)
+    ]
+    assert {resource: state['track_uris'] for resource, state in world.playlists.items()} == original
 
 
 def test_a_failure_after_all_steps_are_accepted_never_rolls_back_an_accepted_effect():

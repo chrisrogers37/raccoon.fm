@@ -74,11 +74,10 @@ def test_unprovable_replacement_and_protected_move_over_budget_fail_closed():
     assert refused.value.code == "too_many_moves"
 
 
-def test_reverse_order_at_100_stops_if_preserving_dates_exceeds_the_budget():
+def test_reverse_order_at_100_moves_every_row_but_one():
     dates = [f"2026-01-01T{index // 60:02d}:{index % 60:02d}:00Z" for index in range(100)]
-    with pytest.raises(ReorderRejected) as refused:
-        preview_routine_order(_observed(100, dates=dates), [])
-    assert refused.value.code == "too_many_moves"
+    order = preview_routine_order(_observed(100, dates=dates), [])
+    assert (order.method, order.moves, order.sources) == ("move", 99, [*reversed(range(100))])
 
 
 def _enqueue(routine, *, legacy=False, method=None, observed=None, scheduled=False):

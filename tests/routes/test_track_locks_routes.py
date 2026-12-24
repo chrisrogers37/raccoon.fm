@@ -342,6 +342,22 @@ class TestUnlockAllListBound:
         auth.assert_not_called()
         unlock.assert_not_called()
 
+    @pytest.mark.parametrize("body, content_type", [
+        *((body, "application/json") for body in ("", "[]", "null", "0", '{"track_uris": [')),
+        ('{"track_uris": []}', "application/x-www-form-urlencoded"),
+    ])
+    def test_only_a_json_object_removes_pins(self, auth_client, body, content_type):
+        with patch("raccoon.routes.require_auth") as auth, patch(
+            "raccoon.routes.track_locks.TrackLockService.bulk_unlock", autospec=True
+        ) as unlock:
+            response = auth_client.post(
+                api_path("/workshop/pl1/locks/unlock-all"), data=body, content_type=content_type,
+            )
+
+        assert response.status_code == 400
+        auth.assert_not_called()
+        unlock.assert_not_called()
+
     @pytest.mark.parametrize("body, removed, remaining", [
         ({"track_uris": [uri(i) for i in range(10_000)]}, 1, [uri(10_000)]),
         ({"track_uris": []}, 0, [uri(9_999), uri(10_000)]),

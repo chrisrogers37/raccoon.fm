@@ -66,11 +66,30 @@ def test_swapping_the_ends_of_a_large_order_takes_two_moves():
 
 
 def test_save_budget_counts_playlist_pages_and_minimum_moves():
-    assert positional_save_fits_budget([*range(1, 2_550), 0], read_page_size=50)
-    assert not positional_save_fits_budget([*range(1, 2_551), 0], read_page_size=50)
-    # Adjacent rows now move together. Two isolated moves still exceed the same budget.
-    assert positional_save_fits_budget([*range(2, 2_550), 0, 1], read_page_size=50)
-    assert not positional_save_fits_budget([*range(2, 2_550), 1, 0], read_page_size=50)
+    assert positional_save_fits_budget([*range(1, 2_750), 0], read_page_size=50)
+    assert not positional_save_fits_budget([*range(1, 2_751), 0], read_page_size=50)
+    # Adjacent rows move together. Two isolated moves need a shorter playlist.
+    assert positional_save_fits_budget([*range(2, 2_750), 0, 1], read_page_size=50)
+    assert positional_save_fits_budget([*range(2, 2_550), 1, 0], read_page_size=50)
+    assert not positional_save_fits_budget([*range(2, 2_551), 1, 0], read_page_size=50)
+
+
+def test_every_order_of_100_rows_fits_the_budget():
+    # No order takes more moves than the reversed one: every row but one.
+    assert range_move_count([*reversed(range(100))]) == 99
+    assert positional_save_fits_budget([*reversed(range(100))], read_page_size=50)
+    assert positional_save_fits_budget([*reversed(range(115))], read_page_size=50)
+    assert not positional_save_fits_budget([*reversed(range(116))], read_page_size=50)
+
+
+@pytest.mark.parametrize("rows", [2, 50, 51, 100, 101, 150, 300, 555, 1_000, 2_550])
+def test_whatever_fitted_with_two_reads_before_each_move_still_fits(rows):
+    scan = (rows + 49) // 50 + 2
+    pair = 2 * scan + 1
+    moves = min((750 - 2 * scan - 5 * pair) // (pair + 1), rows - 1)
+    sources = [*reversed(range(moves + 1)), *range(moves + 1, rows)]
+    assert range_move_count(sources) == moves
+    assert positional_save_fits_budget(sources, read_page_size=50)
 
 
 @pytest.mark.parametrize("sources", [[0, None], [0, 0], [1, 2]])
@@ -120,6 +139,6 @@ def test_range_planner_rejects_partial_or_ambiguous_permutations(sources):
 
 
 def test_one_hundred_row_reads_budget_actual_ranges_without_raising_the_request_cap():
-    assert positional_save_fits_budget([*range(50, 5_100), *range(50)], read_page_size=100)
-    assert not positional_save_fits_budget([*range(50, 5_101), *range(50)], read_page_size=100)
+    assert positional_save_fits_budget([*range(50, 5_500), *range(50)], read_page_size=100)
+    assert not positional_save_fits_budget([*range(50, 5_501), *range(50)], read_page_size=100)
     assert not positional_save_fits_budget([*range(100, 5_100), *reversed(range(100))], read_page_size=100)

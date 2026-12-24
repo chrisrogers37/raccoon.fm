@@ -81,7 +81,7 @@ logger = logging.getLogger(__name__)
 
 def _workshop_preview_shuffle_body():
     data = request.get_json()
-    if not data:
+    if not isinstance(data, dict) or not data:
         return None, json_error("Request body must be JSON.", 400)
 
     shuffle_request = parse_shuffle_request(data)
