@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from raccoon.spotify.api import SpotifyAPI
 from tests.paths import api_path
 
 # =============================================================================
@@ -327,7 +328,7 @@ class TestRaidAddUrlTargetName:
     @pytest.fixture
     def add_url(self, auth_client):
         """Add a playlist of somebody else as a source of p1."""
-        api = MagicMock()
+        api = MagicMock(spec=SpotifyAPI)
         api.get_playlist_summary.return_value = {"id": "p1", "owner": {"id": "user123"}}
         source = {"id": "ext1", "name": "Source", "owner_id": "someone_else", "total_tracks": 10}
         with patch("raccoon.routes.require_auth", return_value=api), patch(
