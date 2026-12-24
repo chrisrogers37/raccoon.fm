@@ -296,6 +296,25 @@ def test_new_interval_anchor_is_phase_origin_and_first_period_can_recover(schedu
         assert [row.scheduled_for for row in wait_for_fire(repository, admitted)] == [NOW + timedelta(days=1)]
 
 
+@pytest.mark.parametrize(("now", "registered"), [
+    (datetime(2034, 2, 1, tzinfo=timezone.utc), False),
+    (datetime(2034, 4, 1, tzinfo=timezone.utc), True),
+    (datetime(2044, 2, 29, 9, 5, tzinfo=timezone.utc), True),  # Due five minutes ago, and next in 2072.
+])
+def test_a_stored_cron_needs_a_date_within_ten_years(schedule, db_app, scheduler_clock, now, registered):
+    schedule.schedule_type = "cron"
+    schedule.schedule_value = "0 9 29 2 mon"  # 29 February is a Monday in 2044.
+    db.session.commit()
+    scheduler_clock[0] = now
+    with runtime(db_app, OperationRepository(), scheduler_clock) as worker:
+        assert worker.ready.wait(10)
+        job = worker._scheduler.get_job(f"schedule_{schedule.id}")
+        assert (job is not None) is registered
+        assert worker.metrics.get("invalid_schedules", 0) == (0 if registered else 1)
+        # An end date would differ at the next refresh, which would then replace the job.
+        assert job is None or job.trigger.end_date is None
+
+
 def test_subhour_legacy_cron_is_unregistered_and_a_stale_callback_skips(schedule, db_app, scheduler_clock):
     schedule.schedule_type = "cron"
     schedule.schedule_value = "*/10 * * * *"

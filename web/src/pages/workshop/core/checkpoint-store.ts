@@ -1,5 +1,5 @@
 import { count, digest, id, record } from "../../../api/guards.ts";
-import { checkpointTransaction, readRequest } from "./checkpoint-db.ts";
+import { checkpointTransaction, databaseName, readRequest } from "./checkpoint-db.ts";
 import {
   encodeStoredOrder,
   isStoredOrder,
@@ -124,6 +124,34 @@ async function sweep(orders: IDBObjectStore, now: number) {
     if (id(revision) && id(revision + 1)) cursor.update(empty(revision + 1));
     else cursor.update({ revision: null });
     cursor.continue();
+  }
+}
+
+/** Sign-out: switch every sign-in's consent off, so an open tab cannot write an
+ * order back, then delete all stored orders. */
+export async function clearStoredOrders() {
+  await checkpointTransaction(async settings => {
+    const rows = settings.openCursor();
+    for (let cursor = await readRequest(rows); cursor; cursor = await readRequest(rows)) {
+      // A row without a readable epoch cannot authorize a write and is left as it is.
+      const row: unknown = cursor.value;
+      if (record(row) && id(row.epoch)) cursor.update({ epoch: row.epoch, activation: null });
+      cursor.continue();
+    }
+  });
+  broadcastChange();
+  await checkpointTransaction(async (_, orders) => { await readRequest(orders.clear()); });
+}
+
+/** Best effort at app start: age out old orders without waiting for Workshop. */
+export async function sweepStoredOrders(now = Date.now) {
+  try {
+    // Do not create the database just to find nothing in it.
+    const existing = await indexedDB.databases?.();
+    if (existing && !existing.some(db => db.name === databaseName)) return;
+    await checkpointTransaction((_, orders) => sweep(orders, now()));
+  } catch {
+    // The next Workshop visit sweeps again.
   }
 }
 

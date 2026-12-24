@@ -164,3 +164,15 @@ class TestValidateJson:
             assert err is not None
             _, status_code = err
             assert status_code == 400
+
+    @pytest.mark.parametrize("body", [[1], "x", 5, True])
+    def test_a_body_that_is_not_an_object_returns_400(self, app, body):
+        """A list, a text, a number and a boolean are JSON, but they have no fields."""
+        from raccoon.routes import validate_json
+
+        with app.test_request_context("/test", method="POST", json=body):
+            result, err = validate_json(SampleSchema)
+            assert result is None
+            response, status_code = err
+            assert status_code == 400
+            assert response.get_json()["message"] == "Request body must be a JSON object."

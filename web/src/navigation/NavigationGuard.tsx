@@ -11,13 +11,26 @@ import type { ReactNode } from "react";
 import { useBlocker } from "react-router";
 import { useConfirm } from "../components/tasks/ConfirmDialog";
 import { useServices } from "../auth/SessionProvider";
-import { clearRoutineContinuation } from "../auth/browser-storage";
-import { checkpointStore } from "../pages/workshop/core/checkpoint-store";
+import type { SessionState } from "../auth/session-store";
+import { clearRoutineContinuation, clearSavedDrafts } from "../auth/browser-storage";
+import { checkpointStore, clearStoredOrders } from "../pages/workshop/core/checkpoint-store";
 import { decideNavigation } from "./decisions";
 import type { NavigationDecision } from "./decisions";
 const Context = createContext<
   (id: string, message: string | null, decide?: () => Promise<boolean>) => void
 >(() => {});
+/** Fences the loaded sign-in, if there is one, then removes every stored order. */
+async function purgeOrders(snapshot: SessionState) {
+  const signedIn = snapshot.status === "ready" && snapshot.session.signed_in ? snapshot.session : null;
+  const grant = signedIn?.setup.spotify_grant_scope;
+  if (signedIn && grant) {
+    const proof = {
+      actor: signedIn.user.id, workspaceId: signedIn.workspace.id, grantScope: grant, consentEpoch: 1,
+    };
+    await checkpointStore(proof, () => null).signOut();
+  }
+  await clearStoredOrders();
+}
 export function NavigationGuard({ children }: { children: ReactNode }) {
   const blockers = useRef(new Map<string, NavigationDecision>()),
     [dirty, setDirty] = useState(false),
@@ -125,29 +138,20 @@ export function NavigationGuard({ children }: { children: ReactNode }) {
       const destination = new URL(form.action, location.href);
       const logout = form.method.toLowerCase() === "post" &&
         destination.origin === location.origin && destination.pathname === "/logout";
-      const snapshot = session.getSnapshot();
-      const signedIn = snapshot.status === "ready" && snapshot.session.signed_in ? snapshot.session : null;
-      const grant = signedIn?.setup.spotify_grant_scope;
-      if (!dirty && !(logout && grant)) {
-        if (logout) clearRoutineContinuation();
-        return;
-      }
+      if (!dirty && !logout) return;
       event.preventDefault();
       void (dirty ? ask() : Promise.resolve(true)).then(async (leave) => {
         if (!leave) return;
         if (logout) {
+          // Local browser storage must not delay native sign-out indefinitely.
+          let deadline: ReturnType<typeof setTimeout> | undefined;
+          const timeout = new Promise<void>(resolve => { deadline = setTimeout(resolve, 750); });
+          try { await Promise.race([purgeOrders(session.getSnapshot()), timeout]); }
+          catch { /* The login still ends. */ }
+          finally { clearTimeout(deadline); }
+          // Last, so nothing settling during the wait leaves a key behind.
           clearRoutineContinuation();
-          if (signedIn && grant) {
-            const proof = {
-              actor: signedIn.user.id, workspaceId: signedIn.workspace.id, grantScope: grant, consentEpoch: 1,
-            };
-            const purge = checkpointStore(proof, () => null).signOut();
-            // Local browser storage must not delay native sign-out indefinitely.
-            let deadline: ReturnType<typeof setTimeout> | undefined;
-            const timeout = new Promise<void>(resolve => { deadline = setTimeout(resolve, 750); });
-            try { await Promise.race([purge, timeout]); } catch { /* The login still ends. */ }
-            finally { clearTimeout(deadline); }
-          }
+          clearSavedDrafts();
         }
         approvedDocumentNavigation.current = true;
         HTMLFormElement.prototype.submit.call(form);

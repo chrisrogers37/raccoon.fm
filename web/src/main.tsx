@@ -3,6 +3,7 @@ import { createRoot, hydrateRoot } from "react-dom/client";
 import { RouterProvider } from "react-router/dom";
 import "./design/index.css";
 import { createServices } from "./app/services";
+import { sweepStoredOrders } from "./pages/workshop/core/checkpoint-store";
 let services;
 if (import.meta.env.VITE_FIXTURE_MODE === "true") {
   const { createFixtureTransport, fixtureScenario } =
@@ -29,6 +30,8 @@ if (import.meta.env.VITE_FIXTURE_MODE === "true") {
     </StrictMode>,
   );
 }
+
+void sweepStoredOrders();
 
 function mount(app: React.ReactNode) {
   const root = document.getElementById("root")!;

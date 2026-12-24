@@ -1,5 +1,6 @@
 """Policy for saved routine definitions. Writers hold the destination configuration lock."""
 
+from copy import copy
 from datetime import datetime, timedelta, timezone
 
 from apscheduler.triggers.cron import CronTrigger
@@ -21,6 +22,8 @@ NEWEST_FIRST_NOTICE = (
 MAX_PER_WORKSPACE = 20
 MAX_PER_TARGET = 6
 MIN_CRON_INTERVAL = timedelta(hours=1)
+# Ten years. 29 February is at most eight years away.
+MAX_CRON_WAIT = timedelta(days=3653)
 GRAPH_EDIT_MESSAGE = "This routine is part of a graph. Its definition can only change with the graph."
 GRAPH_RUN_MESSAGE = "Run now is unavailable because this routine starts as part of a scheduled graph run."
 
@@ -93,14 +96,27 @@ def uses_advanced_cron(schedule):
     return not (clock and month == "*" and (daily_or_weekly or every_third_day))
 
 
+def check_next_date(trigger, start):
+    """Refuse a cron without a date in the ten years from `start`.
+
+    The search runs on a copy that ends there. An end date on the trigger itself
+    would change at every refresh, and each refresh would replace its job.
+    """
+    bounded = copy(trigger)
+    bounded.end_date = start + MAX_CRON_WAIT
+    if bounded.get_next_fire_time(None, start) is None:
+        raise RoutinePolicyError("invalid_definition", 422, "This cron has no date in the next ten years.")
+
+
 def check_timing(schedule_type, value):
     if schedule_type == ScheduleType.CRON:
         try:
-            RoutineCronTrigger.from_crontab(value, timezone=timezone.utc)
+            trigger = RoutineCronTrigger.from_crontab(value, timezone=timezone.utc)
         except RoutinePolicyError:
             raise
         except (AttributeError, ValueError) as error:
             raise RoutinePolicyError("invalid_definition", 422, "invalid cron expression") from error
+        check_next_date(trigger, datetime.now(timezone.utc))
 
 
 def _check_capacity(workspace_id, target, existing_id):

@@ -80,6 +80,12 @@ is never posted again: Spotify supplies no creation idempotency key, so an
 unidentified playlist requires review. A returned creation identity is retained
 and reused by a resumed command.
 
+When a step wrote to several playlists, compensation rewrites them one after the
+other. A track that an earlier rewrite takes out of the playlist it moved to is
+first added to the one it came from. So every track the run read in them is in at
+least one of them after every write of the rollback, as long as each has up to
+100 tracks. A longer one lacks its later rows until its last append.
+
 Spotify replacement does not provide a universal compare-and-swap operation.
 Fresh reads detect observed external changes, but an independent editor can
 still race the interval between a read and a write. Snapshot IDs do not make
