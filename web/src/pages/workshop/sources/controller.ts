@@ -1880,12 +1880,22 @@ export function createSourcesController(
         update({ error: "Your checks or access changed. Review your selection again." });
       return false;
     }
-    if (sent.every((a) => a.phase === "refused")) {
-      // The server holds something newer than this screen. Reading it drops checks for lost finds.
+    const refusal = sent.find((a) => a.phase === "refused" || a.blockingOperationId !== null);
+    const dismissed = new Set(sent.filter((a) => a.phase === "complete").flatMap((a) => a.requestedIds ?? []));
+    const outcome = dismissed.size
+      ? `Dismissed ${dismissed.size} of ${review.rows.length} finds. The rest were not dismissed.`
+      : "Nothing was dismissed.";
+    if (refusal && sent.every((a) => a.phase === "complete" || a.phase === "refused")) {
+      // The server holds something newer than this screen. Reading it drops checks for lost finds,
+      // so the finds just dismissed must not count as lost.
+      if (dismissed.size && state.pendingSelection)
+        update({ pendingSelection: state.pendingSelection.filter((row) => !dismissed.has(row.id)) });
       await Promise.all([loadPending(), loadStatus()]);
-      update({ error: `Nothing was dismissed. ${state.error || sent[0]!.error}` });
+      update({ error: `${outcome} ${state.error || refusal.error}` });
       return false;
     }
+    if (refusal?.blockingOperationId)
+      update({ error: `${outcome} ${refusal.error} Reload this page to choose the finds again.` });
     const visible = new Set(visiblePending().map((row) => row.id));
     const kept = state.pendingSelection?.filter((row) => visible.has(row.id));
     if (kept && kept.length !== state.pendingSelection!.length) update({ pendingSelection: kept });

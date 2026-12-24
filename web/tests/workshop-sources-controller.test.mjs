@@ -2627,6 +2627,43 @@ test("a server refusal dismisses nothing, rereads the Inbox and keeps the remain
   assert.equal(t.getSnapshot().message, "");
 });
 
+test("a busy playlist says nothing was dismissed and what to do next", async () => {
+  const { t, live, check, checked, writes } = await dismissalHarness();
+  const review = check([3, 5, 9]);
+  live.dismiss = () => json({
+    success: false, category: "error", error_code: "playlist_busy", retryable: true, operation_id: 77,
+    message: "An operation is using this playlist. Try again.",
+  }, 409);
+  assert.equal(await t.dismissSelection(review), false);
+  assert.equal(writes().length, 1);
+  assert.equal(t.getSnapshot().actions[0].blockingOperationId, 77);
+  assert.equal(t.getSnapshot().error, "Nothing was dismissed. An operation is using this playlist. Try again. " +
+    "Reload this page to choose the finds again.");
+  assert.equal(t.getSnapshot().message, "");
+  assert.deepEqual(checked(), []);
+});
+
+test("a later batch the server refuses reports how many finds were dismissed", async () => {
+  for (const [answer, error, kept] of [
+    [{ error_code: "selection_changed", message: "The selected inbox tracks changed." },
+      /^Dismissed 200 of 201 finds\. The rest were not dismissed\. The selected inbox tracks changed\.$/, [201]],
+    [{ error_code: "playlist_busy", operation_id: 77, message: "An operation is using this playlist. Try again." },
+      /^Dismissed 200 of 201 finds\. The rest were not dismissed\. An operation is using this playlist\./, []],
+  ]) {
+    const { t, live, check, checked, posts } = await dismissalHarness();
+    live.rows = Array.from({ length: 201 }, (_, i) => ({ ...pending(i + 1), track_uri: uri(i + 101) }));
+    await t.loadPending();
+    const accept = live.dismiss;
+    live.dismiss = (body) => body.track_ids.length === 200 ? accept(body)
+      : json({ success: false, category: "error", retryable: false, ...answer }, 409);
+    assert.equal(await t.dismissSelection(check(live.rows.map((row) => row.id))), false);
+    assert.equal(posts().length, 2);
+    assert.match(t.getSnapshot().error, error);
+    assert.equal(t.getSnapshot().message, "");
+    assert.deepEqual(checked(), kept);
+  }
+});
+
 test("an unknown dismissal outcome holds the finds, drops their checks and is never repeated", async () => {
   const { t, live, check, checked, writes } = await dismissalHarness();
   const review = check([3, 5, 9]);
