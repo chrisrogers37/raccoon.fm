@@ -8,7 +8,7 @@ import pytest
 
 HEAD = """
     import pytest
-    from tests.journey_report import KnownFailure, NotSaved, WrongTracks
+    from tests.journey_report import KnownFailure, NotRefused, NotSaved, WrongTracks
 
     @pytest.fixture(params=["Desktop", "Phone"])
     def screen(request):
@@ -72,7 +72,12 @@ def test_what_did_not_run_is_never_reported_as_passed(report):
         pytest.skip("no browser")
 
     @pytest.fixture
-    def broken():
+    def untidy():
+        yield
+        assert not "tidy"
+
+    @pytest.fixture
+    def broken(untidy):
         raise RuntimeError("no app")
 
     @pytest.mark.journey("Broken")
@@ -107,6 +112,7 @@ def test_a_run_cut_short_still_leaves_a_report(report):
 FAILURES = {
     "display": ("assert screen == 'a row in view'", "pass", "FAILED: display or navigation"),
     "not saved": ("raise NotSaved", "pass", "FAILED: did not save a change it should"),
+    "not refused": ("raise NotRefused", "pass", "FAILED: did not refuse an unsafe change"),
     "wrong tracks": ("raise WrongTracks", "pass", "FAILED: wrong tracks on Spotify"),
     "wrong tracks after a pass": ("pass", "raise WrongTracks", "FAILED: wrong tracks on Spotify"),
     "wrong tracks after a display failure": (
@@ -114,6 +120,9 @@ FAILURES = {
     ),
     "a later failure": ("raise WrongTracks", "assert not 'tidy'", "FAILED: wrong tracks on Spotify"),
     "checks afterwards": ("pass", "assert not 'tidy'", "FAILED: the checks after the journey"),
+    "checks after a display failure": (
+        "assert not screen", "assert not 'tidy'", "FAILED: the checks after the journey",
+    ),
 }
 
 
@@ -131,6 +140,37 @@ def test_a_failure_says_what_kind_it_is(report, during, after, outcome):
     """)
     assert status == pytest.ExitCode.TESTS_FAILED
     assert table == {"Fails": [outcome] * 2}
+
+
+def test_wrong_tracks_are_named_when_other_checks_afterwards_fail_too(report):
+    _, _, table = report("""
+    @pytest.fixture
+    def fake():
+        yield
+        assert not "documented"
+
+    @pytest.fixture
+    def listener(fake):
+        yield
+        raise WrongTracks
+
+    @pytest.mark.journey("Fails twice")
+    def test_fails(listener, screen):
+        pass
+    """)
+    assert table == {"Fails twice": ["FAILED: wrong tracks on Spotify"] * 2}
+
+
+def test_two_journeys_cannot_share_a_cell(pytester):
+    pytester.makepyfile(test_suite=HEAD + """
+    @pytest.mark.journey("Save near the end")
+    @pytest.mark.parametrize("copies", [1, 2])
+    def test_save(screen, copies):
+        pass
+    """)
+    result = pytester.runpytest("-p", "tests.journey_report")
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    result.stderr.fnmatch_lines(["*two journeys would share one cell of the report: 'Save near the end' on Desktop"])
 
 
 def test_a_known_failure_names_its_issue_and_excuses_nothing_else(report):

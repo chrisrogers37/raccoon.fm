@@ -26,7 +26,7 @@ from tests.e2e.test_compatibility_and_dialogs import open_session as open_sessio
 from tests.e2e.test_direct_live_actions import direct_browser as direct_browser
 from tests.e2e.test_playlist_workspace import _no_sideways_scroll, _scroll_settled, _shown
 from tests.e2e.workshop_actions import active_panel, close_tool, draft_rows, open_tool, remove_draft_row
-from tests.journey_report import KnownFailure, NotSaved, WrongTracks
+from tests.journey_report import KnownFailure, NotRefused, NotSaved, WrongTracks
 
 ISSUES = "https://github.com/chrisrogers37/raccoon.fm/issues"
 SEARCH = NAME.lower()
@@ -279,13 +279,19 @@ def test_back_returns_to_the_workshop_search(listener):
     page.goto(f"{APP}/workshop", wait_until="networkidle")
     found = listener.search_playlists()
     results = found.count()
-    found.filter(has_text="ID ending").get_by_role("link").first.click()
+    link = found.filter(has_text="ID ending").get_by_role("link").first
+    link.scroll_into_view_if_needed()
+    left_at = listener.place(link)
+    link.click()
     expect(draft_rows(page).first).to_be_visible()
     page.go_back()
     expect(found.first).to_be_visible()
     listener.session.assert_clean()
-    if (page.get_by_label("Find a playlist").input_value(), found.count()) != (SEARCH, results):
+    if (page.get_by_label("Find a playlist").input_value(), found.count()) == ("", len(listener.editable)):
         raise KnownFailure("the search is gone, and every playlist is listed again")
+    expect(page.get_by_label("Find a playlist")).to_have_value(SEARCH)
+    expect(found).to_have_count(results)
+    listener.same_place(link, left_at)
 
 
 @journey("Choose which of three identically named playlists a new routine is for", known=473)
@@ -297,8 +303,9 @@ def test_routine_setup_tells_identical_names_apart(listener):
     assert _no_sideways_scroll(page)
     labels = [choice.locator(f'option[value="{playlist_id}"]').inner_text() for playlist_id in (LONG, SHORT, OTHER)]
     listener.session.assert_clean()
-    if len(set(labels)) != 3:
+    if labels == [NAME] * 3:
         raise KnownFailure(f"the list offers {labels}")
+    assert len(set(labels)) == 3 and all(NAME in label for label in labels), labels
 
 
 # Working near the beginning, middle and end
@@ -363,8 +370,10 @@ def test_the_review_of_a_group_move_names_the_moved_songs(listener):
     listener.session.assert_clean()
     missing = [f"#{start} → #{GROUP_TO + place}" for place, start in enumerate(GROUP)
                if f"#{start} → #{GROUP_TO + place}" not in summary]
-    if missing:
+    # Every song from the destination on shifted along, and today the review counts them all.
+    if len(missing) == len(GROUP) and f"{SONGS - GROUP_TO + 1} tracks changed relative order" in summary:
         raise KnownFailure(f"the review leaves out {missing}: {summary}")
+    assert not missing, summary
 
 
 @journey("Remove one copy of a repeated song from the end of 555 and save")
@@ -425,8 +434,11 @@ def test_workshop_refuses_a_full_shuffle_and_keeps_the_draft(listener):
     draft = _shown(page)
     assert draft != shown and sorted(draft) == sorted(shown)
     panel = listener.review()
+    try:
+        expect(listener.save_button()).to_be_disabled()
+    except AssertionError as error:
+        raise NotRefused(panel.inner_text()) from error
     expect(panel.get_by_text("This reorder needs too many Spotify requests to save safely.")).to_be_visible()
-    expect(listener.save_button()).to_be_disabled()
     close_tool(page)
     assert _shown(page) == draft
     undo.click()
@@ -446,8 +458,11 @@ def test_library_refuses_a_full_shuffle_and_keeps_the_place(listener):
     left_at = listener.place(shuffle)
     shuffle.click()
     panel = active_panel(page)
-    expect(panel.get_by_text("This shuffle needs too many moves. Try a smaller change.").first).to_be_visible()
-    expect(panel.get_by_role("button", name="Run shuffle", exact=True)).to_have_count(0)
+    refusal = panel.get_by_text("This shuffle needs too many moves. Try a smaller change.")
+    run = panel.get_by_role("button", name="Run shuffle", exact=True)
+    expect(refusal.or_(run).first).to_be_visible()
+    if run.count():
+        raise NotRefused(panel.inner_text())
     close_tool(page)
     expect(shuffle).to_be_focused()
     listener.same_place(shuffle, left_at)

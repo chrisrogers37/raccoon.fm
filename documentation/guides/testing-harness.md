@@ -671,11 +671,14 @@ The run ends with a report of which journeys ran at which size
 |---|---|
 | Passed | The listener could do it, and Spotify holds exactly what they reviewed |
 | Refused safely | The app declined a change it cannot make safely and wrote nothing |
-| Known failure | It still fails as the linked issue describes. Once the issue is fixed the run fails until the check's `known=` mark is removed |
+| Known failure | It still fails exactly as the linked issue describes |
+| FAILED: a known failure now passes | The linked issue looks fixed, so remove the check's `known=` mark |
 | FAILED: display or navigation | The listener could not see something or lost their place. Spotify is still as they reviewed it |
+| FAILED: did not refuse an unsafe change | The app offered a change it cannot make safely. The check stops there and does not run it |
 | FAILED: did not save a change it should | The app declined or did not finish a save that should work |
+| FAILED: the checks after the journey | Something failed after the journey ended, such as a save still running or a call Spotify does not document. The comparison with Spotify may not have run |
 | FAILED: wrong tracks on Spotify | Any playlist differs from what was reviewed, down to which copy of a repeated song moved. This one always wins over the others |
-| Not run | Left out, skipped, cut short or failed to start. Never counted as run |
+| Not run | Left out, skipped, cut short or failed to start, as the text after it says. Never counted as run |
 
 To add a journey, mark the test with `@journey("what the listener does")`, take
 the `listener` fixture and make every change to Spotify through

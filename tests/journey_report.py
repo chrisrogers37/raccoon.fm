@@ -38,8 +38,21 @@ class NotSaved(AssertionError):
     journey_outcome = "FAILED: did not save a change it should"
 
 
+class NotRefused(AssertionError):
+    """The app offered a change it cannot make safely."""
+
+    journey_outcome = "FAILED: did not refuse an unsafe change"
+
+
 class KnownFailure(AssertionError):
     """The one check a journey's strict xfail mark expects to fail (``raises=KnownFailure``)."""
+
+
+def _outcome(error, usual):
+    """How the report describes a failure. Several fixtures can fail after one journey, in one group."""
+    while isinstance(error, BaseExceptionGroup):
+        error = (error.subgroup(WrongTracks) or error).exceptions[0]
+    return getattr(error, "journey_outcome", usual)
 
 
 def pytest_addoption(parser):
@@ -63,9 +76,11 @@ class JourneyReport:
         for item in items:
             if mark := item.get_closest_marker("journey"):
                 params = item.callspec.params
+                title, screen = mark.args[0].format(**params), str(params["screen"])
+                if any((row["journey"], row["screen"]) == (title, screen) for row in self.rows.values()):
+                    raise pytest.UsageError(f"two journeys would share one cell of the report: {title!r} on {screen}")
                 self.rows[item.nodeid] = {
-                    "journey": mark.args[0].format(**params), "screen": str(params["screen"]),
-                    "outcome": NOT_RUN, "size": "", "writes": "",
+                    "journey": title, "screen": screen, "outcome": NOT_RUN, "size": "", "writes": "",
                 }
 
     def pytest_collection_finish(self):
@@ -92,9 +107,11 @@ class JourneyReport:
                 outcome = "FAILED: a known failure now passes, so remove its mark"
             else:
                 usual = "display or navigation" if report.when == "call" else "the checks after the journey"
-                outcome = getattr(call.excinfo.value, "journey_outcome", f"FAILED: {usual}")
-            # Wrong tracks found after a journey failed matter more than how it failed.
-            if "FAILED" not in row["outcome"] or outcome == WrongTracks.journey_outcome:
+                outcome = _outcome(call.excinfo.value, f"FAILED: {usual}")
+            # What went wrong after a journey says more than how it failed on screen, and wrong tracks say most.
+            # A journey that never ran stays that way, whatever fails while it is cleared up.
+            cleanup = report.when == "teardown" and row["outcome"].startswith(NOT_RUN)
+            if row["outcome"] != WrongTracks.journey_outcome and not cleanup:
                 row["outcome"] = outcome
         elif hasattr(report, "wasxfail"):
             row["outcome"] = f"Known failure: {report.wasxfail.removeprefix('reason: ')}"
