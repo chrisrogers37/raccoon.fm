@@ -17,5 +17,5 @@ playwright==1.66.0
 ruff==0.17.6
 
 # scripts/extract-spotify-shapes.py
-PyYAML>=6.0.4
+PyYAML>=6.0.5
 # python-dotenv comes from prod.in

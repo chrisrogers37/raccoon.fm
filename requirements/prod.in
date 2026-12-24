@@ -17,7 +17,7 @@ oauthlib>=4.0.1
 # These packages are pulled in by Flask, requests, cryptography, etc.
 # The locks never pin them below these floors.
 werkzeug>=3.1.9
-urllib3>=2.8.0
+urllib3>=2.8.1
 certifi>=2026.11.20
 MarkupSafe>=3.0.4
 
