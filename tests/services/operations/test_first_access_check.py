@@ -107,21 +107,27 @@ def test_a_check_that_spotify_cannot_answer_goes_back_to_the_queue_without_a_tur
     assert sorted(world.playlists["target"]["track_uris"]) == [uri(ALICE), uri(BOB)]
 
 
+@pytest.mark.parametrize("kind,targets", [("shuffle", ["target"]), ("unarchive", ["archive", "target"])])
 @pytest.mark.parametrize("spent", ["attempts", "time"])
-def test_a_run_whose_access_spotify_never_confirms_ends_as_exhausted(accounts, spent, monkeypatch):
+def test_a_run_whose_access_spotify_never_confirms_ends_as_exhausted(accounts, spent, kind, targets):
     app, repo = accounts
-    row = queue_shuffle(repo, ALICE)
+    row = repo.enqueue(kind=kind, workspace_id=ALICE, targets=targets, payload={})
     runner, world = make_worker(app, repo, lambda *_: 201)
+    make = runner.api_factory
+
+    def factory(workspace):
+        api = make(workspace)
+
+        def unavailable(*_args, **_kwargs):
+            raise SpotifyReadTransientError("Spotify is unavailable")
+
+        api.get_playlist_summary = unavailable
+        return api
 
     def handler(runtime):
-        runtime.api.get_playlist("target", skip_cache=True)
+        runtime.api.get_playlist(targets[-1], skip_cache=True)
 
-    runner.handlers = {"shuffle": handler}
-
-    def unavailable(_workspace_id):
-        raise SpotifyReadTransientError("Spotify is unavailable")
-
-    on_access_read(runner, unavailable)
+    runner.api_factory, runner.handlers = factory, {kind: handler}
     if spent == "time":
         assert runner.run_once(row.id) is False
         attempts, _since = runner._access_waits._waits[row.id]

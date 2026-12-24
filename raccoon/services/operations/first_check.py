@@ -44,7 +44,10 @@ class AccessWaits:
         self._waits = {}
 
     def wait(self, operation_id, error):
-        """Raise OperationDeferred while the run can still wait, then return the error that ends it."""
+        """Raise OperationDeferred while the run can still wait, then return the error that ends it.
+
+        A spent budget stays spent for the run's other playlists, until settle.
+        """
         now, window = datetime.now(timezone.utc), timedelta(seconds=READ_DEFERRAL_WINDOW_SECONDS)
         busy = next((item for item in error_chain(error) if isinstance(item, SpotifyDispatchBusy)), None)
         if busy is not None:
@@ -54,7 +57,6 @@ class AccessWaits:
         attempts, since = self._waits.get(operation_id, (0, now))
         remaining = (since + window - now).total_seconds()
         if attempts + 1 >= READ_DEFERRAL_LIMIT or remaining <= 0:
-            self.settle(operation_id)
             return read_retry_exhausted()
         self._waits[operation_id] = attempts + 1, since
         raise OperationDeferred(now + timedelta(seconds=min(read_retry_delay(error), remaining))) from error

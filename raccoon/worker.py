@@ -235,6 +235,7 @@ class OperationWorker:
         except (LeaseLost, OperationDeferred, SpotifyDispatchBlocked, SQLAlchemyError):
             raise
         except Exception as error:
+            self._access_waits.settle(lease.operation_id)
             log_failure(lease, "access_check", error)
             return None
         finally:
