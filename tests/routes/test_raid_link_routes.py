@@ -7,6 +7,8 @@ for raid playlist link CRUD and drip endpoints.
 
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from raccoon.models.db import db
 from raccoon.schemas.playlist_setup_requests import DRIP_COUNT_RANGE, RAID_COUNT_RANGE
 from tests.paths import api_path
@@ -144,6 +146,17 @@ class TestRaidLinkValidation:
             },
         )
         assert resp.status_code == 400
+
+    @pytest.mark.parametrize("field", ["target_playlist_name", "raid_playlist_name"])
+    @pytest.mark.parametrize("name", ["x" * 256, 5])
+    @patch("raccoon.routes.require_auth")
+    def test_create_with_a_name_that_is_no_text_or_too_long(self, mock_auth, auth_client, name, field):
+        mock_auth.return_value = MagicMock()
+        resp = auth_client.post(api_path("/playlist/p1/raid-link"), json={
+            "create_new": False, "raid_playlist_id": "Collection1", field: name,
+        })
+        assert resp.status_code == 400
+        assert field in resp.get_json()["message"]
 
 
 # =============================================================

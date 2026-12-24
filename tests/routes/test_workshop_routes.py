@@ -126,6 +126,7 @@ class TestWorkshopPreviewShuffle:
         )
         assert response.status_code == 401
 
+    @pytest.mark.parametrize("body", ["not valid json", "[1]", "\"tracks\"", "5"])
     @patch("raccoon.is_db_available")
     @patch("raccoon.routes.get_db_workspace")
     @patch("raccoon.routes.require_auth")
@@ -135,8 +136,9 @@ class TestWorkshopPreviewShuffle:
         mock_get_db_workspace,
         mock_db_available,
         authenticated_client,
+        body,
     ):
-        """Preview without JSON body should return 400."""
+        """Preview without a JSON object as its body should return 400."""
         mock_auth.return_value = Mock()
         mock_db_available.return_value = True
         mock_workspace = connected_workspace_stub()
@@ -145,7 +147,7 @@ class TestWorkshopPreviewShuffle:
 
         response = authenticated_client.post(
             api_path("/workshop/playlist123/preview-shuffle"),
-            data="not valid json",
+            data=body,
             content_type="application/json",
         )
         assert response.status_code == 400
