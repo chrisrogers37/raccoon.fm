@@ -321,6 +321,44 @@ class TestRaidAddUrlValidation:
         assert UpstreamSource.query.count() == Schedule.query.count() == 0
 
 
+class TestRaidAddUrlTargetName:
+    """The name that raid-add-url gives to the routine it creates."""
+
+    @pytest.fixture
+    def add_url(self, auth_client):
+        """Add a playlist of somebody else as a source of p1."""
+        api = MagicMock()
+        api.get_playlist_summary.return_value = {"id": "p1", "owner": {"id": "user123"}}
+        source = {"id": "ext1", "name": "Source", "owner_id": "someone_else", "total_tracks": 10}
+        with patch("raccoon.routes.require_auth", return_value=api), patch(
+            "raccoon.routes.raid_panel.PlaylistService"
+        ) as service:
+            service.return_value.get_playlist_metadata.return_value = source
+            yield lambda **body: auth_client.post(api_path("/playlist/p1/raid-add-url"), json={
+                "url": "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M", **body,
+            })
+
+    @pytest.mark.parametrize("body,name", [
+        ({"target_playlist_name": "Morning Mix"}, "Morning Mix"),
+        ({"target_playlist_name": ""}, "p1"),
+        ({}, "p1"),
+    ])
+    def test_the_routine_gets_the_name_or_else_the_id(self, add_url, body, name):
+        from raccoon.models.db import Schedule
+
+        assert add_url(**body).status_code == 200
+        assert Schedule.query.one().target_playlist_name == name
+
+    @pytest.mark.parametrize("name", ["x" * 256, 5])
+    def test_a_name_that_is_no_text_or_too_long_is_refused(self, add_url, name):
+        from raccoon.models.db import Schedule
+
+        resp = add_url(target_playlist_name=name)
+        assert resp.status_code == 400
+        assert "target_playlist_name" in resp.get_json()["message"]
+        assert Schedule.query.count() == 0
+
+
 # =============================================================================
 # PUT /playlist/<id>/raid-schedule
 # =============================================================================

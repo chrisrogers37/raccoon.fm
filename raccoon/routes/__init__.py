@@ -275,6 +275,8 @@ def validate_json(schema_class):
         return None, json_error(
             "Request body must be JSON.", 400
         )
+    if not isinstance(data, dict):
+        return None, json_error("Request body must be a JSON object.", 400)
 
     try:
         return schema_class(**data), None

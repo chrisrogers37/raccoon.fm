@@ -136,12 +136,11 @@ def raid_link_create(
     req, error = validate_json(CreateRaidLinkRequest)
     if error:
         return error
-    data = request.get_json(silent=True) or {}
     return admit_asset(workspace, playlist_id, "raid_link_create", {
         "create_new": req.create_new,
-        "target_playlist_name": data.get("target_playlist_name"),
+        "target_playlist_name": req.target_playlist_name,
         "asset_playlist_id": None if req.create_new else req.raid_playlist_id,
-        "asset_playlist_name": None if req.create_new else data.get("raid_playlist_name"),
+        "asset_playlist_name": None if req.create_new else req.raid_playlist_name,
         "drip_count": req.drip_count, "drip_enabled": req.drip_enabled,
     })
 
@@ -360,7 +359,6 @@ def raid_add_url(playlist_id, api=None, workspace=None):
     track_count = playlist_meta.get("total_tracks")
 
     # 7. Register source
-    data = request.get_json(silent=True)
     try:
         with ExitStack() as locks:
             # An auto-watch may edit a saved routine's source IDs. Take
@@ -372,9 +370,7 @@ def raid_add_url(playlist_id, api=None, workspace=None):
             result = RaidSyncService.watch_playlist(
                 workspace_id=workspace.id,
                 target_playlist_id=playlist_id,
-                target_playlist_name=data.get(
-                    "target_playlist_name", playlist_id
-                ),
+                target_playlist_name=req.target_playlist_name or playlist_id,
                 source_playlist_id=source_playlist_id,
                 source_playlist_name=playlist_meta["name"],
                 source_url=req.url,
