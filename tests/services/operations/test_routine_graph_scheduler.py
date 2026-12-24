@@ -27,19 +27,11 @@ from tests.services.operations.test_routine_graph_runtime import (
 from tests.services.operations.test_routine_graph_runtime import world as world  # noqa: F401
 from tests.services.operations.test_scheduled_admission import NOW
 from tests.services.operations.test_scheduler_recovery import scheduler_clock as scheduler_clock  # noqa: F401
+from tests.services.operations.test_scheduler_recovery import scheduler_database as scheduler_database  # noqa: F401
 from tests.services.test_routine_graph_activation import graph_args
 
 CREATED = NOW - timedelta(days=2)
 SHAPE = [(1, []), (2, [1])]
-
-
-@pytest.fixture(autouse=True)
-def scheduler_database(tmp_path, monkeypatch):
-    # The scheduler, timer executor and test thread need separate transactions.
-    # A shared in-memory SQLite connection lets a read roll back another thread's admission.
-    from config import TestConfig
-
-    monkeypatch.setattr(TestConfig, "SQLALCHEMY_DATABASE_URI", f"sqlite:///{tmp_path / 'scheduler.db'}")
 
 
 @pytest.fixture(autouse=True)

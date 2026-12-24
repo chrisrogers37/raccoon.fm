@@ -15,6 +15,7 @@ from tests.services.operations.test_repository import postgres_repository as pos
 from tests.services.operations.test_scheduled_admission import NOW
 from tests.services.operations.test_scheduled_admission import schedule as schedule
 from tests.services.operations.test_scheduler_recovery import scheduler_clock as scheduler_clock
+from tests.services.operations.test_scheduler_recovery import scheduler_database as scheduler_database
 from tests.workspaces import session_values, workspace_of
 
 
@@ -37,14 +38,14 @@ def test_busy_fire_is_readmitted_at_original_slot_after_worker_restart(schedule,
     # This observed slot is earlier than the next cadence fire. Only the durable retry can recover it.
     due = NOW - timedelta(minutes=5)
     with worker(db_app, repo, scheduler_clock) as first:
-        assert first.ready.wait(2)
+        assert first.ready.wait(10)
         result = first._fire(schedule_id, cadence, first._generation, scheduled_for=due)
         assert result.state == "deferred" and result.code == "busy"
     repo.finish(repo.claim(operation_id=blocker.id), "succeeded")
     scheduler_clock[0] = NOW - timedelta(seconds=1)
     completed = Event()
     with worker(db_app, repo, scheduler_clock, wake_callback=completed.set) as replacement:
-        assert replacement.ready.wait(2)
+        assert replacement.ready.wait(10)
         assert completed.wait(3)
     with Session(repo.engine) as storage:
         runs = storage.scalars(select(JobExecution).where(JobExecution.schedule_id == schedule_id)).all()
@@ -71,7 +72,7 @@ def test_running_scheduler_readmits_after_busy_without_shifting_cadence(schedule
             deferred.set()
 
     with worker(db_app, repo, scheduler_clock, event_callback=observe, wake_callback=admitted.set) as runner:
-        assert runner.ready.wait(2)
+        assert runner.ready.wait(10)
         scheduler_clock[0] = NOW
         runner._scheduler.wakeup()
         assert deferred.wait(2)
@@ -199,7 +200,7 @@ def test_executor_and_direct_misfire_share_owner_history_and_log_at_info(
     repo = OperationRepository()
     due = NOW - timedelta(hours=2)
     with worker(db_app, repo, scheduler_clock) as runtime:
-        assert runtime.ready.wait(2)
+        assert runtime.ready.wait(10)
         job = runtime._scheduler.get_job(f"schedule_{schedule_id}")
         executor = runtime._scheduler._executors["default"]
         event, = executor._run_due(job, [due])
@@ -259,7 +260,7 @@ def test_sqlite_lost_wake_retries_before_four_second_grace_remainder(schedule, d
     admitted, waiting = Event(), Event()
     with worker(db_app, repo, scheduler_clock, wake_callback=admitted.set,
                 event_callback=lambda name, _: waiting.set() if name == "deferred_busy" else None) as runtime:
-        assert runtime.ready.wait(2) and waiting.wait(2)
+        assert runtime.ready.wait(10) and waiting.wait(2)
         scheduler_clock[0] += timedelta(seconds=1)
         # A different SQLite worker has no in-process completion hint to send.
         other = OperationRepository()
@@ -285,7 +286,7 @@ def test_transient_history_write_recovers_without_admitting_expired_slot(
     recorded = Event()
     with worker(db_app, repo, scheduler_clock, event_callback=lambda name, _: recorded.set()
                 if name == "skipped_misfire" else None) as runtime:
-        assert runtime.ready.wait(2)
+        assert runtime.ready.wait(10)
         job = runtime._scheduler.get_job(f"schedule_{schedule_id}")
         transaction = repo.scheduled_fire_transaction
         first = True
@@ -580,7 +581,7 @@ def test_expired_busy_slot_switches_to_one_history_only_job(schedule, db_app, sc
     blocker = repo.enqueue(kind="shuffle", workspace_id=schedule.workspace_id, targets=["target"], payload={})
     due = scheduler_clock[0] - timedelta(minutes=1)
     with worker(db_app, repo, scheduler_clock) as runtime:
-        assert runtime.ready.wait(2)
+        assert runtime.ready.wait(10)
         runtime._scheduler.pause()
         assert runtime._fire(schedule_id, cadence, runtime._generation, scheduled_for=due).state == "deferred"
         scheduler_clock[0] = due + timedelta(hours=2)

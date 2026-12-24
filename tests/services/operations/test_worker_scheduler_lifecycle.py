@@ -6,6 +6,7 @@ import time
 from raccoon.services.worker_control import WorkerControlClient
 from raccoon.worker import OperationWorker
 from tests.services.operations.test_scheduled_admission import schedule as schedule
+from tests.services.operations.test_scheduler_recovery import scheduler_database as scheduler_database
 
 
 def test_serve_owns_memory_scheduler_control_and_stops_admissions(schedule, db_app):

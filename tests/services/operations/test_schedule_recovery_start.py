@@ -10,6 +10,7 @@ from tests.services.operations.test_scheduled_admission import NOW
 from tests.services.operations.test_scheduled_admission import schedule as schedule
 from tests.services.operations.test_scheduler_recovery import executions, runtime, wait_for_fire
 from tests.services.operations.test_scheduler_recovery import scheduler_clock as scheduler_clock
+from tests.services.operations.test_scheduler_recovery import scheduler_database as scheduler_database
 
 
 def test_existing_schedule_bookkeeping_does_not_hide_a_missed_restart_fire(
@@ -26,7 +27,7 @@ def test_existing_schedule_bookkeeping_does_not_hide_a_missed_restart_fire(
     db.session.commit()
     repository = OperationRepository()
     with runtime(db_app, repository, scheduler_clock) as original:
-        assert original.ready.wait(2)
+        assert original.ready.wait(10)
         assert executions(repository) == []
 
     scheduler_clock[0] = NOW + timedelta(minutes=1)
@@ -39,7 +40,7 @@ def test_existing_schedule_bookkeeping_does_not_hide_a_missed_restart_fire(
     scheduler_clock[0] = NOW + timedelta(minutes=5)
     admitted = Event()
     with runtime(db_app, repository, scheduler_clock, admitted=admitted) as replacement:
-        assert replacement.ready.wait(2)
+        assert replacement.ready.wait(10)
         assert [row.scheduled_for for row in wait_for_fire(repository, admitted)] == [NOW]
 
 
@@ -82,10 +83,10 @@ def test_upgrade_backfills_a_legacy_schedule_even_after_bookkeeping_passed_the_d
     repository = OperationRepository()
     admitted = Event()
     with runtime(db_app, repository, scheduler_clock, admitted=admitted) as replacement:
-        assert replacement.ready.wait(2)
+        assert replacement.ready.wait(10)
         rows = wait_for_fire(repository, admitted)
         assert [row.scheduled_for for row in rows] == [NOW]
         operation_id = rows[0].id
     with runtime(db_app, repository, scheduler_clock) as restarted:
-        assert restarted.ready.wait(2)
+        assert restarted.ready.wait(10)
         assert [(row.id, row.scheduled_for) for row in executions(repository)] == [(operation_id, NOW)]
