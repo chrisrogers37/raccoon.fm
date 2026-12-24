@@ -118,7 +118,7 @@ export function InboxPanel(context: WorkshopToolContext) {
             {!selection && showActionHelp &&
               " Dismiss now confirms inbox removal first, then attempts cleanup of its captured collection."}
             {selection && showActionHelp &&
-              " Dismissing selected finds happens now, after you confirm."}
+              " Dismissed finds leave the Inbox as soon as you confirm."}
           </p>
         </div>
         {state.missingPending.length > 0 && (

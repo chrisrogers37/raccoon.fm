@@ -1743,8 +1743,8 @@ test.describe("selected Inbox group", () => {
     await page.screenshot({ path: info.outputPath("checked.png") });
     await dismiss.press("Enter");
     const dialog = page.getByRole("dialog", { name: "Dismiss 3 finds?" });
-    await expect(dialog).toContainText("Destination: Evening Collection. These finds leave the Inbox now. This does not wait for Save.");
-    await expect(dialog).toContainText("Removing them from the linked collection, Collected discoveries, is then attempted. The finds stay dismissed even if that removal fails.");
+    await expect(dialog).toContainText("Destination: Evening Collection. These finds leave the Inbox now. This does not wait for Save. This cannot be undone, and these songs will not be collected for this playlist again.");
+    await expect(dialog).toContainText("Workshop then removes them from the linked collection, Collected discoveries. If that fails, the finds stay dismissed.");
     await expect(dialog).toContainText("Finds you did not select and finds already in the draft stay as they are. Your draft does not change.");
     const listed = dialog.getByRole("list", { name: "Finds to dismiss" }).getByRole("listitem");
     await expect(listed).toHaveText([

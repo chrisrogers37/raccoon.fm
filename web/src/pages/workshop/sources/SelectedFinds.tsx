@@ -72,9 +72,9 @@ export function dismissalConfirmation({ rows, destination, collection }: Dismiss
   return {
     title: `Dismiss ${finds}?`,
     message: [
-      `Destination: ${destination.name}. ${one ? "This find leaves" : "These finds leave"} the Inbox now. This does not wait for Save.`,
+      `Destination: ${destination.name}. ${one ? "This find leaves" : "These finds leave"} the Inbox now. This does not wait for Save. This cannot be undone, and ${one ? "this song" : "these songs"} will not be collected for this playlist again.`,
       collection
-        ? `Removing ${one ? "it" : "them"} from the linked collection, ${collection}, is then attempted. ${one ? "The find stays" : "The finds stay"} dismissed even if that removal fails.`
+        ? `Workshop then removes ${one ? "it" : "them"} from the linked collection, ${collection}. If that fails, ${one ? "the find stays" : "the finds stay"} dismissed.`
         : "No collection is linked, so only the Inbox changes.",
       "Finds you did not select and finds already in the draft stay as they are. Your draft does not change.",
     ].join("\n\n"),
