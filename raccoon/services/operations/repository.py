@@ -12,7 +12,6 @@ from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from flask import current_app
 from sqlalchemy import JSON, Text, and_, case, cast, event, func, or_, select, text, type_coerce, update
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.exc import NoResultFound
@@ -246,7 +245,6 @@ class OperationRepository:
         self.lease_seconds = _positive_seconds(lease_seconds)
         self.local_completion_callback = None
         self._postgres = self.engine.dialect.name == "postgresql"
-        self._require_lock_tls = engine is None and current_app.config.get("CONFIG_NAME") == "production"
         self._lock_engine = None
 
     @contextmanager
@@ -958,7 +956,7 @@ class OperationRepository:
         # A session advisory lock outlives the transaction that takes it. Behind a transaction-mode
         # pooler a later transaction can run on another server connection and miss the release.
         if self._lock_engine is None:
-            self._lock_engine = direct_engine(self.engine.url, require_tls=self._require_lock_tls)
+            self._lock_engine = direct_engine(self.engine.url)
         return self._lock_engine
 
     @contextmanager

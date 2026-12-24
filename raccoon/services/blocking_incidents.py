@@ -42,9 +42,6 @@ def _incident_postgres_engine(engine):
     url = direct_url(engine.url)
     settings = current_app.config.get("SQLALCHEMY_ENGINE_OPTIONS", {})
     connect_args = {**settings.get("connect_args", {}), "connect_timeout": _DATABASE_WAIT_SECONDS}
-    if connect_args.get("sslmode") == "require" and url.query.get("sslmode") in {"verify-ca", "verify-full"}:
-        # Production sets a TLS floor. Keep stricter certificate verification in the database URL.
-        connect_args["sslmode"] = url.query["sslmode"]
     # Apply the limits at startup so they also cover the pool's first SQL and its pre-ping.
     options = connect_args.get("options", url.query.get("options", os.getenv("PGOPTIONS", "")))
     wait = f"{_DATABASE_WAIT_SECONDS}s"

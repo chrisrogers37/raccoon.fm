@@ -9,7 +9,6 @@ from time import monotonic, sleep
 from uuid import uuid4
 
 import pytest
-from flask import Flask
 from sqlalchemy import create_engine, event, select, text, update
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
@@ -365,30 +364,6 @@ def test_postgres_target_locks_use_one_unpooled_engine_on_the_direct_host():
         # Nothing left to lock opens no connection.
         with repository.target_locks([], timeout_s=0) as acquired:
             assert acquired is True
-    finally:
-        engine.dispose()
-
-
-@pytest.mark.parametrize(("ssl_query", "expected"), [
-    ("", "require"),
-    ("?sslmode=prefer", "require"),
-    ("?sslmode=verify-ca", "verify-ca"),
-    ("?sslmode=verify-full", "verify-full"),
-])
-def test_production_target_lock_engine_requires_tls(monkeypatch, ssl_query, expected):
-    from types import SimpleNamespace
-
-    engine = create_engine(f"postgresql+psycopg2://u:p@ep-test-pooler.us-east-2.aws.neon.tech/db{ssl_query}")
-    app = Flask(__name__)
-    app.config["CONFIG_NAME"] = "production"
-    monkeypatch.setattr("raccoon.services.operations.repository.db", SimpleNamespace(engine=engine))
-    try:
-        with app.app_context():
-            lock_engine = OperationRepository()._target_lock_engine()
-        try:
-            assert lock_engine.url.query["sslmode"] == expected
-        finally:
-            lock_engine.dispose()
     finally:
         engine.dispose()
 

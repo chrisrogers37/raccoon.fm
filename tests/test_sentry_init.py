@@ -518,6 +518,16 @@ class TestKnownSecretScrubbing:
 
         assert "flask-signing-key-abcdef" not in cleaned["exception"]["values"][0]["value"]
 
+    @pytest.mark.parametrize("password", ["p%21ss%2Fword", "p!ss/word"])
+    def test_the_database_password_is_redacted_as_the_url_spells_it_and_decoded(self, password):
+        class Cfg(_FakeConfig):
+            SQLALCHEMY_DATABASE_URI = "postgresql://user:p%21ss%2Fword@db.example.invalid/example"
+
+        _register_sentry_secret_values(Cfg)
+
+        event = {"logentry": {"message": f"connection failed with {password}"}}
+        assert _strip_pii(event, hint=None)["logentry"]["message"] == "connection failed with [Filtered]"
+
     def test_short_or_empty_config_values_are_not_registered(self):
         """A blank or trivially short secret must not redact everything."""
 
