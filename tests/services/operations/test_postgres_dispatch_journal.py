@@ -263,6 +263,9 @@ def test_contention_outlasting_an_open_retry_window_keeps_the_creation_retryable
     with monkeypatch.context() as patch:
         patch.setattr(OperationRuntime, "read_metadata_resource", expire_metadata)
         assert not worker.run_once(row.id)
+    calls = fake_spotify.config["STORE"].calls
+    access_check = [call["operation"] for call in calls]
+    assert access_check == ["GET /playlists/{playlist_id}"]
     Clock.instant += timedelta(minutes=15, seconds=-1)
     with monkeypatch.context() as patch, (held_workspace() if blocked == "claim" else nullcontext()):
         if blocked == "metadata dispatch":
@@ -274,7 +277,7 @@ def test_contention_outlasting_an_open_retry_window_keeps_the_creation_retryable
             assert retry["deadline_expiries"] == retry["attempts"] == 1
             assert "workspace_busy_since" in retry
             Clock.instant += timedelta(minutes=20)
-    assert not fake_spotify.config["STORE"].calls
+    assert [call["operation"] for call in calls] == access_check
     make_due(worker, row.id)
     with monkeypatch.context() as patch:
         patch.setattr(OperationRuntime, "read_metadata_resource", expire_metadata)

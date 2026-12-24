@@ -1,5 +1,6 @@
 """A run checks its account's access to its playlists before it takes their locks and its turn."""
 
+import logging
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from threading import Event
@@ -81,8 +82,9 @@ def test_an_editors_run_goes_through_while_another_accounts_check_waits(accounts
     assert world.playlists["target"]["track_uris"][0] == uri(BOB)
 
 
-def test_a_check_that_spotify_cannot_answer_goes_back_to_the_queue_without_a_turn(accounts):
+def test_a_check_that_spotify_cannot_answer_goes_back_to_the_queue_without_a_turn(accounts, caplog):
     app, repo = accounts
+    caplog.set_level(logging.INFO, logger="raccoon.services.operations.diagnostics")
     unlucky, editors = queue_shuffle(repo, ALICE), queue_shuffle(repo, BOB)
     runner, world = make_worker(app, repo, lambda *_: 201)
     outage = [True]
@@ -98,6 +100,9 @@ def test_a_check_that_spotify_cannot_answer_goes_back_to_the_queue_without_a_tur
     wait = (row.lease_expires_at.replace(tzinfo=timezone.utc) - datetime.now(timezone.utc)).total_seconds()
     assert 0 < wait <= 5
     assert clients == [(ALICE, [True])]
+    check, attempt = [record.getMessage() for record in caplog.records if record.name.endswith("diagnostics")]
+    assert "stage=access_check cause=transient_read" in check
+    assert "attempt=initial outcome=deferred" in attempt
     # The playlist is free meanwhile, and the run completes once Spotify answers.
     assert runner.run_once(editors.id) is True
     outage.clear()
@@ -107,20 +112,23 @@ def test_a_check_that_spotify_cannot_answer_goes_back_to_the_queue_without_a_tur
     assert sorted(world.playlists["target"]["track_uris"]) == [uri(ALICE), uri(BOB)]
 
 
-@pytest.mark.parametrize("kind,targets", [("shuffle", ["target"]), ("unarchive", ["archive", "target"])])
+@pytest.mark.parametrize("kind,targets,outage", [
+    ("shuffle", ["target"], "client"), ("shuffle", ["target"], "read"), ("unarchive", ["archive", "target"], "read"),
+])
 @pytest.mark.parametrize("spent", ["attempts", "time"])
-def test_a_run_whose_access_spotify_never_confirms_ends_as_exhausted(accounts, spent, kind, targets):
+def test_a_run_whose_access_spotify_never_confirms_ends_as_exhausted(accounts, spent, kind, targets, outage):
     app, repo = accounts
     row = repo.enqueue(kind=kind, workspace_id=ALICE, targets=targets, payload={})
     runner, world = make_worker(app, repo, lambda *_: 201)
     make = runner.api_factory
 
+    def unavailable(*_args, **_kwargs):
+        raise SpotifyReadTransientError("Spotify is unavailable")
+
     def factory(workspace):
+        if outage == "client":
+            unavailable()
         api = make(workspace)
-
-        def unavailable(*_args, **_kwargs):
-            raise SpotifyReadTransientError("Spotify is unavailable")
-
         api.get_playlist_summary = unavailable
         return api
 
@@ -182,9 +190,9 @@ def test_a_run_that_waits_for_a_turn_or_recovers_makes_no_first_check(accounts):
     runner, _world = make_worker(app, repo, lambda *_: 201)
     checked, check = [], runner._first_check
 
-    def first_check_of(lease, row):
+    def first_check_of(lease, row, stack):
         checked.append(row.workspace_id)
-        return check(lease, row)
+        return check(lease, row, stack)
 
     runner._first_check = first_check_of
     clients = on_access_read(runner, lambda _workspace_id: None)

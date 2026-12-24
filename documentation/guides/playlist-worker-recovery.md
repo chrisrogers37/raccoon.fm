@@ -110,8 +110,8 @@ saved, the local transaction committed or the playlist still matches.
 Check `recovery.reason` for `read_retry_exhausted` even when the public
 result only says `needs_attention`.
 
-Each attempt that starts its command also ends with
-[one record of where its time went][attempt].
+Each attempt that starts its command, or first checks its access, also ends
+with [one record of where its time went][attempt].
 
 ```text
 operation_id=42 attempt=recovery outcome=succeeded seconds=12.4 requests=31 spotify_seconds=9.8 slowest_request_seconds=0.9 workspace_row_seconds=0.6 pause_seconds=0.0 playlist_reads=4 pages_read=16 steps_done=2
@@ -125,12 +125,13 @@ before a routine's last look. The rest of `seconds` is the worker's own work
 and its database. `playlist_reads` counts complete reads, so a playlist
 read twice counts twice. `steps_done` includes steps that earlier attempts
 finished. A worker that is killed outright leaves no record, and neither does
-a claim that ends before its command starts, as when the playlist is busy.
+a claim that asks Spotify nothing, as when another run has the playlist's turn.
 
 Before a new command starts, the worker [checks the account's access][access] to
-its playlists. That check has no part in the record above. When Spotify cannot
-answer it, the log has a line with `stage=access_check` and the command is
-`queued` again with an empty journal. It ends with `read_retry_exhausted` after
+its playlists. The record above counts that check too. When Spotify cannot
+answer it, the log has a line with `stage=access_check`, the attempt is
+`deferred` with `steps_done=None`, and the command is `queued` again with an
+empty journal. It ends with `read_retry_exhausted` after
 eight such attempts or 15 minutes. The worker keeps this count in memory, so a
 restart begins it again.
 

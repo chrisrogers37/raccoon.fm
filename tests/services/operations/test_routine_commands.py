@@ -57,6 +57,11 @@ from tests.services.operations.test_read_deferral_budget import make_due
 from tests.workspaces import new_workspace
 
 
+def asked_only_about_access(routine, row):
+    """Whether Spotify was asked for nothing but the details of the run's own playlists, before its turn."""
+    return len(routine.factories) == 1 and routine.reads == sorted(row.targets)
+
+
 def handlers():
     module = importlib.import_module("raccoon.services.operations.commands.routines")
     return {name: getattr(module, name) for name in ("schedule_run", "raid_now", "drip_now", "raid_and_drip")}
@@ -106,13 +111,14 @@ def routine(db_app, sample_token, monkeypatch):
         world.playlists[resource]["track_uris"] = values
         world.playlists[resource]["metadata"]["name"] = resource.title()
     repository = OperationRepository()
-    factories, source_reads = [], []
+    factories, reads, source_reads = [], [], []
 
     def factory(_user):
         factories.append(_user.id)
         api = SpotifyAPI(TokenInfo.from_dict(sample_token), auto_refresh=False)
 
         def metadata(resource, **kwargs):
+            reads.append(resource)
             value = world.read(resource)
             return {
                 "id": resource,
@@ -125,6 +131,7 @@ def routine(db_app, sample_token, monkeypatch):
             }
 
         def tracks(resource, **kwargs):
+            reads.append(resource)
             if resource == "source":
                 source_reads.append(resource)
             return [
@@ -206,6 +213,7 @@ def routine(db_app, sample_token, monkeypatch):
         world=world,
         factory=factory,
         factories=factories,
+        reads=reads,
         source_reads=source_reads,
         enqueue=enqueue,
         run=run,
@@ -955,7 +963,7 @@ def test_only_scheduled_origin_requires_an_enabled_schedule(routine, origin, ena
     completed = routine.run(row)
     assert completed.state == expected
     if origin == "scheduler":
-        assert routine.factories == []
+        assert asked_only_about_access(routine, row)
         db.session.expire_all()
         assert db.session.get(Schedule, row.schedule_id).last_run_at is None
 
@@ -972,14 +980,14 @@ def test_saved_drip_closed_gate_is_recorded_skipped_and_does_not_log_mutation(ro
     assert ActivityLog.query.count() == 0
 
 
-def test_review_or_config_refusal_never_fabricates_a_schedule_run_or_authenticates(routine):
+def test_review_or_config_refusal_never_fabricates_a_schedule_run_or_reads_more_than_access(routine):
     row, command = routine.enqueue("raid")
     source = UpstreamSource.query.one()
     source.raid_count += 1
     db.session.commit()
     completed = routine.run(row)
     assert completed.state == "failed"
-    assert routine.factories == []
+    assert asked_only_about_access(routine, row)
     assert completed.journal["result"]["operation"]["error_code"] == "configuration_changed"
     db.session.expire_all()
     assert db.session.get(Schedule, command.definition.schedule_id).last_run_at is None
@@ -1291,7 +1299,7 @@ def test_changed_review_scope_refuses_after_the_access_check_alone_without_run_m
     from raccoon.services.live_review_bindings import REVIEW_CHANGED
 
     assert completed.journal["result"]["message"] == REVIEW_CHANGED
-    assert len(routine.factories) == 1
+    assert asked_only_about_access(routine, row)
     assert routine.world.writes == []
     db.session.expire_all()
     assert db.session.get(Schedule, row.schedule_id).last_run_at is None
@@ -1439,7 +1447,7 @@ def test_refused_initial_binding_keeps_queue_identity_but_does_not_claim_the_run
     assert result["execution_state"] == result["result"]["execution_state"] == "not_started"
     assert result["started_at"] is result["result"]["started_at"] is None
     assert all(step["execution_state"] == "not_started" for step in result["operation"]["steps"])
-    assert routine.factories == []
+    assert asked_only_about_access(routine, row)
 
 
 def test_required_staging_failure_keeps_verified_collection_count_and_needs_review(routine, monkeypatch):
@@ -1715,7 +1723,7 @@ def test_database_comparison_outage_is_authored_retryable_and_does_not_leak_driv
     assert result["execution_state"] == "not_started"
     assert "private" not in json.dumps(result)
     assert "e3q8" not in json.dumps(result)
-    assert routine.factories == []
+    assert asked_only_about_access(routine, row)
 
 
 def test_detached_schedule_binding_retains_accepted_identity_and_not_started_summary(routine):
@@ -1728,7 +1736,7 @@ def test_detached_schedule_binding_retains_accepted_identity_and_not_started_sum
     assert result["execution_id"] == result["result"]["execution_id"] == row.id
     assert result["execution_state"] == result["result"]["execution_state"] == "not_started"
     assert result["error_code"] == "configuration_changed"
-    assert routine.factories == []
+    assert asked_only_about_access(routine, row)
 
 
 def test_postwrite_verification_outage_does_not_republish_stale_acknowledged_current_claims(routine):
@@ -1783,7 +1791,7 @@ def test_nonfinite_config_after_initial_binding_is_authored_configuration_change
     row, _ = routine.enqueue("shuffle")
     result = routine.run(row).journal["result"]
     assert result["error_code"] == "configuration_changed"
-    assert routine.factories == []
+    assert asked_only_about_access(routine, row)
 
 
 def test_failed_compensation_cannot_republish_forward_current_state_or_erase_accepted_prefix(routine):
