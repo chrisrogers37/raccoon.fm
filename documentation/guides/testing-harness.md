@@ -331,7 +331,7 @@ because a fake built that way agrees with the app's mistakes.
   | Morning Mix [Archive] | alice | an empty archive pair |
   | Old Faithful | alice | the legacy `tracks`/`track` response shape |
   | On Repeat | alice | duplicate tracks |
-  | Road Trip | bob, collaborative | alice can edit it |
+  | Road Trip | bob, collaborative | alice can edit it; carol follows it and cannot |
   | Bob's Finds | bob, public, alice follows | a raid source she cannot edit; the scraper reads its embed page |
   | Late Night, Focus, Sunday, ... | others | public playlists for search and raids |
 

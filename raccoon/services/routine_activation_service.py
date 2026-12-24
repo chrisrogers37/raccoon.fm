@@ -107,14 +107,21 @@ def _prerequisite_failure(error):
     return _error("prerequisites_unavailable", 503, "Playlist settings could not be checked. Try again.")
 
 
-def _target_context(api, workspace, target_id):
+def _target_context(api, workspace, target_id, *, prove_editor=False):
+    """The target's setup context and rows, or a refusal reply.
+
+    Saving a routine takes one of the playlist's places, so review and activation pass ``prove_editor``.
+    The routine page and Resume do not: they work on places already taken.
+    """
     try:
-        context, state = PlaylistSetupService.get_context_and_state(workspace, target_id, api)
+        context, state = PlaylistSetupService.get_context_and_state(
+            workspace, target_id, api, prove_editor=prove_editor,
+        )
         return context, state, None
     except PlaylistNotFoundError:
         return None, None, _error("playlist_not_found", 404, "That playlist doesn't exist or was deleted.")
     except PlaylistAccessError:
-        return None, None, _error("access_denied", 403, "You can only set up your own or collaborative playlists.")
+        return None, None, _error("access_denied", 403, "You can only set up routines on playlists you can edit.")
     except SpotifyError as error:
         return None, None, _prerequisite_failure(error)
 
@@ -628,7 +635,7 @@ class RoutineActivationService:
             existing, error = _rebind_selection(workspace.id, request)
             if error:
                 return error
-        setup, state, error = _target_context(api, workspace, target_id)
+        setup, state, error = _target_context(api, workspace, target_id, prove_editor=True)
         if error:
             return error
         schedule_id = request.get("schedule_id")
@@ -772,7 +779,7 @@ class RoutineActivationService:
         if (starter is not None or request.get("starter_policy_version")) and not starter_offer_enabled():
             return starter_unavailable()
         rebind = request.get("rebind_target", False)
-        setup, state, error = _target_context(api, workspace, target_id)
+        setup, state, error = _target_context(api, workspace, target_id, prove_editor=True)
         if error:
             return error
         schedule_id = request.get("schedule_id")
