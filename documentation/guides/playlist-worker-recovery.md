@@ -154,6 +154,9 @@ The completed swap preserves both counts. Compare full order and revisions.
 
 - **After two adds**, exhausted recovery reads followed by safe reconciliation
   can produce two compensating PUTs, archive then target, and `rolled_back`.
+- **After the first removal**, the archive's PUT would take B out of the only
+  playlist it is in. So the rollback first adds B back to the target. Then the
+  same two PUTs follow.
 - **After all four acknowledgements, while still running**, a timeout can
   defer [verification][resume]. If the playlists still match on retry, expect
   four writes total and one acceptance. A conflicting edit instead leaves

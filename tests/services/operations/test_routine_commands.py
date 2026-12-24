@@ -38,7 +38,7 @@ from raccoon.services.source_resolver.base import ResolveResult
 from raccoon.spotify.api import SpotifyAPI
 from raccoon.spotify.auth import TokenInfo
 from raccoon.spotify.deadline import SpotifyDeadlineError
-from raccoon.spotify.exceptions import SpotifyRateLimitError
+from raccoon.spotify.exceptions import SpotifyForbiddenError, SpotifyRateLimitError
 from raccoon.worker import OperationWorker
 from tests.playlist_setup_fixtures import collect_sources
 from tests.services.operations.recovery_faults import (
@@ -504,6 +504,34 @@ def test_interrupted_swap_only_compensates_a_partial_swap_on_read_exhaustion(rou
     assert routine.world.playlists["target"]["track_uris"] == [*original, uri(6)]
     assert routine.world.playlists["archive"]["track_uris"] == [outgoing]
     assert_both_held(routine, row)
+
+
+@pytest.mark.parametrize("cause", ["refused write", "read exhaustion"])
+def test_a_swap_stopped_after_a_removal_returns_the_track_before_it_rewrites_a_playlist(routine, monkeypatch, cause):
+    row, _ = routine.enqueue("rotate", origin="scheduler", params={"target_size": 3, "rotation_count": 1})
+    if cause == "refused write":
+        dispatch, refusals = routine.world.dispatch, [SpotifyForbiddenError("Refused")]
+
+        def refuse_the_last_write(method, path, body):
+            if len(routine.world.writes) == 3 and refusals:
+                raise refusals.pop()
+            return dispatch(method, path, body)
+
+        monkeypatch.setattr(routine.world, "dispatch", refuse_the_last_write)
+        completed = routine.run(row)
+    else:
+        crash_after_checkpoint(routine, row, monkeypatch, after_batches(3))
+        completed = exhaust_recovery_reads(routine, row, monkeypatch, routine.run)
+
+    assert completed.state == "rolled_back"
+    removed, returned, *rewritten = routine.world.writes[2:]
+    assert removed[:2] == ("DELETE", "/playlists/target/items")
+    assert returned == ("POST", "/playlists/target/items", {"uris": routine.world.writes[0][2]["uris"]})
+    assert [write[:2] for write in rewritten] == [
+        ("PUT", "/playlists/archive/items"), ("PUT", "/playlists/target/items"),
+    ]
+    assert routine.world.playlists["target"]["track_uris"] == [uri(1), uri(2), uri(3)]
+    assert routine.world.playlists["archive"]["track_uris"] == [uri(6)]
 
 
 @pytest.mark.parametrize("fail_at", [2, 3, 4], ids=["runtime", "journal", "recovery"])
