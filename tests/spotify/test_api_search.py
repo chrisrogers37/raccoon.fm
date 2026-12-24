@@ -14,6 +14,7 @@ from raccoon.spotify.api import SpotifyAPI
 from raccoon.spotify.auth import SpotifyAuthManager, TokenInfo
 from raccoon.spotify.cache import SpotifyCache
 from raccoon.spotify.credentials import SpotifyCredentials
+from tests.spotify.test_private_playlist_cache import MemoryRedis
 
 # =============================================================================
 # Fixtures
@@ -349,3 +350,15 @@ def test_private_search_skips_reads_and_writes_without_changing_default_cache(
         client.get.side_effect = client.setex.side_effect = redis.RedisError(query)
         assert search(query)[0]["id"] == "fresh"
     assert query not in caplog.text and provider_label not in caplog.text
+
+
+def test_a_cached_search_answers_only_a_request_for_the_same_page(valid_token, auth_manager, mock_http):
+    """A shorter page must not stand in for a longer one: the next page would begin after tracks nobody has read."""
+    found = [{"id": f"track{number}", "uri": f"spotify:track:track{number}"} for number in range(10)]
+    mock_http.get.side_effect = lambda path, params: {"tracks": {"items": found[:params["limit"]]}}
+    with patch("raccoon.spotify.api.SpotifyHTTPClient", autospec=True, return_value=mock_http):
+        api = SpotifyAPI(valid_token, auth_manager, cache=SpotifyCache(MemoryRedis()))
+    for _ in range(2):
+        assert api.search_tracks("jazz", limit=5) == found[:5]
+        assert api.search_tracks("jazz", limit=10) == found
+    assert mock_http.get.call_count == 2
