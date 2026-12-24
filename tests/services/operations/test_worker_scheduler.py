@@ -359,7 +359,8 @@ def test_failed_boot_refresh_retries_without_running_jobs_then_becomes_ready(sch
     assert "private-dsn" not in caplog.text
 
 
-def test_one_invalid_timezone_does_not_block_other_enabled_or_disabled_rows(schedule, db_app):
+@pytest.mark.parametrize(("field", "value"), [("timezone", "Not/A/RealZone"), ("schedule_value", "0 1 30 2 *")])
+def test_one_invalid_definition_does_not_block_other_enabled_or_disabled_rows(schedule, db_app, field, value):
     from raccoon.models.db import Schedule
 
     invalid = Schedule(
@@ -367,11 +368,12 @@ def test_one_invalid_timezone_does_not_block_other_enabled_or_disabled_rows(sche
         job_type="shuffle",
         target_playlist_id="invalid",
         algorithm_name="BasicShuffle",
-        timezone="Not/A/RealZone",
+        timezone="UTC",
         schedule_type="cron",
         schedule_value="0 1 * * *",
         created_at=NOW,
     )
+    setattr(invalid, field, value)
     paused = Schedule(
         workspace_id=schedule.workspace_id,
         job_type="shuffle",

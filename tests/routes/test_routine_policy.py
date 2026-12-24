@@ -117,6 +117,20 @@ def test_hourly_accepted_half_hour_refused(accounts, provider):
     assert inventory(provider) == before
 
 
+def test_a_cron_without_a_date_in_the_next_ten_years_is_refused(accounts, provider):
+    alice, _ = accounts
+
+    def in_february(day):
+        timing = {**HOURLY, "expression": f"0 9 {day} 2 *"}
+        return {"job_type": "shuffle", "algorithm_name": "BasicShuffle", "timing": timing}
+
+    refused, _ = review(alice, "mix0", in_february(30))
+    assert refused.status_code == 422 and "no date in the next ten years" in refused.json["message"]
+    assert inventory(provider) == (0, 0, 0, 0, 0)
+    accepted, _ = create(alice, "mix0", definition=in_february(29))
+    assert accepted.status_code == 200 and accepted.json["schedule"]["schedule_value"] == "0 9 29 2 *"
+
+
 def test_presets_still_activate_with_their_original_timing(accounts):
     alice, _ = accounts
     presets = [
