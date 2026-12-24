@@ -10,7 +10,7 @@
     "test": "node --test tests/*.test.mjs"
   },
   "devDependencies": {
-    "railway": "3.24.0",
+    "railway": "3.26.0",
     "typescript": "7.0.2"
   }
 }
