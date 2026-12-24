@@ -181,10 +181,33 @@ def _collect_rows(repository, operation, playlist_id):
     return rows, before["snapshot_id"]
 
 
-def mutate_pins(
-    playlist_id, mutate, *, read_selection=None, read_tracks=None, dated_create=None, workspace_id=None,
-):
-    """Serialize pin changes with writers and read-only Collect reservations."""
+class _SpotifyReadRequired(Exception):
+    """The pin mutation reached its first Spotify read, and its caller's access is not checked yet."""
+
+
+def _require_access_check():
+    raise _SpotifyReadRequired
+
+
+def mutate_pins(playlist_id, mutate, *, check_access=None, read_selection=None, read_tracks=None, **options):
+    """Serialize pin changes with writers and read-only Collect reservations.
+
+    Everyone who edits the playlist shares its execution lock. Most changes read only the database. One that
+    needs Spotify gives the lock back, runs ``check_access`` and starts over, so an account that cannot edit
+    the playlist never keeps the others waiting. Its read under the lock authorizes again.
+    """
+    if check_access is not None:
+        try:
+            return _mutate_pins(
+                playlist_id, mutate, read_selection=read_selection and _require_access_check,
+                read_tracks=read_tracks and _require_access_check, **options,
+            )
+        except _SpotifyReadRequired:
+            check_access()
+    return _mutate_pins(playlist_id, mutate, read_selection=read_selection, read_tracks=read_tracks, **options)
+
+
+def _mutate_pins(playlist_id, mutate, *, read_selection, read_tracks, dated_create=None, workspace_id=None):
     from raccoon.services.operations.commands.routine_schemas import is_read_only_collect_reservation
     from raccoon.services.operations.repository import OperationRepository
 

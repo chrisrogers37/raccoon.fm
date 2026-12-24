@@ -511,19 +511,30 @@ class OperationRepository:
         # PostgreSQL workers hold session-level target locks here. BEGIN IMMEDIATE
         # makes the check and journal creation atomic across SQLite processes too.
         with self._transaction(write=True) as session:
-            started = session.scalar(self._started_overlap(row.targets).with_only_columns(JobExecution.id)
-                                     .where(JobExecution.id != row.id).limit(1))
-            if started is not None:
-                return "busy"
-            if self._unresolved_attention(
-                session, row.workspace_id, row.targets, exempt=self._restore_parent_id(row.kind, row.payload),
-            ) is not None:
-                return "needs_attention"
+            conflict = self._turn_conflict(session, row)
+            if conflict is not None:
+                return conflict
             owned, _ = self._leased_row(session, lease)
             # Existing nonempty journals already own their turn, including after
             # a crash or deferral. A freshly claimed row still has an empty one.
             owned.journal = {"version": 1}
         return None
+
+    def _turn_conflict(self, session, row):
+        started = session.scalar(self._started_overlap(row.targets).with_only_columns(JobExecution.id)
+                                 .where(JobExecution.id != row.id).limit(1))
+        if started is not None:
+            return "busy"
+        if self._unresolved_attention(
+            session, row.workspace_id, row.targets, exempt=self._restore_parent_id(row.kind, row.payload),
+        ) is not None:
+            return "needs_attention"
+        return None
+
+    def turn_conflict(self, row):
+        """What begin_execution would answer now. Only begin_execution, under the target locks, decides."""
+        with self._transaction() as session:
+            return self._turn_conflict(session, row)
 
     @staticmethod
     def _restore_parent_id(kind, payload):

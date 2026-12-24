@@ -33,10 +33,20 @@ Flask session nor credentials. Public response schemas are generated from
 ## Execution and recovery
 
 The worker owns a renewable lease and sorted playlist locks, plus a credential
-lock for the user. Before executing a newly admitted command it opens the operation's
-journal. An open journal reserves the worker's turn across retries and crashes.
-Other accounts can still submit before proof, and queued work holds no execution
-turn. A waiting worker checks for unresolved attention before starting.
+lock for the user. Everyone who edits a playlist shares its locks, whatever their
+workspace. Before the worker takes them for a new command, it asks Spotify
+whether the account can edit each playlist. If Spotify cannot answer, the command
+goes back to the queue without a turn. If Spotify refuses, the command still
+takes its turn to record its own result, and gets the same refusal without
+another read. The command authorizes its reads again under the locks.
+
+With the locks, the worker opens the operation's journal. An open journal
+reserves the worker's turn across retries and crashes. Other accounts can still
+submit before proof, and queued work holds no execution turn. A waiting worker
+checks for unresolved attention before starting.
+
+Requests that change or read a playlist's settings under these locks follow the
+same order: check access, take the locks, check again.
 Randomized algorithm choices and original observations are checkpointed before
 any mutation. Each HTTP batch has a durable intent and
 acknowledgment. Command steps retain their plan ranges, results and working

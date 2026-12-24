@@ -1177,6 +1177,11 @@ class PlaylistSetupService:
         return context
 
     @staticmethod
+    def check_target(workspace, target_id, api):
+        """Raise PlaylistNotFoundError or PlaylistAccessError for a target the user cannot edit, from one read."""
+        _target_name(api, workspace, target_id)
+
+    @staticmethod
     def get_context_and_state(workspace, target_id, api):
         """Return setup context and its exact source rows from one validated read."""
         target_name = _target_name(api, workspace, target_id)
@@ -1212,6 +1217,12 @@ class PlaylistSetupService:
     @staticmethod
     def save(api, workspace, target_id, request):
         """Apply acknowledged changes under the target lock in one transaction; never schedules anything."""
+        try:
+            # Everyone who edits the playlist shares its locks, so an account that cannot is refused before
+            # it takes one. The review under the locks checks again.
+            _target_name(api, workspace, target_id)
+        except (PlaylistError, SpotifyError) as error:
+            return _read_refusal(error)
         with playlist_lock(target_id, timeout_s=LOCK_WAIT_S) as execution_acquired:
             if not execution_acquired:
                 return busy_error(BUSY)

@@ -1283,7 +1283,7 @@ def test_optional_run_receipts_record_failure_once_without_reversing_verified_ef
     assert calls
 
 
-def test_changed_review_scope_refuses_before_authentication_or_run_metadata(routine):
+def test_changed_review_scope_refuses_after_the_access_check_alone_without_run_metadata(routine):
     row, _ = routine.enqueue("raid", reviewed={"reviewed_scope": "0" * 64})
     completed = routine.run(row)
     assert completed.state == "failed"
@@ -1291,7 +1291,7 @@ def test_changed_review_scope_refuses_before_authentication_or_run_metadata(rout
     from raccoon.services.live_review_bindings import REVIEW_CHANGED
 
     assert completed.journal["result"]["message"] == REVIEW_CHANGED
-    assert routine.factories == []
+    assert len(routine.factories) == 1
     assert routine.world.writes == []
     db.session.expire_all()
     assert db.session.get(Schedule, row.schedule_id).last_run_at is None

@@ -75,6 +75,15 @@ class ReadRetryExhausted(OperationAborted):
     """A persisted safe-read budget cannot authorize another deferral."""
 
 
+def read_retry_exhausted():
+    """The end of a run that Spotify could not answer within its budget, with its public result."""
+    return ReadRetryExhausted("read_retry_exhausted", {
+        "success": False, "error_code": "read_retry_exhausted", "category": "error",
+        "message": "Spotify remained unavailable. The operation stopped; review its result before retrying.",
+        "retryable": False,
+    })
+
+
 def _busy_dispatch(error):
     """The SpotifyDispatchBusy behind an error, if any: a request the workspace's lock kept from being sent."""
     return next((item for item in error_chain(error) if isinstance(item, SpotifyDispatchBusy)), None)
@@ -549,12 +558,9 @@ class DurableJournal:
         retry = self.doc["read_retry"]
         retry["exhausted"] = True
         retry.pop("next_attempt_at", None)
-        result = {"success": False, "error_code": "read_retry_exhausted", "category": "error",
-                  "message": "Spotify remained unavailable. The operation stopped; review its result before retrying.",
-                  "retryable": False}
+        error = read_retry_exhausted()
         if self.doc["phase"] == "forward":
-            self.doc.setdefault("abort", {"reason": "read_retry_exhausted", "result": deepcopy(result)})
-        error = ReadRetryExhausted("read_retry_exhausted", result)
+            self.doc.setdefault("abort", {"reason": "read_retry_exhausted", "result": deepcopy(error.result)})
         if self.diagnose:
             self.diagnose("read_retry", error)
         # Final verification precedes the verified step checkpoint. Persist the hold

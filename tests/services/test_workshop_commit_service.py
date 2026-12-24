@@ -336,7 +336,7 @@ def test_collaborator_may_commit(context):
 
 
 @pytest.mark.parametrize("operation", ["commit", "read"])
-def test_busy_lock_does_not_read_or_mutate(context, operation):
+def test_busy_lock_reads_no_tracks_and_does_not_mutate(context, operation):
     @contextmanager
     def busy(*args, **kwargs):
         assert kwargs["timeout_s"] == 2.0
@@ -349,7 +349,8 @@ def test_busy_lock_does_not_read_or_mutate(context, operation):
             else context.service.read_current("playlist", context.workspace).to_dict()
         )
     assert result["error_code"] == "operation_in_progress"
-    assert context.api.reads == []
+    # Reading the current state checks access before the lock.
+    assert context.api.reads == ([] if operation == "commit" else [("metadata", "playlist")])
     assert_no_effects(context)
 
 

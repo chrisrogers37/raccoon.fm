@@ -411,7 +411,8 @@ def test_pin_newer_copy_after_authorized_observation(auth_client, old_row):
         second = auth_client.post(f"{endpoint}/toggle", json={**body, "added_at": newer})
         locks = auth_client.get(endpoint).get_json()["locks"]
 
-    assert api.get_playlist_summary.call_count == 2
+    # The access check before the lock, then the two reads around the items.
+    assert api.get_playlist_summary.call_count == 3
     api.get_playlist_items_raw.assert_called_once_with("pl1", fields=ANY, limit=50, offset=0)
     if old_row == "unknown_date":
         assert second.status_code == 409
@@ -564,10 +565,11 @@ def test_pin_configuration_during_same_target_operation(backend_app, monkeypatch
         assert resume.wait(timeout=20)
 
     if action == "collect_preparing":
-        get_playlist = provider.get_playlist
+        get_playlist, access_check = provider.get_playlist, iter(("target",))
 
         def pause_first_target_read(playlist_id, **kwargs):
-            if playlist_id == "target" and not paused.is_set():
+            # The run reads the target once before it has the playlist's turn.
+            if playlist_id == "target" and not paused.is_set() and next(access_check, None) is None:
                 pause()
             return get_playlist(playlist_id, **kwargs)
 
@@ -628,7 +630,8 @@ def test_pin_configuration_during_same_target_operation(backend_app, monkeypatch
                         other_process = client.post(f"{endpoint}/toggle", json=pin)
                     assert (other_process.status_code, other_process.json["error_code"]) == (409, "playlist_busy")
             if action == "collect_preparing":
-                assert web_api.get_playlist_summary.call_count == 8
+                # For each pin that reads: the access check, then the two reads around the items.
+                assert web_api.get_playlist_summary.call_count == 12
                 assert web_api.get_playlist_items_raw.call_count == 4
             else:
                 assert web_api.mock_calls == []

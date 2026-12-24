@@ -228,6 +228,7 @@ def request_trace(queued, monkeypatch):
 
         monkeypatch.setattr(owner, name, tagged)
 
+    tag(OperationWorker, "_first_check", "access check")
     tag(WorkshopCommitService, "prepare_commit", "prepare")
     tag(DurableJournal, "ensure_move", "freeze")
     tag(WorkshopCommitService, "_write_and_verify", "Workshop readback")
@@ -301,9 +302,9 @@ def test_registered_worker_moves_contiguous_blocks_with_snapshot_and_dated_dupli
         ("PUT", {"range_start": 0, "insert_before": size, "range_length": min(amount - index, 100),
                  "snapshot_id": str(index // 100 + 1)}) for index in range(0, amount, 100)
     ]
-    # Each scan has 20 item pages and 2 metadata reads. Include the paired
-    # snapshot checks and the actual write, independent of the planner's estimate.
-    assert len(queued.world.reads) + len(queued.world.requests) == (315 if amount == 50 else 361)
+    # Each scan has 20 item pages and 2 metadata reads. Include the access check, the
+    # paired snapshot checks and the actual write, independent of the planner's estimate.
+    assert len(queued.world.reads) + len(queued.world.requests) == (316 if amount == 50 else 362)
 
 
 @pytest.mark.usefixtures("fixed_lease_clock")
@@ -329,8 +330,9 @@ def test_registered_worker_verifies_one_move_within_the_request_budget(queued, r
         ("PUT", expected_write),
     ]
     assert queued.world.rows() == desired
-    assert len(queued.world.reads) + len(queued.world.requests) == 749
+    assert len(queued.world.reads) + len(queued.world.requests) == 750
     assert request_trace == [
+        (1, "access check", "metadata", "playlist"),
         *_expected_scan("prepare", 2_550),
         *_expected_pair("freeze"),
         *_expected_pair("open dispatch"),

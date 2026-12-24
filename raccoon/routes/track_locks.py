@@ -101,6 +101,14 @@ def toggle_track_lock(
 
     reader = WorkshopCommitService(api)
 
+    def check_access():
+        try:
+            reader.check_access(playlist_id, spotify_user_id)
+        except (PlaylistAccessError, SpotifyError) as error:
+            if expected_snapshot_id is not None:
+                raise StalePinBaseline from error
+            raise
+
     def verify_track(track):
         nonlocal selected_added_at
         requested = occurrence_date_from_spotify(req.added_at.isoformat()) if req.added_at is not None else None
@@ -188,6 +196,7 @@ def toggle_track_lock(
                 read_tracks=observe, snapshot_id=expected_snapshot_id or observed_snapshot_id,
                 create_snapshot_id=create_snapshot_id, added_at=selected_added_at,
             ),
+            check_access=check_access,
             read_tracks=read_tracks,
             read_selection=read_selection if expected_snapshot_id is not None else None,
             dated_create=verify_dated_create if dated_create else None,

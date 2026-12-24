@@ -1741,7 +1741,10 @@ def test_a_busy_reserved_target_defers_both_children_then_runs_the_same_operatio
             assert response.operation["state"] == "queued"
             assert response.operation["result"] is None
             assert_nothing_ran(workshop.api, rows=1)
-            assert (workshop.api.metadata_reads, workshop.api.track_reads) == before_reads
+            # The run checks its access to all three playlists before it finds the target locked.
+            metadata_reads, track_reads = before_reads
+            assert workshop.api.metadata_reads == [*metadata_reads, "archive", "collection", "target"]
+            assert workshop.api.track_reads == track_reads
             assert workshop.api.playlists["collection"] == []
         finally:
             release.set()

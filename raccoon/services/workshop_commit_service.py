@@ -146,9 +146,22 @@ class WorkshopCommitService:
         self.api = api
         self.playlists = PlaylistService(api)
 
+    def check_access(self, playlist_id: str, user_spotify_id: str) -> None:
+        """Fail as a complete read would for an account that cannot edit the playlist, without reading its rows.
+
+        Everyone who edits a playlist shares its locks, whatever their workspace. Work that reads Spotify under
+        a lock runs this first, so an account without access never keeps the others waiting. It proves nothing
+        about later: the work under the lock checks again.
+        """
+        metadata = self.playlists.validate_user_can_edit(playlist_id, user_spotify_id, revision=True)
+        if _owner_id(metadata) != user_spotify_id:
+            # The collaborative mark says nothing about this account. Spotify shows the items only to editors.
+            self.api.get_playlist_items_raw(playlist_id, fields="total", limit=1)
+
     def read_current(self, playlist_id: str, workspace) -> WorkshopTargetResult:
         """Read without resetting session state or mutating any playlist."""
         try:
+            self.check_access(playlist_id, workspace.spotify_connection.spotify_id)
             with playlist_lock(playlist_id, timeout_s=_LOCK_WAIT_SECONDS) as acquired:
                 if not acquired:
                     return self._busy()

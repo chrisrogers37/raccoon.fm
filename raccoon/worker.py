@@ -16,12 +16,14 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from raccoon.enums import ConnectionStatus
 from raccoon.error_reporting import report_failure
+from raccoon.models.db import Workspace, db
 from raccoon.services.blocking_incidents import BlockingIncident, report_blocking_incident
 from raccoon.services.operations.control import has_open_read_retry, propagate_control, read_retry_delay
 from raccoon.services.operations.diagnostics import log_attempt, log_failure, note_attempt
+from raccoon.services.operations.first_check import FIRST_CHECK_SECONDS, FIRST_READS, AccessWaits, check_access
 from raccoon.services.operations.journal import NeedsAttention, OperationAborted, OperationDeferred, ReadRetryExhausted
 from raccoon.services.operations.repository import LeaseLost, OperationRepository, ParkedWorkspace
-from raccoon.services.operations.runtime import OperationResult, OperationRuntime
+from raccoon.services.operations.runtime import OperationResult, OperationRuntime, spotify_client
 from raccoon.services.operations.starter_proof import (
     durable_starter_rollback,
     has_durable_starter_terminal,
@@ -66,6 +68,7 @@ class OperationWorker:
         self.api_factory = api_factory
         self.heartbeat_interval = heartbeat_interval
         self.operation_timeout = operation_timeout
+        self._access_waits = AccessWaits()
         self._stopping = threading.Event()
         self._wake = threading.Event()
         self._scheduler_controller = self._control_server = None
@@ -163,9 +166,26 @@ class OperationWorker:
                 # A run that hasn't started needs a connection that can act; a recovering one
                 # holds its journal and recovers as before.
                 app_broken = not lease.recovering and (connection is None or connection.status != ConnectionStatus.OK)
-                acquired = stack.enter_context(self.repository.target_locks(sorted(locks)))
-                conflict = self.repository.begin_execution(lease, row) if acquired else "busy"
+                client = conflict = None
+                if row.kind in FIRST_READS and not (row.journal or lease.recovering or app_broken):
+                    # The locks and the turn keep out everyone who edits these playlists, so a run asks Spotify
+                    # about its own access before it takes them. A run that has to wait anyway asks nothing yet.
+                    conflict = self.repository.turn_conflict(row)
+                    if conflict is None:
+                        client = self._first_check(lease, row)
+                        if client is not None:
+                            stack.callback(client.close)
+                if conflict != "busy":
+                    acquired = stack.enter_context(self.repository.target_locks(sorted(locks)))
+                    conflict = self.repository.begin_execution(lease, row) if acquired else "busy"
             except LeaseLost:
+                return False, True
+            except SpotifyDispatchBlocked:
+                return self._settle_revoked(lease), True
+            except OperationDeferred as deferred:
+                # The run has not started: it goes back to the queue without a turn.
+                with suppress(LeaseLost):
+                    self.repository.defer(lease, delay_seconds=self._seconds_until(deferred))
                 return False, True
             except SQLAlchemyError:
                 # Nothing has run yet, so the claim goes back to the queue now instead of at lease expiry.
@@ -178,14 +198,58 @@ class OperationWorker:
                 return False, True
             with self._heartbeat(lease) as lost, spotify_deadline(self.operation_timeout), log_attempt(lease):
                 return self._execute(
-                    lease, lost, needs_review=(conflict == "needs_attention"), app_broken=app_broken
+                    lease, lost, needs_review=(conflict == "needs_attention"), app_broken=app_broken, client=client,
                 ), True
 
-    def _execute(self, lease, lost, *, needs_review=False, app_broken=False):
+    @staticmethod
+    def _seconds_until(deferred):
+        return max(0.001, (deferred.next_attempt_at - datetime.now(timezone.utc)).total_seconds())
+
+    def _first_check(self, lease, row):
+        """Check the run's access to its playlists and return the client it goes on with, before it has a turn.
+
+        Raises OperationDeferred while Spotify cannot answer. None leaves the whole answer to the handler.
+        """
+        def unavailable(error):
+            log_failure(lease, "access_check", error)
+            return self._access_waits.wait(lease.operation_id, error)
+
+        client = checked = None
+        targets = sorted(set(row.targets))
+        try:
+            with (self._heartbeat(lease),
+                  spotify_deadline(min(self.operation_timeout, FIRST_CHECK_SECONDS * len(targets)))):
+                workspace = db.session.get(Workspace, row.workspace_id)
+                if workspace is None:
+                    raise SpotifyDispatchBlocked()
+                try:
+                    client = spotify_client(workspace, self.api_factory)
+                except Exception as error:
+                    if read_retry_delay(error) is not None:
+                        unavailable(error)
+                    raise
+                account = workspace.spotify_connection.spotify_id
+                checked = check_access(client, account, row.kind, targets, unavailable)
+            self._access_waits.settle(lease.operation_id)
+            return checked
+        except (LeaseLost, OperationDeferred, SpotifyDispatchBlocked, SQLAlchemyError):
+            raise
+        except Exception as error:
+            log_failure(lease, "access_check", error)
+            return None
+        finally:
+            if client is not None and checked is None:
+                client.close()
+            db.session.rollback()  # The run loads its workspace again under the locks.
+
+    def _execute(self, lease, lost, *, needs_review=False, app_broken=False, client=None):
         runtime = None
         loading_recovery = lease.recovering
         try:
-            runtime = OperationRuntime(self.repository, lease, api_factory=self.api_factory, lease_lost=lost)
+            runtime = OperationRuntime(
+                self.repository, lease, lease_lost=lost,
+                api_factory=self.api_factory if client is None else lambda _workspace: client,
+            )
             note_attempt(runtime=runtime)
             if app_broken:
                 logger.warning(
@@ -295,7 +359,7 @@ class OperationWorker:
         except OperationDeferred as deferred:
             try:
                 self.repository.check_dispatch(lease, runtime.operation)
-                delay = max(0.001, (deferred.next_attempt_at - datetime.now(timezone.utc)).total_seconds())
+                delay = self._seconds_until(deferred)
                 self.repository.defer(lease, delay_seconds=delay)
                 note_attempt(outcome="deferred")
                 return False
@@ -347,7 +411,7 @@ class OperationWorker:
                 return False
             except OperationDeferred as deferred:
                 try:
-                    delay = max(0.001, (deferred.next_attempt_at - datetime.now(timezone.utc)).total_seconds())
+                    delay = self._seconds_until(deferred)
                     self.repository.defer(lease, delay_seconds=delay)
                     note_attempt(outcome="deferred")
                     return False
