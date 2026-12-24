@@ -49,7 +49,7 @@ def test_owner_can_submit_while_another_account_lacks_edit_access(auth_client, d
             submit_as_bob()
         return 403
 
-    row = repo.enqueue(kind="add", workspace_id=alice.id, targets=["target"], payload={})
+    row = repo.enqueue(kind="shuffle", workspace_id=alice.id, targets=["target"], payload={})
     if when == "queued":
         submit_as_bob()
     runner, world = make_worker(db_app, repo, forbidden)
@@ -88,7 +88,7 @@ def make_worker(app, repo, before_write):
         runtime.api.playlist_add_items("target", [uri(runtime.workspace.id)])
         return {"success": True}
 
-    return OperationWorker(app, repository=repo, handlers={"add": add}, api_factory=factory,
+    return OperationWorker(app, repository=repo, handlers={"shuffle": add}, api_factory=factory,
                            heartbeat_interval=0), world
 
 
@@ -111,7 +111,7 @@ def accounts(request):
 
 def test_two_collaborators_admitted_before_proof_write_in_sequence(accounts):
     app, repo = accounts
-    submissions = race(lambda i: repo.enqueue(kind="add", workspace_id=i + 1, targets=["target"], payload={}))
+    submissions = race(lambda i: repo.enqueue(kind="shuffle", workspace_id=i + 1, targets=["target"], payload={}))
     assert all(not isinstance(row, BusyOperation) for row in submissions)
     first, second = sorted(submissions, key=lambda row: row.id)
     writing, release = Event(), Event()
@@ -144,7 +144,7 @@ def test_two_collaborators_admitted_before_proof_write_in_sequence(accounts):
 def test_confirmed_write_keeps_its_reservation_across_worker_loss(accounts, monkeypatch):
     app, repo = accounts
     # Either worker may get there first. A queued predecessor does not own a turn.
-    waiting, first = [repo.enqueue(kind="add", workspace_id=i, targets=["target"], payload={}) for i in (1, 2)]
+    waiting, first = [repo.enqueue(kind="shuffle", workspace_id=i, targets=["target"], payload={}) for i in (1, 2)]
     runner, world = make_worker(app, repo, lambda *_: 201)
     checkpoint = repo.checkpoint
 
@@ -159,7 +159,7 @@ def test_confirmed_write_keeps_its_reservation_across_worker_loss(accounts, monk
         with pytest.raises(Crash):
             runner.run_once(first.id)
     with pytest.raises(BusyOperation) as error:
-        repo.enqueue(kind="add", workspace_id=3, targets=["target"], payload={})
+        repo.enqueue(kind="shuffle", workspace_id=3, targets=["target"], payload={})
     assert error.value.operation_id == first.id
     assert runner.run_once(waiting.id) is False
     assert len(world.writes) == 1
@@ -174,7 +174,7 @@ def test_confirmed_write_keeps_its_reservation_across_worker_loss(accounts, monk
 @pytest.mark.parametrize("written", [True, False])
 def test_waiting_worker_respects_attention_raised_after_both_submissions(accounts, written):
     app, repo = accounts
-    first, waiting = [repo.enqueue(kind="add", workspace_id=i, targets=["target"], payload={}) for i in (1, 2)]
+    first, waiting = [repo.enqueue(kind="shuffle", workspace_id=i, targets=["target"], payload={}) for i in (1, 2)]
     lease = repo.claim(operation_id=first.id)
     if written:
         repo.checkpoint(lease, {"plans": [{"resource": "target", "batches": [{"last_http_status": 200}]}]})
@@ -194,14 +194,14 @@ def test_waiting_worker_respects_attention_raised_after_both_submissions(account
 
 def test_crash_before_permission_check_resumes_without_blocking_admission(accounts):
     app, repo = accounts
-    first = repo.enqueue(kind="add", workspace_id=1, targets=["target"], payload={})
+    first = repo.enqueue(kind="shuffle", workspace_id=1, targets=["target"], payload={})
     lease = repo.claim(operation_id=first.id)
     with repo.target_locks(lease.targets) as acquired:
         assert acquired
         assert repo.begin_execution(lease, first) is None
     # Process loss immediately after opening the journal, before the first
     # provider read. Its successor can submit but must wait to start writing.
-    second = repo.enqueue(kind="add", workspace_id=2, targets=["target"], payload={})
+    second = repo.enqueue(kind="shuffle", workspace_id=2, targets=["target"], payload={})
     runner, world = make_worker(app, repo, lambda *_: 201)
     assert runner.run_once(second.id) is False
     assert not world.writes
@@ -214,7 +214,7 @@ def test_crash_before_permission_check_resumes_without_blocking_admission(accoun
 
 def test_sqlite_workers_with_independent_target_locks_open_only_one_journal(repository):
     add_owners(repository.engine, [1, 2])
-    rows = [repository.enqueue(kind="add", workspace_id=i, targets=["target"], payload={}) for i in (1, 2)]
+    rows = [repository.enqueue(kind="shuffle", workspace_id=i, targets=["target"], payload={}) for i in (1, 2)]
     leases = [repository.claim(operation_id=row.id) for row in rows]
     # Separate processes cannot see each other's in-memory target locks. Exercise
     # just the database arbitration on independent connections.

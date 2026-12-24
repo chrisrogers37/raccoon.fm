@@ -55,7 +55,7 @@ def factory(user):
         reply = requests.Response(); reply.status_code = 200
         reply._content = json.dumps(value).encode() if value else b''
         return reply
-    api.get_playlist = metadata
+    api.get_playlist = api.get_playlist_summary = metadata
     api._http._session.request = send
     return api
 with app.app_context():

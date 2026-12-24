@@ -107,6 +107,14 @@ def _prerequisite_failure(error):
     return _error("prerequisites_unavailable", 503, "Playlist settings could not be checked. Try again.")
 
 
+def _target_error(error):
+    if isinstance(error, PlaylistNotFoundError):
+        return _error("playlist_not_found", 404, "That playlist doesn't exist or was deleted.")
+    if isinstance(error, PlaylistAccessError):
+        return _error("access_denied", 403, "You can only set up routines on playlists you can edit.")
+    return _prerequisite_failure(error)
+
+
 def _target_context(api, workspace, target_id, *, prove_editor=False):
     """The target's setup context and rows, or a refusal reply.
 
@@ -118,12 +126,17 @@ def _target_context(api, workspace, target_id, *, prove_editor=False):
             workspace, target_id, api, prove_editor=prove_editor,
         )
         return context, state, None
-    except PlaylistNotFoundError:
-        return None, None, _error("playlist_not_found", 404, "That playlist doesn't exist or was deleted.")
-    except PlaylistAccessError:
-        return None, None, _error("access_denied", 403, "You can only set up routines on playlists you can edit.")
-    except SpotifyError as error:
-        return None, None, _prerequisite_failure(error)
+    except (PlaylistNotFoundError, PlaylistAccessError, SpotifyError) as error:
+        return None, None, _target_error(error)
+
+
+def _target_access_error(api, workspace, target_id):
+    """The refusal ``_target_context`` would give, from the same reads and without the saved setup."""
+    try:
+        PlaylistSetupService.check_target(workspace, target_id, api, prove_editor=True)
+    except (PlaylistNotFoundError, PlaylistAccessError, SpotifyError) as error:
+        return _target_error(error)
+    return None
 
 
 def _receipt(workspace_id, key):
@@ -131,6 +144,21 @@ def _receipt(workspace_id, key):
     return RoutineActivationReceipt.query.filter_by(workspace_id=workspace_id, request_key=key).filter(
         RoutineActivationReceipt.accepted_at >= cutoff
     ).first()
+
+
+def _review_error(workspace_id, target_id, request):
+    """Why the signed review cannot be activated, or None. It reads no saved setup and nothing from Spotify."""
+    intent = request["intent"]
+    token = {key: value for key, value in intent.items() if key != "starter"}
+    binding = _intent_payload(workspace_id, target_id, request)
+    reason = signed_digest.verify(INTENT_PURPOSE, binding, token, max_age_s=INTENT_AGE_S)
+    if reason:
+        code = "intent_expired" if reason == "expired" else "invalid_intent"
+        return _error(code, 409, "This activation review expired. Review it again." if reason == "expired" else
+                      "These are not the reviewed changes. Review them again.", "intent")
+    if (intent.get("starter") is not None or request.get("starter_policy_version")) and not starter_offer_enabled():
+        return starter_unavailable()
+    return None
 
 
 def _payload_hash(workspace_id, target_id, request):
@@ -711,6 +739,13 @@ class RoutineActivationService:
         except DefinitionError as exc:
             return _error("invalid_definition", 422, str(exc), exc.path)
         payload_hash = _payload_hash(workspace.id, target_id, request)
+        # Everyone who edits the playlist shares its locks, so an account that cannot is refused before it takes
+        # one. The locked validation checks again. A replay or an unusable review is answered without Spotify.
+        if (_receipt(workspace.id, request["request_key"]) is None
+                and _review_error(workspace.id, target_id, request) is None):
+            error = _target_access_error(api, workspace, target_id)
+            if error:
+                return error
         with ExitStack() as locks:
             # Existing routine definitions may be read by a running executor.
             # Acquire execution first, then configuration, so those edits
@@ -767,17 +802,10 @@ class RoutineActivationService:
     @staticmethod
     def validate_activation(api, workspace, target_id, request):
         """Verify the signed review, current definition, resources and provider permissions under target locks."""
-        binding = _intent_payload(workspace.id, target_id, request)
-        intent = request["intent"]
-        starter = intent.get("starter")
-        token = {key: value for key, value in intent.items() if key != "starter"}
-        reason = signed_digest.verify(INTENT_PURPOSE, binding, token, max_age_s=INTENT_AGE_S)
-        if reason:
-            code = "intent_expired" if reason == "expired" else "invalid_intent"
-            return _error(code, 409, "This activation review expired. Review it again." if reason == "expired" else
-                          "These are not the reviewed changes. Review them again.", "intent")
-        if (starter is not None or request.get("starter_policy_version")) and not starter_offer_enabled():
-            return starter_unavailable()
+        error = _review_error(workspace.id, target_id, request)
+        if error:
+            return error
+        starter = request["intent"].get("starter")
         rebind = request.get("rebind_target", False)
         setup, state, error = _target_context(api, workspace, target_id, prove_editor=True)
         if error:

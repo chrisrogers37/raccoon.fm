@@ -114,8 +114,8 @@ saved, the local transaction committed or the playlist still matches.
 Check `recovery.reason` for `read_retry_exhausted` even when the public
 result only says `needs_attention`.
 
-Each attempt that starts its command also ends with
-[one record of where its time went][attempt].
+Each attempt that starts its command, or first checks its access, also ends
+with [one record of where its time went][attempt].
 
 ```text
 operation_id=42 attempt=recovery outcome=succeeded seconds=12.4 requests=31 spotify_seconds=9.8 slowest_request_seconds=0.9 workspace_row_seconds=0.6 pause_seconds=0.0 playlist_reads=4 pages_read=16 steps_done=2
@@ -129,7 +129,15 @@ before a routine's last look. The rest of `seconds` is the worker's own work
 and its database. `playlist_reads` counts complete reads, so a playlist
 read twice counts twice. `steps_done` includes steps that earlier attempts
 finished. A worker that is killed outright leaves no record, and neither does
-a claim that ends before its command starts, as when the playlist is busy.
+a claim that asks Spotify nothing, as when another run has the playlist's turn.
+
+Before a new command starts, the worker [checks the account's access][access] to
+its playlists. The record above counts that check too. When Spotify cannot
+answer it, the log has a line with `stage=access_check`, the attempt is
+`deferred` with `steps_done=None`, and the command is `queued` again with an
+empty journal. It ends with `read_retry_exhausted` after
+eight such attempts or 15 minutes. The worker keeps this count in memory, so a
+restart begins it again.
 
 [`_record_failure`][worker] can report `verified_step_publication_failed`
 when local acceptance cannot be confirmed after verification. Use the
@@ -243,6 +251,7 @@ scripts/harness.sh down
 [proof]: ../../tests/services/operations/test_routine_commands.py "test_interrupted_swap_batch_retry_cannot_mask_proof_publication_failure"
 [deadline]: ../../tests/services/operations/test_worker_diagnostics.py "test_verification_deadline_is_distinct_from_publication_even_after_proof"
 [attempt]: ../../tests/services/operations/test_worker_diagnostics.py "test_each_attempt_ends_with_one_line_that_agrees_with_what_spotify_saw"
+[access]: ../../tests/services/operations/test_first_access_check.py "test_a_check_that_spotify_cannot_answer_goes_back_to_the_queue_without_a_turn"
 [journalread]: ../../tests/services/operations/test_worker_diagnostics.py "test_journal_read_before_publication_is_identified_even_with_proof"
 [history]: ../../tests/services/operations/test_worker_diagnostics.py "test_after_verification_callback_failure_is_separate_from_acceptance"
 [resume]: ../../tests/services/operations/test_routine_commands.py "test_resumed_swap_defers_final_read_without_repeating_writes"

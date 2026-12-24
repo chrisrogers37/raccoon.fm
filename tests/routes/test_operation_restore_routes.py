@@ -225,14 +225,18 @@ def test_scope_limit_refuses_context_and_admission_before_any_provider_access(re
     assert JobExecution.query.count() == 1 and restoration.world.writes == []
 
 
-def test_worker_recapture_enforces_scope_limit_without_provider_access(restoration):
+def test_worker_recapture_enforces_scope_limit_after_the_access_check_alone(restoration):
     row = restoration.enqueue_restore()
     parent = db.session.get(JobExecution, restoration.parent_id)
     parent.targets = sorted(["target", *(f"guard{index}" for index in range(100))])
     db.session.commit()
-    finished, completed = restoration.run_restore(
-        row, lambda workspace: pytest.fail("Oversized scope must refuse locally"),
-    )
+
+    def only_the_access_check(workspace):
+        api = restoration.factory(workspace)
+        api.get_playlist = lambda *args, **kwargs: pytest.fail("Oversized scope must refuse locally")
+        return api
+
+    finished, completed = restoration.run_restore(row, only_the_access_check)
     assert finished and completed.state == "failed"
     assert completed.journal["result"]["error_code"] == "restore_scope_too_large"
     assert restoration.world.writes == []

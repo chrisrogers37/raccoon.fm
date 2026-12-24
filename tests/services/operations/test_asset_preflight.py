@@ -28,7 +28,12 @@ def test_target_preflight_failure_has_authored_status_and_zero_mutation(
 ):
     case = asset_operation
 
+    # A rate limit at the access check only delays the run (test_first_access_check.py). Here it meets a later read.
+    read, passed = case.world.read, iter(("access check",) if code == "rate_limited" else ())
+
     def unavailable(resource):
+        if next(passed, None) is not None:
+            return read(resource)
         raise failure
 
     monkeypatch.setattr(case.world, "read", unavailable)

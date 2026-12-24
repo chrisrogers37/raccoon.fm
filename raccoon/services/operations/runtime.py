@@ -43,6 +43,15 @@ class OperationResult:
             raise ValueError("A command result requires a terminal operation state")
 
 
+def spotify_client(workspace, api_factory=None):
+    """The client a run acts with: ``api_factory``'s, or one that refreshes from the workspace's stored token."""
+    if api_factory is not None:
+        return api_factory(workspace)
+    from raccoon.services.executors.base_executor import JobExecutorService
+
+    return JobExecutorService._get_spotify_api(workspace)
+
+
 class OperationRuntime:
     """Keep randomized choices and step results durable before later effects."""
 
@@ -186,12 +195,7 @@ class OperationRuntime:
         self.ensure_lease()
         check_spotify_dispatch()
         if self._api is None:
-            if self._api_factory is None:
-                from raccoon.services.executors.base_executor import JobExecutorService
-
-                self._api = JobExecutorService._get_spotify_api(self.workspace)
-            else:
-                self._api = self._api_factory(self.workspace)
+            self._api = spotify_client(self.workspace, self._api_factory)
         return self._api
 
     def _diagnose(self, stage, error):

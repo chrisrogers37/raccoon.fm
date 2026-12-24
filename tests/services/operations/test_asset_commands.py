@@ -54,7 +54,7 @@ def asset_operation(db_app, sample_token):
             response._content = json.dumps(value).encode() if value else b""
             return response
 
-        api.get_playlist = metadata
+        api.get_playlist = api.get_playlist_summary = metadata
         api._http._session.request = send
         return api
 
@@ -139,7 +139,7 @@ def test_existing_raid_link_is_worker_local_and_cannot_create_a_second_playlist(
     completed = case.run(case.enqueue("raid_link_create"))
     assert completed.state == "succeeded"
     assert completed.journal["result"]["raid_link"]["raid_playlist_id"] == "collection"
-    assert case.factories == []
+    assert len(case.factories) == 1  # Only the access check before the run's turn.
     assert case.world.writes == []
     assert ActivityLog.query.count() == 0
 
@@ -208,7 +208,7 @@ def test_late_read_failure_cannot_undo_confirmed_private_visibility(asset_operat
     assert PlaylistPair.query.count() == 0
 
 
-def test_binding_drift_refuses_before_authentication_or_creation(asset_operation):
+def test_binding_drift_refuses_after_the_access_check_alone(asset_operation):
     case = asset_operation
     row = case.enqueue()
     db.session.add(
@@ -218,7 +218,7 @@ def test_binding_drift_refuses_before_authentication_or_creation(asset_operation
     completed = case.run(row)
     assert completed.state == "failed"
     assert completed.journal["result"]["error_code"] == "association_changed"
-    assert case.factories == []
+    assert len(case.factories) == 1
     assert case.world.writes == []
     assert PlaylistPair.query.one().archive_playlist_id == "other"
 
@@ -285,7 +285,7 @@ def test_terminal_recovery_refuses_intervening_privacy_edit_without_duplicate_ac
     assert PlaylistPair.query.count() == ActivityLog.query.count() == 1
 
 
-def test_configuration_lock_defers_same_creation_before_auth_and_completes_after_release(
+def test_configuration_lock_defers_same_creation_before_any_write_and_completes_after_release(
     asset_operation,
     db_app,
     monkeypatch,
@@ -317,7 +317,7 @@ def test_configuration_lock_defers_same_creation_before_auth_and_completes_after
         assert not worker.run_once(row.id)
         deferred = case.repository.get(row.id)
         assert deferred.lease_owner is None and deferred.lease_expires_at > datetime.now(timezone.utc)
-        assert case.factories == [] and case.world.writes == []
+        assert case.world.writes == []
         assert PlaylistPair.query.count() == ActivityLog.query.count() == 0
     finally:
         release.set()

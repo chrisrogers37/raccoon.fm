@@ -152,14 +152,14 @@ def test_finalizer_carries_source_pin_and_leaves_target_pin_alone(cleanup, kind)
         assert (target_pin.position, target_pin.occurrence_snapshot_id) == (0, before_target)
 
 
-def test_owned_binding_change_after_admission_refuses_before_authentication(cleanup):
+def test_owned_binding_change_after_admission_refuses_after_the_access_check_alone(cleanup):
     row = cleanup.enqueue_cleanup()
     RaidPlaylistLink.query.one().raid_playlist_id = "replacement"
     db.session.commit()
     completed = cleanup.run_cleanup(row)
     assert completed.state == "failed"
     assert completed.journal["result"]["error_code"] == "source_changed"
-    assert cleanup.factories == cleanup.world.writes == []
+    assert len(cleanup.factories) == 1 and cleanup.world.writes == []
     assert PendingRaidTrack.query.filter_by(status="pending").count() == 2
 
 
@@ -241,7 +241,7 @@ def test_confirmed_finalizer_rollback_reports_restored_source_and_no_database_tr
 
 
 @pytest.mark.parametrize("change", ["status", "uri", "owner", "deleted"])
-def test_changed_selected_identity_refuses_before_authentication(cleanup, change):
+def test_changed_selected_identity_refuses_after_the_access_check_alone(cleanup, change):
     row = cleanup.enqueue_cleanup()
     pending = db.session.get(PendingRaidTrack, cleanup.pending_ids[0])
     if change == "status":
@@ -256,7 +256,7 @@ def test_changed_selected_identity_refuses_before_authentication(cleanup, change
     completed = cleanup.run_cleanup(row)
     assert completed.state == "failed"
     assert completed.journal["result"]["error_code"] == "invalid_track_selection"
-    assert cleanup.factories == cleanup.world.writes == []
+    assert len(cleanup.factories) == 1 and cleanup.world.writes == []
 
 
 def test_later_inbox_rows_never_expand_the_captured_selection(cleanup):

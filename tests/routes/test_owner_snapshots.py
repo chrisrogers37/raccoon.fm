@@ -216,7 +216,9 @@ def test_collaborative_restore_worker_rechecks_library_before_any_effect(db_app,
             assert len(world.writes) == 1 and target["track_uris"] == desired[:100]
             expire(job_id)
         if withdrawn == "before_worker":
-            def forbid_orders(*args, **kwargs):
+            def forbid_orders(*args, fields=None, **kwargs):
+                if fields == "total":  # The access check before the run's turn reads no tracks.
+                    return {"total": len(CURRENT)}
                 pytest.fail("worker paged after membership loss")
 
             def guarded_api(world):

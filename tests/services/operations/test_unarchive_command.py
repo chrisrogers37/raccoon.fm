@@ -139,7 +139,7 @@ def test_move_caps_each_history_independently_and_both_can_be_undone(move):
         )
 
 
-def test_pair_relink_after_admission_refuses_before_authentication(move):
+def test_pair_relink_after_admission_refuses_after_the_access_check_alone(move):
     row = move.enqueue_move()
     PlaylistPair.query.one().archive_playlist_id = "replacement"
     db.session.commit()
@@ -147,7 +147,7 @@ def test_pair_relink_after_admission_refuses_before_authentication(move):
     assert completed.state == "failed"
     assert completed.journal["result"]["error_code"] == "configuration_changed"
     assert completed.journal["result"]["retryable"] is False
-    assert move.factories == move.world.writes == []
+    assert len(move.factories) == 1 and move.world.writes == []
 
 
 def test_source_rejection_compensates_current_move_to_both_baselines(move):

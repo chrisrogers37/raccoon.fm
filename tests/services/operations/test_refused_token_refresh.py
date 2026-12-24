@@ -42,6 +42,16 @@ def assert_deferred(repository, operation_id):
     assert pending.journal["read_retry"]["next_attempt_at"]
 
 
+def refused_after_the_check(factory):
+    """A client that passes the access check before the run's turn and whose next read needs a new token."""
+    def build(workspace):
+        api = factory(workspace)
+        api.get_playlist = lambda *args, **kwargs: refused_refresh(workspace)
+        return api
+
+    return build
+
+
 def dismissal_worker(inbox, api_factory):
     return OperationWorker(
         inbox.app, repository=inbox.repository, handlers={"pending_dismiss": pending_dismiss},
@@ -60,7 +70,7 @@ def test_an_asset_run_whose_refresh_is_refused_is_deferred_then_completes(db_app
             heartbeat_interval=0,
         )
 
-    assert worker(refused_refresh).run_once(row.id) is False
+    assert worker(refused_after_the_check(case.api_factory)).run_once(row.id) is False
     assert_deferred(case.repository, row.id)
     assert case.world.writes == []
 
@@ -154,7 +164,7 @@ def test_a_refusal_while_a_write_is_dispatched_is_settled_by_the_command_not_def
 def test_a_restore_whose_refresh_is_refused_is_deferred_then_restores(restoration):
     row = restoration.enqueue_restore()
 
-    finished, _ = restoration.run_restore(row, refused_refresh)
+    finished, _ = restoration.run_restore(row, refused_after_the_check(restoration.factory))
     assert finished is False
     assert_deferred(restoration.repository, row.id)
     assert restoration.world.writes == []

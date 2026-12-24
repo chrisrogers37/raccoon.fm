@@ -967,7 +967,8 @@ def test_save_checks_its_acknowledgment_before_reading_any_change_from_spotify(w
     body.acknowledgment = {**body.acknowledgment, "signature": "0" * 64}
     payload, status = PlaylistSetupService.save(api, workspace, TARGET, body)
     assert (status, payload["error_code"], payload["reason"]) == (409, "acknowledgment_invalid", "mismatch")
-    assert api.calls == [("get_playlist_summary", TARGET)] and RaidPlaylistLink.query.count() == 0
+    # The access check before the locks and the one under them.
+    assert api.calls == [("get_playlist_summary", TARGET)] * 2 and RaidPlaylistLink.query.count() == 0
 
 
 def test_a_review_replayed_for_another_user_or_target_is_refused(workspace, other_user, api):
@@ -1007,7 +1008,8 @@ def test_save_is_busy_while_the_target_is_locked(workspace, api, scheduler_spies
         holder.result(timeout=10)
     assert (status, payload["error_code"], payload["retryable"]) == (409, "playlist_busy", True)
     assert payload["message"] == "A routine or save is running on this playlist. Try again when it finishes."
-    assert len(api.calls) == calls and UpstreamSource.query.count() == 0
+    # Only the access check reads Spotify before the locks.
+    assert api.calls[calls:] == [("get_playlist_summary", TARGET)] and UpstreamSource.query.count() == 0
     payload, status = PlaylistSetupService.save(api, workspace, TARGET, body)
     assert status == 200 and UpstreamSource.query.count() == 1
     assert_never_scheduled(scheduler_spies)
