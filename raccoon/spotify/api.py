@@ -972,7 +972,6 @@ class SpotifyAPI:
         query: str,
         limit: int = 10,
         offset: int = 0,
-        market: Optional[str] = None,
         skip_cache: bool = False,
     ) -> List[Dict[str, Any]]:
         """
@@ -982,7 +981,6 @@ class SpotifyAPI:
             query: Search query string.
             limit: Maximum number of results (1-10, default 10).
             offset: Result offset for pagination (default 0).
-            market: ISO 3166-1 alpha-2 country code.
             skip_cache: If True, neither read nor populate the search cache.
 
         Returns:
@@ -999,7 +997,7 @@ class SpotifyAPI:
 
         # Check cache first
         if self._cache and not skip_cache:
-            cached = self._cache.get_search_results(query, offset)
+            cached = self._cache.get_search_results(query, limit, offset)
             if cached is not None:
                 return cached
 
@@ -1009,8 +1007,6 @@ class SpotifyAPI:
             "limit": limit,
             "offset": offset,
         }
-        if market:
-            params["market"] = market
 
         results = self._http.get("/search", params=params)
 
@@ -1024,6 +1020,6 @@ class SpotifyAPI:
 
         # Cache the results
         if self._cache and not skip_cache and tracks:
-            self._cache.set_search_results(query, offset, tracks)
+            self._cache.set_search_results(query, limit, offset, tracks)
 
         return tracks

@@ -49,19 +49,20 @@ def _stationary_sources(sources: Sequence[Optional[int]]) -> set[int]:
 def positional_save_fits_budget(sources: Sequence[int], *, read_page_size: int, observed_pages: int = 0) -> bool:
     """Estimate requests using at least as many pages as the latest complete read.
 
-    Preparation and service readback each scan once. The journal uses paired
-    scans for freezing, opening and closing dispatch, accepting the step,
-    preflighting each move, and final worker verification before publication.
-    Each scan is bracketed by two metadata reads,
+    Preparation and service readback each scan once, and so does the journal
+    before each move. It uses paired scans for freezing, opening and closing
+    dispatch, accepting the step, and final worker verification before
+    publication. Each scan is bracketed by two metadata reads,
     and each pair includes a final metadata check. Further changes to page
-    lengths and retries remain subject to the worker's existing deadlines.
+    lengths, retries, and the pair after a look that does not show the
+    expected rows remain subject to the worker's existing deadlines.
     """
     rows = len(sources)
     pages = max(1, observed_pages, (rows + read_page_size - 1) // read_page_size)
     scan = pages + 2
     paired_scan = 2 * scan + 1
     moves = range_move_count(sources)
-    requests = 2 * scan + (5 + moves) * paired_scan + moves
+    requests = 2 * scan + 5 * paired_scan + moves * (scan + 1)
     return requests <= _POSITIONAL_REQUEST_BUDGET
 
 

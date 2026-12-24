@@ -785,6 +785,19 @@ test("source setup shows restricted unknown count and saves one count edit, exac
       .source_id,
   ).toBe(5);
 });
+test("unwatching names the routine that the last source takes along", async ({ page }) => {
+  await start(page, "workshop-sources", "/workshop/target?setup=raids");
+  const unwatch = async (id: number, message: string) => {
+    const row = panel(page).locator(`[data-source-id="${id}"]`);
+    await row.getByRole("button", { name: "Unwatch source", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Unwatch this source?" });
+    await expect(dialog).toContainText(message);
+    await dialog.getByRole("button", { name: "Unwatch source", exact: true }).click();
+    await expect(row).toHaveCount(0);
+  };
+  await unwatch(5, "Shared routines may change; existing inbox tracks remain.");
+  await unwatch(6, "This is the last source. The routine “Collect and shuffle” (#4) will be deleted with it.");
+});
 test("manual Collect and add keeps a completed Collect result when its Add fails, without enabling automation", async ({
   page,
 }) => {

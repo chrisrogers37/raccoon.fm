@@ -21,6 +21,15 @@ class CompoundWorld(World):
         self.values = [uri(300)] + [uri(10 + index % 19) for index in range(size - 1)] if size else []
         self.local_rows = []
 
+    def dispatch(self, method, path, body):
+        result = super().dispatch(method, path, body)
+        # Drip moves tracks and its rollback moves them back. After each write they are in at least one playlist.
+        began = {track for state in self.original.values() for track in state['track_uris']}
+        if self.local_rows and len(self.values) < 99:
+            began.add(uri(300))  # Collected last. A rewrite of more than 100 tracks sends it with its final batch.
+        assert began <= {track for state in self.playlists.values() for track in state['track_uris']}
+        return result
+
     def accept_collect(self, journal):
         proof = journal.verify_step('collect')
         document = deepcopy(self.saved)

@@ -247,7 +247,7 @@ def toggle_track_lock(
 
 
 def _bulk_unlock_body():
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)  # None, a list or a number fails below. Only an object may remove pins.
     try:
         return TrackLockBulkUnlockRequest(**data), None
     except Exception:

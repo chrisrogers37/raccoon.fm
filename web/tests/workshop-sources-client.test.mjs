@@ -71,6 +71,31 @@ test("raid status carries both count ranges and checks each count against them",
     await assert.rejects(client.status(), /status is incomplete/u);
   }
 });
+test("raid status names the routine that goes with the last source, and does without the field", async () => {
+  let routine = { id: 4, job_type: "raid_and_shuffle" };
+  const client = createSourcesClient(
+    createApiClient({
+      transport: async () =>
+        json({
+          success: true,
+          raid_status: {
+            sources: [], raid_link: null, source_count: 0, max_sources: 10,
+            raid_count_range: [1, 100], drip_count_range: [1, 50], last_source_routine: routine,
+          },
+        }),
+    }),
+    "target",
+  );
+  assert.deepEqual((await client.status()).last_source_routine, { id: 4, job_type: "raid_and_shuffle" });
+  for (const absent of [null, undefined]) {
+    routine = absent;
+    assert.equal((await client.status()).last_source_routine, null);
+  }
+  for (const malformed of [{}, { id: 4 }, { id: 4, job_type: "toString" }, { id: "4", job_type: "raid" }]) {
+    routine = malformed;
+    await assert.rejects(client.status(), /status is incomplete/u);
+  }
+});
 test("archive response retains total and duplicate physical occurrences", async () => {
   const track = {
     id: "1",

@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from raccoon.services.operations.restoration import RestoreUnavailable, capture_restore
+from raccoon.spotify.exceptions import SpotifyWriteRejectedError
 from tests.services.operations.test_crash_recovery import World, uri
 
 
@@ -24,6 +25,16 @@ def changed(*, metadata=False):
     assert journal.resume()["state"] == "succeeded"
     journal._attention("external_edit")
     return world, journal
+
+
+def refuse_rollback(journal):
+    def rejected(*_args):
+        raise SpotifyWriteRejectedError("Restoration attempt refused")
+
+    journal.dispatch = rejected
+    with pytest.raises(SpotifyWriteRejectedError):
+        journal.compensate()
+    journal._attention("compensation_failed")
 
 
 def test_track_restore_preserves_duplicate_baseline_and_changes_no_metadata():
@@ -218,24 +229,33 @@ def test_unreserved_read_only_ledger_resource_cannot_be_omitted_from_the_guard()
 
 @pytest.mark.parametrize("metadata", [False, True])
 def test_known_rejected_compensation_keeps_original_effects_available_for_review(metadata):
-    from raccoon.spotify.exceptions import SpotifyWriteRejectedError
-
     _world, journal = changed(metadata=metadata)
-
-    def rejected(*_args):
-        raise SpotifyWriteRejectedError("Restoration attempt refused")
-
-    journal.dispatch = rejected
     journal.doc["status"] = "failed"
     journal._save()
-    with pytest.raises(SpotifyWriteRejectedError):
-        journal.compensate()
-    journal._attention("compensation_failed")
+    refuse_rollback(journal)
     assert journal.doc["compensation"][0]["kind"] == "compensate"
     assert journal.doc["compensation"][0]["batches"][0]["state"] == "rejected"
     captured = capture_restore(row(journal.doc), 1)
     assert captured.resources[0].track_uris == (None if metadata else (uri(1), uri(1), uri(2)))
     assert captured.resources[0].metadata == ({"public": False} if metadata else {})
+
+
+def test_a_rollback_that_stops_while_it_returns_a_track_can_still_be_restored():
+    world = World([uri(1), uri(2)])
+    world.playlists["archive"] = {**deepcopy(world.playlists["target"]), "track_uris": [uri(3)]}
+    journal = world.journal()
+    journal.begin_step("rotate")
+    journal.freeze_add("archive", [uri(2)])
+    journal.freeze_remove("target", [uri(2)])
+    assert journal.resume()["state"] == "succeeded"
+    refuse_rollback(journal)
+    assert [(step["kind"], step["resource"]) for step in journal.doc["compensation"]] == [
+        ("add", "target"), ("compensate", "archive"), ("compensate", "target"),
+    ]
+    captured = capture_restore(row(journal.doc, targets=("archive", "target")), 1)
+    assert {resource.playlist_id: resource.track_uris for resource in captured.resources} == {
+        "archive": (uri(3),), "target": (uri(1), uri(2)),
+    }
 
 
 def test_compensation_kind_is_not_permitted_as_a_forward_effect():

@@ -508,6 +508,7 @@ export function createWorkshopSourcesFixtures(scenario: string) {
         raid_status: {
           sources,
           raid_link: link,
+          last_source_routine: sources.length === 1 ? { id: 4, job_type: "raid_and_shuffle" } : null,
           source_count: sources.length,
           max_sources: 10,
           raid_count_range: [1, 100],

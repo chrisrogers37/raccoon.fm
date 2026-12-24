@@ -3,6 +3,7 @@ import type { Occurrence } from "../core/types.ts";
 import type { JsonRecord, WorkshopTrack } from "../../../api/contracts.ts";
 import { ProtocolError } from "../../../api/errors.ts";
 import { count, id as positive, record } from "../../../api/guards.ts";
+import { labels } from "../../routines/model.ts";
 import type {
   ArchiveReturnReview,
   QueuedAction,
@@ -15,6 +16,8 @@ import type {
   Staging,
   PendingTrack,
   PendingIdentity,
+  RaidStatus,
+  UpstreamSource,
 } from "./types.ts";
 export function createSourceAction(
   key: () => string,
@@ -302,6 +305,15 @@ export function describePendingDraft(
   const songs = added === 1 ? "song" : "songs";
   const summary = `${reviewed.length} ${finds} reviewed · ${added} ${songs} added to draft · ${alreadyPresent} already present`;
   return missing ? `${summary} · ${missing} missing from draft` : summary;
+}
+
+export function unwatchMessage(source: UpstreamSource, routine: RaidStatus["last_source_routine"]) {
+  const name = source.source_name ?? source.search_query ?? source.source_playlist_id;
+  return `Unwatch ${name} (#${source.id}). ${
+    routine
+      ? `This is the last source. The routine “${labels[routine.job_type]}” (#${routine.id}) will be deleted with it. Existing inbox tracks remain.`
+      : "Shared routines may change; existing inbox tracks remain."
+  }`;
 }
 
 export function pendingTrack(track: PendingTrack): WorkshopTrack & { ambiguousPrimary?: true } {

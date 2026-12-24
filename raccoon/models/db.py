@@ -11,8 +11,9 @@ from typing import Any, Dict, List
 from uuid import uuid4
 
 from flask_sqlalchemy import SQLAlchemy
-from sqlalchemy import types
+from sqlalchemy import event, types
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.engine import Engine
 from sqlalchemy.ext.hybrid import hybrid_property
 
 from raccoon.enums import (
@@ -29,6 +30,24 @@ logger = logging.getLogger(__name__)
 
 # The SQLAlchemy instance. Initialized with the Flask app in create_app().
 db = SQLAlchemy()
+
+
+@event.listens_for(Engine, "handle_error")
+def _keep_values_out_of_error_text(context):
+    """Reduce a PostgreSQL error to the server's main message if the rest can quote a value.
+
+    The detail names the key of a duplicate row or the whole rejected row, and
+    the excerpt of a statement shows the values psycopg2 has written into it.
+    ``hide_parameters`` covers only what SQLAlchemy adds. Log lines, stacks and
+    reports all take their text from this error.
+    """
+    error = context.original_exception
+    server = getattr(error, "diag", None)
+    if server is None or (server.message_detail is None and server.statement_position is None):
+        return
+    error.args = (server.message_primary,)
+    name = f"{type(error).__module__}.{type(error).__name__}"
+    context.sqlalchemy_exception.args = (f"({name}) {server.message_primary}",)
 
 
 class UTCDateTime(types.TypeDecorator):

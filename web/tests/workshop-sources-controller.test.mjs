@@ -6,6 +6,7 @@ import { createWorkshopController } from "../src/pages/workshop/core/controller.
 import { createSourcesController } from "../src/pages/workshop/sources/controller.ts";
 import { describePendingDraft } from "../src/pages/workshop/sources/model.ts";
 import { context, signed, json, operation, track, uri } from "./workshop-data.mjs";
+import routineSeed from "../fixtures/routines/initial.json" with { type: "json" };
 const pending = (id = 7) => ({
   id,
   target_playlist_id: "target",
@@ -852,6 +853,24 @@ test("source count drafts survive reads, revert known refusal, and retain an unk
     h.calls.filter((x) => x.path.endsWith("/raid-source-count")).length,
     3,
   );
+});
+test("deleting a routine in the panel reads the source status again, since that names a routine", async () => {
+  const { guided } = JSON.parse(JSON.stringify(routineSeed).replaceAll("target1", "target"));
+  const row = { ...guided.routines[0], delete_intent: { version: 1, issued_at: 1, signature: "d".repeat(64) } };
+  const h = await harness((path, init) =>
+    path.includes("/routines/context")
+      ? json({ ...guided, routines: [row] })
+      : path === "/api/schedules/latest-results"
+        ? json({ success: true, results: {} })
+        : path === `/api/schedules/${row.schedule_id}` && init?.method === "DELETE"
+          ? json({ success: true, schedule_id: row.schedule_id, deleted: true })
+          : null,
+  );
+  const statusReads = () => h.calls.filter(({ path }) => path.endsWith("/raid-status")).length;
+  await h.t.initialize();
+  assert.equal(statusReads(), 1);
+  assert.equal(await h.t.deleteRoutine(row), true);
+  assert.equal(statusReads(), 2);
 });
 test("queued Collect holds inbox and source edits while leaving draft and Pause available; queued Add holds target editing", async () => {
   const store = operationStore();

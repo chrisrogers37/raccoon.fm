@@ -123,20 +123,20 @@ class TestSearchCache:
     def test_get_search_results_cache_miss(self, cache, mock_redis):
         """Cache miss should return None."""
         mock_redis.get.return_value = None
-        result = cache.get_search_results("test query", 0)
+        result = cache.get_search_results("test query", 10, 0)
         assert result is None
 
     def test_get_search_results_cache_hit(self, cache, mock_redis):
         """Cache hit should return deserialized data."""
         tracks = [{"id": "t1", "name": "Track 1", "uri": "spotify:track:t1"}]
         mock_redis.get.return_value = json.dumps(tracks).encode("utf-8")
-        result = cache.get_search_results("test query", 0)
+        result = cache.get_search_results("test query", 10, 0)
         assert result == tracks
 
     def test_set_search_results(self, cache, mock_redis):
         """Setting search results should call setex with 120s TTL."""
         tracks = [{"id": "t1", "name": "Track 1"}]
-        cache.set_search_results("test query", 0, tracks)
+        cache.set_search_results("test query", 10, 0, tracks)
         mock_redis.setex.assert_called_once()
         args = mock_redis.setex.call_args
         assert args[0][1] == 120  # Default TTL
@@ -144,17 +144,17 @@ class TestSearchCache:
     def test_search_cache_normalizes_query(self, cache, mock_redis):
         """Query should be normalized (lowercase, stripped) for cache key."""
         mock_redis.get.return_value = None
-        cache.get_search_results("  The Beatles  ", 0)
+        cache.get_search_results("  The Beatles  ", 10, 0)
         key_used = mock_redis.get.call_args[0][0]
         assert "the beatles" in key_used
 
     def test_search_cache_includes_offset_in_key(self, cache, mock_redis):
         """Different offsets should produce different cache keys."""
         mock_redis.get.return_value = None
-        cache.get_search_results("test", 0)
+        cache.get_search_results("test", 10, 0)
         key_0 = mock_redis.get.call_args[0][0]
 
-        cache.get_search_results("test", 20)
+        cache.get_search_results("test", 10, 20)
         key_20 = mock_redis.get.call_args[0][0]
 
         assert key_0 != key_20
@@ -162,13 +162,13 @@ class TestSearchCache:
     def test_search_cache_redis_error_returns_none(self, cache, mock_redis):
         """Redis errors should return None, not raise."""
         mock_redis.get.side_effect = redis.RedisError("Connection lost")
-        result = cache.get_search_results("test", 0)
+        result = cache.get_search_results("test", 10, 0)
         assert result is None
 
     def test_set_search_results_redis_error_returns_false(self, cache, mock_redis):
         """Redis errors on set should return False, not raise."""
         mock_redis.setex.side_effect = redis.RedisError("Connection lost")
-        result = cache.set_search_results("test", 0, [{"id": "t1"}])
+        result = cache.set_search_results("test", 10, 0, [{"id": "t1"}])
         assert result is False
 
 

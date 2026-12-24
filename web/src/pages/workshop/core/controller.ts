@@ -37,6 +37,7 @@ import type { AdmissionRequest } from "../../../operations/admissions.ts";
 import type { ApiClient } from "../../../api/client.ts";
 import { terminalOperationStates } from "../../../api/contracts.ts";
 import type { Operation, WorkshopTrack } from "../../../api/contracts.ts";
+import { SAVED_DRAFT_KEY } from "../../../auth/browser-storage.ts";
 import { confirmedWorkspace } from "../../../auth/workspace.ts";
 import type { SessionStore } from "../../../auth/session-store.ts";
 import {
@@ -136,7 +137,7 @@ export function createWorkshopController(
     listeners = new Set<() => void>(),
     baselineReplacementListeners = new Set<BaselineReplacementListener>(),
     tools = new Map<ToolId | "named-drafts", object>();
-  const draftStorageKey = `workshop.saved-draft.v1:${JSON.stringify([actor, workspaceId, playlistId])}`;
+  const draftStorageKey = `${SAVED_DRAFT_KEY}:${JSON.stringify([actor, workspaceId, playlistId])}`;
   let pendingDraft = workspaceId == null ? null : recoverDraftWrite(draftStorageKey);
   function retainPendingDraft(write: NamedDraftWrite | null) {
     pendingDraft = write;
