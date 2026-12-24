@@ -123,7 +123,7 @@ class DurableJournal:
     """Persist through injected fenced checkpoints; never hold a transaction over I/O."""
 
     def __init__(self, get_journal, checkpoint, read_resource, dispatch, settle_resource=None, read_metadata=None,
-                 read_snapshot=None, *, diagnose=None, authorize_batch=None, read_lag=None):
+                 read_snapshot=None, *, diagnose=None, authorize_batch=None, read_lag=None, read_once=None):
         self.get_journal = get_journal
         self.checkpoint = checkpoint
         self.read_resource = read_resource
@@ -133,6 +133,7 @@ class DurableJournal:
         self.read_snapshot = read_snapshot
         self.authorize_batch = authorize_batch
         self.read_lag = read_lag  # Only a routine passes one: see _by_revision.
+        self.read_once = read_once
         self.diagnose = diagnose
         self.active_batch = None
         self._prior_dispatch = None
@@ -724,12 +725,19 @@ class DurableJournal:
         before = self._prior_state(step, item)
         resource = step["resource"]
         snapshot = self._expected_snapshot(resource)
-        if (self.read_snapshot is not None and self.doc["resources"][resource].get("scope", "tracks") == "tracks"
-                and not is_move(item) and item["path"].endswith("/items") and item["state"] in {"prepared", "rejected"}
+        look = self.read_once if is_move(item) else self.read_snapshot
+        if (look is not None and self.doc["resources"][resource].get("scope", "tracks") == "tracks"
+                and item["path"].endswith("/items") and item["state"] in {"prepared", "rejected"}
                 and snapshot and not any(batch["state"] == "dispatched" for batch in self._resource_batches(resource))):
-            unchanged = self._unchanged(self._read_call(self.read_snapshot, resource), before, snapshot)
-            if unchanged is not None:
-                return before, unchanged
+            observed = self._read_call(look, resource)
+            if is_move(item):
+                # One look proves the expected rows, dates and revision, or nothing. A complete read decides the rest.
+                if observed and self._compare(resource, observed, before) == CURRENT:
+                    return before, observed
+            else:
+                unchanged = self._unchanged(observed, before, snapshot)
+                if unchanged is not None:
+                    return before, unchanged
         return before, self._read(resource)
 
     def _base(self, resource, *, scope="tracks", expected_baseline=None, occurrences=False):
