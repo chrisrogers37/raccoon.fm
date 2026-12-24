@@ -285,7 +285,7 @@ class TestWorkshopCommit:
             "baseline_track_uris": before,
             "track_uris": before[::-1],
             "sources": [1, 0],
-            "baseline_added_at": ["first", "second"],
+            "baseline_added_at": ["2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"],
             "baseline_snapshot_id": "reviewed-revision",
             "reviewed_mode": "replace",
         }
@@ -329,6 +329,7 @@ class TestWorkshopCommit:
             # One track more than a Spotify playlist can hold.
             {"baseline_track_uris": [], "track_uris": _MORE_THAN_A_PLAYLIST},
             {"baseline_track_uris": _MORE_THAN_A_PLAYLIST, "track_uris": []},
+            {"baseline_track_uris": [uri(1)], "track_uris": [uri(1)], "baseline_added_at": ["yesterday"]},
         ],
     )
     def test_malformed_body_never_calls_service(
