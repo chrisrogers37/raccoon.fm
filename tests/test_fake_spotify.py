@@ -828,9 +828,11 @@ def test_added_playlists_behave_like_seeded_ones_until_the_reset(client, store, 
     assert added.status_code == 201 and added.get_json() == [pid("mixtape"), pid("empty")]
     state = client.get(f"/_fake/playlists/{pid('mixtape')}").get_json()
     assert state["uris"] == [store.catalog[row].uri for row in (3, 1, 3)]
-    assert len(set(state["added_at"])) == 3, "copies of a song are told apart by when they were added"
     rows = client.get(f"/v1/playlists/{pid('mixtape')}/items", headers=alice).get_json()["items"]
-    assert [row["added_at"] for row in rows] == state["added_at"]
+    dates = [row["added_at"] for row in rows]
+    assert len(set(dates)) == 3, "copies of a song are told apart by when they were added"
+    assert {**state, "added_at": dates} in client.get("/_fake/playlists?dates").get_json()
+    assert state in client.get("/_fake/playlists").get_json()
     library = client.get("/v1/me/playlists?limit=50", headers=alice).get_json()["items"]
     assert [playlist["name"] for playlist in library].count("Mixtape") == 2
     violations(client)

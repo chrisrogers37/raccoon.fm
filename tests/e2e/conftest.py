@@ -70,8 +70,9 @@ class Fake:
     def playlist(self, playlist_id: str) -> dict:
         return self._get(f"playlists/{playlist_id}")
 
-    def playlists(self) -> list:
-        return self._get("playlists")
+    def playlists(self, *, dates: bool = False) -> list:
+        """Every playlist, with ``dates`` also when each row was added, which tells copies of a song apart."""
+        return self._get("playlists?dates" if dates else "playlists")
 
     def add_playlists(self, specs: list) -> list:
         """Give seeded users more playlists until the reset (Store.add_collection); their IDs, in order."""

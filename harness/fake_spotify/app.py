@@ -738,7 +738,12 @@ def _register_control(app: Flask) -> None:
 
     @app.get("/_fake/playlists")
     def playlists():
-        return jsonify([_playlist_state(p) for p in _store().playlists.values()])
+        states = [_playlist_state(p) for p in _store().playlists.values()]
+        if "dates" in request.args:
+            # Two copies of a song differ only in when they were added.
+            for state, playlist in zip(states, _store().playlists.values(), strict=True):
+                state["added_at"] = [stamp(entry.added_at) for entry in playlist.entries]
+        return jsonify(states)
 
     @app.post("/_fake/playlists")
     def add_playlists():
@@ -768,6 +773,4 @@ def _playlist_state(playlist) -> dict:
         "description": playlist.description,
         "snapshot_id": playlist.snapshot_id,
         "uris": playlist.uris,
-        # Two copies of a song differ only in when they were added.
-        "added_at": [stamp(entry.added_at) for entry in playlist.entries],
     }

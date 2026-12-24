@@ -348,7 +348,8 @@ because a fake built that way agrees with the app's mistakes.
   let in with the app its token was issued to, and `POST /_fake/reset`
   restores the seed (keeping the record of violations), forgets the calls and
   clears any armed faults. `POST /_fake/playlists` gives the seeded people more
-  playlists until that reset (`Store.add_collection` has the format).
+  playlists until that reset (`Store.add_collection` has the format), and
+  `/_fake/playlists?dates` adds when each row was added.
   State is in memory, so restarting the fake also resets it; playlists
   created since are gone.
 - **Faults** (`faults.py`). Spotify documents how it answers when it is

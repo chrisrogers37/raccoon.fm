@@ -75,7 +75,7 @@ class Journey:
     def __init__(self, fake, session, record_property):
         self.fake, self.session, self.page = fake, session, session.page
         self.record = record_property
-        self.before = {playlist["id"]: playlist for playlist in fake.playlists()}
+        self.before = self.on_spotify()
         self.reviewed = None  # (playlist ID, rows) once the listener has confirmed a change
         long = self.before[LONG]["uris"]
         self.editable = [
@@ -87,13 +87,16 @@ class Journey:
 
     # What Spotify holds
 
+    def on_spotify(self):
+        return {playlist["id"]: playlist for playlist in self.fake.playlists(dates=True)}
+
     def writes(self):
         """Requests that could change a playlist."""
         return [call for call in self.fake.calls() if "attempt_id" in call]
 
     def spotify_has(self, playlist_id, rows):
         """The playlist holds exactly these rows. A date of None is one Spotify gave when it was saved."""
-        now, was = rows_of(self.fake.playlist(playlist_id)), {date for _, date in rows_of(self.before[playlist_id])}
+        now, was = rows_of(self.on_spotify()[playlist_id]), {date for _, date in rows_of(self.before[playlist_id])}
         return len(now) == len(rows) and all(
             uri == wanted and (added not in was if date is None else added == date)
             for (uri, added), (wanted, date) in zip(now, rows)
@@ -101,7 +104,7 @@ class Journey:
 
     def check_spotify(self):
         """Nothing changed on Spotify except the reviewed playlist, if the save got that far."""
-        now = {playlist["id"]: playlist for playlist in self.fake.playlists()}
+        now = self.on_spotify()
         if now.keys() != self.before.keys():
             raise WrongTracks("a playlist was added or removed")
         for playlist_id, playlist in self.before.items():
