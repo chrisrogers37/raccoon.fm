@@ -115,6 +115,7 @@ def test_scope_binds_normalized_semantics_only():
     ({"kind": "rotate"}, "live_context", "invalid_request"),
     ({"kind": ["undo"]}, "live_context", "invalid_request"),
     ({"kind": "undo", "public": True}, "undo", "invalid_request"),
+    ({"kind": "snapshot_restore", "snapshot_id": 1}, "snapshot_restore", "invalid_request"),
     ({"kind": "privacy"}, "privacy", "invalid_request"),
     ({"kind": "privacy", "public": None}, "privacy", "invalid_request"),
     ({"kind": "privacy", "public": "true"}, "privacy", "invalid_request"),

@@ -16,7 +16,7 @@ from raccoon.services.operations.repository import OperationRepository
 from raccoon.services.shuffle_service import ShuffleService
 from raccoon.shuffle_algorithms import basic
 from raccoon.shuffle_algorithms.registry import ShuffleRegistry
-from tests.routes.live_review_helpers import serving
+from tests.routes.live_review_helpers import binding_bundle, serving
 from tests.routes.test_agent_routine_run import _dispatch
 from tests.routes.test_mcp_read_tools import call
 from tests.routes.test_mcp_writes import _token
@@ -30,6 +30,7 @@ from tests.services.operations.test_direct_worker_integration import worker_for
 from tests.services.test_agent_reorder import PLAYLIST, STAMPS, X
 from tests.services.test_agent_reorder import agent as agent
 from tests.services.test_agent_reorder import queued as queued
+from tests.workspaces import session_values
 
 SHUFFLE = "preview_playlist_shuffle"
 VISIBILITY = "preview_playlist_visibility"
@@ -346,6 +347,33 @@ def test_first_exact_confirmation_keeps_history_for_this_login_only(agent, brows
     other = agent.queued.app.test_client()
     with other.session_transaction() as state:
         assert get_history_scope(state) != scope
+
+
+def test_a_library_shuffle_can_be_taken_back_after_signing_in_again(agent, browser, worker):
+    world = agent.queued.world
+    before = list(world.uris)
+    shuffled = confirm_shuffle(browser, browser_shuffle(agent, browser)).json["operation_id"]
+    assert _dispatch(agent, shuffled).state == "succeeded" and world.uris != before
+    again = agent.queued.app.test_client()
+    with again.session_transaction() as state:
+        state.update(session_values(agent.queued.workspace, access_token=None))
+
+    def review(kind):
+        with serving(agent.queued.api):
+            return again.post(f"/api/playlist/{PLAYLIST}/live-context", json={"kind": kind})
+
+    assert review("undo").json["operation"]["error_code"] == "history_unavailable"
+    context = review("snapshot_restore").json["context"]
+    assert context["snapshot"]["saved_before"] == "shuffle"
+    assert context["action"]["desired_track_uris"] == before
+    assert context["action"]["removed_tracks"] == []
+    accepted = again.post(f"/api/snapshots/{context['snapshot']['id']}/restore", json=binding_bundle(context))
+    assert accepted.status_code == 202, accepted.json
+    assert _dispatch(agent, accepted.json["operation_id"]).state == "succeeded"
+    assert world.uris == before
+    # The restore gives this login its own history, and a snapshot that says what it was saved before.
+    assert review("undo").json["context"]["action"]["selected_index"] == 0
+    assert review("snapshot_restore").json["context"]["snapshot"]["saved_before"] == "restore"
 
 
 def test_library_late_preview_does_not_recreate_a_retired_login(agent, browser, monkeypatch):

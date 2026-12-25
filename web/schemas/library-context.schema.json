@@ -108,6 +108,10 @@
         "can_undo": {
           "type": "boolean"
         },
+        "can_restore": {
+          "type": "boolean",
+          "description": "A snapshot saved before a change can be restored. Absent without one and while the session has history."
+        },
         "shuffle_method": {
           "$ref": "#/definitions/ShuffleDefaults",
           "description": "The playlist's own method. Absent while it starts from the default."

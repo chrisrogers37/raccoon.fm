@@ -23,6 +23,7 @@ import { record } from "../../api/guards.ts";
 import { getOperationStore } from "../../operations/store.ts";
 import type { OperationStore } from "../../operations/store.ts";
 import {
+  alreadyThere,
   inspectCurrent,
   loadLibrary,
   loadReview,
@@ -320,7 +321,7 @@ export function createLibraryController(
     if (
       !r ||
       !r.review ||
-      (r.review.kind === "shuffle" && !r.review.action.order.changes_spotify) ||
+      alreadyThere(r.review) ||
       !sameActor() ||
       state.loading ||
       Date.now() < r.retryUntil
@@ -411,8 +412,9 @@ export function createLibraryController(
           (uri): uri is string => typeof uri === "string",
         );
     }
-    if (desired === null && r.review?.kind === "undo")
-      desired = [...r.review.action.desired_track_uris];
+    const reviewed = r.review?.action;
+    if (desired === null && reviewed && "desired_track_uris" in reviewed)
+      desired = [...reviewed.desired_track_uris];
     const intent: InspectionIntent =
       r.intent.kind === "privacy"
         ? { kind: "privacy", desired_public: r.intent.public }
@@ -456,13 +458,15 @@ export function createLibraryController(
     const c = state.context;
     if (!c) return;
     projectionRevision++;
+    // With history of its own the session has Undo, so the row stops offering the snapshot.
+    const change = "can_undo" in patch ? { ...patch, can_restore: false } : patch;
     update({
       context: {
         ...c,
         sections: Object.fromEntries(
           Object.entries(c.sections).map(([k, rows]) => [
             k,
-            rows.map((row) => (row.id === id ? { ...row, ...patch } : row)),
+            rows.map((row) => (row.id === id ? { ...row, ...change } : row)),
           ]),
         ) as LibraryContext["sections"],
       },

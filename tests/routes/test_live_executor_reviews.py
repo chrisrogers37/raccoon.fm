@@ -44,7 +44,7 @@ from tests.queued_operations import post_and_run, run_operation, scoped_history,
 from tests.routes.live_review_helpers import binding_bundle, history, post_context, seed_history, serving
 from tests.routes.test_live_raid_outcomes import MutableSpotify, uri
 from tests.services.operations.test_crash_recovery import Crash, expire_lease
-from tests.workspaces import new_workspace, workspace_of
+from tests.workspaces import new_workspace, saved_workspace, workspace_of
 
 DIGEST = "a" * 64
 MUTATIONS = {"raid": "raid-now", "drip": "drip-now", "raid_and_drip": "raid-and-drip"}
@@ -340,12 +340,13 @@ def test_snapshot_review_reads_the_complete_target_and_binds_its_order(workshop)
     assert context == {
         "version": 1, "kind": "snapshot_restore", "label": "Restore saved snapshot now",
         "target": {"id": "target", "name": "Fresh target"}, "schedule": None,
-        "snapshot": {"id": snapshot.id, "created_at": snapshot.created_at.isoformat()},
+        "snapshot": {"id": snapshot.id, "created_at": snapshot.created_at.isoformat(), "saved_before": None},
         "resources": [TARGET_ADDS], "steps": [], "required_bookkeeping": ["session_history"],
         "current": {"track_count": 1, "track_uris": [uri(1)]},
         "action": {
             "snapshot_id": snapshot.id, "desired_track_uris": [uri(2), uri(1), uri(2)],
             "summary": {"added_count": 2, "removed_count": 0, "order_changed": False},
+            "removed_tracks": [],
         },
     }
     assert history(workshop.client, "target") == SAVED_HISTORY
@@ -361,6 +362,123 @@ def test_snapshot_review_uses_track_order_when_occurrences_agree(workshop):
     context = workshop.client.get(api_path(f"/snapshots/{snapshot.id}/restore-context")).get_json()["context"]
     assert context["resources"] == [TARGET_ORDER]
     assert context["action"]["summary"] == {"added_count": 0, "removed_count": 0, "order_changed": True}
+
+
+def saved(workspace, uris, kind=SnapshotType.AUTO_PRE_COMMIT, *, playlist="target", operation=None):
+    return PlaylistSnapshotService.create_snapshot(
+        workspace.id, playlist, "Saved", uris, kind, "Before workshop commit", operation and operation.id,
+    )
+
+
+def previous_version(client):
+    return post_context(client, "target", {"kind": "snapshot_restore"})
+
+
+def test_previous_version_is_the_newest_automatic_snapshot_and_names_the_tracks_that_go(workshop):
+    workshop.api.playlists["target"] = [uri(3), uri(1), uri(2), uri(3)]
+    saved(workshop.workspace, [uri(9)])
+    newest = saved(workshop.workspace, [uri(1), uri(3)])
+    saved(workshop.workspace, [uri(8)], SnapshotType.MANUAL)
+    saved(workshop.workspace, [uri(7)], playlist="second")
+    saved(saved_workspace("someone-else"), [uri(6)])
+    context = previous_version(workshop.client).get_json()["context"]
+    assert context["label"] == "Restore previous saved version now"
+    assert context["snapshot"]["id"] == newest.id
+    assert context["action"]["desired_track_uris"] == [uri(1), uri(3)]
+    assert context["action"]["summary"] == {"added_count": 0, "removed_count": 2, "order_changed": True}
+    # One of the two copies stays, so only the other one goes.
+    assert [track["name"] for track in context["action"]["removed_tracks"]] == [uri(2), uri(3)]
+    assert context["action"]["removed_tracks"][0]["artists"] == ["Artist"]
+    assert_nothing_ran(workshop.api)
+
+
+@pytest.mark.parametrize("kind", [None, SnapshotType.MANUAL])
+def test_previous_version_needs_an_automatic_snapshot(workshop, kind):
+    if kind is not None:
+        saved(workshop.workspace, [uri(1)], kind)
+    response = previous_version(workshop.client)
+    assert response.status_code == 404
+    operation = response.get_json()["operation"]
+    assert (operation["kind"], operation["error_code"]) == ("snapshot_restore", "snapshot_not_found")
+    assert workshop.api.metadata_reads == []
+
+
+@pytest.mark.parametrize("operation,payload,kind,expected", [
+    ("workshop_commit", {"intent": {"action": "playlist.shuffle"}}, SnapshotType.AUTO_PRE_COMMIT, "shuffle"),
+    ("workshop_commit", {"intent": {"playlist_id": "target"}}, SnapshotType.AUTO_PRE_COMMIT, "workshop"),
+    ("workshop_commit", {"command": {"triggered_by": "agent"}}, SnapshotType.AUTO_PRE_COMMIT, "agent"),
+    ("snapshot_restore", {}, SnapshotType.AUTO_PRE_COMMIT, "restore"),
+    ("schedule_run", {"command": {"triggered_by": "scheduler"}}, SnapshotType.AUTO_PRE_SHUFFLE, "routine"),
+    ("raid_and_drip", {}, SnapshotType.AUTO_PRE_DRIP, "drip"),
+    (None, None, SnapshotType.AUTO_PRE_RAID, "collect"),
+    (None, None, SnapshotType.AUTO_PRE_COMMIT, "change"),
+])
+def test_previous_version_says_what_it_was_saved_before(workshop, operation, payload, kind, expected):
+    row = None
+    if operation:
+        row = JobExecution(
+            kind=operation, workspace_id=workshop.workspace.id, targets=["target"], payload=payload,
+            state="succeeded", status="success",
+        )
+        db.session.add(row)
+        db.session.commit()
+    saved(workshop.workspace, [uri(2)], kind, operation=row)
+    assert previous_version(workshop.client).get_json()["context"]["snapshot"]["saved_before"] == expected
+
+
+def run_routine(workshop, job_type):
+    row = routine(workshop.workspace, job_type)
+    reviewed = {"reviewed_scope": scope(routine_review(workshop.client, row.id))}
+    ran = post_and_run(workshop.client, workshop.api, api_path(f"/schedules/{row.id}/run"), json=reviewed)
+    assert ran.operation["state"] == "succeeded", ran.operation
+
+
+def test_previous_version_is_the_order_from_before_the_whole_run(workshop):
+    workshop.link.drip_enabled = True
+    before = [uri(4)]
+    workshop.api.playlists["collection"] = list(before)
+    run_routine(workshop, JobType.RAID_AND_DRIP)
+    snapshots = PlaylistSnapshotService.get_snapshots(workshop.workspace.id, "collection")
+    saved_orders = [snapshot.track_uris for snapshot in snapshots]
+    # Collect and Drip each change the collection and save it first. The newest snapshot is from between them.
+    assert len(saved_orders) == 2 and saved_orders[0] != before
+    context = post_context(workshop.client, "collection", {"kind": "snapshot_restore"}).get_json()["context"]
+    assert context["action"]["desired_track_uris"] == before == saved_orders[1]
+    assert context["snapshot"]["saved_before"] == "routine"
+
+
+def test_previous_version_offers_nothing_for_a_collection_that_was_empty_before_the_run(workshop):
+    workshop.link.drip_enabled = True
+    workshop.api.playlists["collection"] = []
+    older = saved(workshop.workspace, [uri(8)], SnapshotType.AUTO_PRE_RAID, playlist="collection")
+    run_routine(workshop, JobType.RAID_AND_DRIP)
+    # An empty playlist is not saved, so the run's only snapshot is from between Collect and Drip.
+    between, kept = PlaylistSnapshotService.get_snapshots(workshop.workspace.id, "collection")
+    assert between.track_uris and between.snapshot_type == SnapshotType.AUTO_PRE_DRIP and kept.id == older.id
+    assert post_context(workshop.client, "collection", {"kind": "snapshot_restore"}).status_code == 404
+    # Drip is the first step to change the playlist it adds to.
+    [target] = PlaylistSnapshotService.get_snapshots(workshop.workspace.id, "target", limit=1)
+    assert PlaylistSnapshotService.previous_versions(workshop.workspace.id) == {"target": target.id}
+
+    later = saved(workshop.workspace, [uri(9)], playlist="collection")
+    assert PlaylistSnapshotService.previous_versions(workshop.workspace.id)["collection"] == later.id
+
+
+def test_previous_version_passes_over_a_collect_which_leaves_its_target_as_it_is(workshop):
+    workshop.api.playlists["collection"] = [uri(4)]
+    run_routine(workshop, JobType.RAID)
+    # Collect only fills the collection, but it saves the playlist it collects for as well.
+    [copy] = PlaylistSnapshotService.get_snapshots(workshop.workspace.id, "target")
+    assert copy.track_uris == workshop.api.playlists["target"]
+    [collection] = PlaylistSnapshotService.get_snapshots(workshop.workspace.id, "collection")
+    assert PlaylistSnapshotService.previous_versions(workshop.workspace.id) == {"collection": collection.id}
+    assert previous_version(workshop.client).status_code == 404
+
+    shuffled = saved(workshop.workspace, [uri(9)], SnapshotType.AUTO_PRE_SHUFFLE)
+    shuffled.created_at = copy.created_at - timedelta(days=1)
+    db.session.commit()
+    context = previous_version(workshop.client).get_json()["context"]
+    assert (context["snapshot"]["id"], context["snapshot"]["saved_before"]) == (shuffled.id, "shuffle")
 
 
 # --- Blocking reviews -------------------------------------------------------

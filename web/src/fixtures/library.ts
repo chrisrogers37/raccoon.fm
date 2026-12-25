@@ -46,7 +46,7 @@ export function fixtureReview(id: string, intent: Intent, sample = 1): Review {
     label:
       intent.kind === "shuffle"
         ? "Shuffle now"
-        : intent.kind === "undo"
+        : intent.kind !== "privacy"
           ? "Restore previous saved version now"
           : "Change playlist visibility",
     target: { id, name: row.name },
@@ -60,7 +60,9 @@ export function fixtureReview(id: string, intent: Intent, sample = 1): Review {
         mutation_type:
           intent.kind === "privacy"
             ? ("metadata" as const)
-            : ("track_order" as const),
+            : intent.kind === "snapshot_restore"
+              ? ("track_membership" as const)
+              : ("track_order" as const),
         field: intent.kind === "privacy" ? ("public" as const) : null,
       },
     ],
@@ -68,7 +70,7 @@ export function fixtureReview(id: string, intent: Intent, sample = 1): Review {
     review_binding: {
       version: 1 as const,
       scope: "a".repeat(64),
-      before_order: intent.kind === "undo" ? "b".repeat(64) : null,
+      before_order: ["undo", "snapshot_restore"].includes(intent.kind) ? "b".repeat(64) : null,
       history: intent.kind === "undo" ? "c".repeat(64) : null,
     },
   };
@@ -104,6 +106,26 @@ export function fixtureReview(id: string, intent: Intent, sample = 1): Review {
           "spotify:track:bob",
         ],
         summary: { added_count: 0, removed_count: 0, order_changed: true },
+      },
+    };
+  if (intent.kind === "snapshot_restore")
+    return {
+      ...common,
+      kind: "snapshot_restore",
+      snapshot: { id: 17, created_at: "2025-12-24T21:14:00+00:00", saved_before: "shuffle" },
+      current: {
+        track_count: 3,
+        track_uris: [
+          "spotify:track:alice",
+          "spotify:track:bob",
+          "spotify:track:claire",
+        ],
+        loaded_at: "2026-01-01T12:00:00Z",
+      },
+      action: {
+        desired_track_uris: ["spotify:track:bob", "spotify:track:alice"],
+        removed_tracks: [{ name: "Claire’s song", artists: ["Claire", "Bob"] }],
+        summary: { added_count: 0, removed_count: 1, order_changed: true },
       },
     };
   return {
@@ -145,6 +167,8 @@ export function createLibraryFixtures(scenario: string) {
     signed = true,
     nextId = 101;
   const previews = new Map<string, { id: string; key: string; intent: Intent }>();
+  // The playlist whose snapshot the last review chose.
+  let restoring = "";
   const receipts = new Map<
     string,
     { fingerprint: string; operation: Operation; intent: Intent; polls: number }
@@ -292,11 +316,13 @@ export function createLibraryFixtures(scenario: string) {
       if (review.kind === "shuffle") {
         previews.set(review.action.order.preview_ref!, { id, key: review.action.order.request_key!, intent });
       }
+      if (review.kind === "snapshot_restore") restoring = id;
       return json({ success: true, context: review });
     }
     const command = /^\/api\/(shuffle|undo)\/([^/]+)$/u.exec(path),
-      privacy = /^\/api\/playlist\/([^/]+)\/toggle-visibility$/u.exec(path);
-    if ((command || privacy) && method === "POST") {
+      privacy = /^\/api\/playlist\/([^/]+)\/toggle-visibility$/u.exec(path),
+      restore = path === "/api/snapshots/17/restore" && !!restoring;
+    if ((command || privacy || restore) && method === "POST") {
       if (new Headers(init?.headers).get("X-CSRFToken") !== signedIn.csrf_token)
         return json(fail("Missing CSRF token."), 400);
       writes++;
@@ -313,8 +339,8 @@ export function createLibraryFixtures(scenario: string) {
         );
       if (scenario === "library-queue-failure")
         return json(fail("Queue admission was refused."), 503);
-      const id = decodeURIComponent(command?.[2] ?? privacy![1]!),
-        kind = command?.[1] ?? "privacy";
+      const id = decodeURIComponent(command?.[2] ?? privacy?.[1] ?? restoring),
+        kind = command?.[1] ?? (restore ? "snapshot_restore" : "privacy");
       const fields =
         init?.body instanceof FormData
           ? fieldsOf(init.body)
@@ -326,7 +352,7 @@ export function createLibraryFixtures(scenario: string) {
           (!preview || preview.id !== id || fields.confirmed !== true || preview.key !== key))
         return json(fail("Review the playlist again."), 409);
       const intent: Intent = kind === "privacy" ? { kind: "privacy", public: fields.public === true }
-        : kind === "undo" ? { kind: "undo" }
+        : kind === "undo" || kind === "snapshot_restore" ? { kind }
         : legacy ? { kind: "shuffle", form: { algorithm: String(fields.algorithm) } }
         : preview!.intent;
       if (!key) return json(fail("Missing request key."), 400);

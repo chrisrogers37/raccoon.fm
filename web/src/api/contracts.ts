@@ -373,6 +373,8 @@ export interface LibraryRow extends PlaylistSummary {
   pinned: boolean;
   hidden: boolean;
   can_undo: boolean;
+  /** A snapshot saved before a change can be restored. Absent without one and while the session has history. */
+  can_restore?: boolean;
   /** The playlist's own method. Absent while it starts from the default. */
   shuffle_method?: ShuffleDefaults;
 }

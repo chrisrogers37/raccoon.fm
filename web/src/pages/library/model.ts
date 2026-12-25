@@ -14,6 +14,18 @@ export const sectionNames: Record<Section, string> = {
   playlists: "All playlists",
   hidden: "Hidden",
 };
+const savedBeforeWords: Record<string, string> = {
+  shuffle: "a shuffle",
+  workshop: "a save in the Workshop",
+  agent: "a change by a connected agent",
+  routine: "a routine ran",
+  collect: "Collect ran",
+  drip: "Drip ran",
+  restore: "an earlier version was restored",
+};
+/** What an automatic snapshot was saved before. The server can know a reason that this page does not. */
+export const savedBefore = (reason: string) =>
+  savedBeforeWords[reason] ?? "a change in raccoon.fm";
 export interface ShuffleDraft {
   algorithm: string;
   values: Record<string, Record<string, string>>;

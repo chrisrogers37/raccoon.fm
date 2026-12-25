@@ -13,6 +13,7 @@ import {
   moveRow,
   orderedIds,
   greeting,
+  savedBefore,
 } from "../src/pages/library/model.ts";
 const settings = JSON.parse(
   await readFile(
@@ -252,5 +253,14 @@ test("Library scenario corpus satisfies the unchanged generated schema without d
     }),
     true,
     JSON.stringify(validate.errors),
+  );
+});
+test("a saved version says what it was saved before, also for a reason this page does not know", () => {
+  assert.deepEqual(
+    ["shuffle", "workshop", "agent", "routine", "collect", "drip", "restore", "change", "later"].map(savedBefore),
+    [
+      "a shuffle", "a save in the Workshop", "a change by a connected agent", "a routine ran", "Collect ran",
+      "Drip ran", "an earlier version was restored", "a change in raccoon.fm", "a change in raccoon.fm",
+    ],
   );
 });

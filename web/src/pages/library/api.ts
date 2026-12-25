@@ -8,6 +8,8 @@ import type { ShuffleForm } from "./model.ts";
 export type Intent =
   | { kind: "shuffle"; form: ShuffleForm }
   | { kind: "undo" }
+  /** The way back without session history. The server chooses the snapshot when the review opens. */
+  | { kind: "snapshot_restore" }
   | { kind: "privacy"; public: boolean };
 export interface Binding {
   version: 1;
@@ -44,6 +46,16 @@ interface ShuffleOrder {
   request_key?: string;
   expires_at?: string;
 }
+interface TracksNow {
+  track_count: number;
+  track_uris: string[];
+  loaded_at: string;
+}
+export interface OrderSummary {
+  added_count: number;
+  removed_count: number;
+  order_changed: boolean;
+}
 
 function validOrder(value: unknown, total: number): value is ShuffleOrder {
   if (!record(value) || total < 1 || total > 10000 || value.track_count !== total ||
@@ -78,20 +90,23 @@ export type Review = ReviewBase &
       }
     | {
         kind: "undo";
-        current: {
-          track_count: number;
-          track_uris: string[];
-          loaded_at: string;
-        };
+        current: TracksNow;
         action: {
           current_index: number;
           selected_index: number;
           desired_track_uris: string[];
-          summary: {
-            added_count: number;
-            removed_count: number;
-            order_changed: boolean;
-          };
+          summary: OrderSummary;
+        };
+      }
+    | {
+        kind: "snapshot_restore";
+        snapshot: { id: number; created_at: string; saved_before: string };
+        current: TracksNow;
+        action: {
+          desired_track_uris: string[];
+          /** One entry for each row that goes. Another copy of the same track can stay. */
+          removed_tracks: { name: string; artists: string[] }[];
+          summary: OrderSummary;
         };
       }
     | {
@@ -100,8 +115,28 @@ export type Review = ReviewBase &
         action: { public: boolean };
       }
   );
+/** Whether the playlist already has the reviewed order, so there is nothing to run. */
+export function alreadyThere(review: Review): boolean {
+  if (review.kind === "shuffle") return !review.action.order.changes_spotify;
+  if (review.kind !== "snapshot_restore") return false;
+  const { added_count, removed_count, order_changed } = review.action.summary;
+  return !added_count && !removed_count && !order_changed;
+}
 const strings = (v: unknown): v is string[] =>
   Array.isArray(v) && v.every((x) => typeof x === "string");
+const savedVersion = (snapshot: unknown, action: Record<string, unknown>) =>
+  record(snapshot) &&
+  count(snapshot.id) &&
+  typeof snapshot.saved_before === "string" &&
+  typeof snapshot.created_at === "string" &&
+  Number.isFinite(Date.parse(snapshot.created_at)) &&
+  record(action.summary) &&
+  Array.isArray(action.removed_tracks) &&
+  action.removed_tracks.length === action.summary.removed_count &&
+  action.removed_tracks.every(
+    (track) =>
+      record(track) && typeof track.name === "string" && strings(track.artists),
+  );
 export async function loadLibrary(
   api: ApiClient,
   refresh = false,
@@ -226,22 +261,28 @@ export function assertReview(
       throw new ProtocolError(
         "The visibility review does not match this action.",
       );
-  } else if (
-    !count(current.track_count) ||
-    !strings(current.track_uris) ||
-    current.track_count !== current.track_uris.length ||
-    !count(action.current_index) ||
-    Number(action.current_index) < 1 ||
-    action.selected_index !== Number(action.current_index) - 1 ||
-    !strings(action.desired_track_uris) ||
-    !record(action.summary) ||
-    !count(action.summary.added_count) ||
-    !count(action.summary.removed_count) ||
-    typeof action.summary.order_changed !== "boolean" ||
-    !digest(value.review_binding.before_order) ||
-    !digest(value.review_binding.history)
-  )
-    throw new ProtocolError("The saved-version review is incomplete.");
+  } else {
+    const selected =
+      intent.kind === "undo"
+        ? count(action.current_index) &&
+          action.current_index >= 1 &&
+          action.selected_index === action.current_index - 1 &&
+          digest(value.review_binding.history)
+        : savedVersion(value.snapshot, action);
+    if (
+      !selected ||
+      !count(current.track_count) ||
+      !strings(current.track_uris) ||
+      current.track_count !== current.track_uris.length ||
+      !strings(action.desired_track_uris) ||
+      !record(action.summary) ||
+      !count(action.summary.added_count) ||
+      !count(action.summary.removed_count) ||
+      typeof action.summary.order_changed !== "boolean" ||
+      !digest(value.review_binding.before_order)
+    )
+      throw new ProtocolError("The saved-version review is incomplete.");
+  }
 }
 export async function loadReview(
   api: ApiClient,
@@ -289,6 +330,17 @@ export function libraryAdmission(
       path: `/api/playlist/${target}/toggle-visibility`,
       body: { encoding: "json", value: { public: intent.public, ...binding } },
     };
+  const reviewed_before_order = review.review_binding.before_order!;
+  if (intent.kind === "snapshot_restore") {
+    if (review.kind !== "snapshot_restore")
+      throw new ProtocolError("This restore needs a fresh review.");
+    return {
+      ...base,
+      expected: { kind: "snapshot_restore", target: id },
+      path: `/api/snapshots/${review.snapshot.id}/restore`,
+      body: { encoding: "json", value: { ...binding, reviewed_before_order } },
+    };
+  }
   return {
     ...base,
     expected: { kind: "undo", target: id },
@@ -297,7 +349,7 @@ export function libraryAdmission(
       encoding: "form",
       value: {
         ...binding,
-        reviewed_before_order: review.review_binding.before_order!,
+        reviewed_before_order,
         reviewed_history: review.review_binding.history!,
       },
     },

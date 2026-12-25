@@ -177,7 +177,10 @@ labelled **Playlist actions** disclosure. No action appears only on hover.
 Playlist actions holds the live Spotify actions: **Shuffle now** with the current
 method in a quiet Change disclosure, **Restore previous saved version now** when
 session history permits, and **Make private now**/**Make public now**, each
-opening the shared live-action review first. **Organize** holds app preferences
+opening the shared live-action review first. While the session has no history for
+a playlist, for example after signing in again, the same action restores its
+snapshot from before the last saved change. That review says when it was saved and
+before what, and names every track that would go. **Organize** holds app preferences
 that save immediately, as its note says: Favorite/Unfavorite, Hide/Show, Reset
 preferences, and within Favorites and All playlists **Move up**, **Move down**
 and **Move to position** (1…N), the keyboard and touch alternative to dragging.

@@ -177,6 +177,54 @@ def test_undo_review_refuses_history_changed_by_another_tab_in_the_same_session(
         visit.close()
 
 
+def test_signing_in_again_still_offers_the_order_from_before_the_last_change(alice, fake, direct_browser):
+    added = alice.ok("get", f"/workshop/{OTHER}")["tracks"][0]
+    saved = fake.uris(TARGET)
+    before = [*saved, added["uri"]]
+    # Another login saves in the Workshop, so this browser never has history for it.
+    alice.write(f"/workshop/{TARGET}/commit", json={"baseline_track_uris": saved, "track_uris": before})
+    visit = Visit(direct_browser, "desktop")
+    page = visit.page
+    page.set_viewport_size({"width": 360, "height": 800})
+    card = page.locator(f'.sh-library-row[data-playlist-id="{TARGET}"]')
+    restore = card.get_by_role("button", name="Restore previous saved version now", exact=True)
+    try:
+        visit.log_in()
+        _open_more(card)
+        _open_review(page, restore)
+        expect(_panel(page)).to_contain_text("before a save in the Workshop.")
+        expect(_panel(page).get_by_role("list", name="Tracks taken out")).to_contain_text(added["name"])
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        _panel(page).get_by_role("button", name="Cancel", exact=True).click()
+        expect(restore).to_be_focused()
+        _run_accepted(page, _open_review(page, _shuffle(_choose_shuffle(page, TARGET))),
+                      api_path(f"/shuffle/{TARGET}"), alice)
+        _close_result(page)
+        shuffled = fake.uris(TARGET)
+        assert shuffled != before
+        # The chosen shuffle method is not saved, so the page asks before it is left.
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.goto(f"{APP}/settings", wait_until="networkidle")
+        page.get_by_role("button", name="Log out", exact=True).click()
+        page.wait_for_url(f"{APP}/")
+        # The start page fetches the app after its load event, and leaving earlier would abort that request.
+        page.wait_for_load_state("networkidle")
+        visit.log_in()
+        _open_more(card)
+        run = _open_review(page, restore)
+        expect(_panel(page)).to_contain_text("before a shuffle.")
+        assert fake.uris(TARGET) == shuffled
+        snapshot_id = alice.ok("get", f"/playlist/{TARGET}/snapshots")["snapshots"][0]["id"]
+        _run_accepted(page, run, api_path(f"/snapshots/{snapshot_id}/restore"), alice)
+        assert fake.uris(TARGET) == before
+        _close_result(page)
+        _open_review(page, restore)
+        expect(_panel(page)).to_contain_text("Restore saved version 1 from version 2.")
+        assert visit.problems == []
+    finally:
+        visit.close()
+
+
 def test_privacy_review_runs_a_verified_noop_and_inspection_does_not_invent_admission(alice, fake, direct_browser):
     toggle = APP + api_path(f"/playlist/{TARGET}/toggle-visibility")
     visit = Visit(direct_browser, "desktop")

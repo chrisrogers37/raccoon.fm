@@ -6,6 +6,7 @@ import type { LibraryRow } from "../../api/contracts";
 import { Artwork } from "../../components/Artwork";
 import { Button, Field, Input, Select } from "../../components/ui/controls";
 import type { LibraryController } from "./controller";
+import type { Intent } from "./api";
 import { sectionNames, showsStart, validateShuffle } from "./model";
 import type { Section } from "./model";
 import { useLibrary, useClock, escapeDisclosure } from "./hooks";
@@ -82,7 +83,7 @@ export function PlaylistRow({
   organizing: boolean;
   begin: (
     id: string,
-    kind: "shuffle" | "undo" | "privacy",
+    kind: Intent["kind"],
     trigger: HTMLElement,
   ) => void;
   toggle: (id: string, flag: "pinned" | "hidden", trigger: HTMLElement) => void;
@@ -313,11 +314,17 @@ export function PlaylistRow({
               </Button>
             </form>
           </details>
-          {row.can_undo && (
+          {(row.can_undo || row.can_restore) && (
             <Button
               variant="secondary"
               aria-disabled={s.loading || c.blocked(row.id)}
-              onClick={(e) => begin(row.id, "undo", e.currentTarget)}
+              onClick={(e) =>
+                begin(
+                  row.id,
+                  row.can_undo ? "undo" : "snapshot_restore",
+                  e.currentTarget,
+                )
+              }
             >
               Restore previous saved version now
             </Button>

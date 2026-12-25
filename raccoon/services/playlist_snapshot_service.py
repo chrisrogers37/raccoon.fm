@@ -9,11 +9,11 @@ restore them later.
 import logging
 from typing import List, Optional
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, case, func, not_, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from raccoon.enums import SnapshotType  # noqa: F401
-from raccoon.models.db import PlaylistSnapshot, db
+from raccoon.models.db import JobExecution, PlaylistSnapshot, db
 from raccoon.services.base import commit_failure, get_owned_entity, safe_commit
 from raccoon.services.storage_limits import check_storage_growth, lock_storage_inventory
 from raccoon.spotify.dispatch_guard import check_spotify_under_lock
@@ -168,6 +168,36 @@ class PlaylistSnapshotService:
         return PlaylistSnapshot.query.filter_by(
             workspace_id=workspace_id, playlist_id=playlist_id,
         ).order_by(PlaylistSnapshot.created_at.desc(), PlaylistSnapshot.id.desc())
+
+    @staticmethod
+    def previous_versions(workspace_id: int) -> dict[str, int]:
+        """Each playlist's snapshot from before its newest saved change. One query, which reads no track list.
+
+        A routine saves one before each of its steps. Its first shows the playlist as it was before the whole run.
+        Collect also saves the playlist it collects for, and changes only the collection. It saves no empty
+        collection: Drip's snapshot is then from between the two, and nothing shows the collection before the run.
+        """
+        saved = PlaylistSnapshot
+        run_target = JobExecution.payload["command"]["playlist_id"].as_string() == saved.playlist_id
+        # Collect leaves this receipt when it changes the collection, whether or not it saved anything.
+        collected = JobExecution.journal["runtime"]["local_steps"]["routine.raid.snapshots.v1"].as_string().is_not(None)
+        rows = db.session.execute(select(
+            saved.playlist_id, saved.id, saved.job_execution_id,
+            case((saved.snapshot_type == SnapshotType.AUTO_PRE_RAID, run_target)),
+            case((saved.snapshot_type == SnapshotType.AUTO_PRE_DRIP, and_(not_(run_target), collected))),
+        ).outerjoin(JobExecution, JobExecution.id == saved.job_execution_id).where(
+            saved.workspace_id == workspace_id, saved.snapshot_type != SnapshotType.MANUAL,
+        ).order_by(saved.created_at, saved.id))
+        runs, versions = {}, {}
+        for playlist_id, snapshot_id, run, unchanged, between in rows:
+            if unchanged or run is not None and runs.get(playlist_id) == run:
+                continue
+            runs[playlist_id] = run
+            if between:
+                versions.pop(playlist_id, None)
+            else:
+                versions[playlist_id] = snapshot_id
+        return versions
 
     @staticmethod
     def get_snapshot(

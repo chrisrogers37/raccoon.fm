@@ -9,6 +9,7 @@ import { useTasks, Workspace } from "../../components/tasks/TaskPanel";
 import { useNavigationBlocker } from "../../navigation/NavigationGuard";
 import { getLibraryController } from "./controller";
 import type { LibraryController } from "./controller";
+import type { Intent } from "./api";
 import {
   findRow,
   greeting,
@@ -103,7 +104,7 @@ export function LibraryPage({
   }
   function begin(
     id: string,
-    kind: "shuffle" | "undo" | "privacy",
+    kind: Intent["kind"],
     trigger: HTMLElement,
   ) {
     setLocalError("");
