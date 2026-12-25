@@ -110,8 +110,8 @@ def test_account_browser_lifecycle_and_expired_google_return(app, monkeypatch, c
     response = first.post("/api/account/close")
     assert response.status_code == 200
     assert response.json == {
-        "success": True, "state": "closing", "paused": True, "connected": False, "reconnect_ready": False,
-        "requested_at": now.isoformat(), "settled_at": None, "purge_at": None,
+        "success": True, "state": "closing", "paused": True, "connected": False, "broken": False,
+        "reconnect_ready": False, "requested_at": now.isoformat(), "settled_at": None, "purge_at": None,
     }
     assert stale.get("/api/account/status").status_code == 401
     assert first.get("/spotify/connect").location == "/"
@@ -146,7 +146,7 @@ def test_account_status_keeps_workspace_pause_independent_of_account_closure(app
         sess.update(values)
     assert browser.get("/api/account/status").json == {
         "workspace_id": values["workspace_id"], "user_id": str(values["user_id"]),
-        "success": True, "state": "active", "paused": True, "connected": True, "reconnect_ready": True,
+        "success": True, "state": "active", "paused": True, "connected": True, "broken": False, "reconnect_ready": True,
         "requested_at": None, "settled_at": None, "purge_at": None,
     }
 
