@@ -91,7 +91,7 @@ def _prepare(runtime, config):
             "tracks_added": len(requested),
             "tracks_total": len(desired[target]["track_uris"]),
             "removed_count": len(removed),
-            "message": f"Unarchived {len(requested)} tracks",
+            "message": f"Unarchived {len(requested)} song{'' if len(requested) == 1 else 's'}",
             "error_code": None,
             "retryable": False,
         },

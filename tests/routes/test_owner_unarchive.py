@@ -3,6 +3,7 @@
 import json
 import sys
 from copy import deepcopy
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -179,6 +180,32 @@ def test_browser_confirmation_binds_key_scope_and_matches_mcp_review(archive):
     assert result["status"] == "complete"
     assert JobExecution.query.count() == 1 and len(case.world.writes) == 2
     assert case.web.post(path + "preview", json=args).status_code == 409
+
+
+@pytest.mark.parametrize("resource", ["target", "archive"])
+@pytest.mark.parametrize(("state", "code", "message"), [
+    ("queued", "playlist_busy", "An operation is using one of these playlists. Try again shortly."),
+    ("needs_attention", "check_playlist",
+     "One of these playlists needs a review. In Workshop, open it, then open Tools and select Review playlist hold."),
+])
+def test_the_browser_review_says_which_refusal_can_be_acted_on(archive, resource, state, code, message):
+    case = archive
+    db.session.add(JobExecution(workspace_id=case.workspace.id, kind="shuffle", targets=[resource], state=state,
+                                status=state, started_at=datetime.now(timezone.utc)))
+    db.session.commit()
+    answer = case.web.post("/api/playlist/target/pair/unarchive/preview", json={
+        "archive_playlist_id": "archive", "expected_total": 3, "positions": [1], "track_uris": [uri(6)],
+    })
+    assert (answer.status_code, answer.json["error_code"], answer.json["message"]) == (409, code, message)
+    assert answer.json["retryable"] is (code == "playlist_busy")
+
+
+def test_any_other_refused_browser_review_asks_to_refresh_both_playlists(archive):
+    answer = archive.web.post("/api/playlist/target/pair/unarchive/preview", json={
+        "archive_playlist_id": "archive", "expected_total": 4, "positions": [1], "track_uris": [uri(6)],
+    })
+    assert (answer.status_code, answer.json["error_code"]) == (409, "conflict")
+    assert answer.json["message"] == "Cannot verify this archive selection. Refresh both playlists and try again."
 
 
 def test_cli_archive_list_selection_and_confirmed_return(archive, monkeypatch, capsys):

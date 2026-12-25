@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 from flask import jsonify, request, session
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from raccoon.error_handlers import json_error_response
 from raccoon.routes import json_error
 from raccoon.routes.proof_scope import spotify_grant_scope
 from raccoon.routes.queue import AdmissionRejected, enqueue_command
@@ -26,6 +27,12 @@ from raccoon.spotify.api import MAX_PLAYLIST_TRACKS
 
 _REVIEWS = "archive_return_reviews"
 _CHANGED = "The archive return changed or expired. Refresh the archive and review it again."
+# A return changes two playlists, so these say "one of these", never "this playlist".
+_BLOCKED = {
+    "playlist_busy": "An operation is using one of these playlists. Try again shortly.",
+    "check_playlist": "One of these playlists needs a review. In Workshop, open it, then open Tools and select "
+                      "Review playlist hold.",
+}
 
 
 class Review(BaseModel):
@@ -57,7 +64,10 @@ def review(playlist_id, body, workspace, api):
         return json_error(_CHANGED, 409)
     try:
         command, summary = unarchive.browser_review(BrowserRead(workspace.id), api, workspace, playlist_id, body)
-    except (ToolError, ReorderRejected, PlaylistAccessError, PlaylistNotFoundError, IncompletePlaylistRead):
+    except (ToolError, ReorderRejected, PlaylistAccessError, PlaylistNotFoundError, IncompletePlaylistRead) as error:
+        code = getattr(error, "code", None)
+        if code in _BLOCKED:
+            return json_error_response(_BLOCKED[code], 409, error_code=code, retryable=error.retryable)
         return json_error("Cannot verify this archive selection. Refresh both playlists and try again.", 409)
     ref, key, now = secrets.token_hex(32), secrets.token_hex(32), int(time.time())
     pending = {k: v for k, v in session.get(_REVIEWS, {}).items() if v["expires"] > now and v["login"] == login}
