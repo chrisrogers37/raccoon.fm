@@ -110,6 +110,8 @@ export interface SessionFeatures {
   agent_connections?: boolean;
   /** The public MCP endpoint; null where no public origin is configured. Never holds a credential. */
   mcp_url: string | null;
+  /** Whether this person can talk to the raccoon. Older API versions omit it. */
+  chat?: boolean;
 }
 export interface SignedOutSession extends SuccessEnvelope {
   signed_in: false;
