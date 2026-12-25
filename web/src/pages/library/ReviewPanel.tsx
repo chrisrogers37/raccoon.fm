@@ -96,6 +96,12 @@ function SavedVersion({
         </p>
       ) : (
         <>
+          {snapshot.unsaved_change_since && (
+            <p>
+              raccoon.fm has changed this playlist since then without saving a
+              version.
+            </p>
+          )}
           <Summary value={action.summary} />
           {leaving.length > 0 && (
             <>

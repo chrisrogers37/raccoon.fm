@@ -15,6 +15,7 @@ import {
   savedOptions,
   saveSettings,
   settingsProblem,
+  storageHelp,
   validateDraft,
 } from "./model";
 import type { FieldErrors, SettingsDraft, SettingsProblem } from "./model";
@@ -381,6 +382,7 @@ export function SettingsPage() {
                     />
                   )}
                 </Field>
+                <p className="sh-field-help">{storageHelp}</p>
               </section>
               <section
                 className="sh-settings-section"

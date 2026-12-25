@@ -92,7 +92,8 @@ test("a restore review names every track that goes and binds the snapshot it was
     ...review,
     kind: "snapshot_restore",
     review_binding: { ...review.review_binding, before_order: digest },
-    snapshot: { id: 17, created_at: "2025-12-24T21:14:00+00:00", saved_before: "routine" },
+    snapshot: { id: 17, created_at: "2025-12-24T21:14:00+00:00", saved_before: "routine",
+      unsaved_change_since: true },
     current: { track_count: 2, track_uris: ["one", "two"], loaded_at: "2026-01-01T00:00:00Z" },
     action: {
       desired_track_uris: ["one"],
@@ -108,6 +109,7 @@ test("a restore review names every track that goes and binds the snapshot it was
   for (const bad of [
     { ...saved, snapshot: null },
     { ...saved, snapshot: { ...saved.snapshot, saved_before: null } },
+    { ...saved, snapshot: { ...saved.snapshot, unsaved_change_since: undefined } },
     { ...saved, snapshot: { ...saved.snapshot, created_at: "yesterday" } },
     { ...saved, action: { ...saved.action, removed_tracks: [] } },
     { ...saved, action: { ...saved.action, removed_tracks: [{ name: "Two" }] } },

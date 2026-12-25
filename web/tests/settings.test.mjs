@@ -12,6 +12,7 @@ import {
   loadSettings,
   saveSettings,
   maxSnapshotLimit,
+  storageHelp,
 } from "../src/pages/settings/model.ts";
 const context = JSON.parse(
   await readFile(
@@ -82,6 +83,13 @@ test("The snapshot limit cap is the SnapshotLimit maximum in the generated schem
       name,
     );
   }
+});
+test("Settings names both totals of the workspace and what happens there", () => {
+  assert.equal(
+    storageHelp,
+    "In total, you can store up to 200 snapshots, and snapshots or saved drafts for up to 50 playlists. " +
+      "At either limit, a playlist can still change without a new snapshot. To make room, delete snapshots in Workshop, or everything saved for one playlist to add another.",
+  );
 });
 test("Settings GET and POST consume the same complete context and save is ordinary HTTP200 with CSRF", async () => {
   const calls = [];

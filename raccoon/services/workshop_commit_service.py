@@ -20,7 +20,6 @@ from raccoon.services.playlist_lock import playlist_lock
 from raccoon.services.playlist_service import PlaylistAccessError, PlaylistService
 from raccoon.services.playlist_snapshot_service import PlaylistSnapshotService
 from raccoon.services.state_service import StateService
-from raccoon.services.storage_limits import StorageLimitReached
 from raccoon.services.track_lock_service import TrackLockService
 from raccoon.services.workshop_save_plan import (
     READ_PAGE_SIZE,
@@ -462,12 +461,13 @@ class WorkshopCommitService:
             membership_uris=prepared.get("membership_uris"), position=prepared.get("insertion_position"),
         )
         if snapshot is not None:
+            from raccoon.services.operations.bookkeeping import with_missing_snapshot
+
             result = replace(result, extra={**result.extra, "bookkeeping": {
                 **result.extra.get("bookkeeping", {}), "snapshot": snapshot["status"],
             }})
-            if snapshot["status"] == "failed" and result.target_status == "saved":
-                message = f"{result.message} No snapshot of the previous order was stored. {snapshot.get('reason', '')}"
-                result = replace(result, message=message.rstrip())
+            if result.target_status == "saved":
+                result = replace(result, message=with_missing_snapshot(result.message, snapshot))
         return result
 
     def _fresh_read(self, playlist_id, workspace):
@@ -853,18 +853,12 @@ class WorkshopCommitService:
 
         def record(session):
             bookkeeping = OperationBookkeeping(session, execution.workspace.id, execution.lease.operation_id)
-            failure = {"status": "failed", "value": None}
 
             def effect():
-                try:
-                    value = callback(bookkeeping)
-                except StorageLimitReached as error:
-                    # Written for the account's owner. Any other error stays in the log.
-                    failure["reason"] = str(error)
-                    raise
+                value = callback(bookkeeping)
                 return {"status": "skipped" if value is None else "completed", "value": value}
 
-            return bookkeeping.optional(effect, fallback=failure)
+            return bookkeeping.optional(effect, fallback={"status": "failed", "value": None})
 
         return execution.local_step(f"workshop.{name}.v1", record)
 

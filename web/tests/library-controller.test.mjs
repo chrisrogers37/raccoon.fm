@@ -43,7 +43,8 @@ const restoreReview = {
   ],
   required_bookkeeping: ["session_history"],
   review_binding: { version: 1, scope: "a".repeat(64), before_order: "c".repeat(64), history: null },
-  snapshot: { id: 17, created_at: "2025-12-24T21:14:00+00:00", saved_before: "shuffle" },
+  snapshot: { id: 17, created_at: "2025-12-24T21:14:00+00:00", saved_before: "shuffle",
+    unsaved_change_since: false },
   current: { track_count: 3, track_uris: ["one", "two", "three"], loaded_at: "2026-01-01T00:00:00Z" },
   action: {
     desired_track_uris: ["two", "one"],
