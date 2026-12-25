@@ -1,5 +1,10 @@
-import type { Algorithm } from "../../../api/contracts.ts";
-import type { Occurrence } from "../core/types.ts";
+import type {
+  Algorithm,
+  ShuffleParams,
+  WorkshopContext,
+} from "../../../api/contracts.ts";
+import { sameOption, startingAlgorithm } from "../../library/model.ts";
+import type { DeepReadonly, Occurrence } from "../core/types.ts";
 import type { ExternalIntent, Snapshot, TrackLock } from "./types.ts";
 
 export const pinSnapshotRequiredMessage =
@@ -53,15 +58,66 @@ export function pinTierChangeNeedsCompleteDates(
     pinSnapshotRequirements(baseline).unknownDateUris.has(lock.track_uri);
 }
 
+/** A saved option wins over the method's own default. */
 export function parameterDefaults(
   algorithm: Algorithm,
+  saved: ShuffleParams = {},
 ): Record<string, string> {
   return Object.fromEntries(
     Object.entries(algorithm.parameters).map(([key, p]) => [
       key,
-      String(p.default),
+      String(saved[key as keyof ShuffleParams] ?? p.default),
     ]),
   );
+}
+type Starting = DeepReadonly<
+  Pick<WorkshopContext, "algorithms" | "shuffle_method" | "shuffle_defaults">
+>;
+/** What the tool starts from: the playlist's own method, then the user's default. */
+const starts = (context: Starting) => [
+  context.shuffle_method,
+  context.shuffle_defaults,
+];
+export function startingValues(
+  context: Starting,
+  algorithm: Algorithm,
+): Record<string, string> {
+  return parameterDefaults(
+    algorithm,
+    starts(context).find((start) => start?.algorithm === algorithm.class_name)
+      ?.params,
+  );
+}
+export function startingShuffle(
+  context: Starting,
+): { selected: string; values: Record<string, string> } | undefined {
+  const algorithm =
+    startingAlgorithm(context.algorithms, starts(context)) ??
+    context.algorithms[0];
+  return (
+    algorithm && {
+      selected: algorithm.class_name,
+      values: startingValues(context, algorithm as Algorithm),
+    }
+  );
+}
+/**
+ * Whether the controls show exactly what this playlist has saved. A doubted
+ * method counts as not saved until the next answer brings a new one.
+ */
+export function showsSaved(
+  context: Starting,
+  selected: string,
+  values: Readonly<Record<string, string>>,
+  doubted?: Starting["shuffle_method"],
+): boolean {
+  const saved = context.shuffle_method,
+    algorithm = context.algorithms.find((a) => a.class_name === selected);
+  if (!saved || saved === doubted || !algorithm || saved.algorithm !== selected)
+    return false;
+  return Object.entries(
+    parameterDefaults(algorithm as Algorithm, saved.params),
+  ).every(([key, value]) => sameOption(values[key], value));
 }
 export function parameterErrors(
   algorithm: Algorithm,

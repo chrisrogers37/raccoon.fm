@@ -43,6 +43,7 @@ import {
   shuffleMethod,
 } from "./model.ts";
 import type { ShuffleDraft } from "./model.ts";
+import { noteShuffleMethod, onShuffleMethod } from "./shuffle-methods.ts";
 export function retiredShuffle(receipt: Receipt) {
   return receipt.intent.kind === "shuffle" && receipt.status === "unknown" &&
     receipt.rejection?.error_code === "shuffle_scope_changed";
@@ -574,33 +575,44 @@ export function createLibraryController(
     const method = shuffleMethod(draft, row, c.algorithms);
     return writePreference(async () => {
       await preference(api, methodPath(id), method, "PUT");
-      patchPlaylist(id, { shuffle_method: method });
+      noteShuffleMethod(api, actor, id, method);
       update({ notice: `Saved the shuffle method for ${row.name}.` });
     });
   }
   /** Return a playlist and its controls to the user's default. */
   async function forget(id: string) {
     const c = state.context,
-      row = c && findRow(c.sections, id);
-    if (!c || !row) return false;
+      row = c && findRow(c.sections, id),
+      draft = state.drafts.get(id);
+    if (!c || !row || !draft) return false;
     return writePreference(async () => {
       await preference(api, methodPath(id), undefined, "DELETE");
-      const none = { shuffle_method: { algorithm: null, params: {} } };
-      patchPlaylist(id, none);
-      update({
-        drafts: new Map(state.drafts).set(
-          id,
-          createShuffleDraft(
-            { ...row, ...none },
-            c.algorithms,
-            c.shuffle_defaults,
-            state.drafts.get(id)!.revision + 1,
+      const none = { algorithm: null, params: {} };
+      noteShuffleMethod(api, actor, id, none);
+      // Controls changed in the meantime stay as they are.
+      if (state.drafts.get(id) === draft)
+        update({
+          drafts: new Map(state.drafts).set(
+            id,
+            createShuffleDraft(
+              { ...row, shuffle_method: none },
+              c.algorithms,
+              c.shuffle_defaults,
+              draft.revision + 1,
+            ),
           ),
-        ),
-        notice: `${row.name} is back to your default.`,
-      });
+        });
+      update({ notice: `${row.name} is back to your default.` });
     });
   }
+  // A saved method reaches every row, and controls nobody has changed. During
+  // the Library's own save the controls may already show the next change.
+  onShuffleMethod(api, actor, (id, method) => {
+    const before = state.context;
+    patchPlaylist(id, { shuffle_method: method });
+    if (state.context && !state.preferenceBusy)
+      update({ drafts: refreshDrafts(state.drafts, before, state.context) });
+  });
   async function saveOrder() {
     if (savingOrder) return savingOrder;
     savingOrder = (async () => {

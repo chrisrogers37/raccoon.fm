@@ -1,8 +1,9 @@
+import { useRef } from "react";
 import { Button, Field, Input, Select } from "../../../components/ui/controls";
 import { useTasks } from "../../../components/tasks/TaskPanel";
 import type { WorkshopToolContext } from "../workspace";
 import { ToolFeedback, useRetry, useTools } from "./hooks";
-import { parameterErrors } from "./model";
+import { parameterErrors, showsSaved } from "./model";
 import type { Algorithm } from "../../../api/contracts";
 
 function trackCountReason(count: number) {
@@ -69,10 +70,24 @@ export function AlgorithmTool({ controller: c }: WorkshopToolContext) {
       (a) => a.class_name === s.selected,
     ),
     permission = c.permission("preview"),
-    wait = useRetry(s.retryUntil);
+    wait = useRetry(s.retryUntil),
+    rememberWait = useRetry(state.remember.retryUntil),
+    methodSelect = useRef<HTMLSelectElement>(null);
   const reason = !permission.allowed
     ? permission.reason
     : trackCountReason(workshop.working.length);
+  const saved = workshop.context?.algorithms.some(
+      (a) => a.class_name === workshop.context?.shuffle_method?.algorithm,
+    ),
+    kept =
+      !!workshop.context &&
+      showsSaved(
+        workshop.context,
+        s.selected,
+        s.values,
+        state.remember.doubted,
+      ),
+    unavailable = rememberWait > 0 || !c.accessConfirmed();
   return (
     <div className="sh-tools-stack">
       <p>
@@ -96,6 +111,7 @@ export function AlgorithmTool({ controller: c }: WorkshopToolContext) {
           {(props) => (
             <Select
               {...props}
+              ref={methodSelect}
               value={s.selected}
               onChange={(e) => t.selectAlgorithm(e.currentTarget.value)}
             >
@@ -172,6 +188,36 @@ export function AlgorithmTool({ controller: c }: WorkshopToolContext) {
             {reason}
           </p>
         )}
+        <ToolFeedback value={state.remember} id="tools-remember" />
+        <div className="sh-tools-actions">
+          <Button
+            variant="secondary"
+            busy={state.remember.busy}
+            aria-disabled={kept || !selected || unavailable}
+            onClick={() => void t.rememberShuffle()}
+          >
+            {kept ? "Saved for this playlist" : "Remember for this playlist"}
+          </Button>
+          {saved && (
+            <Button
+              variant="secondary"
+              busy={state.remember.busy}
+              aria-disabled={unavailable}
+              onClick={(event) => {
+                const button = event.currentTarget;
+                void t.forgetShuffle().then((done) => {
+                  // This button goes away with the saved method. Somebody who
+                  // has moved on to another control stays there.
+                  const at = document.activeElement;
+                  if (done && (at === button || at === document.body))
+                    methodSelect.current?.focus();
+                });
+              }}
+            >
+              Use my default
+            </Button>
+          )}
+        </div>
       </form>
     </div>
   );

@@ -507,3 +507,32 @@ def test_leaving_a_previewed_draft_offers_review_discard_or_stay(fake, open_sess
     expect(page).to_have_url(re.compile(r"/settings$"))
     assert fake.playlist(MORNING_MIX) == unchanged and s.writes("POST", _commit(MORNING_MIX)) == []
     s.assert_clean()
+
+
+def test_the_workshop_remembers_a_playlists_shuffle_method_and_returns_to_the_default(fake, open_session):
+    unchanged = fake.playlist(MORNING_MIX)
+    s = open_session(375, 812)
+    page = s.page
+    page.goto(WORKSHOP, wait_until="networkidle")
+    before = _uris(page)
+    method = page.get_by_label("Shuffle algorithm", exact=True)
+    spacing = page.get_by_label("Minimum tracks between same artist", exact=True)
+    _open_tool(page, "Shuffle options")
+    expect(method).to_have_value("BasicShuffle")
+    method.select_option("ArtistSpacingShuffle")
+    spacing.fill("4")
+    _panel(page).get_by_role("button", name="Remember for this playlist", exact=True).click()
+    expect(_panel(page).get_by_role("button", name="Saved for this playlist", exact=True)).to_be_visible()
+    _close_tool(page)
+
+    page.reload(wait_until="networkidle")
+    _open_tool(page, "Shuffle options")
+    expect(method).to_have_value("ArtistSpacingShuffle")
+    expect(spacing).to_have_value("4")
+    _panel(page).get_by_role("button", name="Use my default", exact=True).click()
+    expect(method).to_have_value("BasicShuffle")
+    expect(method).to_be_focused()
+    _close_tool(page)
+    assert _uris(page) == before
+    assert fake.playlist(MORNING_MIX) == unchanged and s.writes("POST", _commit(MORNING_MIX)) == []
+    s.assert_clean()

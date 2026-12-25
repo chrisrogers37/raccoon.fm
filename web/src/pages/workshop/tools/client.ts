@@ -1,5 +1,8 @@
 import type { ApiClient, ApiRequestInit } from "../../../api/client.ts";
-import type { WorkshopTrack } from "../../../api/contracts.ts";
+import type {
+  ShuffleDefaults,
+  WorkshopTrack,
+} from "../../../api/contracts.ts";
 import { ProtocolError } from "../../../api/errors.ts";
 import { count, digest, id, record, trackURI } from "../../../api/guards.ts";
 import type {
@@ -312,6 +315,15 @@ export function createToolsClient(api: ApiClient, target: string) {
       });
       return snapshot(v.snapshot, target);
     },
+    rememberShuffle: (method: ShuffleDefaults) =>
+      completed(`/api/playlist-preferences/${target}/shuffle-method`, {
+        method: "PUT",
+        json: method,
+      }),
+    forgetShuffle: () =>
+      completed(`/api/playlist-preferences/${target}/shuffle-method`, {
+        method: "DELETE",
+      }),
     deleteSnapshot: (value: number) =>
       completed(`/api/snapshots/${snapshotId(value)}`, { method: "DELETE" }),
   };

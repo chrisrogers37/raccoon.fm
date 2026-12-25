@@ -36,7 +36,11 @@ import {
 import type { AdmissionRequest } from "../../../operations/admissions.ts";
 import type { ApiClient } from "../../../api/client.ts";
 import { terminalOperationStates } from "../../../api/contracts.ts";
-import type { Operation, WorkshopTrack } from "../../../api/contracts.ts";
+import type {
+  Operation,
+  ShuffleDefaults,
+  WorkshopTrack,
+} from "../../../api/contracts.ts";
 import { SAVED_DRAFT_KEY } from "../../../auth/browser-storage.ts";
 import { confirmedWorkspace } from "../../../auth/workspace.ts";
 import type { SessionStore } from "../../../auth/session-store.ts";
@@ -50,6 +54,7 @@ import {
 import { trackURI } from "../../../api/guards.ts";
 import { getOperationStore } from "../../../operations/store.ts";
 import type { OperationStore } from "../../../operations/store.ts";
+import { onShuffleMethod } from "../../library/shuffle-methods.ts";
 import {
   createWorkshopClient,
   targetResult,
@@ -648,7 +653,11 @@ export function createWorkshopController(
     update({ phase: "loading", error: null });
     loading = (async () => {
       try {
+        const savedBefore = savedMethod;
         const context = await client.context(grant);
+        // A method saved during this read is newer than its answer.
+        if (savedMethod && savedMethod !== savedBefore)
+          context.shuffle_method = savedMethod;
         if (generation !== loadGeneration) return false;
         if (!authenticated()) throw Error("The signed-in workspace changed.");
         const pending = !hasRetainedWork() && source ? pendingSave(context, playlistId) : null;
@@ -937,6 +946,15 @@ export function createWorkshopController(
   // Archive can also invalidate recorded edits.
   const configurationChanged = (changed: "sources" | "settings" = "sources") =>
     update({ configRevision: state.configRevision + 1 }, undefined, changed === "sources");
+  // The playlist's saved method is no part of the draft, so an open review,
+  // previews and recorded edits all stay as they are.
+  let savedMethod: ShuffleDefaults | undefined;
+  onShuffleMethod(api, actor, (id, method) => {
+    if (id !== playlistId) return;
+    savedMethod = method;
+    if (state.context)
+      update({ context: { ...state.context, shuffle_method: method } });
+  });
   const validateReview = (review: Parameters<typeof reviewMatches>[1]) =>
     reviewMatches(state, review);
   const snapshotReviewBase = () =>

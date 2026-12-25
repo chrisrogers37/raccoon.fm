@@ -517,6 +517,19 @@ def test_the_workshop_loads_without_navigation_when_the_workspace_is_busy(auth_c
     assert (response.json["previous"], response.json["next"]) == (None, None)
 
 
+def test_workshop_context_names_the_playlists_method_only_once_one_is_saved(auth_client, context_api):
+    spacing = {"algorithm": "ArtistSpacingShuffle", "params": {"min_spacing": 4}}
+    with patch("raccoon.routes.contexts.PlaylistService", autospec=PlaylistService) as playlists:
+        playlists.return_value.get_playlist.return_value = Playlist(id="target", name="Target", owner_id="user123")
+        playlists.return_value.get_user_playlists.return_value = [raw_playlist("target")]
+        nothing = auth_client.get("/api/workshop/target")
+        assert auth_client.put("/api/playlist-preferences/target/shuffle-method", json=spacing).status_code == 200
+        remembered = auth_client.get("/api/workshop/target")
+    assert nothing.status_code == 200 and "shuffle_method" not in nothing.json
+    assert nothing.json["shuffle_defaults"] == {"algorithm": None, "params": {}}
+    assert remembered.json["shuffle_method"] == spacing
+
+
 @pytest.mark.parametrize("query", ["schedule_id=0", "schedule_id=-1", "schedule_id=１２", "schedule_id=" + "1" * 19,
                                     "from=https://example.com", "origin=https://example.com"])
 def test_routine_context_rejects_invalid_navigation_before_spotify(auth_client, context_api, query):

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createApiClient } from "../src/api/client.ts";
 import { createSessionStore } from "../src/auth/session-store.ts";
+import { noteShuffleMethod, onShuffleMethod } from "../src/pages/library/shuffle-methods.ts";
 import { createWorkshopController } from "../src/pages/workshop/core/controller.ts";
 import { context, signed, json, operation, track, uri } from "./workshop-data.mjs";
 const algorithms = JSON.parse(
@@ -1937,6 +1938,180 @@ test("only the snapshot reserved by another action is protected from exact-ID de
     "/api/snapshots/30",
   );
   release();
+});
+const shownShuffle = (h) => {
+  const { selected, values } = h.t.getSnapshot().algorithm;
+  return { selected, values };
+};
+test("a playlist's saved method is preselected, saved as shown and dropped for the default", async () => {
+  const h = await harness((path) =>
+    path === "/api/workshop/target"
+      ? json({
+          ...context(),
+          algorithms,
+          snapshot_id: "initial-revision",
+          shuffle_method: { algorithm: "ArtistSpacingShuffle", params: { min_spacing: 4 } },
+          shuffle_defaults: { algorithm: "BalancedShuffle", params: { section_count: 6 } },
+        })
+      : null,
+  );
+  await h.t.initialize();
+  assert.deepEqual(shownShuffle(h), {
+    selected: "ArtistSpacingShuffle",
+    values: { min_spacing: "4" },
+  });
+  h.c.moveOccurrence(h.c.getSnapshot().working[2].key, 1);
+  h.t.setParameter("min_spacing", "3");
+  const before = h.c.getSnapshot();
+  const unchanged = () => {
+    for (const key of ["working", "revision", "configRevision", "editHistory", "orderUndo", "review"])
+      assert.equal(h.c.getSnapshot()[key], before[key], key);
+    assert.equal(h.c.hasDraft(), true);
+  };
+  const sent = () =>
+    h.calls
+      .filter(({ path }) => path === "/api/playlist-preferences/target/shuffle-method")
+      .map(({ init }) => [init.method, init.body && JSON.parse(init.body)]);
+  const spacing = { algorithm: "ArtistSpacingShuffle", params: { min_spacing: 3 } };
+  const told = [];
+  onShuffleMethod(h.c.api, "alice", (id, saved) => told.push([id, saved.algorithm]));
+
+  assert.equal(await h.t.rememberShuffle(), true);
+  assert.deepEqual(sent(), [["PUT", spacing]]);
+  assert.deepEqual(h.c.getSnapshot().context.shuffle_method, spacing);
+  assert.equal(
+    h.t.getSnapshot().remember.message,
+    "Saved the shuffle method for Evening Collection.",
+  );
+  unchanged();
+
+  assert.equal(await h.t.forgetShuffle(), true);
+  assert.deepEqual(sent(), [["PUT", spacing], ["DELETE", undefined]]);
+  assert.deepEqual(shownShuffle(h), {
+    selected: "BalancedShuffle",
+    values: { keep_first: "0", section_count: "6" },
+  });
+  assert.equal(
+    h.t.getSnapshot().remember.message,
+    "Evening Collection is back to your default.",
+  );
+  unchanged();
+  assert.deepEqual(told, [["target", "ArtistSpacingShuffle"], ["target", null]]);
+});
+const spaced = (min_spacing) => ({ algorithm: "ArtistSpacingShuffle", params: { min_spacing } });
+const remembering = (saved, handle = () => null) =>
+  harness((path, init) =>
+    path === "/api/workshop/target"
+      ? json({ ...context(), algorithms, snapshot_id: "initial-revision", shuffle_method: saved })
+      : handle(path, init),
+  );
+test("a Workshop with a draft follows its playlist's method when another page saves one", async () => {
+  const h = await remembering(spaced(4));
+  await h.t.initialize();
+  h.c.moveOccurrence(h.c.getSnapshot().working[2].key, 1);
+  const { working } = h.c.getSnapshot();
+  noteShuffleMethod(h.c.api, "alice", "another", spaced(2));
+  assert.deepEqual(shownShuffle(h).values, { min_spacing: "4" });
+  noteShuffleMethod(h.c.api, "alice", "target", spaced(2));
+  assert.deepEqual(shownShuffle(h).values, { min_spacing: "2" });
+  assert.equal(h.c.getSnapshot().working, working);
+});
+test("after a save without an answer, the method shown before no longer reads as saved", async () => {
+  const { showsSaved } = await import("../src/pages/workshop/tools/model.ts");
+  let status = 500;
+  const h = await remembering(spaced(4), (path) =>
+    path.endsWith("/shuffle-method")
+      ? json(status === 500 ? { success: false, message: "Try again." } : { success: true }, status)
+      : null,
+  );
+  await h.t.initialize();
+  const kept = () => {
+    const { selected, values } = shownShuffle(h);
+    return showsSaved(h.c.getSnapshot().context, selected, values, h.t.getSnapshot().remember.doubted);
+  };
+  assert.equal(kept(), true);
+  h.t.setParameter("min_spacing", "3");
+  assert.equal(await h.t.rememberShuffle(), false);
+  h.t.setParameter("min_spacing", "4");
+  assert.equal(kept(), false);
+  status = 200;
+  assert.equal(await h.t.rememberShuffle(), true);
+  assert.equal(kept(), true);
+});
+test("an option typed while the Workshop saves or clears a method stays", async () => {
+  let answer;
+  const h = await remembering(spaced(4), (path) =>
+    path.endsWith("/shuffle-method") ? answer.promise : null,
+  );
+  await h.t.initialize();
+  const typing = async (write, value) => {
+    answer = deferred();
+    const done = write();
+    h.t.setParameter("min_spacing", value);
+    answer.resolve(json({ success: true }));
+    assert.equal(await done, true);
+    return shownShuffle(h);
+  };
+  h.t.setParameter("min_spacing", "3");
+  assert.deepEqual(await typing(h.t.rememberShuffle, "5"), { selected: "ArtistSpacingShuffle", values: { min_spacing: "5" } });
+  assert.deepEqual(await typing(h.t.forgetShuffle, "6"), { selected: "ArtistSpacingShuffle", values: { min_spacing: "6" } });
+});
+test("a method saved while the Workshop reads again is kept over the older answer", async () => {
+  const saving = deferred(), reading = deferred();
+  let reads = 0;
+  const answer = () => json({ ...context(), algorithms, snapshot_id: "initial-revision", shuffle_method: spaced(4) });
+  const h = await harness((path) =>
+    path === "/api/workshop/target"
+      ? (reads++ ? reading.promise : answer())
+      : path.endsWith("/shuffle-method") ? saving.promise : null,
+  );
+  await h.t.initialize();
+  h.t.setParameter("min_spacing", "3");
+  const saved = h.t.rememberShuffle();
+  const read = h.c.load({ recheckAccess: true });
+  saving.resolve(json({ success: true }));
+  assert.equal(await saved, true);
+  reading.resolve(answer());
+  assert.equal(await read, true);
+  assert.deepEqual(h.c.getSnapshot().context.shuffle_method, spaced(3));
+  assert.deepEqual(shownShuffle(h).values, { min_spacing: "3" });
+  assert.equal(h.t.getSnapshot().remember.message, "Saved the shuffle method for Evening Collection.");
+});
+test("a playlist with nothing saved and no default starts with the first method", async () => {
+  const h = await harness();
+  await h.t.initialize();
+  assert.deepEqual(shownShuffle(h), {
+    selected: "BasicShuffle",
+    values: { keep_first: "0" },
+  });
+});
+test("after a fresh read, untouched controls follow a newly saved method and chosen ones stay", async () => {
+  let shuffle_method;
+  const h = await harness((path) =>
+    path === "/api/workshop/target"
+      ? json({
+          ...context(),
+          algorithms,
+          snapshot_id: "initial-revision",
+          ...(shuffle_method && { shuffle_method }),
+        })
+      : null,
+  );
+  await h.t.initialize();
+  const read = async (algorithm, params) => {
+    shuffle_method = { algorithm, params };
+    assert.equal(await h.c.load({ recheckAccess: true }), true);
+    return shownShuffle(h);
+  };
+  assert.deepEqual(await read("ArtistSpacingShuffle", { min_spacing: 2 }), {
+    selected: "ArtistSpacingShuffle",
+    values: { min_spacing: "2" },
+  });
+  h.t.setParameter("min_spacing", "5");
+  assert.deepEqual(await read("BasicShuffle", { keep_first: 1 }), {
+    selected: "ArtistSpacingShuffle",
+    values: { min_spacing: "5" },
+  });
 });
 test("busy local change retains the exact known operation ID for inspection", async () => {
   const h = await harness((path) =>
