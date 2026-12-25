@@ -74,7 +74,8 @@ def valid_opaque_ref(ref):
 STEPS = ("app_setup", "connect_spotify", "reconnect_spotify", "withdrawal_cleanup", "paused", "ready")
 ACTIONS = ("reorder", "collect", "add", "restore", "other")
 ORIGINS = ("agent", "routine", "manual", "unknown")
-EFFECTS = ("none_verified", "target_verified", "baseline_verified", "partial_known", "unknown")
+EFFECTS = ("none_verified", "target_verified", "inbox_verified", "unchanged_verified", "baseline_verified",
+           "partial_known", "unknown")
 RESOLUTIONS = ("open", "accepted_current_order", "restored", "none")
 NEXT_ACTIONS = ("review_activity", "inspect_attention", "review_restore", "none")
 ERROR_CODES = ("invalid_input", "invalid_cursor", "scope_denied", "not_found", "rate_limited", "unavailable")
@@ -759,9 +760,8 @@ def owned_run_detail(access, run_ref, *, expanded=False):
             from raccoon.services.owner.immediate import evidence
 
             proof, positions, detail = evidence(operation_id, state, journal, row.kind)
-        if state == "rolled_back" and effect == "partial_known":
-            proof = effect
-        effect = proof if expanded or proof in EFFECTS else "unknown"
+        if state != "rolled_back" or effect != "partial_known":
+            effect = proof
     recovery = operation.get("recovery") or {}
     resolution = "none"
     if state == "needs_attention":

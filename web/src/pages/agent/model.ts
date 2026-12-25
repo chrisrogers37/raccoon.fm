@@ -440,7 +440,8 @@ export function describeHistory(item: HistoryItem): string {
 /** The owner run page's input: the reference shape the server issues, checked before any request. */
 export const validRunRef = (value: string | undefined): value is string => !!value && runRef.test(value);
 /** What the server verified about the playlist, computed once for the agent tool and this page alike. */
-const effects = ["none_verified", "target_verified", "baseline_verified", "partial_known", "unknown"] as const;
+const effects = ["none_verified", "target_verified", "inbox_verified", "unchanged_verified", "baseline_verified",
+  "partial_known", "unknown"] as const;
 export type RunEffect = (typeof effects)[number];
 const resolutions = ["none", "open", "accepted_current_order", "restored"] as const;
 const actions = ["none", "review_activity", "inspect_attention", "review_restore"] as const;
@@ -502,6 +503,8 @@ export function describeRun(
   else if (effect === "unknown" && (settled || operation.state === "needs_attention"))
     notes.push("The result could not be verified. Check the playlist in Spotify for its current order.");
   else if (effect === "baseline_verified") notes.push("The playlist was verified to be back at its original order.");
+  else if (effect === "unchanged_verified") notes.push("Nothing was changed.");
+  else if (effect === "inbox_verified") notes.push("New songs were added to the Inbox. No playlist was changed.");
   if (disconnected) notes.push("Spotify is disconnected, so only the local status is shown. Playlist details and restore are unavailable.");
   return { title: runLabels[operation.state] ?? "Unknown", uncertain, notes };
 }

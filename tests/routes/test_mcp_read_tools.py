@@ -1064,6 +1064,8 @@ def test_the_published_schemas_name_the_setup_steps_and_restored_resolution(mcp_
     status = tools["get_operation_status"]["outputSchema"]["oneOf"][0]["properties"]["data"]
     assert {"paused", "withdrawal_cleanup"} <= set(setup["properties"]["step"]["enum"])
     assert "restored" in status["properties"]["attention_resolution"]["enum"]
+    run = tools["get_run"]["outputSchema"]["oneOf"][0]["properties"]["data"]
+    assert set(status["properties"]["effect"]["enum"]) == set(run["properties"]["effect"]["enum"])
 
 
 def test_only_the_logs_the_feed_projection_summarizes_are_folded_into_their_runs(mcp_app):
