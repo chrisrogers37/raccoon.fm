@@ -10,6 +10,20 @@ const cover = "data:image/svg+xml," + encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2"><path fill="#7a5cff" d="M0 0h2v2H0z"/><path fill="#cba3ff" d="M0 2 2 0v2z"/></svg>',
 );
 
+const confirmed = new Set<string>();
+async function settled(path: string, ref: string) {
+  // A second confirm for one review would be the page's mistake, and shows.
+  if (path.endsWith("confirm") && confirmed.size === confirmed.add(ref).size)
+    return failure(409, "review_changed", "This was confirmed twice.");
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  if (path.endsWith("cancel"))
+    return json({ success: true, status: "cancelled", text: "Okay, I left everything as it is.", path: null });
+  if (ref.startsWith("changed")) return failure(409, "review_changed", "The playlist has changed in the meantime. Ask me again.");
+  if (ref.startsWith("unclear"))
+    return failure(503, "chat_unavailable", "I can’t tell whether it was saved. Look in Activity before you ask again.");
+  return json({ success: true, status: "saved", text: "Saved. It runs on Friday for the first time.", path: "/routines" });
+}
+
 /** Invented answers. A message that is one of the words below gets that outcome, any other one a sentence. */
 export function createRaccoonFixtures(scenario: string) {
   if (!(raccoonScenarios as readonly string[]).includes(scenario)) return () => null;
@@ -21,7 +35,8 @@ export function createRaccoonFixtures(scenario: string) {
     }
     if (path === "/api/session" && method === "GET")
       return json({ ...signedIn, features: { mcp_url: null, chat: true } });
-    if (path !== "/api/chat" || method !== "POST") return null;
+    if (!/^\/api\/chat(\/(confirm|cancel))?$/u.test(path) || method !== "POST") return null;
+    if (path !== "/api/chat") return settled(path, (JSON.parse(String(init?.body)) as { ref: string }).ref);
     const { messages } = JSON.parse(String(init?.body)) as { messages: { text?: string; picked?: string }[] };
     const { text, picked } = messages.at(-1)!;
     await new Promise((resolve) => setTimeout(resolve, text === "slow" ? 40_000 : 600));
@@ -44,6 +59,23 @@ export function createRaccoonFixtures(scenario: string) {
             image_url: index ? null : cover,
             spotify_url: index === 2 ? null : "https://open.spotify.com/playlist/fixture",
           })),
+        },
+      });
+    if (text === "review" || text === "changed" || text === "unclear" || text === "old")
+      return json({
+        success: true, status: "answered", choices: null, text: "This is what I would do. Please check it.",
+        review: {
+          ref: `${text}-${Date.now()}`,
+          expires_at: new Date(Date.now() + (text === "old" ? 3_000 : 600_000)).toISOString(),
+          title: "A new routine for Running",
+          playlist: { name: "Running", image_url: cover, spotify_url: "https://open.spotify.com/playlist/fixture" },
+          lines: ["Every Friday at 7:00 AM, New York time", "Shuffles all 42 songs", "2 pinned songs stay where they are"],
+          wrote: [
+            { label: "Name", text: "Friday shuffle" },
+            { label: "Description", text: "A new order for the long run on Friday, so that it never starts with the same song twice." },
+          ],
+          confirm: "Save this routine",
+          path: "/routines",
         },
       });
     if (picked)

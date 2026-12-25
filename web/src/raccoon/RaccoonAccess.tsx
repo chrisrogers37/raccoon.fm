@@ -18,7 +18,7 @@ async function requestAccess(api: ApiClient, init: ApiRequestInit): Promise<Acce
   return { allowed: data.allowed, last_used_at: data.last_used_at };
 }
 
-/** The switch for what the raccoon may look up. It appears only when the server has it. */
+/** The switch for what the raccoon may do in the account. It appears only when the server has it. */
 export function RaccoonAccess() {
   const { api } = useServices();
   /** Undefined until the server has said something, null when nobody knows. */
@@ -64,12 +64,12 @@ export function RaccoonAccess() {
       {access ? (
         <div aria-busy={busy} className="sh-settings-fields">
           <Toggle
-            label="The raccoon can look things up in my account"
+            label="The raccoon can look things up in my account and prepare changes"
             checked={access.allowed}
             onChange={(allowed) => void allow(allowed)}
           />
           <p className="sh-field-help">
-            {access.allowed ? "For example your routines and how their last runs went." : "Off. The raccoon still talks with you."}
+            {access.allowed ? "It looks up your routines and how their last runs went. It changes nothing until you press the button." : "Off. The raccoon still talks with you."}
           </p>
           {access.last_used_at && (
             <p className="sh-field-help">

@@ -120,6 +120,97 @@ test("a playlist is chosen with one press, and its name stays on the page", asyn
   await expect(card(page).getByRole("listitem").filter({ hasText: "You: " }).last()).toContainText("Running");
 });
 
+const confirm = (page: Page) => card(page).getByRole("button", { name: "Save this routine", exact: true });
+const review = (page: Page) => card(page).getByRole("region", { name: "A new routine for Running", exact: true });
+
+test("a change shows everything first, and only its own button saves it", async ({ page }, testInfo) => {
+  await open(page);
+  await say(page, "review");
+  await expect(review(page)).toContainText("so that it never starts with the same song twice.");
+  expect(await page.locator(".sh-raccoon-log").evaluate((log) => log.scrollWidth <= log.clientWidth)).toBe(true);
+  // Enter in the box confirms nothing, and no button has taken the focus.
+  await box(page).press("Enter");
+  await expect(confirm(page)).not.toBeFocused();
+  await expect(card(page).getByText("Saved. It runs on Friday", { exact: false })).toHaveCount(0);
+  await confirm(page).scrollIntoViewIfNeeded();
+  await expect(confirm(page)).not.toHaveAttribute("aria-disabled", "true");
+  await picture(page, testInfo, "review");
+  await confirm(page).dblclick();
+  await expect(card(page).getByText("Saved. It runs on Friday", { exact: false })).toHaveCount(1);
+  await expect(card(page).getByText("This was confirmed twice.", { exact: false })).toHaveCount(0);
+  await expect(review(page).getByText("Saved", { exact: true })).toBeVisible();
+  await expect(confirm(page)).toHaveCount(0);
+  await picture(page, testInfo, "saved");
+  await card(page).getByRole("link", { name: "Open Routines", exact: true }).last().click();
+  await expect(page).toHaveURL(/\/routines$/);
+  await expect(card(page)).toHaveCount(page.viewportSize()!.width < 640 ? 0 : 1);
+});
+
+/** Presses the confirm button in the same moment in which something new stands in the card. */
+const pressAtOnce = (page: Page, news: string) =>
+  page.evaluate((text) => {
+    new MutationObserver((_, observer) => {
+      const button = document.querySelector<HTMLElement>(".sh-raccoon-settle button");
+      if (!button || !document.querySelector(".sh-raccoon-log ol")?.textContent?.includes(text)) return;
+      observer.disconnect();
+      button.click();
+      document.documentElement.dataset.pressed = text;
+    }).observe(document.body, { childList: true, subtree: true });
+  }, news);
+
+test("a review can be confirmed where its buttons are higher than the messages' place", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 300 });
+  await open(page);
+  await say(page, "review");
+  // Two lines of buttons need more than what is left between the title and the box.
+  await page.locator(".sh-raccoon-settle").evaluate((row) => { row.style.minHeight = "20rem"; });
+  await expect(confirm(page)).toHaveAttribute("aria-disabled", "true");
+  await page.locator(".sh-raccoon-log").evaluate((log) => { log.scrollTop = log.scrollHeight; });
+  await expect(confirm(page)).toHaveAttribute("aria-disabled", "false");
+});
+
+test("a press in the moment in which the confirm button appears or moves saves nothing", async ({ page }) => {
+  await open(page);
+  for (const [word, news] of [
+    ["review", "This is what I would do."],
+    ["What does Collect do?", "Nothing changes in your playlist until you add them."],
+  ] as const) {
+    await pressAtOnce(page, news);
+    await say(page, word);
+    await expect(page.locator("html")).toHaveAttribute("data-pressed", news);
+    await confirm(page).scrollIntoViewIfNeeded();
+    await expect(confirm(page)).toHaveAttribute("aria-disabled", "false");
+    await expect(card(page).locator(".sh-raccoon-ended")).toHaveCount(0);
+  }
+});
+
+test("a canceled, changed, unclear or old review has no button any more", async ({ page }) => {
+  await open(page);
+  for (const [word, press, ending] of [
+    ["review", "Not now", "Okay, I left everything as it is."],
+    ["changed", "Save this routine", "The playlist has changed in the meantime. Ask me again."],
+    ["unclear", "Save this routine", "I can’t tell whether it was saved. Look in Activity before you ask again."],
+  ] as const) {
+    await say(page, word);
+    const button = card(page).getByRole("button", { name: press, exact: true });
+    await button.scrollIntoViewIfNeeded();
+    await expect(button).not.toHaveAttribute("aria-disabled", "true");
+    await button.click();
+    await expect(card(page).getByText(ending, { exact: true })).toBeVisible();
+    await expect(card(page).locator(".sh-raccoon-settle")).toHaveCount(0);
+    await card(page).getByRole("button", { name: "Start over", exact: true }).click();
+  }
+  await say(page, "old");
+  await expect(review(page).getByText("This is too old. Ask me again.", { exact: true })).toBeVisible();
+  await expect(confirm(page)).toHaveAttribute("aria-disabled", "true");
+  await card(page).getByRole("button", { name: "Start over", exact: true }).click();
+  await say(page, "review");
+  await expect(card(page).locator(".sh-raccoon-settle")).toHaveCount(1);
+  await page.reload();
+  await expect(review(page).getByText("The page was loaded again.", { exact: false })).toBeVisible();
+  await expect(card(page).locator(".sh-raccoon-settle")).toHaveCount(0);
+});
+
 test("the button stays clear of the page's last links, the Workshop's bar and open dialogs", async ({ page }, testInfo) => {
   await page.goto("/library?scenario=raccoon");
   await expect(opener(page)).toBeVisible();
@@ -181,7 +272,7 @@ test("without the feature, and signed out, there is no raccoon", async ({ page }
 test("Settings says whether the raccoon may look things up, and turns it off", async ({ page }) => {
   await page.goto("/settings?scenario=raccoon");
   const line = page.getByRole("region", { name: "The raccoon", exact: true });
-  const allowed = line.getByRole("checkbox", { name: "The raccoon can look things up in my account", exact: true });
+  const allowed = line.getByRole("checkbox", { name: "The raccoon can look things up in my account and prepare changes", exact: true });
   await expect(allowed).toBeChecked();
   await expect(line).toContainText("It last looked something up on");
   await allowed.click();
