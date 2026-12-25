@@ -252,9 +252,7 @@ function RunTask({
       const retained = admissions.getSnapshot().get(key);
       if (retained?.operationId) observe(retained.operationId);
       setError(
-        problem instanceof ApiRequestError && problem.error.error_code === "local_admission_conflict"
-          ? "Another request is awaiting reconciliation."
-          : problem instanceof Error
+        problem instanceof Error
           ? problem.message
           : "Run could not be accepted.",
       );
@@ -313,7 +311,7 @@ function RunTask({
         <>
           {claim && (
             <p role="status">
-              Another request is awaiting reconciliation. Open its original review.
+              {admissions.notice(claim)}
             </p>
           )}
           <RunConfirmation
@@ -1009,7 +1007,7 @@ export function RoutinesPage({ authority, owner }: {
                         </Button>
                         {sharedClaim && (
                           <p role="status">
-                            Another request is awaiting reconciliation. Open its original review.
+                            {admissions.notice(sharedClaim)}
                           </p>
                         )}
                         <Button

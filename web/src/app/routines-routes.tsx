@@ -26,7 +26,7 @@ function RoutinesRoute() {
       <AuthGuard>{null}</AuthGuard>
       <div className="sh-container sh-foundation-page">
         <h2 className="sh-heading">Draft routines</h2>
-        <p>You can check steps and dependencies now. Connect Spotify to choose a playlist and activate.</p>
+        <p>You can check steps and dependencies now. {session.setup.spotify_app === "broken" ? "Reconnect" : "Connect"} Spotify to choose a playlist and activate.</p>
         <GraphEditor key={identity} playlists={[]} signal={null} grant={undefined}
           onSaved={authority.recheck} recheck={authority.recheck} />
       </div>

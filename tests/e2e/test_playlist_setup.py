@@ -308,7 +308,7 @@ def test_settings_saved_without_routines_stay_after_leaving_and_show_when_setup_
     page.get_by_label("Enable adding collected tracks", exact=True).check()
     page.get_by_label("Tracks added per run", exact=True).fill("4")
     _use_existing(page, "archive", ARCHIVE)
-    page.get_by_label("Automatically archive tracks removed in Workshop", exact=True).uncheck()
+    page.get_by_label("Automatically archive removed tracks", exact=True).uncheck()
     _pending(page, 5)
     reviewed = _review(page)
     assert reviewed["affected_routines"] == []
@@ -340,7 +340,7 @@ def test_settings_saved_without_routines_stay_after_leaving_and_show_when_setup_
     expect(page.locator("#setup-archive")).to_contain_text("Saved: Morning Mix [Archive]")
     expect(page.get_by_label("Enable adding collected tracks", exact=True)).to_be_checked()
     expect(page.get_by_label("Tracks added per run", exact=True)).to_have_value("4")
-    expect(page.get_by_label("Automatically archive tracks removed in Workshop", exact=True)).not_to_be_checked()
+    expect(page.get_by_label("Automatically archive removed tracks", exact=True)).not_to_be_checked()
     _pending(page, 0)
     s.assert_clean()
 

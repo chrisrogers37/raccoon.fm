@@ -135,7 +135,9 @@ PLAYLIST_NOT_FOUND = "Playlist not found"
 SAME_AS_TARGET = "This is the playlist being set up"
 DISTINCT = "The collection and archive must be different playlists"
 NO_ROUTINES = "No existing routines are affected. This does not schedule anything."
-AUTO_ARCHIVE_NOTE = "Auto-archive is used only by Workshop drafts; no routine reads it."
+AUTO_ARCHIVE_NOTE = (
+    "Auto-archive applies to tracks removed in Workshop, by an agent or from the command line. No routine uses it."
+)
 CREATION_UNKNOWN = (
     "We could not confirm whether the playlist was created. "
     "Check your Spotify playlists before creating another."

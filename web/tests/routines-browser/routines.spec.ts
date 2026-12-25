@@ -1082,7 +1082,7 @@ test("unknown manual run asks before leaving and retains the exact original chec
 
 const path = "/api/playlist/target1/setup";
 const adding = "Enable adding collected tracks";
-const archiving = "Automatically archive tracks removed in Workshop";
+const archiving = "Automatically archive removed tracks";
 async function open(page: Page, linked = false) {
   const backend = createRoutinesFixtures("routines-happy");
   const context = structuredClone(seed.setup);

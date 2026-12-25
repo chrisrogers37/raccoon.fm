@@ -1,7 +1,6 @@
 import {
   getAdmissionRegistry,
   spotifyResources,
-  AdmissionBlockedError,
   admissionUnknown,
 } from "../../operations/admissions.ts";
 import type { ApiClient } from "../../api/client.ts";
@@ -245,10 +244,10 @@ export function createLibraryController(
         "Wait for the Library refresh before reviewing a new action.",
       );
     const conflict = admissions.conflict(spotifyResources(id));
-    if (conflict) throw new AdmissionBlockedError(conflict);
+    if (conflict) throw admissions.blockedBy(conflict);
     if (blocked(id))
       throw new Error(
-        "Reconcile the retained operation before starting another Spotify change.",
+        "An earlier change to this playlist isn’t confirmed. Check it with “View action results”.",
       );
     const c = state.context,
       row = c && findRow(c.sections, id),
@@ -737,8 +736,10 @@ export function createLibraryController(
     inspect,
     stale,
     blocked,
-    pendingAction: (id: string) =>
-      admissions.conflict(spotifyResources(id))?.request.label ?? "",
+    pendingNotice: (id: string) => {
+      const earlier = admissions.conflict(spotifyResources(id));
+      return earlier ? admissions.notice(earlier) : "";
+    },
     toggle,
     remember,
     forget,

@@ -1322,7 +1322,7 @@ function ManualShuffle({
       )}
       {conflict && !entry && (
         <p role="status">
-          {conflict.request.label} is awaiting reconciliation.
+          {admissions.notice(conflict)}
         </p>
       )}
       {!entry && (review || unknown) && (

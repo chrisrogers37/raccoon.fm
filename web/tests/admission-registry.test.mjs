@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createApiClient } from "../src/api/client.ts";
 import {
   createAdmissionRegistry,
+  busyNotice,
   spotifyResources,
 } from "../src/operations/admissions.ts";
 const op = (id = 1, state = "queued", result = null) => ({
@@ -400,4 +401,40 @@ test("an editor's acknowledgement releases only the named target of its terminal
   assert.equal(t.r.conflict(spotifyResources("target")), null);
   assert.ok(t.r.conflict(spotifyResources("other")));
   assert.equal(t.r.getSnapshot().get("key").status, "attention");
+});
+test("a request that keeps a playlist busy says that it waits or runs, or where to check it", () => {
+  const notice = (status, feature = "library", more = {}) =>
+    busyNotice({ request: { ...request(), feature, label: "Shuffle now · Morning" }, status, ...more });
+  assert.equal(notice("reserved"), "Shuffle now · Morning is waiting for an earlier change.");
+  for (const status of ["submitting", "accepted"])
+    assert.equal(notice(status), "Shuffle now · Morning is still running.");
+  assert.equal(notice("accepted", "library", { relation: "blocking" }), "An earlier change is still running.");
+  assert.equal(notice("attention"), "Shuffle now · Morning needs your attention. Open Activity to see its result.");
+  for (const [feature, button] of [
+    ["library", "“View action results” in the Library"],
+    ["routines", "“Check run request” on that routine"],
+    ["setup", "“Refresh my playlists” in that playlist’s setup"],
+    ["workshop", "“Review save results” or “View linked updates”"],
+  ])
+    assert.match(notice("unknown", feature), new RegExp(`^Shuffle now · Morning isn’t confirmed\\. .*${button}`));
+  const archive = { request: { ...request(), feature: "workshop", label: "Return archived tracks now",
+    expected: { kind: "unarchive", target: "target" } }, status: "unknown" };
+  assert.equal(busyNotice(archive),
+    "Return archived tracks now isn’t confirmed. Open the tool you used in Workshop and choose “Check the same request”.");
+  assert.match(busyNotice({ ...archive, continuation: { parentKey: "save" } }), /“View linked updates”/);
+  assert.match(
+    notice("unknown", "restoration", { restoration: { parentId: 12, parentTargets: ["target"], resolved: false } }),
+    /in Activity with “View restoration for operation #12”\.$/,
+  );
+});
+test("a notice stops saying that a change runs once its status can no longer be read", async () => {
+  const h = harness(async () => new Response(JSON.stringify({ success: true, operation_id: 1, operation: op(1, "running") }),
+    { status: 202, headers: { "Content-Type": "application/json" } }));
+  await h.r.submit(request(), "alice");
+  const earlier = () => h.r.conflict(spotifyResources("target"));
+  assert.match(h.r.notice(earlier()), / is still running\.$/);
+  const watched = h.operations.getSnapshot();
+  h.operations.getSnapshot = () => new Map(watched).set(1, { ...watched.get(1), observation: "unavailable" });
+  assert.match(h.r.notice(earlier()), / was accepted, but its status couldn’t be read\. Open Activity to see its result\.$/);
+  await assert.rejects(h.r.submit(request("other"), "alice"), /its status couldn’t be read/);
 });

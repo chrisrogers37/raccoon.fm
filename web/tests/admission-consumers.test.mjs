@@ -99,7 +99,7 @@ test("Library5xx holds same target in Workshop while independent local draft rem
     t.workshop.permission("review").reason,
     /Shuffle now.*Evening rotation/,
   );
-  await assert.rejects(t.workshop.prepareReview(), /not reconciled/);
+  await assert.rejects(t.workshop.prepareReview(), /isn’t confirmed\. Check it with “View action results” in the Library\./);
   assert.equal(t.calls.filter((c) => c.path.endsWith("/commit")).length, 0);
 });
 test("Workshop unknown admission blocks Library before a second review or shuffle POST", async () => {

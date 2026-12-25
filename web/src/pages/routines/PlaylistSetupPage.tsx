@@ -823,8 +823,7 @@ export function PlaylistSetupPage() {
                   {creationClaim &&
                     creationClaim.request.key !== creation?.key && (
                       <p role="status">
-                        {creationClaim.request.label} is awaiting
-                        reconciliation. Open its original review.
+                        {admissions.notice(creationClaim)}
                       </p>
                     )}
                   {creation?.refused && (
@@ -940,18 +939,24 @@ export function PlaylistSetupPage() {
                     </>
                   )}
                   {purpose === "archive" && hasAssociation && (
-                    <Toggle
-                      label="Automatically archive tracks removed in Workshop"
-                      checked={Boolean(
-                        changes.find((value) => value.op === "set_auto_archive")
-                          ?.value ??
-                        context.archive?.auto_archive_on_remove ??
-                        true,
-                      )}
-                      onChange={(value) =>
-                        stage({ op: "set_auto_archive", value })
-                      }
-                    />
+                    <>
+                      <Toggle
+                        label="Automatically archive removed tracks"
+                        checked={Boolean(
+                          changes.find((value) => value.op === "set_auto_archive")
+                            ?.value ??
+                          context.archive?.auto_archive_on_remove ??
+                          true,
+                        )}
+                        onChange={(value) =>
+                          stage({ op: "set_auto_archive", value })
+                        }
+                      />
+                      <p className="sh-field-help">
+                        Applies to tracks removed in Workshop, by an agent or
+                        from the command line. Routines don’t use it.
+                      </p>
+                    </>
                   )}
                 </section>
               );

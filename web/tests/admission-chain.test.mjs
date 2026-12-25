@@ -255,13 +255,13 @@ test("Workshop continuations use the current grant for reservation, send and ret
   await h.r.submit({ ...parent(), key: "previous-save", browserScope: previous }, "alice");
   const original = h.r.getSnapshot().get("previous-save");
   const source = child();
-  assert.throws(() => h.r.reserveReviewedContinuations(parent(), [source], "alice"), /not reconciled/);
+  assert.throws(() => h.r.reserveReviewedContinuations(parent(), [source], "alice"), /is still running/);
   scope = undefined;
-  assert.throws(() => h.r.reserveReviewedContinuations(parent(), [source], "alice"), /not reconciled/);
+  assert.throws(() => h.r.reserveReviewedContinuations(parent(), [source], "alice"), /is still running/);
   scope = "b".repeat(64);
   assert.throws(
     () => h.r.reserveReviewedContinuations({ ...parent(), browserScope: previous }, [source], "alice"),
-    /not reconciled/,
+    /is still running/,
   );
   await h.r.reserveReviewedContinuations(parent(), [source], "alice").submitTarget("alice");
   h.operations.finish(proof());
