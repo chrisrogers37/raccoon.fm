@@ -8,7 +8,9 @@ import { Button } from "../../components/ui/controls";
 import { State } from "../../components/ui/States";
 import { useTasks } from "../../components/tasks/TaskPanel";
 import { retiredShuffle, type LibraryController } from "./controller";
-import { resultFacts } from "./api";
+import { alreadyThere, resultFacts } from "./api";
+import type { OrderSummary, Review } from "./api";
+import { savedBefore } from "./model";
 import { OperationRestoration } from "../../components/results/OperationRestoration";
 import { useLibrary, useClock } from "./hooks";
 function Facts({ operation, occurrenceOnly }: { operation: Operation; occurrenceOnly: boolean }) {
@@ -60,6 +62,70 @@ function Facts({ operation, occurrenceOnly }: { operation: Operation; occurrence
         <pre>{JSON.stringify(operation, null, 2)}</pre>
       </details>
     </div>
+  );
+}
+const Summary = ({ value }: { value: OrderSummary }) => (
+  <p>
+    {value.added_count} added · {value.removed_count} removed · order{" "}
+    {value.order_changed ? "changes" : "unchanged"}
+  </p>
+);
+function SavedVersion({
+  review,
+}: {
+  review: Extract<Review, { kind: "snapshot_restore" }>;
+}) {
+  const { snapshot, action } = review,
+    leaving = action.removed_tracks;
+  return (
+    <>
+      <p>
+        Saved{" "}
+        <time dateTime={snapshot.created_at}>
+          {new Date(snapshot.created_at).toLocaleString(undefined, {
+            dateStyle: "medium",
+            timeStyle: "short",
+          })}
+        </time>
+        , before {savedBefore(snapshot.saved_before)}.
+      </p>
+      {alreadyThere(review) ? (
+        <p>
+          This saved version is the same as the playlist now. Nothing to
+          restore. Older versions, if any, are in Workshop, under Snapshots.
+        </p>
+      ) : (
+        <>
+          <Summary value={action.summary} />
+          {leaving.length > 0 && (
+            <>
+              <p>
+                {leaving.length === 1
+                  ? "1 track that is in the playlist now will be taken out:"
+                  : `${leaving.length} tracks that are in the playlist now will be taken out:`}
+              </p>
+              <ul
+                className="sh-library-leaving"
+                aria-label="Tracks taken out"
+                tabIndex={0}
+              >
+                {leaving.map((track, index) => (
+                  <li key={index}>
+                    {[track.name, track.artists.join(", ")]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          <p>
+            Only this playlist changes. Spotify may reset Date Added when it
+            replaces the tracks.
+          </p>
+        </>
+      )}
+    </>
   );
 }
 export function ReviewPanel({
@@ -129,7 +195,7 @@ export function ReviewPanel({
     op = entry?.operation,
     review = r.review,
     order = review?.kind === "shuffle" ? review.action.order : null,
-    unchanged = order?.changes_spotify === false,
+    unchanged = !!review && alreadyThere(review),
     expired = r.status === "ready" && expires > 0 && now >= expires,
     seconds = Math.max(0, Math.ceil((r.retryUntil - now) / 1000)),
     stale = c.stale(r);
@@ -193,6 +259,8 @@ export function ReviewPanel({
                   <strong>{review.action.public ? "public" : "private"}</strong>
                   .
                 </p>
+              ) : review.kind === "snapshot_restore" ? (
+                <SavedVersion review={review} />
               ) : (
                 <>
                   <p>
@@ -201,13 +269,7 @@ export function ReviewPanel({
                     the saved song order. Spotify may reset Date Added when it
                     replaces the tracks.
                   </p>
-                  <p>
-                    {review.action.summary.added_count} added ·{" "}
-                    {review.action.summary.removed_count} removed · order{" "}
-                    {review.action.summary.order_changed
-                      ? "changes"
-                      : "unchanged"}
-                  </p>
+                  <Summary value={review.action.summary} />
                 </>
               )}
               {!unchanged && (
@@ -290,7 +352,7 @@ export function ReviewPanel({
                   ? "Review again"
                   : r.intent.kind === "privacy"
                     ? "Run visibility change"
-                    : r.intent.kind === "undo"
+                    : r.intent.kind !== "shuffle"
                       ? "Run restore"
                       : "Run shuffle"}
               </Button>

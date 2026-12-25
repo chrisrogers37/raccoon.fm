@@ -27,6 +27,7 @@
         "pinned": false,
         "hidden": true,
         "can_undo": false,
+        "can_restore": true,
         "shuffle_method": {
           "algorithm": "BasicShuffle",
           "params": {

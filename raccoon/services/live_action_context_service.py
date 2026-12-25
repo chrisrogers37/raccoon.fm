@@ -12,7 +12,10 @@ from collections import Counter
 from datetime import datetime, timezone
 
 from pydantic import ValidationError
+from sqlalchemy import select
 
+from raccoon.enums import SnapshotType
+from raccoon.models.db import JobExecution, db
 from raccoon.schemas import parse_shuffle_request
 from raccoon.schemas.raid_requests import RaidNowRequest
 from raccoon.schemas.requests import ShuffleRequest
@@ -47,8 +50,15 @@ logger = logging.getLogger(__name__)
 # The schema's shuffle fields; track locks are executor policy, not a Library control.
 SHUFFLE_FORM_FIELDS = frozenset(ShuffleRequest.model_fields) - {"locked_positions"}
 _CONTEXT_KEYS = {
-    "shuffle": {"kind", "form"}, "undo": {"kind"}, "privacy": {"kind", "public"},
+    "shuffle": {"kind", "form"}, "undo": {"kind"}, "snapshot_restore": {"kind"}, "privacy": {"kind", "public"},
     "raid": {"kind"}, "drip": {"kind"}, "raid_and_drip": {"kind"},
+}
+# The Library names both ways back the same.
+_PREVIOUS_VERSION = "Restore previous saved version now"
+# What a snapshot was saved before, for one whose operation says no more.
+_SAVED_BEFORE = {
+    SnapshotType.MANUAL: None, SnapshotType.AUTO_PRE_SHUFFLE: "shuffle", SnapshotType.AUTO_PRE_RAID: "collect",
+    SnapshotType.AUTO_PRE_DRIP: "drip", SnapshotType.AUTO_PRE_ROTATE: "routine",
 }
 # A Collect may name explicit extra sources, exactly as its mutation body may.
 _OPTIONAL_KEYS = {"raid": {"source_playlist_ids"}, "raid_and_drip": {"source_playlist_ids"}}
@@ -76,6 +86,41 @@ def summarize(baseline, desired):
     }
 
 
+def removed_tracks(tracks, desired):
+    """The playlist's rows that ``desired`` leaves out, in order and by name."""
+    kept, removed = Counter(desired), []
+    for track in tracks:
+        if kept[track["uri"]]:
+            kept[track["uri"]] -= 1
+        else:
+            removed.append({"name": track["name"] or "Track", "artists": [name for name in track["artists"] if name]})
+    return removed
+
+
+def saved_before(snapshot):
+    """What a snapshot was saved before, or None for one the person took.
+
+    Its operation tells a Library shuffle and an agent's change from a Workshop
+    save: all three store the type and the description of a Workshop commit.
+    """
+    payload = JobExecution.payload
+    operation = db.session.execute(select(
+        JobExecution.kind, payload["intent"]["action"].as_string(), payload["command"]["triggered_by"].as_string(),
+    ).where(
+        JobExecution.id == snapshot.job_execution_id, JobExecution.workspace_id == snapshot.workspace_id,
+    )).first()
+    kind, action, triggered_by = operation or (None, None, None)
+    if kind == "schedule_run":
+        return "routine"
+    if kind == "snapshot_restore":
+        return "restore"
+    if kind == "workshop_commit":
+        if triggered_by == "agent":
+            return "agent"
+        return "shuffle" if action == "playlist.shuffle" else "workshop"
+    return _SAVED_BEFORE.get(snapshot.snapshot_type, "change")
+
+
 class ContextRequestError(ValueError):
     def __init__(self, kind, code, message):
         super().__init__(message)
@@ -94,7 +139,7 @@ def parse_context_request(body):
         raise ContextRequestError(kind, "invalid_request", "This review request has missing or unexpected fields.")
     if kind in DIRECT_STEPS:
         return kind, _extra_sources(kind, body)
-    if kind == "undo":
+    if kind in ("undo", "snapshot_restore"):
         return kind, None
     if kind == "privacy":
         if type(body["public"]) is not bool:
@@ -175,6 +220,8 @@ class LiveActionContextService:
             return LiveExecutorContextService(self.api).direct(kind, playlist_id, workspace, data)
         if kind == "privacy":
             return self._privacy(playlist_id, workspace, data)
+        if kind == "snapshot_restore":
+            return self._previous_version(playlist_id, workspace)
         try:
             observed = WorkshopCommitService(self.api).read_complete(
                 playlist_id, workspace.spotify_connection.spotify_id
@@ -211,7 +258,7 @@ class LiveActionContextService:
         bindings = undo_bindings(playlist_id, selection, current)
         name = playlist_name(observed.name)
         return _context(
-            "undo", playlist_id, name, label="Restore previous saved version now",
+            "undo", playlist_id, name, label=_PREVIOUS_VERSION,
             mutation_type=track_mutation_type(desired, current),
             field=None, bookkeeping=["session_history"], scope=bindings["reviewed_scope"],
             before_order=bindings["reviewed_before_order"],
@@ -225,11 +272,20 @@ class LiveActionContextService:
             },
         )
 
-    def snapshot_restore(self, snapshot_id, workspace, *, require_owner=False):
+    def _previous_version(self, playlist_id, workspace):
+        """The way back without session history: the snapshot from before the newest saved change, chosen now."""
+        snapshot_id = PlaylistSnapshotService.previous_versions(workspace.id).get(playlist_id)
+        if snapshot_id is None:
+            return context_rejected("snapshot_not_found", 404, "Snapshot not found.", kind="snapshot_restore")
+        return self.snapshot_restore(snapshot_id, workspace, label=_PREVIOUS_VERSION)
+
+    def snapshot_restore(self, snapshot_id, workspace, *, require_owner=False,
+                         label="Restore saved snapshot now"):
         """(payload, status) reviewing a restore of one owned snapshot against a fresh complete read."""
         kind = "snapshot_restore"
         try:
             snapshot = PlaylistSnapshotService.get_snapshot(snapshot_id, workspace.id)
+            before_change = saved_before(snapshot)
         except PlaylistSnapshotNotFoundError:
             return context_rejected("snapshot_not_found", 404, "Snapshot not found.", kind=kind)
         except Exception:
@@ -253,13 +309,15 @@ class LiveActionContextService:
         current, name = list(observed.track_uris), playlist_name(observed.name)
         bindings = snapshot_bindings(playlist_id, snapshot.id, desired, current)
         context = review_context(
-            kind, "Restore saved snapshot now", playlist_id, name,
-            snapshot={"id": snapshot.id, "created_at": snapshot.created_at.isoformat()},
+            kind, label, playlist_id, name,
+            snapshot={"id": snapshot.id, "created_at": snapshot.created_at.isoformat(),
+                      "saved_before": before_change},
             resources=[resource_entry(playlist_id, name, "target", "write", track_mutation_type(desired, current))],
             steps=[], bookkeeping=["session_history"],
             scope=bindings["reviewed_scope"], before_order=bindings["reviewed_before_order"],
             current={"track_count": len(current), "track_uris": current, "loaded_at": observed.loaded_at},
-            action={"snapshot_id": snapshot.id, "desired_track_uris": desired, "summary": summarize(current, desired)},
+            action={"snapshot_id": snapshot.id, "desired_track_uris": desired, "summary": summarize(current, desired),
+                    "removed_tracks": removed_tracks(observed.tracks, desired)},
         )
         return {"success": True, "context": context}, 200
 

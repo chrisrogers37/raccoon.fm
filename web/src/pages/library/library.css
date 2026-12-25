@@ -231,6 +231,14 @@
   .sh-library-task ul {
     padding-left: var(--sh-space-5);
   }
+  .sh-library-leaving {
+    max-height: 16rem;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .sh-library-leaving li {
+    padding-block: var(--sh-space-1);
+  }
   .sh-library-task dl > div {
     display: flex;
     justify-content: space-between;

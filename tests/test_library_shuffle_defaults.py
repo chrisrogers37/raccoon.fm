@@ -5,9 +5,11 @@ from unittest.mock import patch
 
 import pytest
 
+from raccoon.enums import SnapshotType
 from raccoon.models.db import db
+from raccoon.services.playlist_snapshot_service import PlaylistSnapshotService
 from raccoon.services.user_settings_service import UserSettingsService
-from tests.workspaces import new_workspace, workspace_of
+from tests.workspaces import new_workspace, saved_workspace, workspace_of
 
 
 @pytest.fixture
@@ -127,6 +129,9 @@ def test_library_without_display_name_keeps_nullable_profile_facts(library_route
 
 @pytest.mark.parametrize("current_index", [None, 0, 1, 2])
 def test_library_restore_eligibility_uses_actual_session_history(library_route, current_index):
+    PlaylistSnapshotService.create_snapshot(
+        library_route.settings.workspace_id, "playlist1", "Saved", ["before"], SnapshotType.AUTO_PRE_SHUFFLE,
+    )
     if current_index is not None:
         with library_route.client.session_transaction() as stored:
             stored["playlist_states"] = {"playlist1": {
@@ -135,6 +140,21 @@ def test_library_restore_eligibility_uses_actual_session_history(library_route, 
     result = assert_library(library_route, {"algorithm": None, "params": {}})
     row = next(row for rows in result["sections"].values() for row in rows if row["id"] == "playlist1")
     assert row["can_undo"] is bool(current_index)
+    assert row.get("can_restore", False) is (current_index is None)
+
+
+def test_library_offers_only_automatic_snapshots_of_this_workspace(library_route):
+    mine, other = library_route.settings.workspace_id, saved_workspace("someone-else", "Someone else").id
+    for workspace_id, playlist_id, kind in [
+        (mine, "playlist1", SnapshotType.MANUAL),
+        (other, "playlist1", SnapshotType.AUTO_PRE_COMMIT),
+        (mine, "playlist2", SnapshotType.MANUAL),
+        (mine, "playlist2", SnapshotType.AUTO_PRE_RAID),
+    ]:
+        PlaylistSnapshotService.create_snapshot(workspace_id, playlist_id, "Saved", ["before"], kind)
+    result = assert_library(library_route, {"algorithm": None, "params": {}})
+    rows = [row for section in result["sections"].values() for row in section]
+    assert [row["id"] for row in rows if "can_restore" in row] == ["playlist2"]
 
 
 @pytest.mark.parametrize("service", [

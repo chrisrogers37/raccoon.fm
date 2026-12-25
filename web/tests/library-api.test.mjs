@@ -85,6 +85,36 @@ test("shuffle confirms only a complete frozen order using the review key", async
   assertReview(noChange, id, intent);
   assert.throws(() => libraryAdmission(id, intent, noChange, "unused"));
 });
+test("a restore review names every track that goes and binds the snapshot it was read for", () => {
+  const restore = { kind: "snapshot_restore" };
+  const digest = "b".repeat(64);
+  const saved = {
+    ...review,
+    kind: "snapshot_restore",
+    review_binding: { ...review.review_binding, before_order: digest },
+    snapshot: { id: 17, created_at: "2025-12-24T21:14:00+00:00", saved_before: "routine" },
+    current: { track_count: 2, track_uris: ["one", "two"], loaded_at: "2026-01-01T00:00:00Z" },
+    action: {
+      desired_track_uris: ["one"],
+      removed_tracks: [{ name: "Two", artists: ["Bob"] }],
+      summary: { added_count: 0, removed_count: 1, order_changed: false },
+    },
+  };
+  assertReview(saved, id, restore);
+  assert.deepEqual(libraryAdmission(id, restore, saved, "key").body.value, {
+    reviewed_scope: "a".repeat(64), reviewed_before_order: digest,
+  });
+  assert.throws(() => libraryAdmission(id, restore, review, "key"), /fresh review/);
+  for (const bad of [
+    { ...saved, snapshot: null },
+    { ...saved, snapshot: { ...saved.snapshot, saved_before: null } },
+    { ...saved, snapshot: { ...saved.snapshot, created_at: "yesterday" } },
+    { ...saved, action: { ...saved.action, removed_tracks: [] } },
+    { ...saved, action: { ...saved.action, removed_tracks: [{ name: "Two" }] } },
+    { ...saved, review_binding: { ...saved.review_binding, before_order: null } },
+  ])
+    assert.throws(() => assertReview(bad, id, restore));
+});
 test("DB preference writes reject unexpected queue admission instead of treating it as saved", async () => {
   const api = createApiClient({
     getCsrfToken: () => "csrf",

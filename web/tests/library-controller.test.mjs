@@ -29,7 +29,29 @@ const op = (id = 1, state = "queued") => ({
   result: null,
   recovery: { available: false, action: null, reason: null },
 });
+const restoreReview = {
+  version: 1,
+  kind: "snapshot_restore",
+  label: "Restore previous saved version now",
+  target: { id: "alice-mix", name: "Alice mix" },
+  resources: [
+    {
+      resource: "alice-mix", resource_name: "Alice mix", role: "target", domain: "spotify",
+      access: "write", mutation_type: "track_membership", field: null,
+    },
+  ],
+  required_bookkeeping: ["session_history"],
+  review_binding: { version: 1, scope: "a".repeat(64), before_order: "c".repeat(64), history: null },
+  snapshot: { id: 17, created_at: "2025-12-24T21:14:00+00:00", saved_before: "shuffle" },
+  current: { track_count: 3, track_uris: ["one", "two", "three"], loaded_at: "2026-01-01T00:00:00Z" },
+  action: {
+    desired_track_uris: ["two", "one"],
+    removed_tracks: [{ name: "Three", artists: ["Claire"] }],
+    summary: { added_count: 0, removed_count: 1, order_changed: true },
+  },
+};
 function review(body) {
+  if (body.kind === "snapshot_restore") return restoreReview;
   return {
     version: 1,
     kind: body.kind,
@@ -346,6 +368,60 @@ test("Refresh follows a default or a method saved elsewhere but keeps controls t
   context.sections.favorites[0].shuffle_method = method(0);
   assert.equal(await refreshed(), "3");
   assert.equal(unsaved(t), true);
+});
+/** Alice mix as after signing in again: no session history, one snapshot. */
+function signedInAgain() {
+  const context = structuredClone(initial);
+  Object.assign(context.sections.favorites[0], { can_undo: false, can_restore: true });
+  return context;
+}
+test("without session history the row restores the reviewed snapshot once, then has Undo again", async () => {
+  const writes = [];
+  const t = setup(async (path, init) => {
+    if (path.startsWith("/api/operations/"))
+      return Response.json({ success: true, operation: {
+        ...op(1, "succeeded"), kind: "snapshot_restore",
+        result: { success: true, playlist: { id: "alice-mix", total_tracks: 2 }, playlist_state: { current_index: 1 } },
+      } });
+    writes.push([path, JSON.parse(init.body), init.headers.get("Idempotency-Key")]);
+    return Response.json(
+      { success: true, operation_id: 1, operation: { ...op(), kind: "snapshot_restore" } },
+      { status: 202 },
+    );
+  }, signedInAgain());
+  const row = () => t.c.getSnapshot().context.sections.favorites[0];
+  await t.c.load();
+  const id = await t.c.begin("alice-mix", "snapshot_restore");
+  await wait();
+  assert.deepEqual(JSON.parse(t.calls.at(-1).init.body), { kind: "snapshot_restore" });
+  assert.deepEqual(writes, []);
+  await Promise.all([t.c.dispatch(id), t.c.dispatch(id)]);
+  await wait();
+  assert.deepEqual(writes, [[
+    "/api/snapshots/17/restore",
+    { reviewed_scope: "a".repeat(64), reviewed_before_order: "c".repeat(64) },
+    "original-key",
+  ]]);
+  assert.deepEqual([row().can_undo, row().can_restore, row().track_count], [true, false, 2]);
+});
+test("a saved version that is the playlist already is reviewed but never sent", async () => {
+  const t = setup((path) => {
+    if (path !== "/api/playlist/alice-mix/live-context") throw Error("unexpected");
+  }, signedInAgain());
+  const { action } = restoreReview;
+  restoreReview.action = {
+    ...action, removed_tracks: [], summary: { added_count: 0, removed_count: 0, order_changed: false },
+  };
+  try {
+    await t.c.load();
+    const id = await t.c.begin("alice-mix", "snapshot_restore");
+    await wait();
+    assert.equal(t.c.getSnapshot().receipts.get(id).status, "ready");
+    await t.c.dispatch(id);
+    assert.equal(t.calls.filter((call) => call.path.includes("/snapshots/")).length, 0);
+  } finally {
+    restoreReview.action = action;
+  }
 });
 test("a 500 on a preference toggle is unknown and blocks further toggles", async () => {
   let writes = 0;

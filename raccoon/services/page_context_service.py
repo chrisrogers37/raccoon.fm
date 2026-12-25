@@ -8,7 +8,8 @@ from raccoon.spotify.api import playlist_item_count
 RETURN_TARGETS = frozenset({"playlist", "routines", "routine", "library"})
 
 
-def playlist_row(playlist, *, projection="summary", preference=None, session_state=None, shuffle_method=None):
+def playlist_row(playlist, *, projection="summary", preference=None, session_state=None, shuffle_method=None,
+                 has_automatic_snapshot=False):
     """Project one Spotify playlist into a picker summary or a library row."""
     images = playlist.get("images") or []
     external = playlist.get("external_urls") or {}
@@ -26,6 +27,9 @@ def playlist_row(playlist, *, projection="summary", preference=None, session_sta
             hidden=bool(preference and preference.is_hidden),
             can_undo=StateService.can_undo(session_state or {}, playlist["id"]),
         )
+        if has_automatic_snapshot and StateService.get_playlist_state(session_state or {}, playlist["id"]) is None:
+            # The session's own history comes first, also when Undo has stepped back to its start.
+            row["can_restore"] = True
         if shuffle_method:
             row["shuffle_method"] = shuffle_method
     elif projection != "summary":
