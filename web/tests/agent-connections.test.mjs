@@ -179,6 +179,13 @@ test("run detail: references are checked before a request and the server's verif
   assert.equal(describeRun(done, false, "unknown").uncertain, true);
   assert.match(describeRun(done, false, "unknown").notes.join(" "), /could not be verified/);
   assert.equal(describeRun(done, false, "partial_known").uncertain, true);
+  for (const [verified, sentence] of [
+    ["unchanged_verified", "Nothing was changed."],
+    ["inbox_verified", "New songs were added to the Inbox. No playlist was changed."],
+  ]) {
+    const run = await readRun(serve("succeeded", verified, RUN, "none", "none"), RUN);
+    assert.deepEqual(describeRun(run.operation, false, run.effect), { title: "Completed", uncertain: false, notes: [sentence] });
+  }
   const back = { ...operation, state: "rolled_back", result: { target_status: "partial" } };
   assert.equal(describeRun(back, false, "baseline_verified").uncertain, false);  // settled proof outranks the original partial
   assert.match(describeRun(back, false, "baseline_verified").notes.join(" "), /original order/);

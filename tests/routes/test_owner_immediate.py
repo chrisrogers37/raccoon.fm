@@ -169,12 +169,23 @@ def test_direct_action_has_one_receipt_no_schedule_and_distinct_verified_effects
         assert secret not in text
 
 
+def _page_and_status(owner, run_ref):
+    """What the run page and get_operation_status say about one run: its effect and what to do next."""
+    browser = owner.app.test_client()
+    with browser.session_transaction() as state:
+        state.update(session_values(owner.workspace, access_token=None))
+    page = browser.get(f"/api/activity/runs/{run_ref}").json
+    status = owner.send("get_operation_status", {"run_ref": run_ref})["data"]
+    return [(view["effect"], view["next_action"]) for view in (page, status)]
+
+
 @pytest.mark.parametrize("action", ["collect", "add", "collect_and_add"])
 def test_noop(owner, action):
     owner.world.playlists["source"]["track_uris"] = [uri(1)]
     owner.world.playlists["collection"]["track_uris"] = []
     completed, result = _run(owner, action)
     assert result["effect"] == "unchanged_verified"
+    assert _page_and_status(owner, result["run_ref"]) == [("unchanged_verified", "none")] * 2
     assert not owner.world.writes and not PendingRaidTrack.query.count()
     journal = deepcopy(completed.journal)
     journal["boundaries"]["accepted"].pop()
@@ -186,6 +197,7 @@ def test_inbox_collect(owner):
     db.session.commit()
     completed, result = _run(owner, "collect")
     assert result["effect"] == "inbox_verified"
+    assert _page_and_status(owner, result["run_ref"]) == [("inbox_verified", "none")] * 2
     assert PendingRaidTrack.query.count() == 2 and not owner.world.writes
     step, = result["routine_detail"]["steps"]
     assert step["bookkeeping"] == [{"kind": "pending_stage", "status": "complete", "affected_count": 2}]
