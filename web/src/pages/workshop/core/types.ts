@@ -4,6 +4,7 @@ import type {
   SourceReviewedWork,
   SourceTargetConfirmation,
   SourceRetainedWork,
+  RefusedSource,
   ManualDraftMutation,
   RemovalPrompt,
   InboxEdit,
@@ -63,6 +64,7 @@ export interface SourceCoordinator {
   ): SourceReviewedWork | Promise<SourceReviewedWork>;
   targetConfirmed?(proof: SourceTargetConfirmation): void;
   retainedWork?(): readonly SourceRetainedWork[];
+  listRefused?(saves: readonly RefusedSource[]): void;
   manualDraftMutation?(event: ManualDraftMutation): void;
   requestRemoval?(
     key: string,

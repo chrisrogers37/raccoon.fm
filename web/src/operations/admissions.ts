@@ -1,4 +1,4 @@
-import { sourceSettlement, unidentifiedCreation } from "./domain-evidence.ts";
+import { sourceSettlement, sourceStepRefused, unidentifiedCreation } from "./domain-evidence.ts";
 import type {
   UnidentifiedCreationAcknowledgement,
   UnidentifiedCreatorKind,
@@ -208,6 +208,7 @@ export function safelySettled(operation: Operation): boolean {
     !terminalOperationStates.has(operation.state)
   )
     return false;
+  if (sourceStepRefused(operation)) return true;
   if (
     [
       facts?.source_status,
@@ -362,6 +363,14 @@ export function createAdmissionRegistry(
         !a.continuation.activated
       )
         values.push([key, { ...a, status: "refused" }]);
+    if (values.length) publishMany(values);
+  }
+  /** The steps waiting for this one were never sent, and once it is over they never will be. */
+  function refuseDependents(key: string) {
+    const values: [string, Admission][] = [];
+    for (const [dependent, a] of snapshot)
+      if (a.status === "reserved" && a.continuation?.dependsOn.includes(key))
+        values.push([dependent, { ...a, status: "refused" }]);
     if (values.length) publishMany(values);
   }
   function reconcile(key: string, operation: Operation) {
@@ -992,8 +1001,9 @@ export function createAdmissionRegistry(
         !a.continuation.dependsOn.includes(review.failedKey)
       )
         continue;
+      // A dependent refused along with the failed step was never sent, so it can wait again.
       if (
-        a.status !== "reserved" ||
+        (a.status !== "reserved" && a.status !== "refused") ||
         a.operationId !== null ||
         a.relation !== null
       )
@@ -1002,6 +1012,7 @@ export function createAdmissionRegistry(
         key,
         {
           ...a,
+          status: "reserved",
           continuation: frozen({
             ...a.continuation,
             dependsOn: a.continuation.dependsOn.map((k) =>
@@ -1089,6 +1100,7 @@ export function createAdmissionRegistry(
     activateReviewedContinuations,
     submitContinuation,
     reserveContinuationRetry,
+    refuseDependents,
     subscribe(fn: () => void) {
       listeners.add(fn);
       return () => {

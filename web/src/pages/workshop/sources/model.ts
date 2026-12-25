@@ -1,8 +1,9 @@
 import { reviewSourceRemoval } from "../core/source-review.ts";
 import type { Occurrence } from "../core/types.ts";
-import type { JsonRecord, WorkshopTrack } from "../../../api/contracts.ts";
+import type { JsonRecord, Operation, WorkshopTrack } from "../../../api/contracts.ts";
 import { ProtocolError } from "../../../api/errors.ts";
 import { count, id as positive, record } from "../../../api/guards.ts";
+import { sourceStepRefused } from "../../../operations/domain-evidence.ts";
 import { labels } from "../../routines/model.ts";
 import type {
   ArchiveReturnReview,
@@ -224,6 +225,16 @@ export function confirmedDismissal(
 export function retainedOutcome(item: RetainedTask) {
   if (item.phase === "failed" && item.result?.status === "unknown") return "unknown";
   return item.phase;
+}
+
+/** A step refused before its first request changed nothing, even where its receipt leaves that open. */
+export function stepFacts(operation: Operation, source: string | null): JsonRecord | null {
+  const { result } = operation;
+  if (!result || !sourceStepRefused(operation)) return result;
+  return {
+    ...result, resource: source, status: "failed",
+    ...(result.source_status === "unknown" && { source_status: "not_started" }),
+  };
 }
 
 export function sourceResult(

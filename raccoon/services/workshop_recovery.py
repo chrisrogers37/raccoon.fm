@@ -68,6 +68,42 @@ def _completed(operation):
             and result.get("status") in ("complete", "not_required"))
 
 
+def _refused(operation):
+    """The worker turned this step down before it sent Spotify anything.
+
+    It counts its batches when it first stores a plan, and it sends nothing without one.
+    """
+    result = operation.get("result") or {}
+    return operation["state"] == "failed" and (
+        result.get("target_status") == "not_written"
+        or result.get("status") == "failed" and not operation["progress"].get("total_batches")
+    )
+
+
+def still_open(receipt, order):
+    """Whether a step of this save can still change something, or its outcome is unclear.
+
+    A step runs only against the playlist exactly as saved. One that was
+    refused, or can only be tried again on an order that is gone, is over.
+    """
+    children = {item["key"]: item["operation"] for item in receipt["children"]}
+    over = set()
+    for task in receipt["tasks"]:
+        operation = children.get(task["key"])
+        if operation is None:
+            if not over.intersection(task["dependsOn"]):
+                return True
+        elif _completed(operation):
+            continue
+        elif (operation["result"] or {}).get("retryable") is True:
+            if operation["state"] not in ("failed", "rolled_back") or order == receipt["track_uris"]:
+                return True
+        elif not _refused(operation):
+            return True
+        over.add(task["key"])
+    return False
+
+
 def _matching_child(children, row, key, kind, expected):
     # A re-reviewed retry has a different key. Never infer a retry from
     # similar work by the same person on the same playlist.
@@ -114,11 +150,11 @@ def _receipt(storage, row, target, children):
     }
 
 
-def pending_source_save(storage, workspace, target):
-    """Read the latest unfinished save for this owner, Spotify account and playlist.
+def _unfinished(storage, workspace, target):
+    """Read the unfinished saves for this owner, Spotify account and playlist, newest first.
 
     Batch lookups so a long history of completed saves doesn't require one
-    query per playlist edit. Only load the target journal for the open receipt.
+    query per playlist edit. Only load the target journal for open receipts.
     """
     plan = JobExecution.payload["intent"]["source_plan"]
     query = select(
@@ -143,5 +179,23 @@ def pending_source_save(storage, workspace, target):
         ).order_by(JobExecution.id.desc())).all()
         for row in rows:
             if receipt := _receipt(storage, row, target, children):
-                return receipt
-    return None
+                yield receipt
+
+
+def pending_source_save(storage, workspace, target, order):
+    """The save to continue on this playlist, whose current order is ``order``, or None.
+
+    Saves whose steps are over keep nobody waiting, but no refused one drops
+    out of sight: those beside the returned one are listed in it.
+    """
+    saves = list(_unfinished(storage, workspace, target))
+    if not saves:
+        return None
+    save = next((item for item in saves if still_open(item, order)), saves[0])
+    refused = [item for item in saves if item is not save and not still_open(item, order)]
+    return {**save, "refused": [{**item, "operation": {**item["operation"], "result": None}} for item in refused]}
+
+
+def source_save_open(storage, workspace, target, order):
+    """Whether a step of an earlier save still has to be settled before this playlist changes again."""
+    return any(still_open(item, order) for item in _unfinished(storage, workspace, target))

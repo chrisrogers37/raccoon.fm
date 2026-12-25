@@ -41,8 +41,8 @@ def test_recover_only_owned_source_work_in_order(auth_client, worker):
 
     row = db.session.get(JobExecution, accepted.json["operation_id"])
     owner = db.session.get(Workspace, row.workspace_id)
-    assert pending_source_save(db.session, owner, "other") is None
-    pending = pending_source_save(db.session, owner, "target")
+    assert pending_source_save(db.session, owner, "other", []) is None
+    pending = pending_source_save(db.session, owner, "target", [uri(2)])
     assert pending["operation"]["state"] == "queued"
     assert pending["key"] == "parent"
     assert pending["children"] == []
@@ -54,7 +54,7 @@ def test_recover_only_owned_source_work_in_order(auth_client, worker):
     row.state = row.status = "succeeded"
     row.journal = {"result": {"success": True, "target_status": "saved", "saved_track_uris": [uri(2)]}}
     db.session.flush()
-    assert pending_source_save(db.session, owner, "target")["operation"]["result"]["target_status"] == "saved"
+    assert pending_source_save(db.session, owner, "target", [uri(2)])["operation"]["result"]["target_status"] == "saved"
     child = JobExecution(
         workspace_id=owner.id, request_key="child", kind="workshop_archive_append",
         state="running", status="running", targets=["target", "archive"],
@@ -62,7 +62,7 @@ def test_recover_only_owned_source_work_in_order(auth_client, worker):
     )
     db.session.add(child)
     db.session.flush()
-    resumed = pending_source_save(db.session, owner, "target")
+    resumed = pending_source_save(db.session, owner, "target", [uri(2)])
     assert resumed["children"][0]["operation"]["id"] == child.id
     child.state = child.status = "failed"
     child.journal = {"result": {"success": False, "status": "failed"}}
@@ -73,10 +73,10 @@ def test_recover_only_owned_source_work_in_order(auth_client, worker):
     )
     db.session.add(retry)
     db.session.flush()
-    assert pending_source_save(db.session, owner, "target")["children"][0]["operation"]["id"] == child.id
+    assert pending_source_save(db.session, owner, "target", [uri(2)])["children"][0]["operation"]["id"] == child.id
     retry.payload = {"intent": dict(child.payload["intent"], workshop_parent_key="parent")}
     db.session.flush()
-    assert pending_source_save(db.session, owner, "target") is None
+    assert pending_source_save(db.session, owner, "target", [uri(2)]) is None
 
 
 def test_reject_duplicate_keys_and_unbound_removal_before_enqueue(auth_client):
@@ -115,10 +115,10 @@ def test_postgres_restore_dependency_and_account_isolation(postgres_repository):
         )
         storage.add(row)
         storage.flush()
-        assert pending_source_save(storage, other, "target") is None
-        receipt = pending_source_save(storage, owner, "target")
+        assert pending_source_save(storage, other, "target", []) is None
+        receipt = pending_source_save(storage, owner, "target", [])
         assert receipt["operation"]["id"] == row.id
         assert receipt["tasks"][1]["dependsOn"] == ["restore"]
         assert receipt["tasks"][0]["body"]["source_review"]["snapshot_id"] == "version1"
         owner.spotify_connection.spotify_id = "replacement"
-        assert pending_source_save(storage, owner, "target") is None
+        assert pending_source_save(storage, owner, "target", []) is None

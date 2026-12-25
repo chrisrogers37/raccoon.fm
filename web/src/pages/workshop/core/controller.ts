@@ -297,7 +297,7 @@ export function createWorkshopController(
   const accessConfirmed = () => state.phase === "ready" && authenticated();
   function hasSourceWork(view: WorkshopState) {
     return !!view.sourceHandoff || !!view.sourceError ||
-      view.retainedSourceWork.some((x) => x.status !== "complete");
+      view.retainedSourceWork.some((x) => x.status !== "complete" && x.open !== false);
   }
   const hasRetainedSourceWork = () => hasSourceWork(state);
   const permission = (group: PermissionGroup, subject?: string) => {
@@ -684,7 +684,8 @@ export function createWorkshopController(
         };
         if (state.context && rows) replaceBaseline(loaded, "reload");
         else update(loaded);
-        if (pending && rows && source && state.receipt?.operationId !== pending.operation.id)
+        if (pending && rows && source && !handedOff.has(pending.operation.id) &&
+            state.receipt?.operationId !== pending.operation.id)
           recoverSourceSave(pending, source);
         return true;
       } catch (e) {
@@ -982,6 +983,11 @@ export function createWorkshopController(
     );
     const baseline = remap(state.baseline, baseline_track_uris);
     const desired = remap(state.baseline, track_uris);
+    const refused = pending.refused ?? [];
+    coordinator.listRefused?.(refused.map((save) => ({
+      operationId: save.operation.id, tasks: save.tasks, children: save.children,
+    })));
+    refused.forEach((save) => handedOff.add(save.operation.id));
     const review: ReviewedAction = freeze({
       ...snapshotReviewBase(), key, kind: "commit" as const, sourceReview, body,
       preflight: pending.reviewed_mode ? { mode: pending.reviewed_mode } : commitPreflight(body, lockedSlots()),

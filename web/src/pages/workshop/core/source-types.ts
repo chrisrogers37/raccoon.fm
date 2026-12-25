@@ -1,4 +1,4 @@
-import type { PlaylistRef } from "../../../api/contracts.ts";
+import type { Operation, PlaylistRef } from "../../../api/contracts.ts";
 import type {
   DeepReadonly,
   Occurrence,
@@ -129,11 +129,19 @@ export interface SourceTargetConfirmation {
   readonly staging: readonly SourceStagingSnapshot[];
   readonly sourceRevision: number;
 }
+/** An earlier save whose unfinished steps are over. There is nothing left to run, only to list. */
+export interface RefusedSource {
+  readonly operationId: number;
+  readonly tasks: SourceReviewedWork["tasks"];
+  readonly children: readonly { readonly key: string; readonly operation: Operation }[];
+}
 export interface SourceRetainedWork {
   readonly id: string;
   /** Original Workshop save, absent for standalone actions. */
   readonly targetOperationId?: number;
   readonly waitingForRemoval?: boolean;
+  /** False once the step is over: it stays listed, but no later save has to wait for it. */
+  readonly open?: boolean;
   /** Presentation only: this never selects an endpoint or permission. */
   readonly kind: string;
   readonly label: string;

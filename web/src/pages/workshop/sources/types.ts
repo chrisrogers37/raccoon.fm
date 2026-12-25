@@ -125,6 +125,8 @@ export interface RetainedTask {
   phase: ActionPhase;
   result: SourceResult | null;
   inspection: SourceResult | null;
+  /** Its playlist or source is no longer as reviewed, so trying it again cannot succeed. */
+  superseded?: boolean;
 }
 export interface ReadState<T> {
   phase: "idle" | "loading" | "ready" | "error";

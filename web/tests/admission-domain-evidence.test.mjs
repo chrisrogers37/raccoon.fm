@@ -9,6 +9,7 @@ import { operation, json } from "./workshop-data.mjs";
 const sourceOp = (kind, state, result) => ({
   ...operation(1, state, result),
   kind,
+  progress: { batches_done: 0, total_batches: 1 },
 });
 for (const [kind, counter] of [
   ["workshop_finalize_raids", "promoted_count"],

@@ -55,7 +55,7 @@ from raccoon.services.workshop_commit_service import (
 )
 from raccoon.services.workshop_draft_identity import valid_map
 from raccoon.services.workshop_finalize_service import WorkshopFinalizeService
-from raccoon.services.workshop_recovery import capture_source_plan, pending_source_save
+from raccoon.services.workshop_recovery import capture_source_plan, source_save_open
 from raccoon.services.workshop_request_status import lookup_request_status
 from raccoon.services.workshop_save_plan import (
     SAVE_PLAN_ERRORS,
@@ -278,7 +278,7 @@ def workshop_current_state(playlist_id, api=None, workspace=None):
         # The receipt lookup can walk the whole save history, so it runs only if nothing else blocks.
         data["recovery_blocked"] = (
             OperationRepository().workshop_recovery_blocked(workspace.id, playlist_id)
-            or pending_source_save(db.session, workspace, playlist_id) is not None
+            or source_save_open(db.session, workspace, playlist_id, data["current_track_uris"])
         )
     return jsonify(data), result.http_status
 
