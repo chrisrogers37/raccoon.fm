@@ -4,11 +4,14 @@ Only observed facts enter this module.  The live operation's track arrays and
 exception text must never reach ``JobExecution.result_json``.
 """
 
+import logging
 from collections import Counter
 from copy import deepcopy
 
 from raccoon.enums import JOB_STEPS, JobType
 from raccoon.services.starter_provenance import STARTER_OUTCOME_VERSION
+
+logger = logging.getLogger(__name__)
 
 STATES = (
     "queued", "running", "compensating", "succeeded", "failed", "rolled_back", "needs_attention", "skipped", "unknown",
@@ -71,6 +74,8 @@ COUNTS = frozenset({
     "tracks_reordered", "tracks_archived", "tracks_returned", "archive_overlaps_removed",
     "tracks_removed_from_target", "tracks_removed_from_archive",
 })
+# Kept as ``unread_sources`` on the step. An open page rejects a bookkeeping kind that it does not know.
+SOURCE_RESOLUTION = "source_resolution"
 RESOURCE_KINDS = frozenset({"target", "collection", "archive"})
 BOOKKEEPING = frozenset({"pending_stage", "pending_promotion", "pending_restore", "execution_record"})
 
@@ -93,6 +98,10 @@ def _choice(value, choices):
 
 def _ident(value):
     return value if isinstance(value, str) and 0 < len(value) <= MAX_ID else None
+
+
+def _names(values):
+    return [value[:MAX_ID] for value in values if isinstance(value, str) and value][:MAX_FACTS]
 
 
 def _count(value):
@@ -166,6 +175,8 @@ def _step(item):
                if _choice(key, COUNTS) and _count(value) is not None}
     if cleaned:
         result["counts"] = cleaned
+    if isinstance(item.get("unread_sources"), list):
+        result["unread_sources"] = _names(item["unread_sources"])
     raw_resources = item.get("resources", [])
     raw_bookkeeping = item.get("bookkeeping", [])
     if not isinstance(raw_resources, list) or not isinstance(raw_bookkeeping, list):
@@ -288,6 +299,9 @@ def build_live_execution_detail(operation, execution_id, target_id, *, execution
             continue
         step_resources = resources(name) if resources else []
         books = [b for b in operation.bookkeeping if b.get("step") == name]
+        unread = next((b["failed_sources"] for b in books if b["kind"] == SOURCE_RESOLUTION), None)
+        for kind in {b["kind"] for b in books} - BOOKKEEPING - {SOURCE_RESOLUTION}:
+            logger.warning("Run details have no place for the bookkeeping kind %s", kind)
         for r in step_resources:
             rid = _ident(r.get("resource"))
             if rid and rid != target_id:
@@ -301,6 +315,7 @@ def build_live_execution_detail(operation, execution_id, target_id, *, execution
         counts = _observed_counts(name, source_step, step_resources, books, target_id)
         steps.append({
             "step": name, "status": source_step.get("status", "unknown"),
+            "unread_sources": None if unread is None else [source.get("name") for source in unread],
             "counts": counts, "resources": facts, "bookkeeping": books,
         })
     if not steps:

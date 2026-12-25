@@ -242,6 +242,11 @@ export interface ExecutionStep {
   step: ExecutionStepName;
   status: ExecutionStepStatus;
   counts?: ExecutionCounts;
+  /**
+   * The sources a Collect could not read. Empty when their names were not kept.
+   * @maxItems 12
+   */
+  unread_sources?: string[];
   /** @maxItems 12 */
   resources: ExecutionResourceFact[];
   /** @maxItems 12 */

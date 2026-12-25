@@ -124,6 +124,40 @@ def test_composite_preserves_earlier_collection_and_uncertain_restoration():
     assert detail["steps"][1]["resources"][1]["status"] == "unknown"
 
 
+def _unread(*failures):
+    journal = _Journal()
+    journal.bookkeeping = [*journal.bookkeeping, {
+        "kind": "source_resolution", "step": "raid", "status": "failed", "failed_sources": list(failures),
+    }]
+    return serialize_execution_detail(build_live_execution_detail(journal, 9, "target"))["steps"][0]
+
+
+def test_unread_sources_are_a_bounded_list_of_names_beside_the_bookkeeping(caplog):
+    step = _unread({"name": "Morning Radio", "error_code": "secret"}, {"name": "x" * 500}, {"name": 7}, {})
+    assert step["unread_sources"] == ["Morning Radio", "x" * 128]
+    assert [fact["kind"] for fact in step["bookkeeping"]] == ["pending_stage"]
+    assert len(_unread(*({"name": f"Source {n}"} for n in range(40)))["unread_sources"]) == 12
+    # A run frozen before the names were kept still says that a source could not be read.
+    assert _unread({"source_playlist_id": None})["unread_sources"] == []
+    assert not caplog.records
+
+
+def test_stored_names_that_are_not_a_list_of_text_are_left_out():
+    detail = build_execution_detail(operation="raid", execution_id=7, outcome="partial",
+                                    steps=[{"step": "raid", "status": "partial"}])
+    for value in ("Morning Radio", {"name": "Morning Radio"}, None, 3):
+        detail["steps"][0]["unread_sources"] = value
+        assert "unread_sources" not in serialize_execution_detail(detail)["steps"][0]
+
+
+def test_a_bookkeeping_kind_the_details_cannot_hold_is_logged(caplog):
+    journal = _Journal()
+    journal.bookkeeping = [*journal.bookkeeping, {"kind": "new_kind", "step": "raid", "status": "failed"}]
+    detail = serialize_execution_detail(build_live_execution_detail(journal, 9, "target"))
+    assert [fact["kind"] for fact in detail["steps"][0]["bookkeeping"]] == ["pending_stage"]
+    assert "new_kind" in caplog.text
+
+
 def test_closed_drip_gate_has_ordered_proven_zero_counts():
     journal = _Journal()
     journal.kind = "drip"

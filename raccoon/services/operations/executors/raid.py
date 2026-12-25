@@ -172,6 +172,7 @@ def _prepare(runtime, config):
         if not resolution.success:
             failure = {key: fact[key] for key in ('source_id', 'source_playlist_id', 'status')}
             failure['status'] = 'failed'
+            failure['name'] = source.source_name or source.search_query or source.source_playlist_id
             failure['error_code'] = 'source_resolution_incomplete' if resolution.partial else 'source_resolution_failed'
             failed.append(failure)
             activities.append({

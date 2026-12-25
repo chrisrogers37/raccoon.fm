@@ -483,7 +483,8 @@ export function safeAvailableDetail(value: unknown, executionId: number) {
             typeof fact.kind === "string" &&
             typeof fact.status === "string",
         ) &&
-        (step.counts === undefined || record(step.counts)),
+        (step.counts === undefined || record(step.counts)) &&
+        (step.unread_sources === undefined || Array.isArray(step.unread_sources)),
     )
   )
     return null;
