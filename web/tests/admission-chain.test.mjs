@@ -496,3 +496,11 @@ test("a worker refusal before the handler releases the target and unstarted sour
   assert.equal(h.r.getSnapshot().get("source-key").status, "refused");
   assert.equal(h.calls.length, 1);
 });
+test("follow-up steps start after a save whose snapshot was not stored", async () => {
+  const h = harness();
+  const reservation = h.r.reserveReviewedContinuations(parent(), [child()], "alice");
+  await reservation.submitTarget("alice");
+  const saved = proof();
+  saved.result.bookkeeping = { history: "confirmed", snapshot: "failed" };
+  assert.equal(h.r.activateReviewedContinuations("target-key", saved, "alice"), true);
+});

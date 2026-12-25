@@ -556,6 +556,31 @@ test("a complete confirmed save advances this baseline only with exact desired o
   assert.equal(c.hasDraft(), false);
   assert.equal(c.getSnapshot().baselineSnapshotId, undefined);
 });
+test("a save whose snapshot was not stored allows the next save", async () => {
+  const h = await harness((path) =>
+    path.endsWith("/commit")
+      ? json({ success: true, operation_id: 2001, operation: operation() }, 202)
+      : null,
+  );
+  const { c } = h;
+  c.removeOccurrence(c.getSnapshot().working[1].key);
+  await c.submitReviewed((await c.prepareReview()).id);
+  assert.equal(c.permission("save").allowed, false);
+  h.finish(
+    operation(2001, "succeeded", {
+      success: true,
+      target_status: "saved",
+      saved_track_uris: [uri(1), uri(1)],
+      message: "Saved without a snapshot",
+      confirmed_batches: 1,
+      total_batches: 1,
+      bookkeeping: { history: "confirmed", snapshot: "failed" },
+    }),
+  );
+  assert.equal(c.getSnapshot().receipt.message, "Saved without a snapshot");
+  c.removeOccurrence(c.getSnapshot().working[0].key);
+  assert.deepEqual(c.permission("save"), { allowed: true, reason: "" });
+});
 test("a queued visibility change holds metadata only and never replaces an edited track draft", async () => {
   const review = {
     version: 1,

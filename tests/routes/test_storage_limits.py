@@ -142,6 +142,10 @@ def test_workshop_commit_replays_saved_provider_outcome_with_refused_snapshot(ac
     result = applied.get_json()
     assert applied.operation["state"] == "succeeded" and result["target_status"] == "saved"
     assert result["bookkeeping"]["snapshot"] == "failed"
+    assert result["message"] == (
+        "Playlist saved to Spotify! No snapshot of the previous order was stored. "
+        "You can store up to 200 snapshots. Delete an existing one to save another."
+    )
     assert result["current_track_uris"] == [uri(3)]
     replay = post_and_run(alice, spotify, url, **options)
     assert replay.operation == applied.operation

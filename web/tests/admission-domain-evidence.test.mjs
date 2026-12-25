@@ -265,3 +265,10 @@ test("optional activity failure does not retain claims once required history and
   done.result.operation.bookkeeping[1].status = "unknown";
   assert.equal(safelySettled(done), false);
 });
+test("a verified save settles without its snapshot, but not without its history", () => {
+  const saved = (bookkeeping) =>
+    operation(1, "succeeded", { success: true, target_status: "saved", bookkeeping });
+  assert.equal(safelySettled(saved({ history: "confirmed", snapshot: "failed" })), true);
+  for (const history of ["failed", "unknown"])
+    assert.equal(safelySettled(saved({ history, snapshot: "failed" })), false);
+});

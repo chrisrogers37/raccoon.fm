@@ -231,8 +231,10 @@ export function safelySettled(operation: Operation): boolean {
       (["failed", "partial", "unknown", "unconfirmed"].includes(
         String(value.aggregate_status),
       ) ||
-        Object.values(value).some((v) =>
-          ["failed", "unknown", "unconfirmed"].includes(String(v)),
+        // A verified save stands without its snapshot.
+        Object.entries(value).some(([name, status]) =>
+          name !== "snapshot" &&
+          ["failed", "unknown", "unconfirmed"].includes(String(status)),
         ))
     );
   };
