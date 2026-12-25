@@ -40,6 +40,24 @@ def _resolve_database_url(fallback: str) -> str:
     return url
 
 
+def _require_tls(url: str) -> str:
+    """
+    Set a PostgreSQL URL's ``sslmode`` to ``require`` if it is missing or weaker.
+
+    Anything else stays: ``verify-ca`` and ``verify-full``, which also check the
+    server's certificate, and a misspelled or repeated mode, which the driver
+    refuses. Every database connection of the app is made from this URL.
+    """
+    from sqlalchemy.engine import make_url
+
+    if not url.startswith("postgres"):
+        return url
+    parsed = make_url(url)
+    if parsed.query.get("sslmode") not in (None, "disable", "allow", "prefer"):
+        return url
+    return parsed.update_query_dict({"sslmode": "require"}).render_as_string(hide_password=False)
+
+
 # A value the site's edge sends the api in a header (EDGE_ORIGIN_SECRET, and
 # EDGE_ORIGIN_SECRET_NEXT while it changes): at least 32 characters of the
 # URL-safe base64 alphabet, which a header carries exactly as it was set.
@@ -326,22 +344,18 @@ class ProdConfig(Config):
     # Production Redis settings - require REDIS_URL to be set
     REDIS_URL = os.getenv("REDIS_URL")  # Must be explicitly set in production
 
-    # Production database - PostgreSQL
-    SQLALCHEMY_DATABASE_URI = _resolve_database_url("sqlite:///raccoon.db")
+    # Production database - PostgreSQL over TLS
+    SQLALCHEMY_DATABASE_URI = _require_tls(_resolve_database_url("sqlite:///raccoon.db"))
 
-    # PostgreSQL engine options: connection pooling, SSL for managed providers,
-    # and a connect timeout, so a new connection to a host that does not answer
-    # fails after 3 seconds instead of when the operating system gives up.
+    # PostgreSQL engine options: connection pooling and a connect timeout, so a new
+    # connection to a host that does not answer fails after 3 seconds instead of
+    # when the operating system gives up.
     SQLALCHEMY_ENGINE_OPTIONS = {
         **Config.SQLALCHEMY_ENGINE_OPTIONS,
         "pool_size": 5,
         "pool_recycle": 300,
         "pool_pre_ping": True,
-        "connect_args": (
-            {"sslmode": "require", "connect_timeout": 3}
-            if os.getenv("DATABASE_URL", "").startswith("postgres")
-            else {}
-        ),
+        "connect_args": {"connect_timeout": 3} if os.getenv("DATABASE_URL", "").startswith("postgres") else {},
     }
 
 

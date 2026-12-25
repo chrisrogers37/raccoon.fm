@@ -22,7 +22,9 @@ Railway builds the API and worker from `main` of `chrisrogers37/raccoon.fm`. Bot
 The `production` environment's required shared variables for
 `.railway/railway.ts` are:
 
-- `DATABASE_URL` (the Neon URL above)
+- `DATABASE_URL` (the Neon URL above). Every database connection uses
+  `sslmode=require`, or `verify-ca` or `verify-full` if the URL says so;
+  those two need a root certificate named by `sslrootcert` in the URL.
 - `PUBLIC_ORIGIN` (the browser-facing HTTPS origin, `https://raccoon.fm`
   at cutover). Both the API and worker reference it.
 - `SECRET_KEY` and `TOKEN_ENCRYPTION_KEY`

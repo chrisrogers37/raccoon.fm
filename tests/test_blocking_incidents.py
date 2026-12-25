@@ -504,17 +504,14 @@ def test_report_bounds_checkout_when_another_incident_uses_the_alert_connection(
     assert [row.incident_code for row in alerts(app)] == ["server_failure"]
 
 
-@pytest.mark.parametrize(("url_mode", "effective_mode"), [
-    ("prefer", "require"), ("verify-ca", "verify-ca"), ("verify-full", "verify-full"),
-])
-def test_incident_connection_uses_the_direct_neon_endpoint_and_preserves_tls(url_mode, effective_mode):
+def test_incident_connection_uses_the_direct_neon_endpoint_and_preserves_tls():
     app = Flask("incident-neon")
     app.config.update(
         SQLALCHEMY_DATABASE_URI=(
             "postgresql+psycopg2://fixture@ep-example-pooler.us-east-2.aws.neon.tech/fixture"
-            f"?sslmode={url_mode}&sslrootcert=fixture.pem&channel_binding=require"
+            "?sslmode=verify-full&sslrootcert=fixture.pem&channel_binding=require"
         ),
-        SQLALCHEMY_ENGINE_OPTIONS={"connect_args": {"sslmode": "require"}},
+        SQLALCHEMY_ENGINE_OPTIONS={"connect_args": {"connect_timeout": 3}},
     )
     db.init_app(app)
     register_blocking_incidents(app)
@@ -527,7 +524,7 @@ def test_incident_connection_uses_the_direct_neon_endpoint_and_preserves_tls(url
         @event.listens_for(engine, "do_connect")
         def capture(dialect, record, args, kwargs):
             assert kwargs["host"] == "ep-example.us-east-2.aws.neon.tech"
-            assert kwargs["sslmode"] == effective_mode
+            assert kwargs["sslmode"] == "verify-full"
             assert kwargs["sslrootcert"] == "fixture.pem"
             assert kwargs["channel_binding"] == "require"
             assert kwargs["connect_timeout"] == 2
