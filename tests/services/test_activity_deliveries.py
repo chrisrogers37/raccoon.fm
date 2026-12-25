@@ -437,9 +437,12 @@ def two_busy_episodes(enrollment_limit=2):
         skip(db.session, schedule, day)
     drain()
     survivor, redundant = events(db.session, "opened")
-    # The entries of the four skipped runs come first and send nothing.
-    assert delivery.reconcile_activity_email(limit=4 + enrollment_limit) == enrollment_limit
-    assert [row.event_id for row in rows()] == [survivor.id, redundant.id][:enrollment_limit]
+    openings = [survivor.id, redundant.id][:enrollment_limit]
+    # The entries of missed runs are looked at too and send nothing. Only the first run of each pair has one in the
+    # queue: the second became the opening while the first was handled.
+    queued = db.session.scalars(select(Event.id).where(Event.email_pending.is_(True)).order_by(Event.id)).all()
+    assert delivery.reconcile_activity_email(limit=queued.index(openings[-1]) + 1) == enrollment_limit
+    assert [row.event_id for row in rows()] == openings
     return schedule, survivor, redundant
 
 
