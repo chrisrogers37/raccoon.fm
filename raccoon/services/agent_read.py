@@ -100,12 +100,12 @@ _ORIGIN_OF = {"scheduler": "routine", "manual": "manual", "agent": "agent"}
 
 
 class ToolError(Exception):
-    """A tool refusal. ``code`` is one of ``ERROR_CODES``; nothing else is shown."""
+    """A tool refusal. ``code`` is one of ``ERROR_CODES``. ``next_action`` is a fixed sentence, never provider text."""
 
-    def __init__(self, code, *, retryable=False, web_path=None, retry_after_s=None):
+    def __init__(self, code, *, retryable=False, web_path=None, retry_after_s=None, next_action=None):
         super().__init__(code)
         self.code, self.retryable, self.web_path = code, retryable, web_path
-        self.retry_after_s = retry_after_s
+        self.retry_after_s, self.next_action = retry_after_s, next_action
 
 
 # --- shared helpers -----------------------------------------------------------
@@ -921,7 +921,8 @@ _DATA = {
 _ERROR = _obj({
     "ok": {"const": False},
     "error": _obj({"code": {"enum": sorted(set(ERROR_CODES + WRITE_ERRORS))}, "retryable": {"type": "boolean"},
-                   "retry_after_s": {"type": "integer", "minimum": 1}, "web_url": _URL},
+                   "retry_after_s": {"type": "integer", "minimum": 1},
+                   "next_action": {"type": "string", "maxLength": 200}, "web_url": _URL},
                   required=("code", "retryable")),
 })
 _INPUT = {
@@ -1140,6 +1141,8 @@ def error_envelope(error):
     body = {"code": error.code, "retryable": bool(error.retryable)}
     if type(error.retry_after_s) is int and error.retry_after_s > 0:
         body["retry_after_s"] = error.retry_after_s
+    if error.next_action:
+        body["next_action"] = error.next_action
     if error.web_path and public_origin() is not None:
         body["web_url"] = web_url(error.web_path)
     return {"ok": False, "error": body}

@@ -21,7 +21,7 @@ from raccoon.services.workshop_save_plan import large_workshop_order, plan_works
 ACTION = "workshop.commit"
 
 
-def _review(context, request):
+def _review(context, request, *, saving=False):
     row, body = drafts.load(context, request.draft_ref, request.expected_revision)
     workspace, _, binding = targets.current_binding(context)
     playlist = body["playlist"]
@@ -32,11 +32,12 @@ def _review(context, request):
             raise ToolError("review_changed")
         drafts._check(body)
         direct_order.check_available(context, playlist)
-        return state, cleanup.build(
-            context, body, state.observed, archive_removed=request.archive_removed, guarded_api=api,
-        )
+        leaving = cleanup.removed_songs(context.workspace_id, body, state.observed, request.archive_removed)
+        return state, leaving, cleanup.build(context, body, leaving, guarded_api=api, saving=saving)
 
-    state, (tasks, summaries) = targets.guarded_read(context, workspace, binding, read, write=True)
+    state, leaving, (tasks, summaries, selection) = targets.guarded_read(
+        context, workspace, binding, read, write=True,
+    )
     observed = state.observed
     pins = list(state.locks.values())
     rows = body["rows"]
@@ -72,11 +73,13 @@ def _review(context, request):
         "move_count": moves, "changes_spotify": changes, "resets_add_dates": mode == "replace",
         "order_method": mode,
         "clears_playlist": bool(count and not rows),
+        **leaving.public,
     }
     if tasks:
         public["source_tasks"] = summaries
         public["cleanup_notice"] = (
-            "This only saves the target. After verification use list_cleanup and review each source task separately."
+            "This only saves the target. After verification use list_cleanup and review each source task separately, "
+            "in the order listed."
         )
     if not changes and not tasks:
         return None, {**public, "status": "no_changes"}, None
@@ -90,7 +93,7 @@ def _review(context, request):
         "pin_revision": fingerprint(pin_evidence(pins)), "membership": membership, "draft_hash": fingerprint(body),
         "order_method": mode,
         "tasks": fingerprint(summaries) if tasks else None, "archive_removed": request.archive_removed,
-        "selection": fingerprint([task.model_dump(mode="json") for task in tasks]),
+        "selection": selection,
         "connection": fingerprint(agent_reorder._connection_scope(db.session, context.workspace_id)),
     }
     if replace_order:
@@ -103,9 +106,9 @@ def prepare(context, args):
 
 
 def apply(context, plan, digest, *, on_admit):
-    request = DraftCommit(draft_ref=plan["draft_ref"], expected_revision=plan["revision"],
-                          archive_removed=plan["archive_removed"])
-    current, _, details = _review(context, request)
+    choice = {} if plan["archive_removed"] is None else {"archive_removed": plan["archive_removed"]}
+    request = DraftCommit(draft_ref=plan["draft_ref"], expected_revision=plan["revision"], **choice)
+    current, _, details = _review(context, request, saving=True)
     if current != plan:
         raise ToolError("review_changed")
     binding, observed, sources, tasks = details
