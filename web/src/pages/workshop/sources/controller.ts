@@ -14,6 +14,7 @@ import {
 import { inRange, record } from "../../../api/guards.ts";
 import type { AdmissionRequest } from "../../../operations/admissions.ts";
 import { getAdmissionRegistry } from "../../../operations/admissions.ts";
+import { sourceStepRefused } from "../../../operations/domain-evidence.ts";
 import type { OperationStore } from "../../../operations/store.ts";
 import type { WorkshopController } from "../core/controller.ts";
 import type {
@@ -25,6 +26,7 @@ import type {
   SourcePrepareInput,
   SourceContext,
   SourceTargetConfirmation,
+  RefusedSource,
   ManualDraftMutation,
 } from "../core/source-types.ts";
 import { notifyInboxListeners } from "../core/draft-history.ts";
@@ -48,6 +50,7 @@ import {
   retainedOutcome,
   sharedRestoreConflict,
   sourceResult,
+  stepFacts,
   taskOperationKind,
   taskPath,
 } from "./model.ts";
@@ -1238,7 +1241,9 @@ export function createSourcesController(
       return {
         ...t,
         phase: a.phase,
-        result: a.result ? sourceResult(t.task, a.result) : t.result,
+        result: a.operation?.result
+          ? sourceResult(t.task, stepFacts(a.operation, t.task.source?.id ?? null))
+          : t.result,
       };
     });
     if (taskChanged) {
@@ -1260,6 +1265,7 @@ export function createSourcesController(
           void loadArchive();
         });
     }
+    if (taskChanged) releaseDependents();
     if (changed || taskChanged) stagingListeners.forEach((fn) => fn());
   }
   const actionClaims = new Map<string, () => void>();
@@ -1402,6 +1408,22 @@ export function createSourcesController(
         ),
     );
   }
+  /** Whether this step can still change something, or its outcome is unclear. */
+  function stepOpen(x: RetainedTask): boolean {
+    const outcome = retainedOutcome(x), action = actionFor(x.task.id);
+    if (outcome === "ready")
+      return !state.retained.some((y) =>
+        x.task.dependsOn.includes(y.task.id) && y.phase !== "complete" && !stepOpen(y));
+    if (outcome !== "failed" && outcome !== "refused") return outcome !== "complete";
+    if (canReviewRetry(x.task.id)) return !x.superseded;
+    return outcome === "failed"
+      ? !action?.operation || !sourceStepRefused(action.operation)
+      : action?.result?.status !== "failed" || action.result.retryable === true;
+  }
+  function releaseDependents() {
+    for (const x of state.retained)
+      if (x.phase !== "complete" && !stepOpen(x)) admissions.refuseDependents(x.task.key);
+  }
   async function runTask(id: string) {
     const t = state.retained.find((x) => x.task.id === id);
     if (!t || !active() || cooling() || !["ready", "failed"].includes(t.phase))
@@ -1432,6 +1454,7 @@ export function createSourcesController(
     const accepted = await submit(id);
     const action = actionFor(id)!;
     patchTask(id, { phase: action.phase });
+    releaseDependents();
     return accepted && (await wait(id));
   }
   async function continueInitial(ids: readonly string[]) {
@@ -1497,6 +1520,8 @@ export function createSourcesController(
           phase: "ready" as const,
           result: null,
           inspection: null,
+          superseded: !!proof.recovered &&
+            !sameOrder(c.getSnapshot().baseline.map((row) => row.uri), proof.savedTrackUris),
         })),
       ],
       message: proof.recovered
@@ -1516,6 +1541,23 @@ export function createSourcesController(
         void continueInitial(tasks.map((t) => t.id));
       });
     }
+  }
+  function listRefused(saves: readonly RefusedSource[]) {
+    for (const { operationId, tasks, children } of saves)
+      for (const task of tasks) {
+        if (state.retained.some((x) => x.task.id === task.id)) continue;
+        const operation = children.find((child) => child.key === task.key)?.operation;
+        const facts = operation && stepFacts(operation, task.source?.id ?? null);
+        const result = facts ? sourceResult(task, facts) : null;
+        const phase = result && ["complete", "not_required"].includes(result.status) ? "complete" as const
+          : operation ? "failed" as const : "ready" as const;
+        if (operation)
+          retain({ ...taskAction(task), phase, operationId: operation.id, operation, result: operation.result });
+        update({ retained: [...state.retained, {
+          task, targetOperationId: operationId, phase, result, inspection: null, superseded: true,
+        }] });
+      }
+    stagingListeners.forEach((fn) => fn());
   }
   function canReviewRetry(id: string) {
     const retained = state.retained.find((x) => x.task.id === id),
@@ -1565,6 +1607,11 @@ export function createSourcesController(
     )
       return false;
     const epoch = accessEpoch;
+    const over = (reason: string) => {
+      patchTask(id, { superseded: true });
+      releaseDependents();
+      return Error(reason);
+    };
     update({ busy: true, ...(!reportError ? { error: "" } : {}) });
     try {
       const context = await client.sourceContext(
@@ -1577,7 +1624,7 @@ export function createSourcesController(
           ? context.raid
           : context.archive;
       if ((bound?.id ?? null) !== (retained.task.source?.id ?? null))
-        throw Error(
+        throw over(
           "The original source is no longer linked. Saved work cannot follow a replacement source.",
         );
       if (
@@ -1585,7 +1632,7 @@ export function createSourcesController(
         bound &&
         retained.task.body.source_review?.snapshot_id !== bound.snapshot_id
       )
-        throw Error("The original source changed. Inspect its current tracks before making new changes.");
+        throw over("The original source changed. Inspect its current tracks before making new changes.");
       const current = await c.client.current();
       if (!currentStep(retained, epoch)) return false;
       if (
@@ -1595,7 +1642,7 @@ export function createSourcesController(
           (u, i) => u !== retained.task.body.target_track_uris[i],
         )
       )
-        throw Error(
+        throw over(
           "The saved target changed. Inspect the original source task before retrying.",
         );
       const original = admissions.getSnapshot().get(retained.task.key);
@@ -1626,7 +1673,7 @@ export function createSourcesController(
       update({
         retained: state.retained.map((x) =>
           x.task.id === id
-            ? { ...x, task, phase: "ready", result: null, inspection: null }
+            ? { ...x, task, phase: "ready", result: null, inspection: null, superseded: false }
             : {
                 ...x,
                 task: {
@@ -1661,6 +1708,7 @@ export function createSourcesController(
           id: x.task.id,
           targetOperationId: x.targetOperationId,
           waitingForRemoval: waitingForRemoval(x.task),
+          open: stepOpen(x),
           kind: x.task.kind,
           label: x.task.label,
           source: x.task.source,
@@ -1701,6 +1749,7 @@ export function createSourcesController(
     prepareReview,
     targetConfirmed,
     retainedWork,
+    listRefused,
     requestRemoval,
     manualDraftMutation,
   };

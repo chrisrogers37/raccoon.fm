@@ -24,6 +24,7 @@ interface PendingSave {
   track_uris: string[];
   tasks: SourceReviewedWork["tasks"];
   children: { key: string; operation: Operation }[];
+  refused?: PendingSave[];
 }
 const order = (v: unknown): v is string[] =>
   Array.isArray(v) && v.length <= 10000 && v.every(trackURI);
@@ -31,6 +32,13 @@ const order = (v: unknown): v is string[] =>
 export function pendingSave(context: unknown, target: string): PendingSave | null {
   const value = record(context) && context.pending_source_save;
   if (!value) return null;
+  const saved = interruptedSave(value, target);
+  const refused = saved.refused ?? [];
+  if (!Array.isArray(refused)) throw new ProtocolError("Reopen this playlist to verify the interrupted save.");
+  return { ...saved, refused: refused.map((item) => interruptedSave(item, target)) };
+}
+
+function interruptedSave(value: unknown, target: string): PendingSave {
   const invalid = () => new ProtocolError("Reopen this playlist to verify the interrupted save.");
   if (
     !record(value) || typeof value.key !== "string" || !value.key ||

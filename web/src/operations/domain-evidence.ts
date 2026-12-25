@@ -60,14 +60,24 @@ export function unidentifiedCreation(operation: Operation): boolean {
     (r.operation === null || r.operation === undefined)
   );
 }
+const sourceCounters: Readonly<Record<string, string>> = {
+  workshop_finalize_raids: "promoted_count",
+  workshop_archive_append: "archived_count",
+  workshop_finalize_restore: "restored_count",
+};
+/** The worker turned this source step down before it sent Spotify anything.
+ * It counts its batches when it first stores a plan, and it sends nothing without one.
+ */
+export function sourceStepRefused(operation: Operation): boolean {
+  const r = operation.result;
+  return Object.hasOwn(sourceCounters, operation.kind) &&
+    operation.state === "failed" && r?.success === false &&
+    (r.target_status === "not_written" ||
+      (r.status === "failed" && !operation.progress.total_batches));
+}
 /** Only positive authored domain facts settle these source commands. null means unrelated. */
 export function sourceSettlement(operation: Operation): boolean | null {
   const r = operation.result;
-  const counters: Record<string, string> = {
-    workshop_finalize_raids: "promoted_count",
-    workshop_archive_append: "archived_count",
-    workshop_finalize_restore: "restored_count",
-  };
   if (operation.kind === "pending_dismiss") {
     if (
       !r ||
@@ -104,7 +114,7 @@ export function sourceSettlement(operation: Operation): boolean | null {
           ))
     );
   }
-  const counter = counters[operation.kind];
+  const counter = sourceCounters[operation.kind];
   if (!counter) return null;
   if (!r || !count(r.affected_count) || !count(r[counter])) return false;
   if (operation.state === "succeeded")
