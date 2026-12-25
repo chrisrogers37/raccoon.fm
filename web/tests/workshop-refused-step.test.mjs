@@ -12,6 +12,7 @@ import { context, json, operation, signed, track, uri } from "./workshop-data.mj
 const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
 const REASON = "Finish or reconcile the retained source work before another Spotify change.";
 const SAVED = [uri(1), uri(2), uri(3)];
+const PROOF = { actor: "alice", workspaceId: 1, grantScope: "grant", consentEpoch: 1 };
 const kinds = {
   archive_append: {
     operation: "workshop_archive_append", count: "archived_count", source: { id: "archive", name: "Archive" },
@@ -70,7 +71,7 @@ function operationStore() {
 }
 
 // Every call opens the playlist anew: a session, a registry and controllers of its own.
-async function open(pending, { order = SAVED, handle = () => null } = {}) {
+async function open(pending, { order = SAVED, handle = () => null, checkpoint = false } = {}) {
   const live = { order, saves: 0 }, posts = [];
   const page = () => ({
     ...context(), tracks: live.order.map((value) => track(Number(value.slice(-6)))),
@@ -99,10 +100,14 @@ async function open(pending, { order = SAVED, handle = () => null } = {}) {
         : path.endsWith("/pending-raids") ? { success: true, tracks: [] } : { success: true });
     },
   });
-  const session = createSessionStore(async () => signed("alice"));
+  const session = createSessionStore(async () => {
+    const value = signed("alice");
+    if (checkpoint) value.setup.spotify_grant_scope = PROOF.grantScope;
+    return value;
+  });
   await session.load();
   const operations = operationStore();
-  const c = createWorkshopController(api, session, "alice", "target", { operations });
+  const c = createWorkshopController(api, session, "alice", "target", { operations, checkpoint });
   const t = createSourcesController(c, { operations });
   await t.initialize();
   await tick();
@@ -274,7 +279,7 @@ const reads = (live) => (path) =>
   }) : path.includes("/current-state") ? json({
     success: true, target_status: "not_written", message: "Read.", snapshot_id: "9", representable: true,
     current_track_uris: live.order ?? SAVED, current_tracks: (live.order ?? SAVED).map((value) => track(Number(value.slice(-6)))),
-    loaded_at: "2026-01-01T00:00:00Z",
+    loaded_at: "2026-01-01T00:00:00Z", recovery_blocked: live.open,
   }) : path.endsWith("/pair/finalize-restore") ? json({
     success: true, operation_id: 302, operation: child("archive_restore", "failed", { retryable: true }, 302),
   }, 202, { Location: "/api/operations/302" }) : null;
@@ -343,5 +348,52 @@ test("a step the server does not accept is over only if its source changed", asy
     });
     await page.t.runTask("step");
     (over ? free : waits)(page);
+  }
+});
+
+// There is no browser storage here. The page then asks the server right before it sends a save.
+async function withoutStorage(t, live) {
+  const page = await open(save([step("archive_append")], { step: child("archive_append") }), {
+    checkpoint: true, handle: (path) => reads(live)(path),
+  });
+  t.after(page.c.checkpoints.connect(PROOF, () => PROOF));
+  await tick();
+  assert.equal(page.c.checkpoints.getSnapshot().storageUnavailable, true);
+  free(page);
+  await page.c.requestRemoval(page.c.getSnapshot().working[0].key, async () => "remove");
+  page.send = async () => {
+    const review = await page.c.prepareReview();
+    await page.c.submitReviewed(review.id);
+    await tick();
+    return page.c.getSnapshot().notice;
+  };
+  return page;
+}
+
+test("a save stopped by something still open says what to look at, and is sent once that is settled", async (t) => {
+  const live = { open: true };
+  const page = await withoutStorage(t, live);
+  for (let attempt = 0; attempt < 2; attempt++)
+    assert.equal(await page.send(),
+      "This save was not sent. Review any open save results or playlist holds before saving.");
+  // The save it means is still there to be opened, and so is the draft.
+  assert.equal(page.c.getSnapshot().receipt.operationId, 300);
+  assert.deepEqual([page.posts, page.c.getSnapshot().working.length], [[], SAVED.length - 1]);
+  live.open = false;
+  assert.equal(await page.send(), "Playlist saved to Spotify.");
+  assert.deepEqual(page.posts.map(({ path }) => path), ["/api/workshop/target/commit"]);
+});
+
+test("a save stopped by another order says to check the order, unless something is open as well", async (t) => {
+  const order = SAVED.toReversed();
+  for (const [live, notice] of [
+    [{ open: false, order }, "This save was not sent. Check the browser order and review the draft again."],
+    [{ open: true, order }, "This save was not sent. Review any open save results or playlist holds before saving."],
+    // A server that does not say whether something is open.
+    [{}, "This save was not sent. Check the browser order and review the draft again."],
+  ]) {
+    const page = await withoutStorage(t, live);
+    assert.equal(await page.send(), notice);
+    assert.deepEqual(page.posts, []);
   }
 });
