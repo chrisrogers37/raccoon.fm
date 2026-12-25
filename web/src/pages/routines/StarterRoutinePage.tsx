@@ -17,6 +17,11 @@ import {
 import { record } from "../../api/guards";
 import type { RoutineRegistration } from "../../api/contracts";
 import { useServices, useSession } from "../../auth/SessionProvider";
+import {
+  playlistCues,
+  playlistDetail,
+  playlistLabel,
+} from "../../components/playlist-cue";
 import { OperationRestoration } from "../../components/results/OperationRestoration";
 import { Button, Field, Input, Select } from "../../components/ui/controls";
 import { State } from "../../components/ui/States";
@@ -582,6 +587,11 @@ function StarterJourney({ actor }: { actor: string }) {
   const canEdit = authority?.available && !pending && !accepted;
   const unavailable = authority?.available === false;
   const unavailableReason = authority?.unavailable_reason;
+  const cues = playlistCues(choices ?? []);
+  const detail = playlistDetail(
+    choices?.find((item) => item.id === preview?.playlist.id),
+    cues,
+  );
   return (
     <div className="sh-container sh-starter">
       <header className="sh-starter-stack">
@@ -789,7 +799,7 @@ function StarterJourney({ actor }: { actor: string }) {
                     <option value="">Select a playlist</option>
                     {choices.map((item) => (
                       <option key={item.id} value={item.id}>
-                        {item.name}
+                        {playlistLabel(item, cues)}
                       </option>
                     ))}
                   </Select>
@@ -940,6 +950,9 @@ function StarterJourney({ actor }: { actor: string }) {
                     Shuffle {preview.playlist.name}.{" "}
                     {starterScheduleLabel(timing)}.
                   </p>
+                  {detail && (
+                    <p className="sh-caption sh-text-muted">{detail}</p>
+                  )}
                   <p>
                     First scheduled run{" "}
                     <time dateTime={review.firstDue}>

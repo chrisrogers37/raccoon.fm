@@ -465,7 +465,7 @@ def test_routines_include_machine_state_and_playlist_refs(auth_client, context_a
     response = auth_client.get("/api/routines")
     assert response.status_code == 200
     assert {row["schedule_id"]: (row["state"], row["state_label"]) for row in response.json["routines"]} == expected
-    assert response.json["playlists"] == [{"id": "target", "name": "target"}]
+    assert response.json["playlists"] == [{"id": "target", "name": "target", "track_count": 3}]
 
 
 def test_routines_answer_a_failed_playlist_fetch_with_a_fixed_message(auth_client, context_api):

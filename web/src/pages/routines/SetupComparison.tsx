@@ -1,4 +1,5 @@
-import type { JsonRecord, PlaylistRef } from "../../api/contracts";
+import type { JsonRecord, RoutinePlaylist } from "../../api/contracts";
+import { playlistLabel } from "../../components/playlist-cue";
 import { Button, Input, Select } from "../../components/ui/controls";
 
 type Setup = {
@@ -90,13 +91,15 @@ export function sourceChanges(rows: Addition[], limits: Record<string, string>) 
 
 export function SourceComparison({
   playlists,
+  cues,
   rows,
   saved,
   limits,
   onChange,
   onLimit,
 }: {
-  playlists: PlaylistRef[];
+  playlists: RoutinePlaylist[];
+  cues: ReadonlyMap<string, string>;
   rows: Addition[];
   saved: Source[];
   limits: Record<string, string>;
@@ -140,7 +143,7 @@ export function SourceComparison({
                 <option value="">Choose a playlist</option>
                 {playlists.map((item) => (
                   <option key={item.id} value={item.id}>
-                    {item.name}
+                    {playlistLabel(item, cues)}
                   </option>
                 ))}
               </Select>

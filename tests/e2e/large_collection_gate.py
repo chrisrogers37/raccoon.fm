@@ -297,7 +297,7 @@ def test_back_returns_to_the_workshop_search(listener):
     listener.same_place(link, left_at)
 
 
-@journey("Choose which of three identically named playlists a new routine is for", known=473)
+@journey("Choose which of three identically named playlists a new routine is for")
 def test_routine_setup_tells_identical_names_apart(listener):
     page = listener.page
     page.goto(f"{APP}/routines", wait_until="networkidle")
@@ -306,8 +306,6 @@ def test_routine_setup_tells_identical_names_apart(listener):
     assert _no_sideways_scroll(page)
     labels = [choice.locator(f'option[value="{playlist_id}"]').inner_text() for playlist_id in (LONG, SHORT, OTHER)]
     listener.session.assert_clean()
-    if labels == [NAME] * 3:
-        raise KnownFailure(f"the list offers {labels}")
     assert len(set(labels)) == 3 and all(NAME in label for label in labels), labels
 
 

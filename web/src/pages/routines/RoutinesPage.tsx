@@ -28,6 +28,11 @@ import type { useProofReadAuthority } from "../../auth/useProofReadAuthority";
 import { useAnnouncer } from "../../a11y/Announcer";
 import { Button, Select } from "../../components/ui/controls";
 import { State } from "../../components/ui/States";
+import {
+  playlistCues,
+  playlistDetail,
+  playlistLabel,
+} from "../../components/playlist-cue";
 import { useConfirm } from "../../components/tasks/ConfirmDialog";
 import { useTasks, Workspace } from "../../components/tasks/TaskPanel";
 import { useNavigationBlocker } from "../../navigation/NavigationGuard";
@@ -514,6 +519,13 @@ export function RoutinesPage({ authority, owner }: {
         (!weekday || (row.timing.kind === "weekly" && row.timing.weekday === weekday)) &&
         (!state || row.state === state),
     ) ?? [];
+  const cues = playlistCues(context?.playlists ?? []);
+  const detailState = (id: string) => ({
+    playlistDetail: playlistDetail(
+      context?.playlists.find((value) => value.id === id),
+      cues,
+    ),
+  });
   useEffect(() => {
     if (context)
       announce(
@@ -673,7 +685,7 @@ export function RoutinesPage({ authority, owner }: {
                   >
                     {context.playlists.map((value) => (
                       <option value={value.id} key={value.id}>
-                        {value.name}
+                        {playlistLabel(value, cues)}
                       </option>
                     ))}
                   </Select>
@@ -682,6 +694,7 @@ export function RoutinesPage({ authority, owner }: {
                   <Link
                     className="sh-button"
                     to={`${playlistPath(createTarget)}/routines/new?origin=routines`}
+                    state={detailState(createTarget)}
                   >
                     Create routine
                   </Link>
@@ -704,7 +717,7 @@ export function RoutinesPage({ authority, owner }: {
                       <option value="">All playlists</option>
                       {context.playlists.map((value) => (
                         <option value={value.id} key={value.id}>
-                          {value.name}
+                          {playlistLabel(value, cues)}
                         </option>
                       ))}
                     </Select>
@@ -972,6 +985,7 @@ export function RoutinesPage({ authority, owner }: {
                             aria-describedby={description}
                             className="sh-button-secondary"
                             to={`${playlistPath(row.schedule.target_playlist_id)}/routines/new?schedule_id=${row.schedule_id}&origin=routines`}
+                            state={detailState(row.schedule.target_playlist_id)}
                           >
                             Edit this routine
                           </Link>

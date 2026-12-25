@@ -172,8 +172,8 @@ export function RoutineSetupPage() {
   }, [selected]);
   useEffect(() => {
     if (!handoff) return;
-    void navigate(handoff);
-  }, [handoff, navigate]);
+    void navigate(handoff, { state: location.state });
+  }, [handoff, location.state, navigate]);
   function edit(next: Partial<RoutineDraft>) {
     setDraft((old) => ({ ...old, ...next }));
     setDirty(true);
@@ -352,6 +352,13 @@ export function RoutineSetupPage() {
       !unknown &&
       !stale &&
       capability?.available !== false;
+  // History state is whatever the browser kept, or nothing.
+  const kept = location.state as { playlistDetail?: unknown } | null,
+    detail = kept?.playlistDetail,
+    playlistName =
+      context && typeof detail === "string" && detail
+        ? `${context.target.name} · ${detail}`
+        : context?.target.name;
   return (
     <div className="sh-container sh-routine-task">
       <header className="sh-routine-task-header">
@@ -369,7 +376,7 @@ export function RoutineSetupPage() {
         <h1 className="sh-heading" tabIndex={-1} ref={heading}>
           {selected ? `Edit routine #${selected}` : "Create a routine"}
         </h1>
-        <p>{context?.target.name ?? "Loading playlist…"}</p>
+        <p>{playlistName ?? "Loading playlist…"}</p>
       </header>
       {error && (
         <State
@@ -864,7 +871,7 @@ export function RoutineSetupPage() {
               <h2 className="sh-routine-title">Your routine</h2>
               <dl>
                 <dt>Playlist</dt>
-                <dd>{context.target.name}</dd>
+                <dd>{playlistName}</dd>
                 <dt>Operation</dt>
                 <dd>{operationLabel(draft.job_type)}</dd>
                 <dt>Identity</dt>

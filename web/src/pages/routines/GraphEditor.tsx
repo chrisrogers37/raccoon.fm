@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from "react";
 import { spotifyGrantHeaders } from "../../api/client";
-import type { JsonRecord, PlaylistRef } from "../../api/contracts";
+import type { JsonRecord, RoutinePlaylist } from "../../api/contracts";
 import { ApiRequestError } from "../../api/errors";
 import { useServices } from "../../auth/SessionProvider";
+import { playlistCues, playlistLabel } from "../../components/playlist-cue";
 import { Button, Input, Select } from "../../components/ui/controls";
 import { useNavigationBlocker } from "../../navigation/NavigationGuard";
 import { SourceComparison, ComparedSetup, sourceChanges } from "./SetupComparison";
@@ -131,7 +132,7 @@ export function GraphEditor({
   onSaved,
   recheck,
 }: {
-  playlists: PlaylistRef[];
+  playlists: RoutinePlaylist[];
   grant: string | undefined;
   signal: AbortSignal | null;
   onSaved: () => void;
@@ -166,6 +167,8 @@ export function GraphEditor({
   const [unknown, setUnknown] = useState(false);
   const [dirty, setDirty] = useState(false);
   const selected = signal && playlists.find((p) => p.id === target);
+  const cues = playlistCues(playlists);
+  const selectedName = selected ? playlistLabel(selected, cues) : undefined;
   const path = target ? "/api" + playlistPath(target) + "/routines/graph/" : "";
   useNavigationBlocker(
     "routine-sequence",
@@ -242,7 +245,7 @@ export function GraphEditor({
         setDecision({
           body: { proposal: data, approval: result.approval },
           path,
-          name: selected.name,
+          name: playlistLabel(selected, cues),
           count: result.comparison.routine.nodes.length,
         });
     } catch (error) {
@@ -326,7 +329,7 @@ export function GraphEditor({
                 {target && !selected && <option value={target} disabled>Playlist unavailable</option>}
                 {playlists.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name}
+                    {playlistLabel(p, cues)}
                   </option>
                 ))}
               </Select>
@@ -477,6 +480,7 @@ export function GraphEditor({
             <p>Proposed setup changes are for comparison only. Save them separately before activation.</p>
             <SourceComparison
               playlists={playlists.filter((item) => item.id !== target)}
+              cues={cues}
               rows={sources}
               saved={saved}
               limits={limits}
@@ -498,7 +502,7 @@ export function GraphEditor({
                     .filter((p) => p.id !== target)
                     .map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.name}
+                        {playlistLabel(p, cues)}
                       </option>
                     ))}
                 </Select>
@@ -561,7 +565,7 @@ export function GraphEditor({
           Review draft
         </Button>
       </form>
-      {review && <DraftSummary review={review} name={decision?.name ?? selected?.name} />}
+      {review && <DraftSummary review={review} name={decision?.name ?? selectedName} />}
       {decision && !selected && <p>This playlist is no longer listed. Activation is unavailable.</p>}
       {decision && (
         <div className="sh-graph-parents">

@@ -112,7 +112,8 @@ def starter_candidates(api, workspace, surface, grant):
     for row in playlists:
         if starter_playlist_candidate(row, owner_id):
             name = row.get("name")
-            candidates.setdefault(row["id"], {"id": row["id"], "name": name if isinstance(name, str) else "Playlist"})
+            candidates.setdefault(row["id"], {"id": row["id"], "name": name if isinstance(name, str) else "Playlist",
+                                              "track_count": playlist_item_count(row, default=None)})
     return list(candidates.values())
 
 

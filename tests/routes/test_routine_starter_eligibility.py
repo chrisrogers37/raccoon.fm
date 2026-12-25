@@ -110,7 +110,7 @@ def test_eligible_picker_lists_only_plausible_owned_targets(auth_client, enabled
         _playlist("mix", count=2),
     ]
     assert _offer(auth_client, "library")["playlists"] == [
-        {"id": "mix", "name": "Mix"}, {"id": "othermix", "name": "Other mix"},
+        {"id": "mix", "name": "Mix", "track_count": 2}, {"id": "othermix", "name": "Other mix", "track_count": None},
     ]
 
 
