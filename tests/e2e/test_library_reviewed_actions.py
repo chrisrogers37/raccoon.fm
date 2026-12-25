@@ -207,6 +207,8 @@ def test_signing_in_again_still_offers_the_order_from_before_the_last_change(ali
         page.goto(f"{APP}/settings", wait_until="networkidle")
         page.get_by_role("button", name="Log out", exact=True).click()
         page.wait_for_url(f"{APP}/")
+        # The start page fetches the app after its load event, and leaving earlier would abort that request.
+        page.wait_for_load_state("networkidle")
         visit.log_in()
         _open_more(card)
         run = _open_review(page, restore)
