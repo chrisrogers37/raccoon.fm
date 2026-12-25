@@ -84,7 +84,7 @@ export function WorkshopEntry({
 export function WorkshopHub() {
   const { api } = useServices(),
     s = useSession();
-  const { hash } = useLocation();
+  const { hash, key } = useLocation();
   const pickerScope = s.status === "ready" && s.session.signed_in
     ? JSON.stringify([s.session.user.id, s.session.workspace.id])
     : null;
@@ -98,7 +98,12 @@ export function WorkshopHub() {
         Choose a playlist to arrange its draft and review changes before saving.
       </p>
       {pickerScope && (
-        <PlaylistPicker api={api} key={pickerScope} actor={pickerScope} />
+        <PlaylistPicker
+          api={api}
+          key={pickerScope}
+          actor={pickerScope}
+          visit={key + hash}
+        />
       )}
     </div>
   );
