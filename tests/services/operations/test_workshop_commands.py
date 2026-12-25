@@ -288,17 +288,22 @@ def test_real_persisted_rate_limit_passes_service_and_reentry_performs_no_io_bef
     assert (len(queued.world.reads), len(queued.world.requests)) == prior
 
 
-def test_optional_bookkeeping_failure_does_not_compensate_or_repeat_verified_write(queued):
+@pytest.mark.parametrize(("entry", "message"), [
+    ("activity", "Playlist saved to Spotify!"),
+    ("snapshot", "Playlist saved to Spotify! No snapshot of the previous order was stored."),
+])
+def test_optional_bookkeeping_failure_does_not_compensate_or_repeat_verified_write(queued, entry, message):
     _operation, lease = queued.accept()
-    with patch("raccoon.services.operations.bookkeeping.OperationBookkeeping.activity", autospec=True,
-               side_effect=RuntimeError("optional database failure")) as activity:
+    with patch(f"raccoon.services.operations.bookkeeping.OperationBookkeeping.{entry}", autospec=True,
+               side_effect=RuntimeError("optional database failure")) as effect:
         result = run(queued.runtime(lease))
         again = run(queued.runtime(lease))
     assert result == again
     assert result.state == "succeeded"
     assert result.result["target_status"] == "saved"
-    assert result.result["bookkeeping"]["activity"] == "failed"
-    assert activity.call_count == 1
+    assert result.result["message"] == message
+    assert result.result["bookkeeping"][entry] == "failed"
+    assert effect.call_count == 1
     assert len(queued.world.requests) == 1
 
 
