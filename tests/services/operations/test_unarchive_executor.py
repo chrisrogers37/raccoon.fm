@@ -137,6 +137,7 @@ def test_actual_transport_uses_deterministic_100_item_batches_in_move_order(worl
     assert world.playlists["target"]["track_uris"] == [uri(1), uri(1), uri(2)] + list(requested)
     assert world.playlists["archive"]["track_uris"] == []
     assert result["result"]["unarchived_count"] == size
+    assert result["result"]["message"] == ("Unarchived 1 song" if size == 1 else f"Unarchived {size} songs")
     assert result["result"]["removed_count"] == size * 2
 
 

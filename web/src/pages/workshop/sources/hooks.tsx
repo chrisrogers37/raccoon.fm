@@ -73,6 +73,14 @@ export function SourceAnnouncements({
       );
     last.current = message;
   }, [message, error, announce, c]);
+  // Each finished return is read out once. It leaves the messages above to speak afterwards.
+  const finished = state.actions.findLast((x) => x.kind === "unarchive" && x.phase === "complete"),
+    finishedId = finished?.id,
+    answer = typeof finished?.result?.message === "string" ? finished.result.message : "";
+  useEffect(() => {
+    if (finishedId && answer)
+      announce(answer, `source-return-${c.actor}-${c.playlistId}-${finishedId}`);
+  }, [finishedId, answer, announce, c]);
   return null;
 }
 export function SourceFeedback({
@@ -315,7 +323,8 @@ export function ResultFacts({
       )}
       <dl className="sh-sources-facts">
         {Object.entries(labels)
-          .filter(([k]) => k in facts)
+          // A result without a code has nothing to show here.
+          .filter(([k]) => k in facts && (k !== "error_code" || facts[k] !== null))
           .map(([k, label]) => (
             <div key={k}>
               <dt>{label}</dt>

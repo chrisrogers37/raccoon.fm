@@ -208,7 +208,7 @@ class UnarchiveHandler:
                     activity = book.optional(
                         lambda: book.activity(
                             "unarchive_tracks",
-                            f"Unarchived {len(command.track_uris)} tracks",
+                            value["result"]["message"],
                             playlist_id=command.playlist_id,
                             metadata={
                                 "track_count": len(command.track_uris),

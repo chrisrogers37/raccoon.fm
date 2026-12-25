@@ -765,6 +765,8 @@ export function createSourcesController(
   function discard() {
     if (c.isPublishingInbox()) return;
     cancelSelectionReview();
+    const staged = !!(state.pendingSelection || state.stagedPending.length ||
+      state.stagedRestore.length || state.archiveQueue.length);
     stageUpdate({
       pendingSelection: null,
       stagedPending: [],
@@ -772,8 +774,9 @@ export function createSourcesController(
       archiveQueue: [],
       pendingSource: null,
       archiveSource: null,
-      message:
-        "Uncommitted source staging returned. Saved or uncertain work is retained.",
+      message: staged
+        ? "Uncommitted source staging returned. Saved or uncertain work is retained."
+        : "",
     });
   }
   async function requestRemoval(

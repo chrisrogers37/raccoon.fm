@@ -240,12 +240,16 @@ class AssetHandler:
                 if result["creation_unknown"]
                 else "privacy_unconfirmed"
                 if attempted
-                else "creation_failed",
+                else "creation_failed"
+                if command.create_new
+                else "link_failed",
                 message=error.message
                 if isinstance(error, AssetCaptureRejected)
                 else "Review the created playlist and its privacy before linking it."
                 if attempted
-                else "The playlist could not be created.",
+                else "The playlist could not be created."
+                if command.create_new
+                else "The playlist could not be linked.",
                 association_status="not_started",
                 retryable=False,
                 http_status=error.http_status if isinstance(error, AssetCaptureRejected) else 502,

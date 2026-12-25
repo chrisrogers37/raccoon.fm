@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { Artwork } from "../../../components/Artwork";
 import { Button } from "../../../components/ui/controls";
 import { useTasks } from "../../../components/tasks/TaskPanel";
@@ -6,6 +6,7 @@ import type { WorkshopToolContext } from "../workspace";
 import { ArchiveSetupPanel } from "./ArchiveSetupPanel";
 import { DirectArchiveReturn } from "./DirectArchiveReturn";
 import {
+  ActionReceipt,
   SourceActor,
   Continuations,
   SourceFeedback,
@@ -21,6 +22,17 @@ export function ArchivePanel(context: WorkshopToolContext) {
     tracks = t.visibleArchive(),
     pair = state.pair.value,
     draft = c.permission("draft");
+  const returns = state.actions.filter((x) => x.kind === "unarchive"),
+    last = returns.at(-1),
+    sending = last?.phase === "submitting",
+    sent = useRef(false),
+    answer = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // The pressed button is gone. Show the answer, unless the person went on elsewhere.
+    if (sent.current && !sending && document.activeElement === document.body)
+      answer.current?.focus();
+    sent.current = sending;
+  }, [sending]);
   useEffect(() => {
     if (t.getSnapshot().pair.phase === "idle") void t.loadPair();
     if (t.getSnapshot().pair.value && t.getSnapshot().archive.phase === "idle")
@@ -172,6 +184,11 @@ export function ArchivePanel(context: WorkshopToolContext) {
         </section>
       )}
       <Continuations controller={c} />
+      {returns.map((x) => (
+        <div key={x.id} ref={x === last ? answer : undefined} tabIndex={-1}>
+          <ActionReceipt controller={c} action={x} />
+        </div>
+      ))}
     </div>
   );
 }

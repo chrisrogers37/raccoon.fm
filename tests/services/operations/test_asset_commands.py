@@ -223,21 +223,24 @@ def test_binding_drift_refuses_after_the_access_check_alone(asset_operation):
     assert PlaylistPair.query.one().archive_playlist_id == "other"
 
 
-@pytest.mark.parametrize("kind", ["pair_create", "raid_link_create", "setup_playlist_create"])
-def test_a_connection_without_a_client_id_fails_creation_as_not_retryable(asset_operation, db_app, kind):
+@pytest.mark.parametrize(("kind", "linked"), [
+    ("pair_create", None), ("raid_link_create", None), ("setup_playlist_create", None),
+    ("pair_create", "archive"), ("raid_link_create", "collection"),
+])
+def test_a_connection_without_a_client_id_fails_as_not_retryable(asset_operation, db_app, kind, linked):
     """The worker's own client, as in production, gets the connection's app before any Spotify call."""
     case = asset_operation
     case.workspace.spotify_connection.encrypted_refresh_token = TokenService.encrypt_token("stored-refresh")
     case.workspace.spotify_connection.client_id = ""
     db.session.commit()
-    row = case.enqueue(kind)
+    row = case.enqueue(kind, create_new=linked is None, asset_playlist_id=linked)
     worker = OperationWorker(db_app, repository=case.repository, handlers=HANDLERS, heartbeat_interval=0)
     assert worker.run_once(row.id)
     completed = case.repository.get(row.id)
     result = completed.journal["result"]
     assert completed.state == "failed"
-    assert result["error_code"] == "creation_failed"
-    assert result["message"] == "The playlist could not be created."
+    assert result["error_code"] == ("link_failed" if linked else "creation_failed")
+    assert result["message"] == f"The playlist could not be {'linked' if linked else 'created'}."
     assert result["retryable"] is False
     assert result["http_status"] == 502
 

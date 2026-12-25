@@ -188,7 +188,7 @@ export function createWorkshopSourcesFixtures(scenario: string) {
         facts: {
           success: true, status: "complete", playlist_id: "target", archive_playlist_id: "archive",
           unarchived_count: returned.length, tracks_added: returned.length, tracks_total: current.length,
-          removed_count: before - archive.length,
+          removed_count: before - archive.length, message: "Unarchived 1 song", error_code: null, retryable: false,
         },
       };
     }

@@ -1492,8 +1492,22 @@ test("direct archive return reviews every matching copy and confirms only its or
   ]);
   const preview = calls.find((c) => c.path.endsWith("/unarchive/preview"))!;
   expect(JSON.parse(preview.body!).positions).toEqual([3]);
+  const spoken = page.locator('.sr-only[aria-live="polite"]');
+  await spoken.evaluate((region) => {
+    new MutationObserver(() => {
+      region.setAttribute("data-spoken", `${region.getAttribute("data-spoken") ?? ""}${region.textContent}\n`);
+    }).observe(region, { childList: true, subtree: true, characterData: true });
+  });
   await view.getByRole("button", { name: "Confirm return now" }).click();
   await expect(view.locator("[data-archive-row]")).toHaveCount(1);
+  const receipt = view.getByRole("region", { name: "Return archived tracks now" });
+  await expect(receipt.getByText("complete", { exact: true })).toBeVisible();
+  await expect(receipt.getByText("Unarchived 1 song", { exact: true })).toBeVisible();
+  await expect(receipt.getByText(/Result code/)).toHaveCount(0);
+  await expect(page.locator("[data-occurrence]")).toHaveCount(4);
+  await expect(view.getByText(/Uncommitted source staging returned/)).toHaveCount(0);
+  await expect(spoken).toHaveAttribute("data-spoken", /^Unarchived 1 song$/m);
+  await expect(spoken).toHaveAttribute("data-spoken", /Spotify is unchanged\.$/m);
   const confirmations = calls.filter((c) => c.path.endsWith("/unarchive/confirm"));
   expect(confirmations).toHaveLength(1);
   expect(confirmations[0]!.key).toBe("b".repeat(64));
@@ -1501,6 +1515,27 @@ test("direct archive return reviews every matching copy and confirms only its or
   expect(calls.some((c) => c.path.endsWith("/commit") || c.path.endsWith("/pair/unarchive"))).toBe(false);
   await close(page);
   await expect(page.locator("[data-occurrence]")).toHaveCount(4);
+});
+
+test("a refused archive return says why in the Archive", async ({ page }) => {
+  await start(page, "workshop-sources-duplicate-archive");
+  const message = "An operation is using this playlist. Try again.";
+  await page.route("**/api/playlist/target/pair/unarchive/confirm", (route) => route.fulfill({
+    status: 409, json: { success: false, category: "error", error_code: "playlist_busy", message, retryable: true },
+  }));
+  await open(page, "Archive");
+  const view = panel(page);
+  await view.getByText("Return tracks now", { exact: true }).click();
+  await view.getByRole("checkbox", { name: /Example Track 6 .* row 3/ }).check();
+  await view.getByRole("button", { name: "Review return" }).click();
+  await view.getByRole("button", { name: "Confirm return now" }).click();
+  const receipt = view.getByRole("region", { name: "Return archived tracks now" });
+  await expect(receipt.getByText("refused", { exact: true })).toBeVisible();
+  await expect(receipt.getByText(message, { exact: true })).toBeVisible();
+  await expect(receipt.getByText("playlist_busy", { exact: true })).toBeVisible();
+  await expect(receipt).toBeInViewport();
+  await expect(receipt.locator("..")).toBeFocused();
+  await expect(view.locator("[data-archive-row]")).toHaveCount(3);
 });
 
 test.describe("selected Inbox group", () => {
