@@ -15,10 +15,12 @@ import {
   terminalOperationStates,
   unsuccessfulOperationStates,
 } from "../../api/contracts";
+import type { RoutinePlaylist } from "../../api/contracts";
 import { isOutcomeUnknown, retryDeadline } from "../../api/errors";
 import { record } from "../../api/guards";
 import { useServices, useSession } from "../../auth/SessionProvider";
 import { useAnnouncer } from "../../a11y/Announcer";
+import { playlistCues, playlistLabel } from "../../components/playlist-cue";
 import {
   Button,
   Field,
@@ -120,9 +122,7 @@ export function PlaylistSetupPage() {
     [changes, setChanges] = useState<SetupChange[]>([]),
     [source, setSource] = useState(""),
     [search, setSearch] = useState(""),
-    [owned, setOwned] = useState<
-      { id: string; name: string; owned: boolean }[]
-    >([]),
+    [owned, setOwned] = useState<(RoutinePlaylist & { owned: boolean })[]>([]),
     [selected, setSelected] = useState<Record<Purpose, string>>({
       collection: "",
       archive: "",
@@ -250,11 +250,7 @@ export function PlaylistSetupPage() {
   async function refreshOwned() {
     try {
       const reply = await client.owned(playlistId, true);
-      setOwned(
-        reply.playlists.filter(
-          (value) => value.owned && value.id !== playlistId,
-        ),
-      );
+      setOwned(reply.playlists);
       setMessage(
         "Owned playlists refreshed. Choose an exact playlist; a name match is not adopted automatically.",
       );
@@ -460,6 +456,24 @@ export function PlaylistSetupPage() {
       playlist_id: id,
     });
   }
+  const cues = playlistCues(owned),
+    ownChoices = owned.filter(
+      (value) => value.owned && value.id !== playlistId,
+    ),
+    savedSources = context?.sources ?? [],
+    // A search has no playlist behind its name.
+    sourceCues = playlistCues(
+      savedSources.flatMap(({ playlist_id, name }) =>
+        playlist_id ? [{ id: playlist_id, name }] : [],
+      ),
+    ),
+    sources = savedSources.map((value) => ({
+      ...value,
+      name: playlistLabel(
+        { id: value.playlist_id ?? "", name: value.name },
+        sourceCues,
+      ),
+    }));
   let back = "/library";
   if (returnTarget === "routines") back = "/routines";
   if (returnTarget === "playlist")
@@ -498,7 +512,11 @@ export function PlaylistSetupPage() {
   return (
     <div className="sh-container sh-setup-page">
       <header className="sh-routine-task-header">
-        <Link className="sh-button-secondary" to={back}>
+        <Link
+          className="sh-button-secondary"
+          to={back}
+          state={location.state}
+        >
           {returnTarget === "routine"
             ? "Return to routine draft"
             : returnTarget === "playlist"
@@ -553,7 +571,7 @@ export function PlaylistSetupPage() {
               </p>
               {context.sources.length === 0 && <p>No saved sources yet.</p>}
               <ul className="sh-setup-list">
-                {context.sources.map((value) => (
+                {sources.map((value) => (
                   <li className="sh-setup-source" key={value.id}>
                     <h3>{value.name}</h3>
                     <p>
@@ -748,9 +766,9 @@ export function PlaylistSetupPage() {
                         }}
                       >
                         <option value="">Choose a playlist</option>
-                        {owned.map((value) => (
+                        {ownChoices.map((value) => (
                           <option key={value.id} value={value.id}>
-                            {value.name}
+                            {playlistLabel(value, cues)}
                           </option>
                         ))}
                       </Select>

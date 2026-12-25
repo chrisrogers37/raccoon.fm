@@ -474,7 +474,8 @@ export interface RoutineRow {
   state: 'active' | 'paused' | 'workspace_paused' | 'needs_attention';
   state_label: 'Active' | 'Paused' | 'Workspace paused' | 'Saved—registration needs attention';
 }
-export interface RoutinesContext extends SuccessEnvelope { routines: RoutineRow[]; playlists: PlaylistRef[] }
+export interface RoutinePlaylist { id: string; name: string; track_count?: Count | null }
+export interface RoutinesContext extends SuccessEnvelope { routines: RoutineRow[]; playlists: RoutinePlaylist[] }
 /** Navigation intent crosses the API boundary as a code, never as a URL. */
 export type ReturnTarget = 'playlist' | 'routines' | 'routine' | 'library';
 

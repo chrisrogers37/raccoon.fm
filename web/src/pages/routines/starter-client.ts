@@ -1,4 +1,5 @@
 import type { ApiClient, ApiRequestInit } from "../../api/client";
+import type { RoutinePlaylist } from "../../api/contracts";
 import { ProtocolError } from "../../api/errors";
 import { count, id, record } from "../../api/guards";
 import { playlistPath } from "./model";
@@ -6,7 +7,7 @@ import { isStarterPlaylistId } from "./starter-state";
 
 export type StarterSurface = "library" | "routines";
 export type StarterAssertion = Record<string, unknown>;
-export type StarterPlaylist = { id: string; name: string };
+export type StarterPlaylist = RoutinePlaylist;
 export type StarterEligibility =
   | {
       success: true;
@@ -70,7 +71,10 @@ function playlist(value: unknown): value is StarterPlaylist {
   return (
     record(value) &&
     isStarterPlaylistId(value.id) &&
-    typeof value.name === "string"
+    typeof value.name === "string" &&
+    (value.track_count === undefined ||
+      value.track_count === null ||
+      count(value.track_count))
   );
 }
 

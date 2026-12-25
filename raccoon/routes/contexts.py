@@ -74,6 +74,7 @@ from raccoon.services.workshop_commit_service import (
 )
 from raccoon.services.workshop_recovery import pending_source_save
 from raccoon.services.workspace_control import lock_claim_control, require_current_grant
+from raccoon.spotify.api import playlist_item_count
 from raccoon.spotify.dispatch_guard import SpotifyDispatchBlocked, SpotifyDispatchBusyCancel
 from raccoon.spotify.exceptions import (
     SpotifyError,
@@ -261,7 +262,8 @@ def routines_context(api=None, workspace=None):
         return proof_read_scope_error()
     schedules = SchedulerService.get_workspace_schedules(workspace.id)
     rows = schedule_payloads(schedules)
-    playlists = [{"id": row["id"], "name": row["name"]} for row in PlaylistService(api).get_user_playlists()]
+    playlists = [{"id": row["id"], "name": row["name"], "track_count": playlist_item_count(row, default=None)}
+                 for row in PlaylistService(api).get_user_playlists()]
     progress = {}
     if any(schedule.starter_policy_version is not None for schedule in schedules):
         progress = starter_card_progress(

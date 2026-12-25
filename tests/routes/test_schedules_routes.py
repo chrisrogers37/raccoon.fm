@@ -197,7 +197,7 @@ class TestRoutinesContext:
             response = auth_client.get("/api/routines")
         assert response.status_code == 200
         assert response.json["routines"] == []
-        assert response.json["playlists"] == [{"id": "target", "name": "Target"}]
+        assert response.json["playlists"] == [{"id": "target", "name": "Target", "track_count": None}]
         routines.assert_called_once_with(workspace_id)
         playlists.return_value.get_user_playlists.assert_called_once_with()
         sources.assert_not_called()

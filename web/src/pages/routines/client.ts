@@ -198,6 +198,7 @@ export function createRoutineClient(api: ApiClient, grant?: string) {
           name: string;
           owned: boolean;
           image_url: string | null;
+          track_count?: number | null;
         }[];
       }>(base(target) + "/setup/playlists" + (refresh ? "?refresh=1" : "")),
     impact: (

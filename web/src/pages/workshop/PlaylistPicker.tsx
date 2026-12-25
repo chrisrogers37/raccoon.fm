@@ -4,6 +4,7 @@ import { Link } from "react-router";
 import type { ApiClient } from "../../api/client";
 import { ApiRequestError, retryDeadline } from "../../api/errors";
 import { Artwork } from "../../components/Artwork";
+import { playlistCues, playlistSize } from "../../components/playlist-cue";
 import { Button, Field, Input } from "../../components/ui/controls";
 import { State } from "../../components/ui/States";
 import { useClock } from "../library/hooks";
@@ -11,27 +12,8 @@ import { loadPicker, type PickerPlaylist } from "./core/client";
 
 type Choice = PickerPlaylist & { cue: string };
 function choices(rows: PickerPlaylist[]): Choice[] {
-  // Compute suffixes once for the full list. Filtering must never change a cue.
-  const groups = new Map<string, string[]>();
-  for (const row of rows) {
-    const name = row.name.toLocaleLowerCase();
-    const ids = groups.get(name) ?? [];
-    ids.push(row.id);
-    groups.set(name, ids);
-  }
-  return rows.map((row) => {
-    const ids = groups.get(row.name.toLocaleLowerCase())!;
-    let n = 4;
-    while (
-      n < row.id.length &&
-      ids.some((id) => id !== row.id && id.endsWith(row.id.slice(-n)))
-    )
-      n++;
-    return {
-      ...row,
-      cue: ids.length < 2 ? "" : "ID ending " + row.id.slice(-n),
-    };
-  });
+  const cues = playlistCues(rows);
+  return rows.map((row) => ({ ...row, cue: cues.get(row.id) ?? "" }));
 }
 interface Entry {
   rows: Choice[] | null;
@@ -181,9 +163,7 @@ export function PlaylistPicker({
                 <strong>{p.name}</strong>
                 <small>
                   {p.cue && p.cue + " · "}
-                  {p.track_count === null
-                    ? "Count unavailable"
-                    : `${p.track_count} ${p.track_count === 1 ? "track" : "tracks"}`}
+                  {playlistSize(p.track_count)}
                   {p.id === current && <span>Current playlist</span>}
                 </small>
               </span>

@@ -1,8 +1,9 @@
 import { useState } from "react";
 import type { MutableRefObject } from "react";
-import type { PlaylistRef, RoutineRow } from "../../api/contracts";
+import type { RoutinePlaylist, RoutineRow } from "../../api/contracts";
 import { isOutcomeUnknown } from "../../api/errors";
 import { useSession } from "../../auth/SessionProvider";
+import { playlistCues, playlistDetail, playlistLabel } from "../../components/playlist-cue";
 import { Button, Select } from "../../components/ui/controls";
 import { useNavigationBlocker } from "../../navigation/NavigationGuard";
 import type { createRoutineClient } from "./client";
@@ -18,7 +19,7 @@ export function RoutineTargetTask({
   onSaved,
 }: {
   row: RoutineRow;
-  playlists: PlaylistRef[];
+  playlists: RoutinePlaylist[];
   client: ReturnType<typeof createRoutineClient>;
   actor: string;
   saveStatus: MutableRefObject<"idle" | "saving" | "unknown">;
@@ -91,6 +92,9 @@ export function RoutineTargetTask({
     }
   }
 
+  const cues = playlistCues(playlists),
+    detail = playlistDetail(playlists.find((playlist) => playlist.id === target), cues);
+
   return (
     <div className="sh-routine-run">
       {error && <p role="alert">{error}</p>}
@@ -114,10 +118,7 @@ export function RoutineTargetTask({
             <option value="">Choose a playlist</option>
             {playlists.map((playlist) => (
               <option key={playlist.id} value={playlist.id}>
-                {playlist.name}
-                {playlists.some((other) => other.id !== playlist.id && other.name === playlist.name)
-                  ? ` · ${playlist.id}`
-                  : ""}
+                {playlistLabel(playlist, cues)}
               </option>
             ))}
           </Select>
@@ -127,6 +128,7 @@ export function RoutineTargetTask({
                 Save {reviewed.definition.target_playlist_name} for routine #{row.schedule_id}.{" "}
                 The routine will stay paused.
               </p>
+              {detail && <p className="sh-caption sh-text-muted">{detail}</p>}
               <Button busy={busy} onClick={() => void save()}>
                 {unknown ? "Check the same save request" : "Save playlist"}
               </Button>
