@@ -8,6 +8,7 @@ const activeAccount = {
   state: "active",
   paused: false,
   connected: true,
+  broken: false,
   reconnect_ready: true,
   requested_at: null,
   settled_at: null,
@@ -16,9 +17,9 @@ const activeAccount = {
 const disconnectHelp =
   "This immediately withdraws Spotify access. A change already sent to Spotify may still happen. raccoon.fm then deletes what it keeps about your playlists, such as snapshots and activity. Reconnecting does not bring them back. Your playlists stay in Spotify.";
 const disconnectWords =
-  "This immediately withdraws Spotify access and stops new work. A change already sent to Spotify may still happen. Once raccoon.fm records the outcome of outstanding work, it deletes what it keeps about your playlists: snapshots, activity, favorites, hidden playlists, custom order, workshop sessions, track locks, sources, collected tracks, raid and archive playlist links, and the playlists, options and run history of your routines. Reconnecting does not bring them back. Your playlists stay in Spotify.";
+  "This immediately withdraws Spotify access and stops new work. A change already sent to Spotify may still happen. Once raccoon.fm records the outcome of outstanding work, it deletes what it keeps about your playlists: snapshots, activity, favorites, hidden playlists, custom order, workshop sessions, track locks, sources, collected tracks, raid and archive playlist links, the links between routines, and the playlists, options and run history of your routines. Reconnecting does not bring them back. You will have to set up your Spotify app again. Your playlists stay in Spotify.";
 const closeWords =
-  "This immediately disconnects Spotify and stops new work. A change already sent to Spotify may still happen. Once raccoon.fm records the outcome of outstanding work, it deletes what it keeps about your playlists: snapshots, activity, favorites, hidden playlists, custom order, workshop sessions, track locks, sources, collected tracks, raid and archive playlist links, and the playlists, options and run history of your routines. Activity email is turned off and queued emails are canceled. An email already submitted may arrive. Undoing closure does not bring them back. Your playlists stay in Spotify. You can leave this page while closure finishes. After that, sign in with Google and undo closure in Settings within 14 days.";
+  "This immediately disconnects Spotify and stops new work. A change already sent to Spotify may still happen. Once raccoon.fm records the outcome of outstanding work, it deletes what it keeps about your playlists: snapshots, activity, favorites, hidden playlists, custom order, workshop sessions, track locks, sources, collected tracks, raid and archive playlist links, the links between routines, and the playlists, options and run history of your routines. Activity email is turned off and queued emails are canceled. An email already submitted may arrive. Undoing closure does not bring them back. Your playlists stay in Spotify. You can leave this page while closure finishes. After that, sign in with Google and undo closure in Settings within 14 days.";
 
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/account/status", (route) =>
@@ -698,6 +699,47 @@ test("disconnect asks first, says what it deletes, and sends nothing when cancel
   await dialog.getByRole("button", { name: "Disconnect Spotify", exact: true }).click();
   await expect(dialog).toBeHidden();
   await expect.poll(() => requests).toEqual(["POST"]);
+});
+
+test("a broken connection offers the repair first, then a disconnect with its question", async ({ page }) => {
+  let account = { ...activeAccount, connected: false, broken: true, paused: true };
+  const posts: string[] = [];
+  const answer = deferred();
+  await page.route("**/api/session", (route) => route.fulfill({
+    // The session was read before the connection broke.
+    json: { ...signedIn, setup: { ...signedIn.setup, spotify_connected: account.broken } },
+  }));
+  await page.route("**/api/account/*", async (route) => {
+    const action = new URL(route.request().url()).pathname.split("/").at(-1)!;
+    if (action !== "status") {
+      posts.push(action);
+      await answer.promise;
+      account = { ...account, broken: false, reconnect_ready: false };
+    }
+    await route.fulfill({ json: { success: true, ...account } });
+  });
+  await page.goto("/settings");
+  await expect(page.getByText("Your Spotify connection is broken.", { exact: true })).toBeVisible();
+  await expect(page.getByText(
+    "Routines do not run until you reconnect, and missed runs are not made up. Everything raccoon.fm keeps about your playlists and routines is still here. It stays when you reconnect with the same Spotify account. If you remove raccoon.fm in your Spotify account before that, it is deleted. New work is also paused. You can resume it after reconnecting.",
+    { exact: true },
+  )).toBeVisible();
+  await expect(page.getByText("Spotify is disconnected.")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "View withdrawal activity" })).toHaveCount(0);
+  const reconnect = page.getByRole("link", { name: "Reconnect Spotify" });
+  await expect(reconnect).toHaveAttribute("href", "/setup/problem");
+  const disconnect = page.getByRole("button", { name: "Disconnect Spotify", exact: true });
+  await expect(page.getByText(disconnectHelp, { exact: true })).toBeVisible();
+  expect((await reconnect.boundingBox())!.y).toBeLessThan((await disconnect.boundingBox())!.y);
+  await disconnect.click();
+  const dialog = page.getByRole("dialog", { name: "Disconnect Spotify?" });
+  await expect(dialog).toHaveAccessibleDescription(disconnectWords);
+  await dialog.getByRole("button", { name: "Disconnect Spotify", exact: true }).click();
+  await expect(reconnect).toHaveCount(0);
+  answer.resolve();
+  await expect(page.getByText("Spotify is disconnected.")).toBeVisible();
+  await expect(page.getByText(/finishes removing data/)).toBeVisible();
+  expect(posts).toEqual(["disconnect"]);
 });
 
 test("account closure confirms once, shows pending and allows undo before the server deadline", async ({ page }, testInfo) => {

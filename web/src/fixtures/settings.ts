@@ -41,6 +41,7 @@ export function createSettingsFixtures(scenario: string) {
     state: "active",
     paused: false,
     connected: true,
+    broken: false,
     reconnect_ready: true,
     requested_at: null,
     settled_at: null,
@@ -106,7 +107,7 @@ export function createSettingsFixtures(scenario: string) {
         const now = Date.now();
         const settled = new Date(now).toISOString();
         account = {
-          state: "closed", paused: true, connected: false, reconnect_ready: false,
+          state: "closed", paused: true, connected: false, broken: false, reconnect_ready: false,
           requested_at: settled, settled_at: settled,
           purge_at: new Date(now + 14 * 24 * 60 * 60 * 1000).toISOString(),
         };

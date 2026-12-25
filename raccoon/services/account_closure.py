@@ -111,15 +111,14 @@ def status(storage, workspace, lifecycle, now=None):
     control = controls.read_control(storage, workspace.id)
     control_state = control.state
     connection = workspace.spotify_connection
+    kept = None if account_paused or control_state in {"withdrawn", "disconnected"} else connection
     return {
         "state": state,
         "reconnect_ready": bool(not account_paused and controls.can_start_connect(storage, workspace.id, control)),
         "paused": account_paused or control_state == "paused",
-        "connected": bool(
-            not account_paused
-            and control_state not in {"withdrawn", "disconnected"}
-            and connection and connection.status == "ok"
-        ),
+        "connected": bool(kept and kept.status == "ok"),
+        # Spotify refused it. A reconnect keeps everything saved under it.
+        "broken": bool(kept and kept.status == "broken"),
         "requested_at": requested.isoformat() if requested else None,
         "settled_at": settled.isoformat() if settled else None,
         "purge_at": deadline.isoformat() if deadline else None,

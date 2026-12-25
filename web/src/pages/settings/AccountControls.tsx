@@ -18,12 +18,12 @@ const actionLabels = {
 
 // What a Spotify withdrawal erases once its outstanding work settles: the
 // histories and routine fields that raccoon/services/account_closure.py clears.
-const erasure = "Once raccoon.fm records the outcome of outstanding work, it deletes what it keeps about your playlists: snapshots, activity, favorites, hidden playlists, custom order, workshop sessions, track locks, sources, collected tracks, raid and archive playlist links, and the playlists, options and run history of your routines.";
+const erasure = "Once raccoon.fm records the outcome of outstanding work, it deletes what it keeps about your playlists: snapshots, activity, favorites, hidden playlists, custom order, workshop sessions, track locks, sources, collected tracks, raid and archive playlist links, the links between routines, and the playlists, options and run history of your routines.";
 
 const confirmations: Partial<Record<AccountAction, ConfirmOptions>> = {
   disconnect: {
     title: "Disconnect Spotify?",
-    message: `This immediately withdraws Spotify access and stops new work. A change already sent to Spotify may still happen. ${erasure} Reconnecting does not bring them back. Your playlists stay in Spotify.`,
+    message: `This immediately withdraws Spotify access and stops new work. A change already sent to Spotify may still happen. ${erasure} Reconnecting does not bring them back. You will have to set up your Spotify app again. Your playlists stay in Spotify.`,
     confirmLabel: actionLabels.disconnect,
     danger: true,
   },
@@ -126,6 +126,7 @@ export function AccountControls({
   const disconnect = !review || review.command === "spotify disconnect";
   const connect = !review || review.command === "spotify connect";
   const closing = !review || (review.command === "account change" && review.options.action === "close");
+  const disconnected = !!account && !account.connected && !account.broken;
   const deadline = account?.purge_at;
   const canRestore = !!deadline && Date.parse(deadline) > now;
 
@@ -149,14 +150,22 @@ export function AccountControls({
           )}
           <div>
             {account.connected && review?.command === "spotify connect" && <p role="status">Spotify is already connected.</p>}
-            {!account.connected && review?.command === "spotify disconnect" && <p role="status">Spotify is disconnected.</p>}
-            {account.connected && disconnect && (
+            {account.broken && (connect || disconnect) && (
+              <>
+                <p role="status">Your Spotify connection is broken.</p>
+                <p className="sh-field-help">Routines do not run until you reconnect, and missed runs are not made up. Everything raccoon.fm keeps about your playlists and routines is still here. It stays when you reconnect with the same Spotify account. If you remove raccoon.fm in your Spotify account before that, it is deleted.{account.paused && " New work is also paused. You can resume it after reconnecting."}</p>
+                {/* A full page load reads the reason from a fresh session. */}
+                {connect && !action && <a className="sh-button-secondary" href="/setup/problem">Reconnect Spotify</a>}
+              </>
+            )}
+            {disconnected && review?.command === "spotify disconnect" && <p role="status">Spotify is disconnected.</p>}
+            {(account.connected || account.broken) && disconnect && (
               <>
                 {control("disconnect")}
                 <p className="sh-field-help">This immediately withdraws Spotify access. A change already sent to Spotify may still happen. raccoon.fm then deletes what it keeps about your playlists, such as snapshots and activity. Reconnecting does not bring them back. Your playlists stay in Spotify.</p>
               </>
             )}
-            {!account.connected && connect && (
+            {disconnected && connect && (
               <>
                 <p role="status">Spotify is disconnected.</p>
                 {!account.reconnect_ready ? (
@@ -168,8 +177,6 @@ export function AccountControls({
                   <p role="status">Checking Spotify setup…</p>
                 ) : setup?.spotify_app === "none" && !setup.spotify_app_pending ? (
                   <Link className="sh-button-secondary" to="/setup/3">Set up Spotify</Link>
-                ) : setup?.spotify_app === "broken" ? (
-                  <Link className="sh-button-secondary" to="/setup/problem">Review Spotify app settings</Link>
                 ) : (
                   <a className="sh-button-secondary" href="/spotify/connect">Reconnect Spotify</a>
                 )}
@@ -196,7 +203,7 @@ export function AccountControls({
           ) : <p>The deadline to undo closure has passed.</p>}
         </>
       )}
-      {account && !account.connected && <a href="/activity">View withdrawal activity</a>}
+      {disconnected && <a href="/activity">View withdrawal activity</a>}
     </div>
   );
 }

@@ -9,6 +9,8 @@ export type AccountStatus = {
   state: "active" | "closing" | "closed" | "purge_due";
   paused: boolean;
   connected: boolean;
+  /** Spotify refused the saved connection. Everything kept under it is still there. */
+  broken: boolean;
   reconnect_ready: boolean;
   requested_at: string | null;
   settled_at: string | null;
@@ -38,6 +40,8 @@ function parseStatus(value: unknown): AccountStatus {
     state: value.state,
     paused: value.paused,
     connected: value.connected,
+    // A server that does not send it yet has nothing to report.
+    broken: value.broken === true,
     reconnect_ready: value.reconnect_ready,
     requested_at: value.requested_at,
     settled_at: value.settled_at,

@@ -14,9 +14,11 @@ from unittest.mock import create_autospec, patch
 
 import pytest
 
-from raccoon.models.db import BlockingIncidentAlert, Schedule, SpotifyConnection, db
+from raccoon.models.db import BlockingIncidentAlert, PlaylistSnapshot, Schedule, SpotifyConnection, db
+from raccoon.services import account_closure
 from raccoon.services.auth_service import AuthService
 from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.playlist_snapshot_service import PlaylistSnapshotService
 from raccoon.services.scheduled_admission import admit_scheduled, build_cadence
 from raccoon.spotify.api import SpotifyAPI
 from raccoon.spotify.exceptions import (
@@ -244,6 +246,63 @@ def test_a_broken_app_stays_paused_through_its_fix_until_a_connect_succeeds(
 
     assert health(app) == ("ok", None)
     assert next_fire(app, daily_schedule) == "admitted"
+
+
+def shown(client):
+    """What the account status says about the connection: whether it can act, and whether it is broken."""
+    account = client.get(api_path("/account/status")).get_json()
+    return account["connected"], account["broken"]
+
+
+def saved(app):
+    """What the workspace keeps about a playlist: its snapshots, and where its routine points."""
+    with app.app_context():
+        return ([row.track_uris for row in PlaylistSnapshot.query.all()],
+                [(row.target_playlist_id, row.is_enabled) for row in Schedule.query.all()])
+
+
+@pytest.fixture
+def saved_playlist(auth_client, daily_schedule):
+    with auth_client.application.app_context():
+        PlaylistSnapshotService.create_snapshot(
+            session_of(auth_client)["workspace_id"], "target", "Target", ["spotify:track:" + "1" * 22], "manual",
+        )
+    return ([["spotify:track:" + "1" * 22]], [("target", True)])
+
+
+@pytest.mark.parametrize("reason", REASONS)
+def test_a_disconnect_from_a_broken_connection_withdraws_it_and_deletes_what_was_kept(
+    auth_client, saved_playlist, reason
+):
+    app = auth_client.application
+    assert shown(auth_client) == (True, False)
+    mark(auth_client, reason)
+    assert shown(auth_client) == (False, True)
+    assert saved(app) == saved_playlist
+
+    assert auth_client.post(api_path("/account/disconnect")).status_code == 200
+
+    assert shown(auth_client) == (False, False)
+    assert health(app) == ("unchecked", None)
+    with app.app_context():
+        assert account_closure.maintain_page(db.session)["grants_failed"] == 0
+    assert saved(app) == ([], [("", False)])
+
+
+@pytest.mark.parametrize("reason, new_app", [("app_rejected", True), ("user_not_allowed", False)])
+def test_a_reconnect_of_a_broken_connection_keeps_everything(
+    auth_client, public_origin, saved_playlist, reason, new_app
+):
+    mark(auth_client, reason)
+    if new_app:
+        dashboard_url = f"https://developer.spotify.com/dashboard/{OTHER_APP_ID}"
+        auth_client.put(api_path("/workspace/spotify-app"), json={"dashboard_url": dashboard_url})
+        assert shown(auth_client) == (False, True)
+
+    spotify_callback(auth_client, profile={**PROFILE, "id": "user123"})
+
+    assert shown(auth_client) == (True, False)
+    assert saved(auth_client.application) == saved_playlist
 
 
 def test_a_reconnect_with_an_account_that_is_not_on_the_apps_list_leaves_the_schedules_running(
