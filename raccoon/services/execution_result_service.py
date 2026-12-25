@@ -35,7 +35,19 @@ def run_outcome(state, status):
     return public_run_state(state, status)
 
 
+# Why a graph of linked routines cannot start at all. The Routines page shows the same sentences.
+GRAPH_SKIP_REASONS = {
+    "member_removed": "A routine in this graph was deleted.",
+    "member_replaced": "A routine in this graph was replaced.",
+    "member_modified": "A routine in this graph was edited after approval.",
+    "member_ineligible": "A routine in this graph is paused or no longer eligible.",
+    **dict.fromkeys((
+        "invalid_graph", "schedule_mismatch", "anchor_timing_mismatch", "schedule_unusable", "sources_required",
+        "collection_required", "unsupported_node",
+    ), "This graph's saved dependencies are no longer valid."),
+}
 SCHEDULE_SKIP_REASONS = {
+    **GRAPH_SKIP_REASONS,
     "app_broken": "The Spotify connection could not run this routine.",
     "busy": "Another operation was using this playlist until the retry window ended.",
     "misfire": "The scheduler missed the time window for this run.",
@@ -43,6 +55,7 @@ SCHEDULE_SKIP_REASONS = {
     "invalid_schedule": "The routine could not be run with its saved settings.",
     "needs_attention": "An earlier operation on this playlist needs review.",
     "outstanding_operation_limit": "You already had the maximum number of unfinished operations.",
+    "upstream_failed": "A routine it is linked to did not succeed, so this one did not start.",
 }
 
 VERSION = 1

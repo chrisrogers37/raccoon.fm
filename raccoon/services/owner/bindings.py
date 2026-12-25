@@ -188,9 +188,9 @@ CONFIGURATION = (
               "Review switching one Activity email category on or off. The recipient stays private. The type "
               "routine_problem mails a scheduled routine that fails or stops partway after a good run, every run that "
               "needs review, a run that cannot start at its set time until somebody acts, the second set time missed "
-              "in a row, and a connection that pauses routines. A linked routine that cannot start after the one "
-              "before it sends no email yet. Linked routines send none either when one of them was changed, paused "
-              "or deleted."),
+              "in a row, and a connection that pauses routines. Once an email says that an operation needs review, the "
+              "other runs on the same playlist that wait for that review send none. Linked routines that do not start "
+              "because of one another send one email together."),
     Operation("starter create", "/starter/create/preview", "preview_starter", "starter", starter.StarterCreate,
               "Review the guided shuffle schedule and first due time. This does not run it now.", provider_read=True),
     Operation("routine create", "/routines/create/preview", "preview_routine_create", "schedules",

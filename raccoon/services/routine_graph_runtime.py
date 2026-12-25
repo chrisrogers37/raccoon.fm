@@ -9,17 +9,19 @@ touches a provider, a request or the originating client, and a child never goes 
 old timer. Lock order is always fire, workspace, then run.
 """
 
-from sqlalchemy import func, select
+from datetime import datetime, timezone
+
+from sqlalchemy import and_, case, func, select
 from sqlalchemy.orm import Session
 
-from raccoon.models.db import DeferredScheduleFire, JobExecution, RoutineActivationReceipt
+from raccoon.models.db import DeferredScheduleFire, JobExecution, RoutineActivationReceipt, Schedule
 from raccoon.models.routine_graph import (
     RoutineGraph,
     RoutineGraphMember,
     RoutineGraphNodeRun,
     RoutineGraphRun,
 )
-from raccoon.services.execution_result_service import serialize_execution_detail
+from raccoon.services.execution_result_service import SCHEDULE_SKIP_REASONS, serialize_execution_detail
 from raccoon.services.operations.commands.routine_capture import CaptureNotFound, CaptureRejected
 from raccoon.services.operations.repository import (
     ACTIVE_STATES,
@@ -30,12 +32,18 @@ from raccoon.services.operations.repository import (
 )
 from raccoon.services.routine_graph import VERIFIED, ready_nodes
 from raccoon.services.routine_graph_activation import GraphError, _connection, capture_member, validate_members
-from raccoon.services.scheduled_admission import AdmissionSkipped, eligibility_floor, utc
+from raccoon.services.scheduled_admission import AdmissionSkipped, eligibility_floor, skip_entry, utc
 from raccoon.services.workspace_control import WorkspaceAdmissionBlocked, lock_control, read_control
 
 PURPOSE = "shuffify.routine.graph.node.v1"
 _FAILED = ("failed", "blocked")
 _CERTAIN = {"complete", "not_required"}
+_WAITED = "upstream_failed"
+# Why a node stopped, where the history of its routine says so too. A routine whose turn comes while the workspace is
+# paused or the connection broken, or right after its own change, leaves no entry there.
+_IN_HISTORY = SCHEDULE_SKIP_REASONS.keys() | {
+    "operation_failed", "operation_rolled_back", "operation_needs_attention", "unverified_result",
+}
 
 
 def _require_current(storage, workspace_id, due):
@@ -142,6 +150,33 @@ def record_anchor(storage, graph, due, operation_id=None):
     return run.id
 
 
+def _record_missed(storage, graph, due, schedule_ids, code, blocking_operation_id=None):
+    """A history entry for each of these routines, which did not start in this slot.
+
+    One that waited for another routine gets it only the first time in a row. The entry of that routine tells the rest.
+    One that is paused gets none, as without a graph.
+    """
+    now = datetime.now(timezone.utc)
+    schedules = select(Schedule).where(
+        Schedule.id.in_(schedule_ids), Schedule.workspace_id == graph.workspace_id, Schedule.is_enabled.is_(True))
+    for schedule in storage.scalars(schedules.order_by(Schedule.id).with_for_update(read=True, key_share=True)).all():
+        latest = select(JobExecution.result_json["schedule_skip_code"].as_string()).where(
+            JobExecution.schedule_id == schedule.id, JobExecution.workspace_id == graph.workspace_id,
+        ).order_by(JobExecution.id.desc()).limit(1)
+        if code != _WAITED or storage.scalar(latest) != _WAITED:
+            storage.add(skip_entry(schedule, due, code, now, blocking_operation_id))
+
+
+def record_unopened(storage, schedule_id, due):
+    """The anchor never started and opened no run, so no other routine of its graph starts in this slot."""
+    graph = storage.scalar(select(RoutineGraph).join(RoutineGraphMember).where(
+        RoutineGraphMember.schedule_id == schedule_id, RoutineGraph.anchor_id == schedule_id))
+    if graph is not None and storage.scalar(select(RoutineGraphRun.id).where(
+        RoutineGraphRun.graph_id == graph.id, RoutineGraphRun.scheduled_for == utc(due))) is None:
+        others = set(_members(storage, graph).values()) - {schedule_id}
+        _record_missed(storage, graph, due, others, _WAITED)
+
+
 def skip_anchor(storage, schedule_id, due, code):
     """A deferred anchor's slot ended without a job: block it, and with it everything downstream."""
     run_id = storage.scalar(
@@ -155,7 +190,7 @@ def skip_anchor(storage, schedule_id, due, code):
     anchor = next((n for n, s in _members(storage, graph).items() if s == schedule_id), None)
     if anchor in rows and rows[anchor].state == "waiting" and rows[anchor].operation_id is None:
         rows[anchor].state, rows[anchor].reason = "blocked", str(code)[:64]
-        _settle_run(run, graph, rows)
+        _settle_run(storage, run, graph, rows)
         storage.flush()
 
 
@@ -175,6 +210,30 @@ def _verified(job):
     batches = [b for key in ("plans", "compensation") for plan in journal.get(key) or []
                if isinstance(plan, dict) for b in plan.get("batches") or [] if isinstance(b, dict)]
     return all(fact["status"] in _CERTAIN for fact in facts) and all(b.get("state") != "dispatched" for b in batches)
+
+
+def stops_others(storage, workspace_id, execution_id):
+    """Whether linked routines did not start because of how this scheduled run ended, or because it never started.
+
+    This follows from the approved plan and the run alone, so it reads the same before and after the others are settled.
+    """
+    # A run started by hand has neither. It starts no other routine.
+    due = case((JobExecution.kind.is_(None), JobExecution.started_at), else_=JobExecution.scheduled_for)
+    found = storage.execute(select(
+        JobExecution.kind, RoutineGraph.plan, RoutineGraphMember.node_id, select(RoutineGraphRun.id).where(
+            RoutineGraphRun.graph_id == RoutineGraph.id, RoutineGraphRun.scheduled_for == due).exists().label("opened"),
+    ).join(RoutineGraphMember, RoutineGraphMember.schedule_id == JobExecution.schedule_id).join(
+        RoutineGraph, and_(RoutineGraph.id == RoutineGraphMember.graph_id,
+                           RoutineGraph.workspace_id == JobExecution.workspace_id),
+    ).where(
+        JobExecution.id == execution_id, JobExecution.workspace_id == workspace_id, RoutineGraph.accepted_at <= due,
+    )).one_or_none()
+    if found is None:
+        return False
+    if not found.opened:  # the anchor never started, and without it no other routine does
+        return len(found.plan["nodes"]) > 1
+    return any(found.node_id in node["depends_on"] for node in found.plan["nodes"]) and not _verified(
+        storage.get(JobExecution, execution_id))
 
 
 def _observe(storage, graph, run, node, schedule_id):
@@ -228,15 +287,28 @@ def _candidates(storage, graph, run, rows):
                   if node != anchor and rows[node].state == "waiting" and rows[node].operation_id is None)
 
 
-def _settle_run(run, graph, rows):
-    """Block everything downstream of a failure, then close the run once every node is terminal."""
-    changed = True
+def _in_history(parents, rows, node_id):
+    """Whether an entry tells why this node did not succeed, its own or that of a routine it waited for."""
+    if rows[node_id].reason != _WAITED:
+        return rows[node_id].reason in _IN_HISTORY
+    return any(rows[parent].state in _FAILED and _in_history(parents, rows, parent) for parent in parents[node_id])
+
+
+def _settle_run(storage, run, graph, rows):
+    """Block and record everything downstream of a failure, then close the run once every node is terminal."""
+    parents = {node["id"]: node["depends_on"] for node in graph.plan["nodes"]}
+    stopped, changed = [], True
     while changed:
         changed = False
-        for node in graph.plan["nodes"]:
-            row = rows[node["id"]]
-            if row.state == "waiting" and any(rows[parent].state in _FAILED for parent in node["depends_on"]):
-                row.state, row.reason, changed = "blocked", "upstream_failed", True
+        for node_id, depends_on in parents.items():
+            row = rows[node_id]
+            if row.state == "waiting" and any(rows[parent].state in _FAILED for parent in depends_on):
+                row.state, row.reason, changed = "blocked", _WAITED, True
+                stopped.append(node_id)
+    if stopped:
+        members = _members(storage, graph)
+        told = [node_id for node_id in stopped if node_id in members and _in_history(parents, rows, node_id)]
+        _record_missed(storage, graph, utc(run.scheduled_for), [members[node_id] for node_id in told], _WAITED)
     states = {row.state for row in rows.values()}
     if states <= {"succeeded", "failed", "blocked"}:
         run.state = "succeeded" if states == {"succeeded"} else "blocked"
@@ -275,7 +347,7 @@ def _settle(repository, run_id, due, anchor_id, is_leader):
             if row.state == "succeeded":
                 run.seq += 1
                 row.verified_seq = run.seq
-        _settle_run(run, graph, rows)
+        _settle_run(storage, run, graph, rows)
         storage.flush()
         if not is_leader():
             storage.rollback()
@@ -286,7 +358,7 @@ def _settle(repository, run_id, due, anchor_id, is_leader):
 
 
 def _enqueue(repository, storage, graph, run, node_id, schedule_id, is_leader):
-    """``(job, None)`` admitted, ``(None, None)`` wait, ``(None, code)`` a terminal block."""
+    """``(job, None, None)`` admitted, ``(None, None, None)`` wait, ``(None, code, blocker)`` a terminal block."""
     def guard():
         if not is_leader():
             raise AdmissionSkipped("leadership_lost")
@@ -306,19 +378,17 @@ def _enqueue(repository, storage, graph, run, node_id, schedule_id, is_leader):
             scheduled_for=run.scheduled_for, intent=_node_intent(graph, run, node_id),
             command_factory=capture, storage=storage, before_insert=guard,
         )
-    except GraphError as error:
-        return None, error.code
-    except WorkspaceAdmissionBlocked as blocked:
-        return None, blocked.code
-    except PlaylistNeedsReview:
-        return None, "needs_attention"
+    except (GraphError, WorkspaceAdmissionBlocked) as refused:
+        return None, refused.code, None
+    except PlaylistNeedsReview as error:
+        return None, "needs_attention", error.operation_id
     except (BusyOperation, OutstandingOperationLimit, AdmissionSkipped):
-        return None, None
+        return None, None, None
     except RequestKeyConflict:
-        return None, "fire_conflict"
+        return None, "fire_conflict", None
     except (CaptureNotFound, CaptureRejected):
-        return None, "invalid_schedule"
-    return job, None
+        return None, "invalid_schedule", None
+    return job, None, None
 
 
 def _admit(repository, run_id, node_id, schedule_id, due, is_leader):
@@ -330,13 +400,15 @@ def _admit(repository, run_id, node_id, schedule_id, due, is_leader):
         run, graph, rows = locked
         if node_id not in _candidates(storage, graph, run, rows):
             return 0
-        job, reason = _enqueue(repository, storage, graph, run, node_id, schedule_id, is_leader)
+        job, reason, blocker = _enqueue(repository, storage, graph, run, node_id, schedule_id, is_leader)
         if job is None and reason is None:
             return 0
         node = rows[node_id]
         if job is None:
             node.state, node.reason = "blocked", reason
-            _settle_run(run, graph, rows)
+            if reason in _IN_HISTORY:
+                _record_missed(storage, graph, due, [schedule_id], reason, blocker)
+            _settle_run(storage, run, graph, rows)
         else:
             run.seq += 1
             node.state, node.operation_id, node.admitted_seq = "admitted", job.id, run.seq

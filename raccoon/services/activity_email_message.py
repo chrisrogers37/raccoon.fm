@@ -24,7 +24,7 @@ def _display_name(value):
     return " ".join(value.split()) or None
 
 
-def render_activity_message(entry, recipient, delivery_id):
+def render_activity_message(entry, recipient, delivery_id, *, stops_others=False):
     """Render the permitted subset of the same owner DTO used on the Activity page."""
     title = FEED_TYPES[entry["type"]]
     if entry["type"] == "schedule_run":
@@ -56,6 +56,8 @@ def render_activity_message(entry, recipient, delivery_id):
             name = _display_name(entry["run"].get("schedule_name"))
             if name:
                 lines.append(f"Routine: {name}")
+            if stops_others:
+                lines.append("The routines linked after it did not start either.")
     lines.extend(("", f"Open Activity: https://raccoon.fm/activity#entry-{entry_id}",
                   "Change email preferences: https://raccoon.fm/settings"))
     return EmailMessage(recipient, title, "\n".join(lines), delivery_id)

@@ -110,7 +110,7 @@ def test_child_changed_mid_capture_blocks_without_a_substituted_write(approved, 
     assert advance_graphs(repository) == 0
     assert fired and nodes(run_id)[2].state == "blocked" and nodes(run_id)[2].reason == "member_modified"
     assert job_for(bindings, 2) is None and run_state(run_id) == "blocked"
-    assert JobExecution.query.count() == 1  # only the anchor's job
+    assert JobExecution.query.filter(JobExecution.kind.is_not(None)).count() == 1  # only the anchor's job
     standalone_admits(world)
 
 

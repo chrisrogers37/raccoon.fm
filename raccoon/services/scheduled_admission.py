@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session  # noqa: F401  (tests patch it to prove a ret
 from raccoon.enums import ConnectionStatus
 from raccoon.models.db import JobExecution, RoutineActivationReceipt, Schedule, SpotifyConnection
 from raccoon.scheduler import InvalidSchedule, _parse_schedule
+from raccoon.services.execution_result_service import SCHEDULE_SKIP_REASONS
 from raccoon.services.live_review_bindings import fingerprint
 from raccoon.services.operations.commands.routine_capture import CaptureNotFound, CaptureRejected, capture_schedule
 from raccoon.services.operations.repository import (
@@ -174,6 +175,19 @@ def history_skip_for(due):
     return and_(
         JobExecution.started_at == due, JobExecution.kind.is_(None), JobExecution.status == "skipped",
         JobExecution.result_json["schedule_skip_code"].as_string().is_not(None),
+    )
+
+
+def skip_entry(schedule, due, code, now, blocking_operation_id=None):
+    """The history row of a run that never started. It has no queue kind and no ``scheduled_for`` key."""
+    return JobExecution(
+        workspace_id=schedule.workspace_id, schedule_id=schedule.id,
+        started_at=due, completed_at=now, status="skipped",
+        error_message=SCHEDULE_SKIP_REASONS[code], result_json={
+            "schedule_created_at": utc(schedule.created_at).isoformat(),
+            "schedule_skip_code": code, "blocking_operation_id": blocking_operation_id,
+            "metadata": {"triggered_by": "scheduler"},
+        },
     )
 
 
