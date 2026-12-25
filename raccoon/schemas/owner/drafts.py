@@ -62,7 +62,11 @@ class DraftChange(PublicModel):
 
 
 class DraftCommit(DraftChange):
-    archive_removed: bool = Field(default=False, description="Also prepare archive cleanup for removed live rows.")
+    # None is the internal omitted value. Explicit JSON null is invalid.
+    archive_removed: bool = Field(default=None, description=(
+        "Prepare an archive step for removed songs, to confirm after the save. "
+        "If omitted, the archive's automatic setting decides. false only removes them."
+    ))
 
 
 class _BulkStage(DraftChange):

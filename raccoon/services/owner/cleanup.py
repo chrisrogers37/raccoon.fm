@@ -1,5 +1,8 @@
 """Inspect and resume only source work attached to a verified Workshop save."""
 
+from collections import Counter
+from typing import NamedTuple
+
 from pydantic import ValidationError
 from sqlalchemy import select
 
@@ -14,9 +17,13 @@ from raccoon.services.live_review_bindings import fingerprint
 from raccoon.services.operations.commands import finalizer_capture as finalizers
 from raccoon.services.operations.commands.schemas import WorkshopCommitCommand, WorkshopTask
 from raccoon.services.owner import direct_order, drafts, inbox, selections
+from raccoon.services.owner.library import _COLLABORATION
 from raccoon.services.owner.routines import parse
+from raccoon.services.playlist_service import PlaylistAccessError
+from raccoon.services.workshop_commit_service import IncompletePlaylistRead, UnsupportedPlaylistItems
 from raccoon.services.workspace_control import pause_cancellation
 from raccoon.spotify.api import MAX_PLAYLIST_TRACKS
+from raccoon.spotify.exceptions import SpotifyForbiddenError, SpotifyNotFoundError
 
 
 def _verified_orders(command, journal, step, accepted):
@@ -134,8 +141,101 @@ def _task(storage, workspace, playlist, desired, task):
     return command
 
 
-def build(context, body, observed, *, archive_removed, guarded_api):
-    """No source effects at Save. No new copy of the target in each linked task."""
+def _leaving(rows, before):
+    """The removed copies in their old order. A song that the draft adds again does not leave."""
+    fewer = Counter(before) - Counter(r["uri"] for r in rows)
+    retained = {r["position"] for r in rows if r["source"] == "live"}
+    leaving = []
+    for position, uri in enumerate(before, 1):
+        if position not in retained and fewer[uri]:
+            fewer[uri] -= 1
+            leaving.append(uri)
+    return leaving
+
+
+def _without_archive(code, reason, *, retryable=False):
+    """Refuse the review of a save for its archive alone, and name the save that does not need one."""
+    return ToolError(code, retryable=retryable,
+                     next_action=f"{reason}, or remove without the archive (archive_removed: false).")
+
+
+class RemovedSongs(NamedTuple):
+    """The songs a save takes to the linked archive, and what its review says about them."""
+    archive: str | None
+    uris: list
+    public: dict
+
+
+def removed_songs(workspace, body, observed, choice):
+    """An omitted choice follows the automatic setting of the linked archive."""
+    leaving = _leaving(body["rows"], observed.track_uris)
+    if choice and not leaving:
+        raise ToolError("invalid_input")
+    only_removed = RemovedSongs(None, [], {})
+    if not leaving:
+        return only_removed
+    try:
+        pair = selections.archive_pair(workspace, body["playlist"])
+    except ToolError:
+        if choice:
+            raise
+        return only_removed
+    automatic, count = pair.auto_archive_on_remove, len(leaving)
+    # The later step verifies its target as one of the owner's playlists.
+    shared = body["role"] == _COLLABORATION
+    if choice and shared:
+        raise _without_archive("unsupported_change", "Songs removed from someone else's playlist cannot be archived "
+                                                     "here. Archive them by hand first")
+    if (automatic if choice is None else choice) and not shared:
+        return RemovedSongs(pair.archive_playlist_id, leaving, {"to_archive_count": count, "archive_notice": (
+            f"{count} removed {'song goes' if count == 1 else 'songs go'} to the linked archive in a step of its own. "
+            "Confirm that step right after this save, before the playlist or the archive changes again. "
+            f"Until then {'it is' if count == 1 else 'they are'} only removed."
+        )})
+    if not automatic:
+        return only_removed
+    return only_removed._replace(public={"archive_notice": (
+        "1 removed song does not go to the linked archive, although it is set to receive removed songs automatically."
+        if count == 1 else f"{count} removed songs do not go to the linked archive, although it is set to receive them "
+                           "automatically."
+    )})
+
+
+def _archive_order(context, api, archive, *, saving):
+    """The archive's complete order and size for a save. A review asks for the size only."""
+    reason = direct_order.blocked_reason(context, archive)
+    if reason == "playlist_busy":
+        raise _without_archive(reason, "The linked archive is busy. Try again shortly", retryable=True)
+    if reason:
+        raise _without_archive(reason, "The linked archive needs a review. In Workshop, open it, then open Tools "
+                                       "and select Review playlist hold")
+    owner = targets.current_binding(context)[1]
+    try:
+        if not saving:
+            return [], selections._summary(api, archive, owner)[2]
+        order = _read(api, archive, owner)[0]
+        return order, len(order)
+    except UnsupportedPlaylistItems:
+        raise _without_archive("unsupported_change", "The linked archive has items that cannot be checked. "
+                                                     "Take them out first") from None
+    except IncompletePlaylistRead:
+        raise _without_archive("unavailable", "The linked archive could not be read completely. Try again shortly",
+                               retryable=True) from None
+    except (ToolError, PlaylistAccessError, SpotifyForbiddenError, SpotifyNotFoundError):
+        raise _without_archive("not_found", "The linked archive cannot be opened in Spotify. "
+                                            "Link another one first") from None
+
+
+def build(context, body, removed, *, guarded_api, saving):
+    """No source effects at Save. No new copy of the target in each linked task.
+
+    The selection to approve leaves out the archive's order, so that another song in there needs no new review.
+    """
+    def seal(**fields):
+        task = WorkshopTask(**fields, identity="0" * 64)
+        command = _capture(db.session, workspace, playlist, desired, task)
+        return task.model_copy(update={"identity": _identity(command)}), command
+
     workspace, playlist, rows = context.workspace_id, body["playlist"], body["rows"]
     desired = [r["uri"] for r in rows]
     staged = drafts.staged_sources(body)
@@ -153,21 +253,14 @@ def build(context, body, observed, *, archive_removed, guarded_api):
         )).all())
         if any(utc_text(dates.get(k)) != r["created_at"] for k, r in pending.items()):
             raise ToolError("review_changed")
-    if returning or archive_removed:
+    if returning:
         archive = selections._archive(workspace, playlist)["archive_playlist_id"]
-        if returning:
-            view = selections.list_archived_tracks(
-                context, {"playlist_ref": body["playlist_ref"]}, guarded_api=guarded_api,
-            )
-            if any(r["archive_revision"] != view["revision"] for r in returning):
-                raise ToolError("review_changed")
-            proposed.append(dict(kind="return", source_id=archive, track_uris=[r["uri"] for r in returning]))
-        if archive_removed:
-            retained = {r["position"] for r in rows if r["source"] == "live"}
-            removed = [uri for i, uri in enumerate(observed.track_uris, 1) if i not in retained]
-            if not removed:
-                raise ToolError("invalid_input")
-            proposed.append(dict(kind="append", source_id=archive, track_uris=removed))
+        view = selections.list_archived_tracks(
+            context, {"playlist_ref": body["playlist_ref"]}, guarded_api=guarded_api,
+        )
+        if any(r["archive_revision"] != view["revision"] for r in returning):
+            raise ToolError("review_changed")
+        proposed.append(dict(kind="return", source_id=archive, track_uris=[r["uri"] for r in returning]))
     current = {}
     tasks = []
     for fields in proposed:
@@ -176,12 +269,7 @@ def build(context, body, observed, *, archive_removed, guarded_api):
             direct_order.check_available(context, source)
             current[source] = _read(guarded_api, source, targets.current_binding(context)[1])[0]
         before = current.get(source, [])
-        if fields["kind"] == "append":
-            if len(before) + len(fields["track_uris"]) > MAX_PLAYLIST_TRACKS:
-                raise ToolError("unsupported_change")
-            fields["archive_before"] = before
-        task = WorkshopTask(**fields, identity="0" * 64)
-        command = _capture(db.session, workspace, playlist, desired, task)
+        task, command = seal(**fields)
         if task.kind == "promote" and any(
                 row.status != "pending" or pending[row.id]["uri"] != row.track_uri for row in command.pending_rows):
             raise ToolError("review_changed")
@@ -189,16 +277,29 @@ def build(context, body, observed, *, archive_removed, guarded_api):
         # Check the full source again at save, even for a previously local-only promotion.
         if task.kind == "promote" and matches and returning and source == archive:
             raise ToolError("unsupported_change")
-        if task.kind != "append" and _ambiguous(command, matches):
+        if _ambiguous(command, matches):
             raise ToolError("unsupported_change")
-        tasks.append(task.model_copy(update={"identity": _identity(command)}))
+        tasks.append(task)
         summaries.append({"kind": task.kind, "selected_count": len(_selected(command)),
-                          "matching_source_count": len(matches),
-                          "affects_all_matching_copies": bool(source and task.kind != "append")})
-        if source and task.kind != "append":
+                          "matching_source_count": len(matches), "affects_all_matching_copies": bool(source)})
+        if source:
             selected = set(_selected(command))
             current[source] = [u for u in before if u not in selected]
-    return tasks, summaries
+    approved = list(tasks)
+    if removed.archive:
+        # An earlier task on the same archive has read it already. The songs then go to what that task leaves.
+        order = current.get(removed.archive)
+        order, size = ((order, len(order)) if order is not None else
+                       _archive_order(context, guarded_api, removed.archive, saving=saving))
+        if size + len(removed.uris) > MAX_PLAYLIST_TRACKS:
+            raise _without_archive("unsupported_change", "The linked archive is full. Make room there first")
+        fields = dict(kind="append", source_id=removed.archive, track_uris=removed.uris)
+        approved.append(seal(**fields)[0])
+        tasks.append(seal(**fields, archive_before=order)[0])
+        # A review usually knows only the size. The step counts the copies that are in there already.
+        summaries.append({"kind": "append", "selected_count": len(removed.uris), "matching_source_count": None,
+                          "affects_all_matching_copies": False})
+    return tasks, summaries, fingerprint([task.model_dump(mode="json") for task in approved])
 
 
 def validate_tasks(storage, workspace, command):

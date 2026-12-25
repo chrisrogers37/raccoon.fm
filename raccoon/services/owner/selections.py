@@ -271,11 +271,16 @@ def _inspect(context, binding, api, request, playlist, owner, *, archive=None, s
                           pin_state="not_applicable", items=items, next_cursor=cursor)
 
 
-def _archive(workspace_id, playlist):
+def archive_pair(workspace_id, playlist):
     with fresh_reads():
         pair = PlaylistPairService.get_pair_for_playlist(workspace_id, playlist)
     if not pair or not is_playlist_id(pair.archive_playlist_id) or pair.archive_playlist_id == playlist:
         raise ToolError("not_found")
+    return pair
+
+
+def _archive(workspace_id, playlist):
+    pair = archive_pair(workspace_id, playlist)
     return {**pair_ref(pair), "target": playlist, "created_at": utc_text(pair.created_at)}
 
 

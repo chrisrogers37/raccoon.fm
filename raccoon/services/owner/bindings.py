@@ -230,7 +230,8 @@ QUEUED = (
               "Never repeats the target save.", provider_read=True),
     Operation("workshop commit", "/workshop/commit/preview", "preview_workshop_commit", "draft_commit",
               drafts.DraftCommit, "Review the exact order, additions, removals and recovery limits. "
-              "Show the draft and warnings before asking the owner to approve.", provider_read=True),
+              "Show the draft, the warnings and archive_notice before asking the owner to approve.",
+              provider_read=True),
     Operation("collection run", "/collections/run/preview", "preview_collection_run", "immediate",
               immediate.CollectionRunPreview,
               "Review one Collect, Add or Collect and Add with the get_setup revision. No timer changes. "

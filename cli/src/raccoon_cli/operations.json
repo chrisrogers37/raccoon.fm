@@ -6652,13 +6652,12 @@
       "draft_ref",
       "expected_revision"
     ],
-    "description": "Review the exact order, additions, removals and recovery limits. Show the draft and warnings before asking the owner to approve.",
+    "description": "Review the exact order, additions, removals and recovery limits. Show the draft, the warnings and archive_notice before asking the owner to approve.",
     "input": {
       "additionalProperties": false,
       "properties": {
         "archive_removed": {
-          "default": false,
-          "description": "Also prepare archive cleanup for removed live rows.",
+          "description": "Prepare an archive step for removed songs, to confirm after the save. If omitted, the archive's automatic setting decides. false only removes them.",
           "type": "boolean"
         },
         "draft_ref": {
