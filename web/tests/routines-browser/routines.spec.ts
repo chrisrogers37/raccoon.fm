@@ -428,6 +428,26 @@ test.describe("weekly Basic shuffle", () => {
     expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
   });
 });
+test("the days behind a saved weekday number stay readable while its expression changes", async ({ page }) => {
+  const saved = { schedule_type: "cron", schedule_value: "0 9 * * 1-5", timezone: "America/New_York" };
+  const explanation =
+    "Weekday numbers count from Monday as 0, so 1-5 means Tuesday, Wednesday, Thursday, Friday and Saturday.";
+  await setup(page, "/routines", "routines-happy", false, ({ routines: [row] }) => {
+    Object.assign(row.schedule, saved);
+    Object.assign(row.definition, saved);
+    row.timing = {
+      ...saved, kind: "advanced", expression: saved.schedule_value, effective_timezone: saved.timezone,
+      text: "Custom timing (cron 0 9 * * 1-5, America/New_York)", legacy: false, explanation,
+    };
+  });
+  await card(page, 1).getByRole("link", { name: "Edit this routine" }).click();
+  const expression = page.getByLabel("Five-field cron expression");
+  await expect(expression).toHaveValue(saved.schedule_value);
+  const help = `Write weekdays as names, such as mon-fri. ${explanation}`;
+  await expect(expression).toHaveAccessibleDescription(help);
+  await expression.fill("0 10 * * tue-sat");
+  await expect(expression).toHaveAccessibleDescription(help);
+});
 test("graph timing shows one timer and updates dependent rows when the anchor pauses", async ({ page }) => {
   const reason = "A routine in this graph is paused or no longer eligible.";
   await setup(page, "/routines", "routines-happy", false, ({ routines: [anchor, linked, root] }) => {

@@ -280,6 +280,17 @@ def test_create_and_edit_share_normalized_review_and_durable_receipts(owner, job
     assert not JobExecution.query.count() and not api.writes
 
 
+def test_a_saved_weekday_number_can_be_sent_back_as_it_was_read(owner):
+    workspace, _, send = owner
+    row = saved(workspace, TARGET, kind="cron", value="0 9 * * 1-5")
+    timing = send("get_routine", {"schedule_id": row.id})["data"]["timing"]
+    assert timing == {"kind": "advanced", "expression": "0 9 * * 1-5", "timezone": "UTC"}
+    review = send(schedules.EDIT, _args(row, timing=timing, algorithm_params={"keep_first": 3}))["data"]
+    assert review["timing"] == timing and _apply(send, review)["ok"]
+    db.session.expire_all()
+    assert row.schedule_value == "0 9 * * 1-5" and row.algorithm_params == {"keep_first": 3}
+
+
 def test_edit_preserves_legacy_sources_and_replaces_only_supplied_fields(owner):
     workspace, _, send = owner
     row = saved(workspace, TARGET, "raid_and_shuffle", ids=["src1"], params={"keep_first": 2}, enabled=False)
@@ -299,6 +310,7 @@ def test_edit_preserves_legacy_sources_and_replaces_only_supplied_fields(owner):
     {"kind": "daily", "time": "01:05", "timezone": "not-a-zone"},
     {"kind": "weekly", "time": "01:00"},
     {"kind": "advanced", "expression": "*/5 * * * *"},
+    {"kind": "advanced", "expression": "0 9 * * 1-5"},
     {"kind": "interval", "interval": "daily", "time": "01:00"},
 ])
 def test_definition_rejects_bad_timing_and_arbitrary_worker_options(owner, timing):

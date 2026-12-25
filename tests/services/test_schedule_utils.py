@@ -5,7 +5,7 @@ Covers build_cron for all frequencies, edge-case times, and error paths,
 and the words a routine's operation and timing are shown in.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from apscheduler.triggers.cron import CronTrigger
@@ -34,7 +34,7 @@ class TestBuildCron:
         assert build_cron("every_3d", "09:00") == "00 09 */3 * *"
 
     def test_weekly(self):
-        assert build_cron("weekly", "22:15") == "15 22 * * 0"
+        assert build_cron("weekly", "22:15") == "15 22 * * mon"
 
     def test_midnight(self):
         assert build_cron("daily", "00:00") == "00 00 * * *"
@@ -43,7 +43,7 @@ class TestBuildCron:
         assert build_cron("daily", "23:59") == "59 23 * * *"
 
     def test_single_digit_minutes(self):
-        assert build_cron("weekly", "08:05") == "05 08 * * 0"
+        assert build_cron("weekly", "08:05") == "05 08 * * mon"
 
     def test_invalid_frequency_raises(self):
         with pytest.raises(ValueError, match="Cannot build cron"):
@@ -120,6 +120,56 @@ def test_the_weekday_names_match_what_apscheduler_runs():
         trigger = CronTrigger(minute="0", hour="9", day="*", month="*", day_of_week=str(field), timezone=timezone.utc)
         fire = trigger.get_next_fire_time(None, start)
         assert timing_text("cron", f"0 9 * * {field}") == f"Every {fire.strftime('%A')} at 09:00 UTC"
+
+
+def saved_timing(value):
+    """What the page and agents are told about a saved cron."""
+    from types import SimpleNamespace
+
+    return serialize_timing(SimpleNamespace(schedule_type="cron", schedule_value=value, timezone="UTC"))
+
+
+def fired_weekdays(value):
+    """The weekdays on which APScheduler fires this cron in one week."""
+    trigger = CronTrigger.from_crontab(value, timezone=timezone.utc)
+    week = [datetime(2026, 10, 12, tzinfo=timezone.utc) + timedelta(days=day) for day in range(7)]
+    return [day.strftime("%A") for day in week if trigger.get_next_fire_time(None, day).date() == day.date()]
+
+
+def test_a_weekly_clock_time_is_stored_as_a_named_monday():
+    value = build_cron("weekly", "09:05")
+    timing = saved_timing(value)
+    assert (timing["kind"], timing["weekday"], timing["time"]) == ("weekly", "mon", "09:05")
+    assert fired_weekdays(value) == ["Monday"]
+
+
+@pytest.mark.parametrize("weekday", ["0", "1-5", "mon,2", "*/2", "mon-fri/2"])
+def test_a_weekday_number_is_refused_unless_it_is_the_saved_expression(weekday):
+    timing = {"kind": "advanced", "expression": f"0 9 * * {weekday}"}
+    for saved in (None, f"30 9 * * {weekday}"):
+        with pytest.raises(ValueError, match="^Write weekdays as names, such as mon-fri.$"):
+            normalize_timing(timing, saved=saved)
+    assert normalize_timing(timing, saved=timing["expression"])["schedule_value"] == timing["expression"]
+
+
+@pytest.mark.parametrize("weekday, meaning", [
+    ("0", "Monday"),
+    ("mon,2", "Monday and Wednesday"),
+    ("1-5", "Tuesday, Wednesday, Thursday, Friday and Saturday"),
+    ("*/2", "Monday, Wednesday, Friday and Sunday"),
+])
+def test_a_saved_weekday_number_is_explained_as_it_runs(weekday, meaning):
+    value = f"0 9 * * {weekday}"
+    assert saved_timing(value)["explanation"] == (
+        f"Weekday numbers count from Monday as 0, so {weekday} means {meaning}."
+    )
+    assert fired_weekdays(value) == meaning.replace(" and ", ", ").split(", ")
+
+
+@pytest.mark.parametrize("value", ["0 9 * * mon-fri", "0 9 1 2 *", "0 9 * * 7", "0 9 * *"])
+def test_names_other_numbers_and_unreadable_rows_get_no_weekday_explanation(value):
+    timing = saved_timing(value)
+    assert timing["expression"] == value and timing["explanation"] is None
 
 
 def test_typed_weekly_uses_named_day_and_explicit_zone():

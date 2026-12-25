@@ -346,7 +346,7 @@ def _normalize(api, workspace, target_id, supplied, existing, state, target_name
         if unknown:
             raise DefinitionError(f"definition.timing.{sorted(unknown)[0]}", "Unknown timing field.")
         try:
-            timing_fields = normalize_timing(timing)
+            timing_fields = normalize_timing(timing, saved=base.get("schedule_value"))
         except (TypeError, ValueError) as error:
             raise DefinitionError("definition.timing", str(error)) from error
     elif existing:

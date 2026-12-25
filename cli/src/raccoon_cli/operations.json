@@ -4706,6 +4706,7 @@
         },
         "timing": {
           "additionalProperties": false,
+          "description": "An advanced expression has five cron fields. Write weekdays as names, such as mon-fri.",
           "properties": {
             "expression": {
               "maxLength": 100,
@@ -5224,6 +5225,7 @@
         },
         "timing": {
           "additionalProperties": false,
+          "description": "An advanced expression has five cron fields. Write weekdays as names, such as mon-fri.",
           "properties": {
             "expression": {
               "maxLength": 100,
@@ -6322,6 +6324,7 @@
         },
         "timing": {
           "additionalProperties": false,
+          "description": "An advanced expression has five cron fields. Write weekdays as names, such as mon-fri.",
           "properties": {
             "expression": {
               "maxLength": 100,
@@ -6465,6 +6468,7 @@
         },
         "timing": {
           "additionalProperties": false,
+          "description": "An advanced expression has five cron fields. Write weekdays as names, such as mon-fri.",
           "properties": {
             "expression": {
               "maxLength": 100,

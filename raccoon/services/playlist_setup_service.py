@@ -47,7 +47,7 @@ from raccoon.services.playlist_service import (
 )
 from raccoon.services.raid_link_service import RaidLinkService
 from raccoon.services.routine_policy import GRAPH_EDIT_MESSAGE, RoutinePolicyError, check_routine_write
-from raccoon.services.schedule_utils import operation_label, timing_text
+from raccoon.services.schedule_utils import and_list, operation_label, timing_text
 from raccoon.services.upstream_source_service import MAX_SOURCES_PER_TARGET, UpstreamSourceService
 from raccoon.services.workspace_control import lock_control
 from raccoon.spotify.api import playlist_item_count
@@ -417,8 +417,7 @@ def _own_drip_count(routine):
 
 
 def _labels(routines):
-    labels = [f"{operation_label(r['job_type'])} (#{r['id']})" for r in routines]
-    return labels[0] if len(labels) == 1 else f"{', '.join(labels[:-1])} and {labels[-1]}"
+    return and_list([f"{operation_label(r['job_type'])} (#{r['id']})" for r in routines])
 
 
 def _name(value, fallback):

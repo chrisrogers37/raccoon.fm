@@ -344,7 +344,8 @@ export function RoutineSetupPage() {
       (value) => value.class_name === draft.algorithm_name,
     ),
     capability = context?.capabilities[draft.job_type],
-    graphEditBlocked = context?.routines.some((row) => row.schedule_id === selected && !!row.graph),
+    saved = context?.routines.find((row) => row.schedule_id === selected),
+    graphEditBlocked = !!saved?.graph,
     canReview =
       !!context &&
       !busy &&
@@ -668,11 +669,7 @@ export function RoutineSetupPage() {
                   {selected && !timingDirty && (
                     <p>
                       The saved timing is preserved until you change it:{" "}
-                      {
-                        context.routines.find(
-                          (row) => row.schedule_id === selected,
-                        )?.timing.text
-                      }
+                      {saved?.timing.text}
                     </p>
                   )}
                   <Field id="routine-timing-kind" label="Timing type">
@@ -723,7 +720,14 @@ export function RoutineSetupPage() {
                       )}
                     </Field>
                   ) : draft.timing.kind === "advanced" ? (
-                    <Field id="routine-cron" label="Five-field cron expression">
+                    <Field
+                      id="routine-cron"
+                      label="Five-field cron expression"
+                      help={[
+                        "Write weekdays as names, such as mon-fri.",
+                        saved?.timing.explanation,
+                      ].filter(Boolean).join(" ")}
+                    >
                       {(props) => (
                         <Input
                           {...props}
@@ -796,10 +800,7 @@ export function RoutineSetupPage() {
                 <Button
                   variant="secondary"
                   onClick={() => {
-                    const row = context.routines.find(
-                      (value) => value.schedule_id === selected,
-                    );
-                    if (row) choose(row);
+                    if (saved) choose(saved);
                   }}
                 >
                   Use current routine definition

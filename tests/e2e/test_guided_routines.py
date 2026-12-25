@@ -521,14 +521,14 @@ def test_all_six_guided_operations_preserve_expert_options_and_search_only_sourc
     if operation.startswith("raid"):
         expect(page.get_by_text("1 saved source", exact=True)).to_be_visible()
     page.get_by_label("Timing type", exact=True).select_option("advanced")
-    page.get_by_label("Five-field cron expression", exact=True).fill("15 8 * * 2")
+    page.get_by_label("Five-field cron expression", exact=True).fill("15 8 * * wed")
     page.get_by_label("IANA timezone", exact=True).fill("America/New_York")
     _review(page)
     payload = json.loads(session.writes("POST", REVIEW)[0])
     assert payload["definition"]["algorithm_params"] == params
     assert payload["definition"]["timing"] == {
         "kind": "advanced",
-        "expression": "15 8 * * 2",
+        "expression": "15 8 * * wed",
         "timezone": "America/New_York",
     }
     assert fake.playlists() == before and _rows(alice) == []
