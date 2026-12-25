@@ -153,7 +153,9 @@ def test_workshop_save_still_works_when_browser_storage_is_denied_before_opt_in(
             page.on("request", lambda request: posts.append(request) if request.url == COMMIT else None)
             page.route(f"**{CURRENT}", block_current_state, times=1)
             save.click()
-            expect(_panel(page).get_by_text("This save was not sent.", exact=False)).to_be_visible()
+            expect(_panel(page).get_by_text(
+                "This save was not sent. Review any open save results or playlist holds before saving.", exact=False,
+            )).to_be_visible()
             assert not posts and not _writes(fake, cursor)
         with page.expect_response(lambda response: response.url == COMMIT) as reply:
             save.click()
