@@ -276,25 +276,41 @@ def test_workshop_search_tells_identical_names_apart(listener):
     listener.session.assert_clean()
 
 
-@journey("Open the wrong playlist from a Workshop search and go back to the same results", known=475)
+@journey("Open the wrong playlist from a Workshop search and go back to the same results")
 def test_back_returns_to_the_workshop_search(listener):
     page = listener.page
-    page.goto(f"{APP}/workshop", wait_until="networkidle")
+    search = page.get_by_label("Find a playlist")
+
+    def open_from_the_menu():
+        menu = page.get_by_role("navigation", name="Main navigation")
+        if menu.locator("summary").is_visible():
+            menu.locator("summary").click()
+        menu.get_by_role("link", name="Workshop", exact=True).click()
+        expect(search).to_have_value("")
+
+    listener.open_library()
+    open_from_the_menu()
     found = listener.search_playlists()
     results = found.count()
     link = found.filter(has_text="ID ending").get_by_role("link").first
     link.scroll_into_view_if_needed()
     left_at = listener.place(link)
     link.click()
+    for _ in range(2):
+        expect(draft_rows(page).first).to_be_visible()
+        page.go_back()
+        expect(search).to_have_value(SEARCH)
+        expect(found).to_have_count(results)
+        listener.same_place(link, left_at)
+        page.go_forward()
     expect(draft_rows(page).first).to_be_visible()
-    page.go_back()
-    expect(found.first).to_be_visible()
-    listener.session.assert_clean()
-    if (page.get_by_label("Find a playlist").input_value(), found.count()) == ("", len(listener.editable)):
-        raise KnownFailure("the search is gone, and every playlist is listed again")
-    expect(page.get_by_label("Find a playlist")).to_have_value(SEARCH)
+    open_from_the_menu()
+    expect(found).to_have_count(len(listener.editable))
+    # Past the playlist, straight from one search to the other.
+    page.evaluate("history.go(-2)")
+    expect(search).to_have_value(SEARCH)
     expect(found).to_have_count(results)
-    listener.same_place(link, left_at)
+    listener.session.assert_clean()
 
 
 @journey("Choose which of three identically named playlists a new routine is for")

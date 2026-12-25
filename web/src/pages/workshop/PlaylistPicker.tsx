@@ -20,6 +20,8 @@ interface Entry {
   pending?: Promise<void>;
   retryUntil: number;
   error: string;
+  /** The search text of each visit, by its history entry. It is kept nowhere else. */
+  searches: Map<string, string>;
 }
 const cached = new WeakMap<ApiClient, Map<string, Entry>>();
 function entryFor(api: ApiClient, actor: string) {
@@ -27,7 +29,7 @@ function entryFor(api: ApiClient, actor: string) {
   cached.set(api, scopes);
   let entry = scopes.get(actor);
   if (!entry) {
-    entry = { rows: null, retryUntil: 0, error: "" };
+    entry = { rows: null, retryUntil: 0, error: "", searches: new Map() };
     scopes.set(actor, entry);
   }
   return entry;
@@ -59,23 +61,39 @@ export function PlaylistPicker({
   api,
   actor,
   current = null,
+  visit,
   onChoose,
 }: {
   api: ApiClient;
   actor: string;
   current?: string | null;
+  /** The history entry to bring the search back for. Without it, each search starts empty. */
+  visit?: string;
   onChoose?: (
     event: MouseEvent<HTMLAnchorElement>,
     playlist: PickerPlaylist,
   ) => void;
 }) {
   const entry = useMemo(() => entryFor(api, actor), [api, actor]);
-  const [query, setQuery] = useState(""),
+  const [query, setQuery] = useState(
+      () => (visit && entry.searches.get(visit)) || "",
+    ),
     [refresh, setRefresh] = useState(0),
     [state, setState] = useState(() => ({ ...entry })),
     search = useRef<HTMLInputElement>(null);
   const { rows, error, retryUntil, pending } = state;
   const now = useClock(retryUntil);
+  const [arrived, setArrived] = useState(visit);
+  if (visit !== arrived) {
+    // Back or Forward to another visit of this page brings its own search. A
+    // fragment, such as that of the skip link, belongs to the same visit.
+    setArrived(visit);
+    if (visit && !visit.includes("#"))
+      setQuery(entry.searches.get(visit) ?? query);
+  }
+  useEffect(() => {
+    if (visit) entry.searches.set(visit, query);
+  }, [entry, visit, query]);
   useEffect(() => {
     const frame = requestAnimationFrame(() =>
       search.current?.focus({ preventScroll: true }),
