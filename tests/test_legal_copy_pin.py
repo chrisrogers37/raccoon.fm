@@ -11,7 +11,7 @@ COPY_DIR = Path(__file__).resolve().parent.parent / "assets" / "legal"
 # legal-text change: an intended edit updates the hash in the same change.
 LEGAL_COPY_SHA256 = {
     "terms": "d5c3d927b1534546943c1aa23c0a0563d5119b15e79229a1e4dbddf5068e82b1",
-    "privacy": "fb87f447858dff95d6012d1744a9f94a44969f95735530394aaec43eff35ceb6",
+    "privacy": "8f965b2b5e65ea83e61b4973f419f98fbf3aa1e035785bccee14dd81ee81a7f7",
 }
 
 

@@ -1,8 +1,8 @@
 """
 Playlist preference routes.
 
-Manages per-workspace playlist display ordering, visibility,
-and pinning.
+Manages per-workspace playlist display ordering, visibility and
+pinning, and the shuffle method a playlist remembers.
 """
 
 import logging
@@ -16,11 +16,13 @@ from raccoon.routes import (
 )
 from raccoon.schemas.playlist_preference_requests import (
     SaveOrderRequest,
+    ShuffleMethodRequest,
 )
 from raccoon.services.playlist_preference_service import (
     PlaylistPreferenceError,
     PlaylistPreferenceService,
 )
+from raccoon.services.user_settings_service import UserSettingsService
 
 logger = logging.getLogger(__name__)
 
@@ -114,6 +116,38 @@ def toggle_playlist_pinned(
         return json_error(
             "Failed to update pin state", 500
         )
+
+
+@api_bp.route("/playlist-preferences/<playlist_id>/shuffle-method", methods=["PUT"])
+@require_auth_and_db
+def save_playlist_shuffle_method(playlist_id, api=None, workspace=None):
+    """Remember the shuffle method and options this playlist starts from."""
+    req, err = validate_json(ShuffleMethodRequest)
+    if err:
+        return err
+
+    # Save only what a later read returns unchanged.
+    method = UserSettingsService.valid_shuffle_settings(req.algorithm, req.params)
+    if method != req.model_dump():
+        return json_error("Choose a shuffle method and options it supports.", 400)
+    try:
+        PlaylistPreferenceService.save_shuffle_method(workspace.id, playlist_id, **method)
+        return json_success("Shuffle method saved")
+    except PlaylistPreferenceError as e:
+        logger.error("Failed to save shuffle method: %s", e)
+        return json_error("Failed to save the shuffle method", 500)
+
+
+@api_bp.route("/playlist-preferences/<playlist_id>/shuffle-method", methods=["DELETE"])
+@require_auth_and_db
+def clear_playlist_shuffle_method(playlist_id, api=None, workspace=None):
+    """Return this playlist to the default shuffle method."""
+    try:
+        PlaylistPreferenceService.clear_shuffle_method(workspace.id, playlist_id)
+        return json_success("Shuffle method cleared")
+    except PlaylistPreferenceError as e:
+        logger.error("Failed to clear shuffle method: %s", e)
+        return json_error("Failed to clear the shuffle method", 500)
 
 
 @api_bp.route(

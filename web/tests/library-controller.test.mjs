@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createApiClient } from "../src/api/client.ts";
 import { createLibraryController } from "../src/pages/library/controller.ts";
+import { hasUnsavedOptions } from "../src/pages/library/model.ts";
 import { createOperationStore } from "../src/operations/store.ts";
 const initial = JSON.parse(
   await readFile(
@@ -297,6 +298,54 @@ test("unknown preference blocks further toggles until a fresh authoritative GET;
   assert.equal(writes, 1);
   await t.c.load(true);
   assert.equal(t.c.getSnapshot().preferenceUnknown, false);
+});
+/** Whether the page would ask before leaving because of changed options. */
+const unsaved = ({ c }) =>
+  hasUnsavedOptions(c.getSnapshot().drafts, c.getSnapshot().context);
+test("a playlist's method is saved as shown, and the default brings its row back", async () => {
+  const writes = [];
+  const t = setup(async (path, init) => {
+    writes.push([init.method, path, init.body && JSON.parse(init.body)]);
+    return Response.json({ success: true });
+  });
+  const path = "/api/playlist-preferences/alice-mix/shuffle-method";
+  const method = { algorithm: "BasicShuffle", params: { keep_first: 2 } };
+  const row = () => t.c.getSnapshot().context.sections.favorites[0];
+  const shown = () => t.c.getSnapshot().drafts.get("alice-mix").values.BasicShuffle.keep_first;
+  await t.c.load();
+  t.c.editParameter("alice-mix", "keep_first", "2");
+  assert.equal(unsaved(t), true);
+  assert.equal(await t.c.remember("alice-mix"), true);
+  assert.deepEqual(writes, [["PUT", path, method]]);
+  assert.deepEqual(row().shuffle_method, method);
+  assert.equal(shown(), "2");
+  assert.equal(unsaved(t), false);
+  assert.equal(t.c.getSnapshot().notice, "Saved the shuffle method for Alice mix.");
+  assert.equal(await t.c.forget("alice-mix"), true);
+  assert.deepEqual(writes.at(-1), ["DELETE", path, undefined]);
+  assert.equal(row().shuffle_method.algorithm, null);
+  assert.equal(shown(), "1");
+  assert.equal(unsaved(t), false);
+  assert.equal(t.c.getSnapshot().notice, "Alice mix is back to your default.");
+});
+test("Refresh follows a default or a method saved elsewhere but keeps controls that were changed", async () => {
+  const context = structuredClone(initial);
+  const t = setup(() => { throw Error("unexpected"); }, () => Response.json(context));
+  const method = (keep_first) => ({ algorithm: "BasicShuffle", params: { keep_first } });
+  const refreshed = async () => {
+    await t.c.load(true);
+    return t.c.getSnapshot().drafts.get("alice-mix").values.BasicShuffle.keep_first;
+  };
+  await t.c.load();
+  context.shuffle_defaults = method(3);
+  assert.equal(await refreshed(), "3");
+  context.sections.favorites[0].shuffle_method = method(2);
+  assert.equal(await refreshed(), "2");
+  assert.equal(unsaved(t), false);
+  t.c.editParameter("alice-mix", "keep_first", "3");
+  context.sections.favorites[0].shuffle_method = method(0);
+  assert.equal(await refreshed(), "3");
+  assert.equal(unsaved(t), true);
 });
 test("a 500 on a preference toggle is unknown and blocks further toggles", async () => {
   let writes = 0;

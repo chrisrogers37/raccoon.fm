@@ -1481,6 +1481,25 @@ class PlaylistPreference(db.Model):
         )
 
 
+class PlaylistShuffleMethod(db.Model):
+    """
+    The shuffle method one playlist starts from, with its options.
+
+    A playlist without a row starts from the workspace's default.
+    """
+
+    __tablename__ = "playlist_shuffle_methods"
+
+    workspace_id = db.Column(
+        db.Integer,
+        db.ForeignKey("workspaces.id", ondelete="CASCADE", name="fk_playlist_shuffle_methods_workspace_id"),
+        primary_key=True,
+    )
+    spotify_playlist_id = db.Column(db.String(255), primary_key=True)
+    algorithm = db.Column(db.String(64), nullable=False)
+    params = db.Column(db.JSON, nullable=False)
+
+
 class TrackLock(db.Model):
     """
     Per-track position lock within a playlist.

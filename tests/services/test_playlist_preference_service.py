@@ -2,13 +2,15 @@
 Tests for PlaylistPreferenceService.
 
 Covers get_workspace_preferences, save_order, toggle_hidden,
-toggle_pinned, reset_preferences, and apply_preferences.
+toggle_pinned, reset_preferences, the shuffle methods, and
+apply_preferences.
 """
 
 import pytest
 
 from raccoon.models.db import (
     PlaylistPreference,
+    PlaylistShuffleMethod,
     db,
 )
 from raccoon.services.playlist_preference_service import (
@@ -342,6 +344,46 @@ class TestResetPreferences:
             .reset_preferences(workspace.id)
         )
         assert count == 0
+
+
+class TestShuffleMethods:
+    """A playlist can remember its own shuffle method."""
+
+    def test_each_playlist_saves_replaces_and_clears_its_own(self, workspace, other_user):
+        service = PlaylistPreferenceService
+        spacing = {"algorithm": "ArtistSpacingShuffle", "params": {"min_spacing": 4}}
+        basic = {"algorithm": "BasicShuffle", "params": {"keep_first": 2}}
+        service.save_shuffle_method(workspace.id, "workout", **basic)
+        service.save_shuffle_method(workspace.id, "workout", **spacing)
+        service.save_shuffle_method(workspace.id, "quiet", **basic)
+        service.save_shuffle_method(other_user.id, "workout", **basic)
+        assert service.get_shuffle_methods(workspace.id) == {"workout": spacing, "quiet": basic}
+
+        for _ in range(2):
+            service.clear_shuffle_method(workspace.id, "workout")
+        assert service.get_shuffle_methods(workspace.id) == {"quiet": basic}
+        assert service.get_shuffle_methods(other_user.id) == {"workout": basic}
+
+    def test_the_order_of_the_library_and_its_reset_leave_methods_alone(self, workspace):
+        service = PlaylistPreferenceService
+        service.save_order(workspace.id, ["b", "a"])
+        service.save_shuffle_method(workspace.id, "c", "BasicShuffle", {"keep_first": 1})
+        assert set(service.get_workspace_preferences(workspace.id)) == {"a", "b"}
+        assert service.reset_preferences(workspace.id) == 2
+        assert set(service.get_shuffle_methods(workspace.id)) == {"c"}
+
+    @pytest.mark.parametrize("algorithm, params, read", [
+        ("RetiredShuffle", {"keep_first": 3}, {}),
+        ("BalancedShuffle", {"keep_first": 3, "section_count": 99, "retired": 1},
+         {"mix": {"algorithm": "BalancedShuffle", "params": {"keep_first": 3}}}),
+    ])
+    def test_what_no_longer_exists_is_not_read_but_stays_stored(self, workspace, algorithm, params, read):
+        db.session.add(PlaylistShuffleMethod(
+            workspace_id=workspace.id, spotify_playlist_id="mix", algorithm=algorithm, params=params,
+        ))
+        db.session.commit()
+        assert PlaylistPreferenceService.get_shuffle_methods(workspace.id) == read
+        assert PlaylistShuffleMethod.query.one().params == params
 
 
 class TestApplyPreferences:

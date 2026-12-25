@@ -1,19 +1,21 @@
 """
 Service for managing per-workspace playlist display preferences.
 
-Handles sort ordering, hide/show toggling, pin toggling, and
-bulk order updates for the dashboard playlist grid.
+Handles sort ordering, hide/show toggling, pin toggling,
+bulk order updates for the dashboard playlist grid, and the
+shuffle method a playlist remembers.
 """
 
 import logging
 from datetime import datetime, timezone
-from typing import Dict, List
+from typing import Any, Dict, List
 
 from sqlalchemy.exc import NoResultFound
 
-from raccoon.models.db import PlaylistPreference, db
-from raccoon.services.base import commit_or_stage
+from raccoon.models.db import PlaylistPreference, PlaylistShuffleMethod, db
+from raccoon.services.base import commit_or_stage, safe_commit
 from raccoon.services.storage_limits import lock_storage_inventory
+from raccoon.services.user_settings_service import UserSettingsService
 from raccoon.spotify.dispatch_guard import SpotifyDispatchBlocked, check_spotify_under_lock
 
 logger = logging.getLogger(__name__)
@@ -213,6 +215,52 @@ class PlaylistPreferenceService:
             PlaylistPreferenceError,
         )
         return count
+
+    @staticmethod
+    def get_shuffle_methods(workspace_id: int) -> Dict[str, Dict[str, Any]]:
+        """
+        Get the shuffle method each playlist remembers.
+
+        A retired method and an option that is no longer valid are
+        left out. Reading never rewrites what is stored.
+
+        Returns:
+            Dict mapping spotify_playlist_id to its method, in
+            the shape of the workspace's default.
+        """
+        methods = {}
+        for row in PlaylistShuffleMethod.query.filter_by(workspace_id=workspace_id):
+            method = UserSettingsService.valid_shuffle_settings(row.algorithm, row.params)
+            if method["algorithm"]:
+                methods[row.spotify_playlist_id] = method
+        return methods
+
+    @staticmethod
+    def save_shuffle_method(
+        workspace_id: int, spotify_playlist_id: str, algorithm: str, params: Dict[str, Any]
+    ) -> None:
+        """Remember the shuffle method and options a playlist starts from."""
+        _lock_preference_write(workspace_id)
+        db.session.merge(PlaylistShuffleMethod(
+            workspace_id=workspace_id, spotify_playlist_id=spotify_playlist_id,
+            algorithm=algorithm, params=params,
+        ))
+        safe_commit(
+            f"save the shuffle method of playlist {spotify_playlist_id} (workspace {workspace_id})",
+            PlaylistPreferenceError,
+        )
+
+    @staticmethod
+    def clear_shuffle_method(workspace_id: int, spotify_playlist_id: str) -> None:
+        """Forget a playlist's shuffle method, so that it starts from the default again."""
+        _lock_preference_write(workspace_id)
+        PlaylistShuffleMethod.query.filter_by(
+            workspace_id=workspace_id, spotify_playlist_id=spotify_playlist_id
+        ).delete()
+        safe_commit(
+            f"clear the shuffle method of playlist {spotify_playlist_id} (workspace {workspace_id})",
+            PlaylistPreferenceError,
+        )
 
     @staticmethod
     def apply_preferences(playlists, preferences):

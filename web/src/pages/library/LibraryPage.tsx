@@ -9,7 +9,13 @@ import { useTasks, Workspace } from "../../components/tasks/TaskPanel";
 import { useNavigationBlocker } from "../../navigation/NavigationGuard";
 import { getLibraryController } from "./controller";
 import type { LibraryController } from "./controller";
-import { findRow, greeting, rowSection, sectionNames } from "./model";
+import {
+  findRow,
+  greeting,
+  hasUnsavedOptions,
+  rowSection,
+  sectionNames,
+} from "./model";
 import { useLibrary, useClock } from "./hooks";
 import { ReviewPanel } from "./ReviewPanel";
 import { PlaylistRow, OrderList } from "./PlaylistRow";
@@ -50,7 +56,7 @@ export function LibraryPage({
   useEffect(() => {
     void c.load();
   }, [c]);
-  const dirty = [...s.drafts.values()].some((d) => d.revision > 0),
+  const dirty = !!s.context && hasUnsavedOptions(s.drafts, s.context),
     unknown = [...s.receipts.values()].some((r) => r.status === "unknown");
   useNavigationBlocker(
     "library-retained",

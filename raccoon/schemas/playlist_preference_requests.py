@@ -3,7 +3,7 @@ Pydantic schemas for playlist preference API endpoints.
 """
 
 import re
-from typing import List
+from typing import Any, Dict, List
 
 from pydantic import BaseModel, field_validator
 
@@ -32,3 +32,10 @@ class SaveOrderRequest(BaseModel):
                     f"Invalid playlist ID format: {pid}"
                 )
         return v
+
+
+class ShuffleMethodRequest(BaseModel):
+    """Request to remember a shuffle method with its options for one playlist."""
+
+    algorithm: str
+    params: Dict[str, Any]

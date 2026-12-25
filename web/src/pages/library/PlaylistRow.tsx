@@ -6,7 +6,7 @@ import type { LibraryRow } from "../../api/contracts";
 import { Artwork } from "../../components/Artwork";
 import { Button, Field, Input, Select } from "../../components/ui/controls";
 import type { LibraryController } from "./controller";
-import { sectionNames, validateShuffle } from "./model";
+import { sectionNames, showsStart, validateShuffle } from "./model";
 import type { Section } from "./model";
 import { useLibrary, useClock, escapeDisclosure } from "./hooks";
 export function OrderList({
@@ -96,30 +96,35 @@ export function PlaylistRow({
     method = s.context!.algorithms.find(
       (a) => a.class_name === draft.algorithm,
     ),
+    savedMethod = s.context!.algorithms.find(
+      (a) => a.class_name === row.shuffle_method?.algorithm,
+    ),
+    kept = !!savedMethod && showsStart(draft, row, s.context!),
     [errors, setErrors] = useState<Record<string, string>>({}),
     [positionValue, setPositionValue] = useState(String(position)),
     [positionError, setPositionError] = useState(""),
     options = useRef<HTMLDetailsElement>(null),
     select = useRef<HTMLSelectElement>(null);
   useEffect(() => setPositionValue(String(position)), [position]);
+  /** Check the options shown and go to the first one that needs a change. */
+  const optionsPass = () => {
+    const found = validateShuffle(draft, row, s.context!.algorithms);
+    setErrors(found);
+    const first = Object.keys(found)[0];
+    if (!first) return true;
+    if (options.current) options.current.open = true;
+    requestAnimationFrame(() =>
+      document.getElementById(`library-${row.id}-${first}`)?.focus(),
+    );
+    return false;
+  };
   const choose = (trigger: HTMLElement) => {
     if (!draft.algorithm) {
       if (options.current) options.current.open = true;
       select.current?.focus();
       return;
     }
-    const found = validateShuffle(draft, row, s.context!.algorithms);
-    setErrors(found);
-    if (Object.keys(found).length) {
-      if (options.current) options.current.open = true;
-      requestAnimationFrame(() =>
-        document
-          .getElementById(`library-${row.id}-${Object.keys(found)[0]}`)
-          ?.focus(),
-      );
-      return;
-    }
-    begin(row.id, "shuffle", trigger);
+    if (optionsPass()) begin(row.id, "shuffle", trigger);
   };
   return (
     <li className="sh-library-row" data-playlist-id={row.id}>
@@ -137,6 +142,7 @@ export function PlaylistRow({
             : row.public
               ? "Public"
               : "Private"}
+          {savedMethod && ` · Saved shuffle: ${savedMethod.name}`}
         </p>
         {c.pendingAction(row.id) && (
           <p role="status">
@@ -259,7 +265,37 @@ export function PlaylistRow({
                       }
                     </Field>
                   ))}
+                  <Button
+                    variant="secondary"
+                    busy={s.preferenceBusy}
+                    aria-disabled={kept || preferenceDisabled}
+                    onClick={() => {
+                      if (optionsPass()) void c.remember(row.id);
+                    }}
+                  >
+                    {kept
+                      ? "Saved for this playlist"
+                      : "Remember for this playlist"}
+                    <span className="sh-sr-only">: {row.name}</span>
+                  </Button>
                 </>
+              )}
+              {savedMethod && (
+                <Button
+                  variant="secondary"
+                  busy={s.preferenceBusy}
+                  aria-disabled={preferenceDisabled}
+                  onClick={() =>
+                    void c.forget(row.id).then((done) => {
+                      if (!done) return;
+                      setErrors({});
+                      select.current?.focus();
+                    })
+                  }
+                >
+                  Use my default
+                  <span className="sh-sr-only"> for {row.name}</span>
+                </Button>
               )}
               <Button
                 variant="secondary"

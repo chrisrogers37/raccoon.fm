@@ -1100,6 +1100,20 @@
     "endpoint": "api.browser_read"
   },
   {
+    "path": "/api/playlist-preferences/<playlist_id>/shuffle-method",
+    "methods": [
+      "DELETE"
+    ],
+    "endpoint": "api.clear_playlist_shuffle_method"
+  },
+  {
+    "path": "/api/playlist-preferences/<playlist_id>/shuffle-method",
+    "methods": [
+      "PUT"
+    ],
+    "endpoint": "api.save_playlist_shuffle_method"
+  },
+  {
     "path": "/api/playlist-preferences/<playlist_id>/toggle-hidden",
     "methods": [
       "POST"

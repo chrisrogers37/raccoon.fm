@@ -5,6 +5,7 @@ import type {
   LibraryGreeting,
   LibraryRow,
   ShuffleDefaults,
+  ShuffleParams,
 } from "../../api/contracts.ts";
 export type Sections = LibraryContext["sections"];
 export type Section = keyof Sections;
@@ -19,16 +20,23 @@ export interface ShuffleDraft {
   revision: number;
 }
 export type ShuffleForm = { algorithm: string } & Record<string, string>;
+/** What a playlist starts from: its own method, then the user's default. */
+const starts = (row: LibraryRow, defaults: ShuffleDefaults) => [
+  row.shuffle_method,
+  defaults,
+];
 function defaultsFor(
   algorithm: Algorithm,
   row: LibraryRow,
   defaults: ShuffleDefaults,
 ): Record<string, string> {
-  const saved =
-    defaults.algorithm === algorithm.class_name ? defaults.params : {};
+  const saved: ShuffleParams =
+    starts(row, defaults).find(
+      (start) => start?.algorithm === algorithm.class_name,
+    )?.params ?? {};
   return Object.fromEntries(
     Object.entries(algorithm.parameters).map(([name, info]) => {
-      const candidate = saved[name as keyof typeof saved];
+      const candidate = saved[name as keyof ShuffleParams];
       let value: string | number = info.default;
       if (info.type === "string") {
         if (typeof candidate === "string" && info.options.includes(candidate))
@@ -51,17 +59,90 @@ export function createShuffleDraft(
   row: LibraryRow,
   algorithms: Algorithm[],
   defaults: ShuffleDefaults,
+  revision = 0,
 ): ShuffleDraft {
-  const algorithm = algorithms.find(
-    (method) => method.class_name === defaults.algorithm,
-  );
+  const algorithm = starts(row, defaults)
+    .map((start) =>
+      algorithms.find((method) => method.class_name === start?.algorithm),
+    )
+    .find(Boolean);
   return {
     algorithm: algorithm?.class_name ?? "",
     values: algorithm
       ? { [algorithm.class_name]: defaultsFor(algorithm, row, defaults) }
       : {},
-    revision: 0,
+    revision,
   };
+}
+/** Whether a field shows the saved option: "25.50" is 25.5, but an empty field is not 0. */
+export const sameOption = (shown: string | undefined, saved: string) =>
+  shown === saved || (!!shown?.trim() && Number(shown) === Number(saved));
+/** Whether the controls show exactly what this playlist starts from. */
+export function showsStart(
+  draft: ShuffleDraft,
+  row: LibraryRow,
+  context: Pick<LibraryContext, "algorithms" | "shuffle_defaults">,
+): boolean {
+  const start = createShuffleDraft(
+    row,
+    context.algorithms,
+    context.shuffle_defaults,
+  );
+  return (
+    draft.algorithm === start.algorithm &&
+    Object.entries(start.values[start.algorithm] ?? {}).every(
+      ([name, value]) =>
+        sameOption(draft.values[draft.algorithm]?.[name], value),
+    )
+  );
+}
+/** Whether a changed row shows something else than what it starts from. */
+export function hasUnsavedOptions(
+  drafts: ReadonlyMap<string, ShuffleDraft>,
+  context: LibraryContext,
+): boolean {
+  return Object.values(context.sections)
+    .flat()
+    .some((row) => {
+      const draft = drafts.get(row.id);
+      return !!draft && draft.revision > 0 && !showsStart(draft, row, context);
+    });
+}
+/** Keep changed controls. The others follow a method saved elsewhere. */
+export function refreshDrafts(
+  drafts: ReadonlyMap<string, ShuffleDraft>,
+  before: LibraryContext | null,
+  context: LibraryContext,
+): Map<string, ShuffleDraft> {
+  const next = new Map(drafts),
+    earlier = new Map(
+      before
+        ? Object.values(before.sections)
+            .flat()
+            .map((row) => [row.id, row] as const)
+        : [],
+    );
+  for (const row of Object.values(context.sections).flat()) {
+    const draft = next.get(row.id),
+      old = earlier.get(row.id),
+      follows =
+        draft &&
+        before &&
+        old &&
+        showsStart(draft, old, before) &&
+        !showsStart(draft, row, context);
+    if (!draft || follows)
+      next.set(
+        row.id,
+        createShuffleDraft(
+          row,
+          context.algorithms,
+          context.shuffle_defaults,
+          draft && draft.revision + 1,
+        ),
+      );
+  }
+  return next;
 }
 export function selectMethod(
   draft: ShuffleDraft,
@@ -143,11 +224,12 @@ export function validateShuffle(
     }),
   );
 }
-export function shuffleForm(
+/** The method shown, with typed options as the server stores them. */
+export function shuffleMethod(
   draft: ShuffleDraft,
   row: LibraryRow,
   algorithms: Algorithm[],
-): ShuffleForm {
+): { algorithm: string; params: ShuffleParams } {
   if (Object.keys(validateShuffle(draft, row, algorithms)).length)
     throw new TypeError("Check the shuffle method and its options.");
   const method = algorithms.find(
@@ -155,11 +237,24 @@ export function shuffleForm(
   )!;
   return {
     algorithm: draft.algorithm,
-    ...Object.fromEntries(
+    params: Object.fromEntries(
       Object.entries(method.parameters).map(([name, info]) => {
         const value = draft.values[draft.algorithm]![name]!;
-        return [name, info.type === "string" ? value : String(Number(value))];
+        return [name, info.type === "string" ? value : Number(value)];
       }),
+    ) as ShuffleParams,
+  };
+}
+export function shuffleForm(
+  draft: ShuffleDraft,
+  row: LibraryRow,
+  algorithms: Algorithm[],
+): ShuffleForm {
+  const { algorithm, params } = shuffleMethod(draft, row, algorithms);
+  return {
+    algorithm,
+    ...Object.fromEntries(
+      Object.entries(params).map(([name, value]) => [name, String(value)]),
     ),
   };
 }

@@ -36,9 +36,11 @@ import {
   moveRow,
   orderedIds,
   placeRow,
+  refreshDrafts,
   selectMethod,
   setParameter,
   shuffleForm,
+  shuffleMethod,
 } from "./model.ts";
 import type { ShuffleDraft } from "./model.ts";
 export function retiredShuffle(receipt: Receipt) {
@@ -161,20 +163,9 @@ export function createLibraryController(
           });
           return;
         }
-        const drafts = new Map(state.drafts);
-        for (const row of Object.values(context.sections).flat())
-          if (!drafts.has(row.id))
-            drafts.set(
-              row.id,
-              createShuffleDraft(
-                row,
-                context.algorithms,
-                context.shuffle_defaults,
-              ),
-            );
         update({
           context,
-          drafts,
+          drafts: refreshDrafts(state.drafts, state.context, context),
           error: "",
           preferenceError: "",
           preferenceUnknown: false,
@@ -457,7 +448,7 @@ export function createLibraryController(
     patch: Partial<
       Pick<
         import("../../api/contracts.ts").LibraryRow,
-        "track_count" | "can_undo" | "public"
+        "track_count" | "can_undo" | "public" | "shuffle_method"
       >
     >,
   ) {
@@ -522,7 +513,8 @@ export function createLibraryController(
   });
   const preferenceCooling = () => Date.now() < state.preferenceRetryUntil;
   const preferenceRetry = (e: unknown) => retryDeadline(e, Date.now()) ?? 0;
-  async function toggle(id: string, flag: "pinned" | "hidden") {
+  /** Send one preference at a time and keep what is known about its outcome. */
+  async function writePreference(write: () => Promise<void>) {
     if (
       state.loading ||
       state.preferenceBusy ||
@@ -533,6 +525,21 @@ export function createLibraryController(
     update({ preferenceBusy: true, preferenceError: "", notice: "" });
     try {
       authorize();
+      await write();
+      return true;
+    } catch (e) {
+      update({
+        preferenceError: message(e),
+        preferenceRetryUntil: preferenceRetry(e),
+        preferenceUnknown: isOutcomeUnknown(e),
+      });
+      return false;
+    } finally {
+      update({ preferenceBusy: false });
+    }
+  }
+  const toggle = (id: string, flag: "pinned" | "hidden") =>
+    writePreference(async () => {
       const response = await preference(
           api,
           `${encodeURIComponent(id)}/toggle-${flag}`,
@@ -556,17 +563,43 @@ export function createLibraryController(
                 ? "Playlist hidden."
                 : "Playlist shown.",
         });
-      return true;
-    } catch (e) {
+    });
+  const methodPath = (id: string) => `${encodeURIComponent(id)}/shuffle-method`;
+  /** Save the method and options shown as the ones this playlist starts from. */
+  async function remember(id: string) {
+    const c = state.context,
+      row = c && findRow(c.sections, id),
+      draft = state.drafts.get(id);
+    if (!c || !row || !draft) return false;
+    const method = shuffleMethod(draft, row, c.algorithms);
+    return writePreference(async () => {
+      await preference(api, methodPath(id), method, "PUT");
+      patchPlaylist(id, { shuffle_method: method });
+      update({ notice: `Saved the shuffle method for ${row.name}.` });
+    });
+  }
+  /** Return a playlist and its controls to the user's default. */
+  async function forget(id: string) {
+    const c = state.context,
+      row = c && findRow(c.sections, id);
+    if (!c || !row) return false;
+    return writePreference(async () => {
+      await preference(api, methodPath(id), undefined, "DELETE");
+      const none = { shuffle_method: { algorithm: null, params: {} } };
+      patchPlaylist(id, none);
       update({
-        preferenceError: message(e),
-        preferenceRetryUntil: preferenceRetry(e),
-        preferenceUnknown: isOutcomeUnknown(e),
+        drafts: new Map(state.drafts).set(
+          id,
+          createShuffleDraft(
+            { ...row, ...none },
+            c.algorithms,
+            c.shuffle_defaults,
+            state.drafts.get(id)!.revision + 1,
+          ),
+        ),
+        notice: `${row.name} is back to your default.`,
       });
-      return false;
-    } finally {
-      update({ preferenceBusy: false });
-    }
+    });
   }
   async function saveOrder() {
     if (savingOrder) return savingOrder;
@@ -691,6 +724,8 @@ export function createLibraryController(
     pendingAction: (id: string) =>
       admissions.conflict(spotifyResources(id))?.request.label ?? "",
     toggle,
+    remember,
+    forget,
     move,
     retryOrder,
     reset,

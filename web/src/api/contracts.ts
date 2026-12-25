@@ -373,6 +373,8 @@ export interface LibraryRow extends PlaylistSummary {
   pinned: boolean;
   hidden: boolean;
   can_undo: boolean;
+  /** The playlist's own method. Absent while it starts from the default. */
+  shuffle_method?: ShuffleDefaults;
 }
 export interface PlaylistRef { id: string; name: string }
 export interface UserPlaylistsContext extends SuccessEnvelope { playlists: PlaylistSummary[] }

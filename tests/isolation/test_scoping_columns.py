@@ -26,6 +26,7 @@ WORKSPACE_TABLES = {
     "playlist_pairs",
     "raid_playlist_links",
     "playlist_preferences",
+    "playlist_shuffle_methods",
     "track_locks",
     "pending_raid_tracks",
     "job_executions",

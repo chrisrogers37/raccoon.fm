@@ -6,6 +6,8 @@ import {
   selectMethod,
   setParameter,
   shuffleForm,
+  shuffleMethod,
+  showsStart,
   validateShuffle,
   placeRow,
   moveRow,
@@ -48,6 +50,45 @@ test("server defaults are validated, keep_first is capped by track count, unknow
     params: { keep_first: -2 },
   });
   assert.equal(invalid.values.BasicShuffle.keep_first, "0");
+});
+const none = { algorithm: null, params: {} };
+test("a playlist starts from its own method, then the user's default, then no selection", () => {
+  const own = { algorithm: "PercentageShuffle", params: { shuffle_percentage: 25.5 } };
+  const usual = { algorithm: "BasicShuffle", params: { keep_first: 2 } };
+  const mine = row("alice", { shuffle_method: own });
+  const start = (playlist, defaults) => createShuffleDraft(playlist, algorithms, defaults);
+  assert.equal(start(mine, usual).algorithm, "PercentageShuffle");
+  assert.equal(start(row("alice"), usual).algorithm, "BasicShuffle");
+  assert.equal(start(row("alice"), none).algorithm, "");
+  // An option that is not saved takes the method's own default.
+  assert.deepEqual(start(mine, usual).values.PercentageShuffle, {
+    shuffle_percentage: "25.5",
+    shuffle_location: "front",
+  });
+  const chosen = selectMethod(start(mine, usual), "BasicShuffle", mine, algorithms, usual);
+  assert.equal(chosen.values.BasicShuffle.keep_first, "2");
+  const retired = row("alice", { shuffle_method: { algorithm: "RetiredShuffle", params: {} } });
+  assert.equal(start(retired, usual).algorithm, "BasicShuffle");
+});
+test("the method to remember has typed options and counts as saved until a control changes", () => {
+  const context = { algorithms, shuffle_defaults: none };
+  let draft = createShuffleDraft(row("alice"), algorithms, none);
+  draft = selectMethod(draft, "PercentageShuffle", row("alice"), algorithms, none);
+  draft = setParameter(draft, "shuffle_percentage", "25.5");
+  const method = shuffleMethod(draft, row("alice"), algorithms);
+  assert.deepEqual(method, {
+    algorithm: "PercentageShuffle",
+    params: { shuffle_percentage: 25.5, shuffle_location: "front" },
+  });
+  const saved = row("alice", { shuffle_method: method });
+  assert.equal(showsStart(draft, row("alice"), context), false);
+  assert.equal(showsStart(draft, saved, context), true);
+  assert.equal(showsStart(setParameter(draft, "shuffle_location", "back"), saved, context), false);
+  // The same number in another form is what was saved, an empty field is not 0.
+  assert.equal(showsStart(setParameter(draft, "shuffle_percentage", "25.50"), saved, context), true);
+  const zero = row("alice", { shuffle_method: { algorithm: "BasicShuffle", params: { keep_first: 0 } } });
+  const empty = setParameter(createShuffleDraft(zero, algorithms, none), "keep_first", "");
+  assert.equal(showsStart(empty, zero, context), false);
 });
 test("method changes cache exact user edits without normalizing invalid drafts or sending writes", () => {
   let draft = createShuffleDraft(row("alice"), algorithms, {

@@ -15,6 +15,7 @@ from raccoon.models.db import (
     InvitationEmailOutbox,
     LoginHistory,
     PlaylistPair,
+    PlaylistShuffleMethod,
     PlaylistSnapshot,
     Schedule,
     SpotifyConnection,
@@ -422,6 +423,9 @@ def test_legacy_disconnected_grant_scrubs_identifiers_before_reopen(app, control
         db.session.add(PlaylistPair(
             workspace_id=workspace.id, production_playlist_id="old-target", archive_playlist_id="old-archive",
         ))
+        db.session.add(PlaylistShuffleMethod(
+            workspace_id=workspace.id, spotify_playlist_id="old-target", algorithm="BasicShuffle", params={},
+        ))
         db.session.commit()
         owner = workspace.id
         controls.states[owner] = SimpleNamespace(state="disconnected", generation=7, changed_at=closure.utcnow())
@@ -437,7 +441,7 @@ def test_legacy_disconnected_grant_scrubs_identifiers_before_reopen(app, control
         assert unbound.algorithm_params == {}
         assert unbound.last_error is None
         assert not unbound.is_enabled
-        assert db.session.query(PlaylistPair).count() == 0
+        assert db.session.query(PlaylistPair).count() == db.session.query(PlaylistShuffleMethod).count() == 0
         assert workspace.spotify_connection.spotify_id is None
         assert workspace.spotify_connection.credential_generation == 5
         assert workspace.settings.theme == "dark"
