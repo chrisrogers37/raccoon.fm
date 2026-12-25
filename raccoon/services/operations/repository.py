@@ -49,6 +49,10 @@ MAX_OUTSTANDING_OPERATIONS_PER_WORKSPACE = 5
 ACTIVE_STATES = frozenset({"queued", "running", "compensating"})
 LEASED_STATES = frozenset({"running", "compensating"})
 TERMINAL_STATES = frozenset({"succeeded", "failed", "rolled_back", "needs_attention"})
+# These create a playlist or edit its details. Every other kind can write tracks.
+_WRITES_NO_TRACKS = ("visibility", "pair_create", "raid_link_create", "setup_playlist_create")
+# How many later operations a review looks through for a change that stored no snapshot.
+_LATER_OPERATIONS = 10
 _STATUS = {"succeeded": "success", "failed": "failed", "rolled_back": "failed_rolled_back", "needs_attention": "failed"}
 _UNSET = object()
 _HOLD_PURPOSE = "shuffify.playlist.attention.v1"
@@ -145,6 +149,39 @@ def _has_confirmed_write(journal, targets):
                     status = batch.get("last_http_status")
                     if type(status) is int and 200 <= status < 300:
                         return True
+    return False
+
+
+def _written(plans):
+    """The playlists whose tracks these plans wrote. The other two kinds create a playlist and edit its details."""
+    return {plan["resource"] for plan in plans
+            if plan["batches"] and plan["kind"] in ("replace", "move", "add", "remove")}
+
+
+def _stored(receipts):
+    """The snapshots that these receipts show as stored. One deleted since stays in them."""
+    for name, receipt in receipts:
+        if name.endswith((".snapshot.v1", ".snapshots.v1")):
+            for item in filter(None, receipt if isinstance(receipt, list) else [receipt]):
+                yield item.get("value") or item
+
+
+def _changed_without_snapshot(steps, plans, receipts, snapshot):
+    """Whether an accepted step wrote the playlist's tracks after this snapshot of it and stored no other.
+
+    An accepted step is verified and stays, also when a later step of its run fails.
+    """
+    try:
+        for step in reversed(steps or ()):
+            stored = list(_stored((name, receipts[name]) for name in step["local_steps"]))
+            if any(item.get("id") == snapshot.id for item in stored):
+                return False  # The steps before this one are older than the snapshot.
+            if (snapshot.playlist_id in _written(plans[step["start"]:step["end"]])
+                    and all(item.get("playlist_id") != snapshot.playlist_id for item in stored)):
+                return True
+    except (KeyError, AttributeError, TypeError):
+        # Unknown or damaged evidence proves nothing. The review can do without this fact.
+        pass
     return False
 
 
@@ -449,6 +486,23 @@ class OperationRepository:
                 self._admission_blocker(storage, self._target_overlap(targets), targets, workspace_id)
                 is not None or self._unresolved_attention(storage, workspace_id, targets) is not None
             )
+
+    def changed_without_snapshot(self, snapshot, *, storage):
+        """Whether an operation changed the playlist's tracks after this snapshot of it and stored no other.
+
+        Reads the newest few records, one at a time, up to the first that proves it. Retention drops the steps
+        after a while, and nothing proves the change then.
+        """
+        later = storage.scalars(select(JobExecution.id).where(
+            JobExecution.workspace_id == snapshot.workspace_id, JobExecution.kind.not_in(_WRITES_NO_TRACKS),
+            JobExecution.completed_at > snapshot.created_at, self._target_overlap([snapshot.playlist_id]),
+        ).order_by(JobExecution.id.desc()).limit(_LATER_OPERATIONS)).all()
+        journal = JobExecution.journal
+        evidence = select(journal["boundaries"]["accepted"], journal["plans"], journal["runtime"]["local_steps"])
+        return any(
+            _changed_without_snapshot(*record, snapshot)
+            for key in later for record in storage.execute(evidence.where(JobExecution.id == key))
+        )
 
     def _target_overlap(self, targets):
         if self._postgres:

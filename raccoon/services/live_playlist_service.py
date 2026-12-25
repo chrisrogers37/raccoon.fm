@@ -118,6 +118,7 @@ class LivePlaylistService:
 
     def _execute(self, kind, playlist_id, workspace, session, select, runtime, *, algorithm=None):
         """Freeze original observations once; replay only the journaled target effect."""
+        from raccoon.services.operations.bookkeeping import OperationBookkeeping, with_missing_snapshot
         from raccoon.services.state_service import UndoSelection
         from raccoon.services.workshop_commit_service import IncompletePlaylistRead, ObservedPlaylist
 
@@ -151,18 +152,18 @@ class LivePlaylistService:
             resource = operation.plan(playlist_id, desired, kind,
                                       mutation_type=track_mutation_type(desired, before.track_uris))
             changed = prepared["changed"]
+            saved = None
             if changed and kind != "undo":
                 def snapshot(db_session):
-                    from raccoon.services.operations.bookkeeping import OperationBookkeeping
-
                     bookkeeping = OperationBookkeeping(db_session, workspace.id, runtime.operation.id)
                     return bookkeeping.optional(lambda: bookkeeping.snapshot(
                         playlist_id, before.name, list(before.track_uris),
                         SnapshotType.AUTO_PRE_SHUFFLE if kind == "shuffle" else SnapshotType.AUTO_PRE_COMMIT,
                         f"Before {algorithm or 'snapshot restore'}", auto=True,
-                    ))
+                    ), fallback={"status": "failed", "error_code": "snapshot_failed"})
 
-                runtime.local_step("direct.snapshot.v1", snapshot)
+                # Said in the message only. The page reads a failed bookkeeping entry as a change left unresolved.
+                saved = runtime.local_step("direct.snapshot.v1", snapshot)
             if changed:
                 resource.pop("current_track_uris", None)
                 resource.pop("loaded_at", None)
@@ -234,8 +235,6 @@ class LivePlaylistService:
                 session["playlist_states"], session.modified = histories, True
             if changed and kind != "undo":
                 def activity(db_session):
-                    from raccoon.services.operations.bookkeeping import OperationBookkeeping
-
                     bookkeeping = OperationBookkeeping(db_session, workspace.id, runtime.operation.id)
                     return bookkeeping.optional(lambda: bookkeeping.activity(
                         ActivityType.SHUFFLE if kind == "shuffle" else ActivityType.SNAPSHOT_RESTORE,
@@ -247,10 +246,10 @@ class LivePlaylistService:
                 runtime.local_step("direct.activity.v1", activity)
             outcome = operation.outcome()
             complete = outcome["aggregate_status"] == "complete"
+            message = (self._success_message(kind, changed, selection) if complete else
+                       "Playlist contents are verified; saved history needs attention.")
             return {**result, "status": "success" if complete else "failed", "success": complete,
-                    "http_status": 200 if complete else 502,
-                    "message": self._success_message(kind, changed, selection) if complete else
-                    "Playlist contents are verified; saved history needs attention.",
+                    "http_status": 200 if complete else 502, "message": with_missing_snapshot(message, saved),
                     "category": "success" if changed else "info", "operation": outcome}
         except Exception as error:
             from raccoon.services.operations.journal import NeedsAttention

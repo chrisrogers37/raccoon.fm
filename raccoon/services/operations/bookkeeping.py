@@ -8,6 +8,7 @@ from raccoon.schemas.requests import check_row_sources
 from raccoon.services.activity_log_service import ActivityLogService
 from raccoon.services.operations.planner import TRACK_ADDED_AT, apply_action_rows
 from raccoon.services.playlist_snapshot_service import PlaylistSnapshotService
+from raccoon.services.storage_limits import StorageLimitReached
 from raccoon.services.track_lock_service import TrackLockService
 
 logger = logging.getLogger(__name__)
@@ -38,6 +39,13 @@ def verified_lock_rows(before, after, *, sources=None, prepend=(), append=(), re
             "after_added_at": new_dates, "sources": sources}
 
 
+def with_missing_snapshot(message, receipt):
+    """A verified change's message. It says so when the receipt shows that its snapshot could not be stored."""
+    if not receipt or receipt.get("status") != "failed":
+        return message
+    return f"{message} No snapshot of the previous order was stored. {receipt.get('reason', '')}".rstrip()
+
+
 class OperationBookkeeping:
     """Use only inside repository.local_step; these helpers never commit or call Spotify."""
 
@@ -59,7 +67,11 @@ class OperationBookkeeping:
         except Exception as error:
             propagate_control(error)
             logger.warning("Optional operation bookkeeping was unavailable", exc_info=True)
-            return deepcopy(fallback)
+            receipt = deepcopy(fallback)
+            if isinstance(error, StorageLimitReached) and isinstance(receipt, dict):
+                # Written for the account's owner. Any other error stays in the log.
+                receipt["reason"] = str(error)
+            return receipt
 
     def snapshot(self, playlist_id, playlist_name, track_uris, snapshot_type, trigger_description=None, *, auto=False):
         """Capture and prune snapshots atomically, tagging the accepted operation's ID."""

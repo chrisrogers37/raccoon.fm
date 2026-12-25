@@ -18,6 +18,12 @@ import { parameterError } from "../library/model.ts";
 
 /** The largest snapshot limit a user can choose. */
 export const maxSnapshotLimit = 50;
+/** What a workspace can store in total. A server test compares both numbers with the server's limits. */
+const maxStoredSnapshots = 200;
+const maxStoredPlaylists = 50;
+export const storageHelp =
+  `In total, you can store up to ${maxStoredSnapshots} snapshots, and snapshots or saved drafts for up to ${maxStoredPlaylists} playlists. ` +
+  "At either limit, a playlist can still change without a new snapshot. To make room, delete snapshots in Workshop, or everything saved for one playlist to add another.";
 export interface SettingsDraft {
   default_algorithm: string;
   // Omit these fields until the user edits them. Preserve old or retired options on unrelated saves.

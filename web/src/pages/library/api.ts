@@ -100,7 +100,13 @@ export type Review = ReviewBase &
       }
     | {
         kind: "snapshot_restore";
-        snapshot: { id: number; created_at: string; saved_before: string };
+        snapshot: {
+          id: number;
+          created_at: string;
+          saved_before: string;
+          /** raccoon.fm changed the playlist later and stored no snapshot of that change. */
+          unsaved_change_since: boolean;
+        };
         current: TracksNow;
         action: {
           desired_track_uris: string[];
@@ -128,6 +134,7 @@ const savedVersion = (snapshot: unknown, action: Record<string, unknown>) =>
   record(snapshot) &&
   count(snapshot.id) &&
   typeof snapshot.saved_before === "string" &&
+  typeof snapshot.unsaved_change_since === "boolean" &&
   typeof snapshot.created_at === "string" &&
   Number.isFinite(Date.parse(snapshot.created_at)) &&
   record(action.summary) &&

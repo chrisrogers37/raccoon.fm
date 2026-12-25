@@ -112,7 +112,8 @@ export function fixtureReview(id: string, intent: Intent, sample = 1): Review {
     return {
       ...common,
       kind: "snapshot_restore",
-      snapshot: { id: 17, created_at: "2025-12-24T21:14:00+00:00", saved_before: "shuffle" },
+      snapshot: { id: 17, created_at: "2025-12-24T21:14:00+00:00", saved_before: "shuffle",
+        unsaved_change_since: false },
       current: {
         track_count: 3,
         track_uris: [

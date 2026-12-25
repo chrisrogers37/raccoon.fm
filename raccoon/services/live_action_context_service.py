@@ -38,6 +38,7 @@ from raccoon.services.live_review_context import (
     review_context,
 )
 from raccoon.services.live_review_scope import DIRECT_STEPS
+from raccoon.services.operations.repository import OperationRepository
 from raccoon.services.playlist_service import PlaylistService
 from raccoon.services.playlist_snapshot_service import PlaylistSnapshotNotFoundError, PlaylistSnapshotService
 from raccoon.services.state_service import StateService
@@ -277,15 +278,23 @@ class LiveActionContextService:
         snapshot_id = PlaylistSnapshotService.previous_versions(workspace.id).get(playlist_id)
         if snapshot_id is None:
             return context_rejected("snapshot_not_found", 404, "Snapshot not found.", kind="snapshot_restore")
-        return self.snapshot_restore(snapshot_id, workspace, label=_PREVIOUS_VERSION)
+        return self.snapshot_restore(snapshot_id, workspace, previous=True)
 
-    def snapshot_restore(self, snapshot_id, workspace, *, require_owner=False,
-                         label="Restore saved snapshot now"):
-        """(payload, status) reviewing a restore of one owned snapshot against a fresh complete read."""
+    def snapshot_restore(self, snapshot_id, workspace, *, require_owner=False, previous=False):
+        """(payload, status) reviewing a restore of one owned snapshot against a fresh complete read.
+
+        ``previous``: chosen as the version before the last saved change, so the review looks for a later change that
+        saved none.
+        """
         kind = "snapshot_restore"
         try:
             snapshot = PlaylistSnapshotService.get_snapshot(snapshot_id, workspace.id)
-            before_change = saved_before(snapshot)
+            version = {"id": snapshot.id, "created_at": snapshot.created_at.isoformat(),
+                       "saved_before": saved_before(snapshot)}
+            if previous:
+                version["unsaved_change_since"] = OperationRepository().changed_without_snapshot(
+                    snapshot, storage=db.session,
+                )
         except PlaylistSnapshotNotFoundError:
             return context_rejected("snapshot_not_found", 404, "Snapshot not found.", kind=kind)
         except Exception:
@@ -309,9 +318,8 @@ class LiveActionContextService:
         current, name = list(observed.track_uris), playlist_name(observed.name)
         bindings = snapshot_bindings(playlist_id, snapshot.id, desired, current)
         context = review_context(
-            kind, label, playlist_id, name,
-            snapshot={"id": snapshot.id, "created_at": snapshot.created_at.isoformat(),
-                      "saved_before": before_change},
+            kind, _PREVIOUS_VERSION if previous else "Restore saved snapshot now", playlist_id, name,
+            snapshot=version,
             resources=[resource_entry(playlist_id, name, "target", "write", track_mutation_type(desired, current))],
             steps=[], bookkeeping=["session_history"],
             scope=bindings["reviewed_scope"], before_order=bindings["reviewed_before_order"],

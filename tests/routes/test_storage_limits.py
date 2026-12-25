@@ -153,6 +153,25 @@ def test_workshop_commit_replays_saved_provider_outcome_with_refused_snapshot(ac
     assert JobExecution.query.count() == 1 and PlaylistSnapshot.query.count() == SNAPSHOTS
 
 
+def test_restore_at_capacity_says_that_no_snapshot_was_stored_and_can_be_undone(accounts):
+    owner, alice, _, spotify = accounts
+    seed(owner, PlaylistSnapshot, [f"p{i // 10}" for i in range(SNAPSHOTS - 1)] + ["target"])
+    saved = PlaylistSnapshot.query.filter_by(playlist_id="target").one().id
+    restored = post_and_run(alice, spotify, record_url(PlaylistSnapshot, saved) + "/restore").get_json()
+    assert restored["success"] is True and spotify.playlists["target"] == [uri(1)]
+    assert restored["message"] == (
+        "Playlist restored successfully. No snapshot of the previous order was stored. "
+        "You can store up to 200 snapshots. Delete an existing one to save another."
+    )
+    # The page would read a failed entry here as a change that is still unresolved.
+    assert [(item["kind"], item["status"]) for item in restored["operation"]["bookkeeping"]] == [
+        ("session_history", "complete"),
+    ]
+    assert PlaylistSnapshot.query.count() == SNAPSHOTS
+    undone = post_and_run(alice, spotify, "/api/undo/target").get_json()
+    assert undone["message"] == "Playlist restored successfully." and spotify.playlists["target"] == [uri(2)]
+
+
 def test_failed_rotation_keeps_original_snapshots_and_refuses_insert(accounts):
     owner, alice, _, _ = accounts
     seed(owner, PlaylistSnapshot, ["target"] * 10)

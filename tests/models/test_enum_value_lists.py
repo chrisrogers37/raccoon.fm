@@ -7,8 +7,9 @@ is read through the schemas generated from ``web/src/api/contracts.ts``.
 
 The copies of the snapshot cap, in the settings request, its CHECK constraint
 and the web schemas, are checked against ``MAX_SNAPSHOTS_LIMIT`` the same way,
-and the raid and drip count CHECK constraints against ``RAID_COUNT_RANGE`` and
-``DRIP_COUNT_RANGE``.
+the raid and drip count CHECK constraints against ``RAID_COUNT_RANGE`` and
+``DRIP_COUNT_RANGE``, and the two totals that Settings names against
+``storage_limits``.
 """
 
 import json
@@ -23,9 +24,11 @@ from raccoon.enums import BrokenReason, ConnectionStatus, JobType, PendingRaidSt
 from raccoon.models.db import db
 from raccoon.services.operations.commands.routine_schemas import JobKind
 from raccoon.services.playlist_snapshot_service import FALLBACK_SNAPSHOTS_LIMIT
+from raccoon.services.storage_limits import MAX_STORED_PLAYLISTS, MAX_WORKSPACE_SNAPSHOTS
 from raccoon.services.user_settings_service import MAX_SNAPSHOTS_LIMIT
 
-SCHEMAS = Path(__file__).resolve().parents[2] / "web" / "schemas"
+WEB = Path(__file__).resolve().parents[2] / "web"
+SCHEMAS = WEB / "schemas"
 # Each CHECK constraint that lists an enum's values, by constraint name.
 CHECKS = {
     "ck_schedules_job_type": JobType,
@@ -95,6 +98,13 @@ def test_each_copy_of_the_snapshot_cap_is_the_cap():
     assert FALLBACK_SNAPSHOTS_LIMIT >= MAX_SNAPSHOTS_LIMIT, (
         "Keep the fallback at or above the cap: snapshots are pruned to it when a user's limit can't be read"
     )
+
+
+def test_settings_names_the_totals_that_the_server_enforces():
+    source = (WEB / "src" / "pages" / "settings" / "model.ts").read_text()
+    assert dict(re.findall(r"^const (maxStored\w+) = (\d+);$", source, re.MULTILINE)) == {
+        "maxStoredSnapshots": str(MAX_WORKSPACE_SNAPSHOTS), "maxStoredPlaylists": str(MAX_STORED_PLAYLISTS),
+    }
 
 
 def test_each_count_check_is_its_range():

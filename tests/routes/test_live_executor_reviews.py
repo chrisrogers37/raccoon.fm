@@ -7,7 +7,7 @@ run compares its review with the current state is exercised where it happens.
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 from sqlalchemy import update
@@ -26,6 +26,7 @@ from raccoon.models.db import (
     UpstreamSource,
     db,
 )
+from raccoon.services import storage_limits
 from raccoon.services.operations.commands.registry import COMMAND_HANDLERS
 from raccoon.services.operations.commands.routine_facts import BINDING_KEY, input_key, plan_key
 from raccoon.services.operations.journal import DurableJournal
@@ -36,8 +37,15 @@ from raccoon.services.scheduled_admission import admit_scheduled, build_cadence
 from raccoon.services.source_resolver import SourceResolver
 from raccoon.services.source_resolver.direct_api_pathway import DirectAPIPathway
 from raccoon.services.upstream_source_service import UpstreamSourceService
+from raccoon.services.user_settings_service import UserSettingsService
+from raccoon.shuffle_algorithms import basic
 from raccoon.shuffle_algorithms.registry import ShuffleRegistry
-from raccoon.spotify.exceptions import SpotifyAPIError, SpotifyNotFoundError, SpotifyRateLimitError
+from raccoon.spotify.exceptions import (
+    SpotifyAPIError,
+    SpotifyNotFoundError,
+    SpotifyRateLimitError,
+    SpotifyWriteRejectedError,
+)
 from raccoon.worker import OperationWorker
 from tests.paths import api_path
 from tests.queued_operations import post_and_run, run_operation, scoped_history, worker_api
@@ -464,6 +472,16 @@ def test_previous_version_offers_nothing_for_a_collection_that_was_empty_before_
     assert PlaylistSnapshotService.previous_versions(workshop.workspace.id)["collection"] == later.id
 
 
+def test_previous_version_is_drips_when_collect_found_nothing(workshop):
+    workshop.link.drip_enabled = True
+    workshop.api.playlists["collection"], workshop.api.playlists["persisted"] = [uri(4)], []
+    run_routine(workshop, JobType.RAID_AND_DRIP)
+    # Collect changed nothing, so Drip's snapshot shows the collection as it was before the run.
+    [version] = PlaylistSnapshotService.get_snapshots(workshop.workspace.id, "collection")
+    assert version.track_uris == [uri(4)] and version.snapshot_type == SnapshotType.AUTO_PRE_DRIP
+    assert PlaylistSnapshotService.previous_versions(workshop.workspace.id)["collection"] == version.id
+
+
 def test_previous_version_passes_over_a_collect_which_leaves_its_target_as_it_is(workshop):
     workshop.api.playlists["collection"] = [uri(4)]
     run_routine(workshop, JobType.RAID)
@@ -479,6 +497,123 @@ def test_previous_version_passes_over_a_collect_which_leaves_its_target_as_it_is
     db.session.commit()
     context = previous_version(workshop.client).get_json()["context"]
     assert (context["snapshot"]["id"], context["snapshot"]["saved_before"]) == (shuffled.id, "shuffle")
+
+
+def save_order(workshop, uris):
+    """One save in the Workshop by the real worker."""
+    return post_and_run(
+        workshop.client, workshop.api, api_path("/workshop/target/commit"),
+        json={"baseline_track_uris": list(workshop.api.playlists["target"]), "track_uris": uris},
+    ).operation
+
+
+@pytest.fixture
+def saved_then_full(workshop, monkeypatch):
+    """A playlist with one saved version, in a workspace with no room for another."""
+    assert save_order(workshop, [uri(1), uri(2)])["state"] == "succeeded"
+    [version] = PlaylistSnapshotService.get_snapshots(workshop.workspace.id, "target")
+    monkeypatch.setattr(storage_limits, "MAX_WORKSPACE_SNAPSHOTS", 1)
+    return version
+
+
+@pytest.mark.parametrize("change", ["save", "switched off", "undo", "routine"])
+def test_previous_version_says_when_a_later_change_saved_none(workshop, saved_then_full, monkeypatch, change):
+    if change == "switched off":
+        monkeypatch.setattr(storage_limits, "MAX_WORKSPACE_SNAPSHOTS", 200)
+        UserSettingsService.get_or_create(workshop.workspace.id).auto_snapshot_enabled = False
+        db.session.commit()
+    if change in ("save", "switched off"):
+        assert save_order(workshop, [uri(2), uri(1)])["state"] == "succeeded"
+    elif change == "undo":
+        undone = post_and_run(workshop.client, workshop.api, api_path("/undo/target"))
+        assert undone.operation["state"] == "succeeded"
+    else:
+        workshop.link.drip_enabled = True
+        workshop.api.playlists["collection"] = [uri(4)]
+        run_routine(workshop, JobType.DRIP)
+    assert [row.id for row in PlaylistSnapshot.query.filter_by(playlist_id="target")] == [saved_then_full.id]
+    snapshot = previous_version(workshop.client).get_json()["context"]["snapshot"]
+    assert (snapshot["id"], snapshot["unsaved_change_since"]) == (saved_then_full.id, True)
+
+
+def test_previous_version_says_when_a_run_stopped_after_a_change_that_saved_none(workshop, saved_then_full):
+    older = saved_then_full
+    older.playlist_id = "collection"
+    db.session.commit()
+    workshop.api.playlists["collection"], workshop.api.playlists["persisted"] = [uri(4)], [uri(6)]
+    row = routine(workshop.workspace, JobType.RAID_AND_DRIP)
+    reviewed = {"reviewed_scope": scope(routine_review(workshop.client, row.id))}
+    ran = post_and_run(workshop.client, workshop.api, api_path(f"/schedules/{row.id}/run"), json=reviewed)
+    # Drip is switched off, so the run counts as failed. What Collect added stays.
+    assert ran.operation["state"] == "failed" and workshop.api.playlists["collection"] == [uri(4), uri(6)]
+    snapshot = post_context(workshop.client, "collection", {"kind": "snapshot_restore"}).json["context"]["snapshot"]
+    assert (snapshot["id"], snapshot["unsaved_change_since"]) == (older.id, True)
+
+
+@pytest.mark.parametrize("job", [JobType.RAID, JobType.RAID_AND_SHUFFLE])
+def test_previous_version_says_when_collect_filled_an_empty_collection(workshop, job):
+    workshop.api.playlists["collection"], workshop.api.playlists["persisted"] = [], [uri(6)]
+    older = saved(workshop.workspace, [uri(8)], SnapshotType.AUTO_PRE_DRIP, playlist="collection")
+    run_routine(workshop, job)
+    assert workshop.api.playlists["collection"] == [uri(6)]
+    snapshot = post_context(workshop.client, "collection", {"kind": "snapshot_restore"}).json["context"]["snapshot"]
+    assert (snapshot["id"], snapshot["unsaved_change_since"]) == (older.id, True)
+
+
+def test_previous_version_does_not_take_collects_copy_for_a_saved_shuffle(workshop, saved_then_full, monkeypatch):
+    # One more snapshot fits: Collect's copy of the playlist it collects for, not the one before the shuffle.
+    monkeypatch.setattr(storage_limits, "MAX_WORKSPACE_SNAPSHOTS", 2)
+    monkeypatch.setattr(basic, "random", SimpleNamespace(shuffle=lambda rows: rows.reverse()))
+    workshop.api.playlists["persisted"] = [uri(6)]
+    run_routine(workshop, JobType.RAID_AND_SHUFFLE)
+    assert workshop.api.playlists["target"] == [uri(2), uri(1)]
+    assert PlaylistSnapshot.query.filter_by(playlist_id="target").count() == 2
+    snapshot = previous_version(workshop.client).get_json()["context"]["snapshot"]
+    assert (snapshot["id"], snapshot["unsaved_change_since"]) == (saved_then_full.id, True)
+
+
+def test_previous_version_saved_by_a_restore_claims_no_unsaved_change(workshop):
+    workshop.api.playlists["target"] = [uri(1), uri(2)]
+    chosen = saved(workshop.workspace, [uri(2), uri(1)], SnapshotType.MANUAL)
+    restored = post_and_run(workshop.client, workshop.api, api_path(f"/snapshots/{chosen.id}/restore"))
+    assert restored.operation["state"] == "succeeded" and workshop.api.playlists["target"] == [uri(2), uri(1)]
+    context = previous_version(workshop.client).get_json()["context"]
+    assert context["action"]["desired_track_uris"] == [uri(1), uri(2)]
+    assert (context["snapshot"]["saved_before"], context["snapshot"]["unsaved_change_since"]) == ("restore", False)
+    # Only the Library chooses the version itself, so only its review looks for later changes.
+    review = workshop.client.get(api_path(f"/snapshots/{context['snapshot']['id']}/restore-context")).get_json()
+    assert "unsaved_change_since" not in review["context"]["snapshot"]
+
+
+@pytest.mark.parametrize("change", ["none", "spotify", "refused", "collect", "visibility", "deleted"])
+def test_previous_version_claims_no_unsaved_change_without_one(workshop, saved_then_full, monkeypatch, change):
+    if change == "spotify":
+        workshop.api.playlists["target"].append(uri(8))
+    elif change == "refused":
+        monkeypatch.setattr(workshop.api, "update_playlist_tracks", Mock(side_effect=SpotifyWriteRejectedError("no")))
+        assert save_order(workshop, [uri(2), uri(1)])["state"] == "failed"
+    elif change == "collect":
+        workshop.api.playlists["persisted"] = [uri(6)]
+        run_routine(workshop, JobType.RAID)
+        assert workshop.api.playlists["collection"]
+    elif change == "visibility":
+        db.session.add(JobExecution(
+            kind="visibility", workspace_id=workshop.workspace.id, targets=["target"], state="succeeded",
+            status="success", completed_at=datetime.now(timezone.utc), journal={
+                "plans": [{"kind": "details", "resource": "target", "batches": [{"state": "acknowledged"}]}],
+                "boundaries": {"accepted": [{"start": 0, "end": 1, "local_steps": []}]},
+                "runtime": {"local_steps": {}},
+            },
+        ))
+        db.session.commit()
+    elif change == "deleted":
+        # The person can delete the newer version to make room. It was saved all the same.
+        monkeypatch.setattr(storage_limits, "MAX_WORKSPACE_SNAPSHOTS", 2)
+        save_order(workshop, [uri(2), uri(1)])
+        newer = PlaylistSnapshot.query.filter(PlaylistSnapshot.id != saved_then_full.id).one()
+        PlaylistSnapshotService.delete_snapshot(newer.id, workshop.workspace.id)
+    snapshot = previous_version(workshop.client).get_json()["context"]["snapshot"]
+    assert (snapshot["id"], snapshot["unsaved_change_since"]) == (saved_then_full.id, False)
 
 
 # --- Blocking reviews -------------------------------------------------------
