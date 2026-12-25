@@ -1063,6 +1063,36 @@ test("Activity settings confirm a link only after the owner acts and save each t
   ]);
 });
 
+test("Activity settings offer the failure choice outside the list of types", async ({ page }) => {
+  const writes: Record<string, unknown>[] = [];
+  const context = { ...signedIn, activity_email_settings_enabled: true };
+  const problem = { value: "routine_problem", label: "Only when something goes wrong", enabled: false };
+  const state = {
+    workspace_id: context.workspace.id, available: true, recipient: "owner@example.invalid",
+    alternate: false, pending: null,
+    types: [problem, { value: "routine_partial", label: "Routine partly completed", enabled: false }],
+  };
+  await page.route("**/api/session", route => route.fulfill({ json: context }));
+  await page.route("**/api/settings", route => route.fulfill({ json: initial }));
+  await page.route("**/api/activity/email", async route => {
+    if (route.request().method() === "POST") {
+      writes.push(route.request().postDataJSON());
+      problem.enabled = true;
+    }
+    await route.fulfill({ json: state });
+  });
+  await page.goto("/settings");
+  const choice = page.getByRole("checkbox", { name: problem.label });
+  await expect(choice).toBeVisible();
+  await expect(page.getByText(/starts failing, stops partway, needs your review/)).toBeVisible();
+  await choice.click();
+  await expect(choice).toBeChecked();
+  await expect(page.getByText("Activity types (0 selected)")).toBeVisible();
+  expect(writes).toEqual([
+    { workspace_id: context.workspace.id, action: "preference", type: "routine_problem", enabled: true },
+  ]);
+});
+
 test("Activity email lets a signed-out owner sign in and paste the verification code in Settings", async ({ page }) => {
   const token = "b".repeat(43);
   const recipient = "next@example.invalid";

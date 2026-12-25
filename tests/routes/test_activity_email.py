@@ -58,6 +58,9 @@ def test_legacy_preference_and_other_types_do_not_enroll(auth_client, db_app):
     assert response.cache_control.no_store
     assert not response.json["available"]
     assert response.json["types"] and not any(t["enabled"] for t in response.json["types"])
+    assert response.json["types"][0] == {
+        "value": "routine_problem", "label": "Only when something goes wrong", "enabled": False,
+    }
     assert choose(auth_client, workspace_id, "replace", address="outside@example.test").status_code == 503
     assert choose(auth_client, workspace_id, "preference", type=PARTIAL, enabled=True).status_code == 200
     assert choose(auth_client, workspace_id, "preference", type=["wrong"], enabled=True).status_code == 400

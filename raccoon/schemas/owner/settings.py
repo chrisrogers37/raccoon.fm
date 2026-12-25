@@ -7,13 +7,13 @@ from pydantic import Field, create_model, field_validator, model_validator
 from raccoon.schemas.owner.routines import PublicModel, Revision
 from raccoon.schemas.requests import ShuffleRequest
 from raccoon.schemas.settings_requests import UserSettingsUpdateRequest
-from raccoon.services.activity_feed import FEED_TYPES
+from raccoon.services.activity_feed import EMAIL_CHOICES
 from raccoon.services.user_settings_service import MAX_SNAPSHOTS_LIMIT, MIN_SNAPSHOTS_LIMIT
 from raccoon.shuffle_algorithms.registry import ShuffleRegistry
 
 SnapshotLimit = Annotated[int, Field(ge=MIN_SNAPSHOTS_LIMIT, le=MAX_SNAPSHOTS_LIMIT)]
 Algorithm = Literal[*ShuffleRegistry.get_available_algorithms()]
-ActivityKind = Literal[*FEED_TYPES]
+ActivityKind = Literal[*EMAIL_CHOICES]
 
 
 # Keep the web request's field types and bounds. Only algorithm-declared parameters are public.

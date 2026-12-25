@@ -36,6 +36,9 @@ def test_only_owner_presentation_and_first_party_destinations_go_into_mail():
         assert name not in message(run={"schedule_name": name}).body
     private = message(type="shuffle", activity={"playlist_name": "Late set"}, description="private raw error details")
     assert "Late set" in private.body and "private raw error" not in private.body
+    for status, subject in (("failed", "Routine run failed"), ("failed_rolled_back", "Routine run failed"),
+                            ("skipped", "Routine run skipped"), ("success", "Routine run")):
+        assert message(type="schedule_run", run={"schedule_name": "Morning mix", "status": status}).subject == subject
 
 
 @pytest.mark.parametrize(("mode", "accepted", "error"), [

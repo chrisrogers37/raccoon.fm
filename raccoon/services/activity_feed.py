@@ -45,6 +45,9 @@ FEED_TYPES = {
     "routine_busy": "Repeated busy playlist",
     "connection_paused": "Routine connection paused",
 }
+# A choice for email only: no event has this type, so Activity does not filter by it.
+PROBLEM_MAIL = "routine_problem"
+EMAIL_CHOICES = {PROBLEM_MAIL: "Only when something goes wrong", **FEED_TYPES}
 MAX_PAGE = 100
 OPERATION_LABELS = {
     "raid": "Collect for review", "shuffle": "Reorder existing tracks", "raid_and_shuffle": "Collect then reorder",

@@ -2,7 +2,7 @@
 
 from contextlib import ExitStack
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from hashlib import sha256
 from secrets import compare_digest, token_urlsafe
 
@@ -15,7 +15,7 @@ from raccoon.models.activity_email import ActivityEmailPreference as Preference
 from raccoon.models.activity_email import ActivityEmailRecipient as Recipient
 from raccoon.models.db import User, Workspace, db
 from raccoon.services import account_closure
-from raccoon.services.activity_feed import FEED_TYPES, type_options
+from raccoon.services.activity_feed import EMAIL_CHOICES, PROBLEM_MAIL, type_options
 from raccoon.services.activity_mail_fence import cancel_deliveries, mail_lock_busy, try_mail_submission
 from raccoon.services.email_delivery import EmailMessage, EmailTransportError, get_email_transport
 from raccoon.services.waitlist import normalize_email
@@ -37,6 +37,7 @@ class RecipientSnapshot:
     address: str = field(repr=False)
     recipient_version: int
     preference_version: int
+    since: datetime
 
 
 def transport_for_owner(config):
@@ -57,6 +58,7 @@ def settings(storage, workspace, available):
     selected = set(storage.scalars(select(Preference.activity_type).where(
         Preference.workspace_id == workspace.id, Preference.enabled.is_(True))))
     alternate = recipient.alternate if recipient else None
+    choices = [{"value": PROBLEM_MAIL, "label": EMAIL_CHOICES[PROBLEM_MAIL]}, *type_options()]
     return {
         "workspace_id": workspace.id,
         "available": available,
@@ -65,13 +67,13 @@ def settings(storage, workspace, available):
         "recipient": alternate or verified_sign_in(workspace.user),
         "alternate": bool(alternate),
         "pending": recipient.pending if recipient else None,
-        "types": [{**option, "enabled": option["value"] in selected} for option in type_options()],
+        "types": [{**option, "enabled": option["value"] in selected} for option in choices],
     }
 
 
 def eligible_recipient(storage, workspace_id, activity_type, occurred_at):
     """Read current fences for a source event. Final dispatch checks them under the owner lock."""
-    if activity_type not in FEED_TYPES:
+    if activity_type not in EMAIL_CHOICES:
         return None
     row = storage.execute(select(User, Recipient, Preference)
         .select_from(Workspace).join(User, User.id == Workspace.user_id)
@@ -85,7 +87,10 @@ def eligible_recipient(storage, workspace_id, activity_type, occurred_at):
         return None
     user, recipient, preference = row
     address = recipient.alternate or verified_sign_in(user)
-    return RecipientSnapshot(user.id, address, recipient.version, preference.version) if address else None
+    if not address:
+        return None
+    since = max(recipient.effective_at, preference.effective_at)
+    return RecipientSnapshot(user.id, address, recipient.version, preference.version, since)
 
 
 def _recipient(storage, workspace_id, now):
@@ -110,7 +115,7 @@ def invalidate_sign_in_recipient(storage, user_id, now):
 
 
 def set_preference(storage, workspace_id, activity_type, enabled, now):
-    if not isinstance(activity_type, str) or activity_type not in FEED_TYPES or type(enabled) is not bool:
+    if not isinstance(activity_type, str) or activity_type not in EMAIL_CHOICES or type(enabled) is not bool:
         raise ConsentError("Choose an Activity type and email preference.")
     preference = storage.get(Preference, (workspace_id, activity_type))
     if preference is None:

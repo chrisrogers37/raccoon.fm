@@ -1275,7 +1275,7 @@
     "continuation_fields": [
       "expected_revision"
     ],
-    "description": "Review switching one Activity email category on or off. The recipient stays private.",
+    "description": "Review switching one Activity email category on or off. The recipient stays private. The type routine_problem mails a scheduled routine that fails or stops partway after a good run, every run that needs review, a run that cannot start at its set time until somebody acts, the second set time missed in a row, and a connection that pauses routines. A linked routine that cannot start after the one before it sends no email yet. Linked routines send none either when one of them was changed, paused or deleted.",
     "input": {
       "additionalProperties": false,
       "properties": {
@@ -1288,6 +1288,7 @@
         },
         "type": {
           "enum": [
+            "routine_problem",
             "shuffle",
             "workshop_commit",
             "workshop_session_save",

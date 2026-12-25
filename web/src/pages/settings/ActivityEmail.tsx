@@ -85,6 +85,11 @@ export function ActivityEmail({ workspaceId, action }: { workspaceId: number; ac
     }
   }
 
+  const toggle = (t: TypeChoice) => <Toggle key={t.value} label={t.label} checked={t.enabled}
+    onChange={enabled => void change({ action: "preference", type: t.value, enabled })} />;
+  const problem = settings?.types.find(t => t.value === "routine_problem");
+  const types = settings?.types.filter(t => t !== problem) ?? [];
+
   return <section className="sh-settings-section" aria-labelledby="activity-email-title">
     <h2 id="activity-email-title" className="sh-heading">Activity email</h2>
     {error && <p role="alert" className="sh-field-error">{error}</p>}
@@ -124,11 +129,17 @@ export function ActivityEmail({ workspaceId, action }: { workspaceId: number; ac
             Turning off email keeps your Activity history.
           </p>
         )}
+        {!action && problem && <div>
+          {toggle(problem)}
+          <p className="sh-field-help">
+            You get an email when a routine starts failing, stops partway, needs your review, can’t start at its set
+            time until you act, misses that time twice in a row, or pauses because of the Spotify connection.
+          </p>
+        </div>}
         {!action && <details>
-          <summary className="sh-field-label">Activity types ({settings.types.filter(t => t.enabled).length} selected)</summary>
+          <summary className="sh-field-label">Activity types ({types.filter(t => t.enabled).length} selected)</summary>
           <p className="sh-field-help">Select the types you want. Turning a type off cancels its queued emails.</p>
-          {settings.types.map(t => <Toggle key={t.value} label={t.label} checked={t.enabled}
-            onChange={enabled => void change({ action: "preference", type: t.value, enabled })} />)}
+          {types.map(toggle)}
         </details>}
       </fieldset>}
   </section>;
