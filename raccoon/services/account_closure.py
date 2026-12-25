@@ -46,7 +46,8 @@ _SPOTIFY_HISTORY = {
     "activity_log", "workspace_feed_events",
     "pending_raid_tracks", "track_locks", "routine_activation_receipts", "routine_slot_facts",
     "activity_email_deliveries", "routine_graphs",
-    "playlist_pairs", "playlist_preferences", "raid_playlist_links", "upstream_sources", "routine_starter_visits",
+    "playlist_pairs", "playlist_preferences", "playlist_shuffle_methods", "raid_playlist_links", "upstream_sources",
+    "routine_starter_visits",
 }
 
 

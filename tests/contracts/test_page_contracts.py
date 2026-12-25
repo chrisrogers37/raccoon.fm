@@ -10,7 +10,7 @@ import pytest
 from jsonschema import Draft7Validator
 
 from raccoon.enums import BrokenReason, ConnectionStatus
-from raccoon.models.db import ActivityLog, JobExecution, PlaylistPreference, Schedule, db
+from raccoon.models.db import ActivityLog, JobExecution, PlaylistPreference, PlaylistShuffleMethod, Schedule, db
 from raccoon.models.playlist import Playlist
 from raccoon.services import PlaylistNotFoundError, PlaylistService
 from raccoon.services.auth_notice import AUTH_NOTICE_CODES, CONNECT_NOTICE, CONNECT_NOTICE_CODES
@@ -176,6 +176,8 @@ def test_library_sections_keep_preference_order_and_undo(auth_client, db_app, pa
         db.session.add_all([
             PlaylistPreference(workspace_id=owner.id, spotify_playlist_id="second", is_pinned=True, sort_order=0),
             PlaylistPreference(workspace_id=owner.id, spotify_playlist_id="hidden", is_hidden=True),
+            PlaylistShuffleMethod(workspace_id=owner.id, spotify_playlist_id="second", algorithm="BasicShuffle",
+                                  params={"keep_first": 1}),
         ])
         db.session.commit()
     with auth_client.session_transaction() as session:
@@ -186,6 +188,7 @@ def test_library_sections_keep_preference_order_and_undo(auth_client, db_app, pa
     assert [row["id"] for row in sections["playlists"]] == ["first"]
     assert [row["id"] for row in sections["hidden"]] == ["hidden"]
     assert sections["favorites"][0]["can_undo"] is True
+    assert sections["favorites"][0]["shuffle_method"] == {"algorithm": "BasicShuffle", "params": {"keep_first": 1}}
     assert page_reads == [True]
     picker = check_response(auth_client.get(api_path("/user-playlists")), "user-playlists-context")
     assert [row["id"] for row in picker["playlists"]] == ["second", "first"]

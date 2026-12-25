@@ -149,3 +149,38 @@ def test_library_personalization_failure_is_bounded_json_and_keeps_session(libra
     assert "private failure" not in response.get_data(as_text=True)
     with library_route.client.session_transaction() as stored:
         assert stored["google_sub"] == "google-user123"
+
+
+METHOD = "/api/playlist-preferences/playlist2/shuffle-method"
+SPACING = {"algorithm": "ArtistSpacingShuffle", "params": {"min_spacing": 4}}
+
+
+def library_methods(library_route):
+    """Each playlist in the order the Library lists it, with its own method if it has one."""
+    rows = [row for section in library_route.client.get("/api/library").json["sections"].values() for row in section]
+    return {row["id"]: row["shuffle_method"] for row in rows if "shuffle_method" in row}, [row["id"] for row in rows]
+
+
+def test_a_playlist_keeps_its_own_method_until_it_is_cleared(library_route):
+    nothing, order = library_methods(library_route)
+    assert nothing == {} and len(order) == 3
+    assert library_route.client.put(METHOD, json=SPACING).status_code == 200
+    # The playlist stays where it is. Only a choice made in Organize moves one.
+    assert library_methods(library_route) == ({"playlist2": SPACING}, order)
+    assert library_route.client.delete(METHOD).status_code == 200
+    assert library_methods(library_route) == ({}, order)
+
+
+@pytest.mark.parametrize("refused", [
+    {"algorithm": "MissingShuffle", "params": {}},
+    {"algorithm": "BasicShuffle", "params": {"min_spacing": 2}},
+    {"algorithm": "BasicShuffle", "params": {"locked_positions": {"0": "spotify:track:one"}}},
+    {"algorithm": "BasicShuffle", "params": {"keep_first": -1}},
+    {"algorithm": "BasicShuffle", "params": {"keep_first": "2"}},
+    {"params": {}},
+])
+def test_a_method_or_option_that_does_not_exist_is_not_saved(library_route, refused):
+    assert library_route.client.put(METHOD, json=SPACING).status_code == 200
+    response = library_route.client.put(METHOD, json=refused)
+    assert response.status_code == 400 and response.json["success"] is False
+    assert library_methods(library_route)[0] == {"playlist2": SPACING}

@@ -237,10 +237,11 @@ def library_context(api=None, workspace=None):
         workspace.id, get_history_scope(session), [row["id"] for row in favorites + visible + hidden],
         legacy=session.get("playlist_states"),
     )
+    methods = PlaylistPreferenceService.get_shuffle_methods(workspace.id)
     return json_success(
         "Library loaded.",
         sections={name: [playlist_row(row, projection="library", preference=preferences.get(row["id"]),
-                                      session_state=history) for row in rows]
+                                      session_state=history, shuffle_method=methods.get(row["id"])) for row in rows]
                   for name, rows in (("favorites", favorites), ("playlists", visible), ("hidden", hidden))},
         algorithms=ShuffleService.list_algorithms(),
         shuffle_defaults=UserSettingsService.get_default_shuffle_settings(workspace.id),

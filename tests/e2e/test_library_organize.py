@@ -6,9 +6,10 @@ import re
 import pytest
 from playwright.sync_api import expect
 
-from tests.e2e.conftest import APP
+from tests.e2e.conftest import APP, pid
 from tests.e2e.test_compatibility_and_dialogs import _sections
 from tests.e2e.test_compatibility_and_dialogs import open_session as open_session
+from tests.e2e.test_direct_live_actions import _open_review, _panel
 from tests.e2e.test_direct_live_actions import direct_browser as direct_browser
 from tests.paths import api_path
 
@@ -155,4 +156,51 @@ def test_keyboard_moves_persist_and_reset_returns_the_library_to_spotify_order(a
     assert _ids(page, ALL) == original and _ids(page, FAVORITES) == []
     assert list(_sections(alice)) == original
     assert len(s.writes("POST", api_path("/api/playlist-preferences/reset"))) == 1
+    s.assert_clean()
+
+
+def test_a_playlist_remembers_its_own_method_until_it_returns_to_the_default(open_session):
+    s = open_session(360, 800)
+    page = s.page
+    page.goto(f"{APP}/library", wait_until="networkidle")
+    order, chosen = _ids(page, ALL), pid("alice-morning-mix")
+    path = api_path(f"/api/playlist-preferences/{chosen}/shuffle-method")
+    row = _row(page, ALL, chosen)
+    method = row.get_by_role("combobox", name="Shuffle method", exact=True)
+    spacing = row.get_by_label("Minimum tracks between same artist", exact=True)
+
+    def press(name):
+        with page.expect_response(f"{APP}{path}") as response:
+            row.get_by_role("button", name=re.compile(f"^{name}")).press("Enter")
+        assert response.value.status == 200, response.value.text()
+
+    def open_options():
+        row.locator(":scope > details > summary").click()
+        row.locator("details details > summary").click()
+
+    open_options()
+    method.select_option("ArtistSpacingShuffle")
+    spacing.fill("4")
+    press("Remember for this playlist")
+    expect(row.get_by_role("button", name=re.compile("^Saved for this playlist"))).to_be_focused()
+    expect(row.get_by_text("Saved shuffle: Artist Spacing")).to_be_visible()
+
+    # A reload would ask first if anything counted as unsaved, and the session accepts no dialog.
+    page.reload(wait_until="networkidle")
+    assert _ids(page, ALL) == order
+    expect(page.get_by_text("Saved shuffle:")).to_have_count(1)
+    open_options()
+    expect(method).to_have_value("ArtistSpacingShuffle")
+    expect(spacing).to_have_value("4")
+    _open_review(page, row.get_by_role("button", name=re.compile("^Shuffle now")))
+    expect(_panel(page).get_by_role("region", name="Fresh action review")).to_contain_text("Artist Spacing")
+    page.keyboard.press("Escape")
+    expect(_panel(page)).to_have_count(0)
+
+    press("Use my default")
+    expect(method).to_be_focused()
+    expect(method).to_have_value("")
+    expect(page.get_by_text("Saved shuffle:")).to_have_count(0)
+    assert [verb for verb, where, _ in s.sent if where == path] == ["PUT", "DELETE"]
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     s.assert_clean()

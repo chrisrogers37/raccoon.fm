@@ -75,11 +75,18 @@ class UserSettingsService:
 
     @staticmethod
     def valid_default_shuffle_settings(settings: WorkspaceSettings) -> dict[str, Any]:
-        """Return the recognised shuffle method and its valid saved options."""
+        """Return the recognised default method and its valid saved options."""
+        return UserSettingsService.valid_shuffle_settings(
+            settings.default_algorithm, settings.default_algorithm_params
+        )
+
+    @staticmethod
+    def valid_shuffle_settings(class_name: str | None, saved_params: Any) -> dict[str, Any]:
+        """Return a saved method with its valid options, or no method when it is missing or retired."""
         algorithm = next(
             (
                 item for item in ShuffleRegistry.list_algorithms()
-                if item["class_name"] == settings.default_algorithm
+                if item["class_name"] == class_name
             ),
             None,
         )
@@ -87,7 +94,6 @@ class UserSettingsService:
             return {"algorithm": None, "params": {}}
 
         params = {}
-        saved_params = settings.default_algorithm_params
         if isinstance(saved_params, dict):
             for name, metadata in algorithm["parameters"].items():
                 if name not in saved_params:

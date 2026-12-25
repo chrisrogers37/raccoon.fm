@@ -26,7 +26,13 @@
         "public": null,
         "pinned": false,
         "hidden": true,
-        "can_undo": false
+        "can_undo": false,
+        "shuffle_method": {
+          "algorithm": "BasicShuffle",
+          "params": {
+            "keep_first": 1
+          }
+        }
       }
     ]
   },

@@ -185,9 +185,12 @@ A move keeps focus on the control used and announces the row's new position;
 pointer drops take the same path.
 
 Selecting a method or changing its fields never writes to Spotify. Only the
-explicit Shuffle now action submits. A valid saved method and supported saved
-parameters initialize the controls. No saved default keeps the method unselected
-until the user chooses one; the initial Choose shuffle action opens those fields.
+explicit Shuffle now action submits. A row starts from the method saved for its
+playlist, then from the user's default, each with its supported saved options.
+Without either, the method stays unselected until the user chooses one; the initial
+Choose shuffle action opens those fields. **Remember for this playlist** saves the
+method and options shown, the row then names the saved method, and **Use my
+default** clears it and resets the fields. Reset preferences keeps saved methods.
 Show only that method's parameters, including Keep first tracks only where it is
 supported. Empty playlists explain that tracks must be added in Workshop first.
 During shuffle/undo, disable conflicting controls and guard in-app navigation.

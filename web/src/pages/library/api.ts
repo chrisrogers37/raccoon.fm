@@ -307,10 +307,11 @@ export async function preference(
   api: ApiClient,
   path: string,
   json?: unknown,
+  method: "POST" | "PUT" | "DELETE" = "POST",
 ): Promise<Record<string, unknown>> {
   const result = await api.request<Record<string, unknown>>(
     `/api/playlist-preferences/${path}`,
-    { method: "POST", ...(json === undefined ? {} : { json }) },
+    { method, ...(json === undefined ? {} : { json }) },
   );
   if (result.status !== "completed")
     throw new ProtocolError(
