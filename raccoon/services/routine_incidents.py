@@ -323,12 +323,14 @@ def _project(storage, source):
         )):
             root.state = "resolved"
             _transition(storage, root, source, "resolved")
-    if source.accepted and source.outcome not in ("admitted", "partial", "unverified") and source.email_enabled:
+    # The opening of an incident queues itself. A run that repeats an unverified one needs a look of its own.
+    if source.outcome not in ("admitted", "partial") and source.email_enabled:
         root = _root(storage, source.workspace_id, source.id)
         if root and not root.historical and root.state is None and email_enabled():
             # Read one column: the row also carries the run's playlist journal.
             status = storage.scalar(select(JobExecution.status).where(JobExecution.id == source.id))
-            if status is not None and status != "skipped":
+            # A closed Drip gate is the owner's own choice. A run that never started can be a problem to tell of.
+            if status is not None and (status != "skipped" or not source.accepted):
                 root.email_pending = True
     _pair(storage, source, source)
     if successor is not None:

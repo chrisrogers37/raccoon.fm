@@ -11,6 +11,8 @@ from raccoon.services.waitlist import normalize_email
 # Mail clients linkify even plain text. Only include a display name when it
 # cannot introduce another link, address, markup or invisible direction change.
 _LINK = re.compile(r"[:/@<>\\]|(?:[\w-]+\.)+[\w-]+", re.UNICODE)
+# A run that went well keeps the plain title.
+_RUN_ENDINGS = {"failed": "failed", "failed_rolled_back": "failed", "skipped": "skipped"}
 
 
 def _display_name(value):
@@ -25,6 +27,9 @@ def _display_name(value):
 def render_activity_message(entry, recipient, delivery_id):
     """Render the permitted subset of the same owner DTO used on the Activity page."""
     title = FEED_TYPES[entry["type"]]
+    if entry["type"] == "schedule_run":
+        ending = _RUN_ENDINGS.get((entry.get("run") or {}).get("status"))
+        title = f"{title} {ending}" if ending else title
     entry_id = entry["id"]
     if type(entry_id) is not int or entry_id <= 0 or normalize_email(recipient) != recipient:
         raise ValueError("Invalid Activity email destination")

@@ -4,19 +4,22 @@ from datetime import timedelta
 
 import pytest
 from sqlalchemy import event as sql_event
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
+from raccoon.enums import BrokenReason
 from raccoon.models.activity_email import ActivityEmailDelivery as Delivery
 from raccoon.models.activity_feed import WorkspaceFeedEvent as Event
 from raccoon.models.activity_feed import project_source
 from raccoon.models.db import ActivityLog, JobExecution, Workspace, db
 from raccoon.services import activity_deliveries as delivery
 from raccoon.services import activity_email as consent
+from raccoon.services.connection_incidents import record_break
 from raccoon.services.email_delivery import EmailAcceptance, PermanentEmailRefusal, TransientEmailRefusal
-from raccoon.services.workspace_control import withdraw_workspace
+from raccoon.services.execution_result_service import SCHEDULE_SKIP_REASONS
+from raccoon.services.workspace_control import cancel_queued, withdraw_workspace
 from tests.routes.test_spotify_app import postgres_app as postgres_app
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
-from tests.services.test_routine_incidents import MON, accepted, drain, events, finish, make_schedule, skip
+from tests.services.test_routine_incidents import DAY, MON, accepted, drain, events, finish, make_schedule, skip
 from tests.services.test_scheduler_state_lock import threaded_app as threaded_app
 from tests.workspaces import make_workspace
 
@@ -33,11 +36,11 @@ class Sink:
         return self.reply
 
 
-def enroll(workspace, kind="shuffle"):
+def enroll(workspace, kind="shuffle", *, at=MON - timedelta(days=10)):
     user = workspace.user
     user.email = "owner@example.test"
     user.email_verified = user.activity_email_claim_current = True
-    consent.set_preference(db.session, workspace.id, kind, True, MON - timedelta(days=10))
+    consent.set_preference(db.session, workspace.id, kind, True, at)
     db.session.commit()
 
 
@@ -60,6 +63,42 @@ def enabled(db_app, monkeypatch):
 def rows():
     db.session.expire_all()
     return list(db.session.scalars(select(Delivery).order_by(Delivery.id)))
+
+
+def settle():
+    db.session.commit()
+    drain()
+    delivery.reconcile_activity_email()
+
+
+def run_mail(schedule, *outcomes):
+    """Settle one scheduled run a day and return the runs.
+
+    ("by hand", outcome) is a run started by hand between two days, a skip code a run that never started, "review" one
+    whose saved history could not be confirmed, "gate" one that a closed Drip gate ended and "late gate" the same after
+    a Collect that added songs.
+    """
+    runs = []
+    for outcome in outcomes:
+        manual = isinstance(outcome, tuple)
+        timed = or_(JobExecution.scheduled_for.is_not(None), JobExecution.kind.is_(None))
+        day = schedule.executions.filter(timed).count()
+        if outcome in SCHEDULE_SKIP_REASONS:
+            runs.append(skip(db.session, schedule, day, outcome, metadata={"triggered_by": "scheduler"}))
+        else:
+            run = accepted(db.session, schedule, day - 0.5 if manual else day, manual=manual)
+            ended = outcome[1] if manual else {"review": "partial", "gate": "unchanged",
+                                                    "late gate": "partial"}.get(outcome, outcome)
+            run = finish(db.session, run, ended)
+            run.state = "needs_attention" if outcome == "review" else run.state
+            run.status = "skipped" if outcome in ("gate", "late gate") else run.status
+            runs.append(run)
+        settle()
+    return runs
+
+
+def mailed_runs():
+    return [db.session.get(Event, row.event_id).execution_id for row in rows()]
 
 
 def test_feed_reconciliation_preserves_event_identity_and_scope(enabled):
@@ -398,7 +437,8 @@ def two_busy_episodes(enrollment_limit=2):
         skip(db.session, schedule, day)
     drain()
     survivor, redundant = events(db.session, "opened")
-    assert delivery.reconcile_activity_email(limit=enrollment_limit) == enrollment_limit
+    # The entries of the four skipped runs come first and send nothing.
+    assert delivery.reconcile_activity_email(limit=4 + enrollment_limit) == enrollment_limit
     assert [row.event_id for row in rows()] == [survivor.id, redundant.id][:enrollment_limit]
     return schedule, survivor, redundant
 
@@ -711,3 +751,212 @@ def test_provider_failure_commits_while_mail_is_in_flight(app_fixture, revoked, 
         assert len(submitted) == len(sink.messages) == 1
         assert "Check your workspace" in sink.messages[0].body
         assert not any(delivery.drain_activity_deliveries().values())
+
+
+@pytest.mark.parametrize("broken", ["unchanged", "restored", "partial"])
+def test_the_problem_choice_mails_the_first_failure_of_a_streak(enabled, broken):
+    schedule = make_schedule(db.session)
+    owner = db.session.get(Workspace, schedule.workspace_id)
+    enroll(owner, "routine_problem")
+    runs = run_mail(schedule, "success", broken, broken, broken, "success", broken)
+    assert mailed_runs() == [runs[1].id, runs[5].id]
+    assert delivery.drain_activity_deliveries()["accepted"] == 2
+
+
+def test_a_good_run_by_hand_or_a_changed_routine_starts_a_new_streak(enabled):
+    schedule = make_schedule(db.session)
+    owner = db.session.get(Workspace, schedule.workspace_id)
+    enroll(owner, "routine_problem")
+    good = ("by hand", "success")
+    runs = run_mail(schedule, ("by hand", "unchanged"), "unchanged", good, "unchanged", "unchanged", good, "unchanged")
+    # Incidents join scheduled failures across a run by hand, so the third and the fifth repeat for them.
+    assert mailed_runs() == [runs[1].id, runs[3].id, runs[6].id]
+    schedule.definition_changed_at = runs[6].started_at + DAY / 2
+    db.session.commit()
+    runs += run_mail(schedule, "unchanged", "unchanged")
+    assert mailed_runs() == [runs[1].id, runs[3].id, runs[6].id, runs[7].id]
+    # An edit between a run and its mail does not hide the runs before it.
+    late = finish(db.session, accepted(db.session, schedule, 6), "unchanged")
+    schedule.definition_changed_at = late.started_at + DAY / 2
+    settle()
+    assert mailed_runs() == [runs[1].id, runs[3].id, runs[6].id, runs[7].id]
+
+
+def test_the_next_failure_counts_as_the_first_once_the_choice_is_turned_on(enabled):
+    schedule = make_schedule(db.session)
+    runs = run_mail(schedule, "success", "unchanged", "unchanged")
+    enroll(db.session.get(Workspace, schedule.workspace_id), "routine_problem", at=runs[2].started_at + DAY / 2)
+    assert mailed_runs() == []
+    runs += run_mail(schedule, "unchanged", "unchanged")
+    assert mailed_runs() == [runs[3].id]
+
+
+def test_nothing_from_before_the_choice_was_turned_on_counts(enabled):
+    schedule = make_schedule(db.session)
+    owner = db.session.get(Workspace, schedule.workspace_id)
+    enroll(owner, "schedule_run")
+    failed, missed = run_mail(schedule, "unchanged", "misfire")
+    sent, = rows()
+    sent.state, sent.created_at = "accepted", failed.started_at
+    turned_on = missed.started_at + DAY / 2
+    consent.set_preference(db.session, owner.id, "schedule_run", False, turned_on)
+    enroll(owner, "routine_problem", at=turned_on)
+    _, fails_again = run_mail(schedule, "misfire", "unchanged")
+    assert mailed_runs() == [failed.id, fails_again.id]
+
+
+def test_a_run_canceled_while_queued_is_no_failure(enabled):
+    schedule = make_schedule(db.session)
+    enroll(db.session.get(Workspace, schedule.workspace_id), "routine_problem")
+    run_mail(schedule, "success")
+    accepted(db.session, schedule, 1)
+    cancel_queued(db.session, schedule.workspace_id, MON + DAY, {"message": "The workspace was paused."})
+    _, broken = run_mail(schedule, "misfire", "unchanged")
+    assert mailed_runs() == [broken.id]
+
+
+@pytest.mark.parametrize(("story", "mailed"), [
+    # What waits for somebody is mailed at once, then not again before a good run.
+    (["invalid_schedule", "invalid_schedule", "success", "invalid_schedule"], [0, 3]),
+    (["needs_attention", "needs_attention", "misfire", "misfire"], [0]),
+    # What passes by itself is mailed the second time in a row, whatever the reasons.
+    (["misfire", "success", "misfire", "busy", "fire_conflict", "outstanding_operation_limit"], [3]),
+    (["misfire", ("by hand", "success"), "misfire"], []),
+    ([("by hand", "unchanged"), "misfire"], []),
+    # A routine that is failing is known. A failure after missed runs is news of its own.
+    (["unchanged", "misfire", "misfire", "invalid_schedule"], [0]),
+    (["misfire", "busy", "unchanged", "misfire", "misfire"], [1, 2]),
+    # A run that needs review always is news, and the runs that wait for it are not.
+    (["unchanged", "review", "needs_attention", "needs_attention"], [0, 1]),
+    (["unverified", "unverified", "needs_attention"], [0, 1]),
+    (["gate", "gate", "late gate", "app_broken", "app_broken"], []),
+])
+def test_the_problem_choice_covers_runs_that_never_start_and_reviews(enabled, story, mailed):
+    schedule = make_schedule(db.session)
+    enroll(db.session.get(Workspace, schedule.workspace_id), "routine_problem")
+    runs = run_mail(schedule, *story)
+    assert mailed_runs() == [runs[i].id for i in mailed]
+
+
+@pytest.mark.parametrize("app_fixture", ["db_app", pytest.param("postgres_app", marks=pytest.mark.integration)])
+def test_the_problem_choice_reads_a_long_history_alike_on_both_databases(request, monkeypatch, app_fixture):
+    app = request.getfixturevalue(app_fixture)
+    monkeypatch.setitem(app.config, "EMAIL_TRANSPORT", Sink())
+    with app.app_context():
+        schedule = make_schedule(db.session)
+        enroll(db.session.get(Workspace, schedule.workspace_id), "routine_problem")
+        runs = run_mail(schedule, "misfire", "busy", "unchanged", "unchanged", ("by hand", "success"), "unchanged",
+                        "review", "late gate", "success", "invalid_schedule", "misfire")
+        assert mailed_runs() == [runs[i].id for i in (1, 2, 5, 6, 9)]
+
+
+def test_a_run_that_never_started_is_named_as_skipped_and_only_the_problem_choice_mails_it(enabled):
+    schedule = make_schedule(db.session)
+    owner = db.session.get(Workspace, schedule.workspace_id)
+    enroll(owner, "schedule_run")
+    run_mail(schedule, "invalid_schedule", "misfire", "misfire", "gate")
+    assert rows() == []
+    enroll(owner, "routine_problem")
+    run_mail(schedule, "success", "invalid_schedule")
+    assert delivery.drain_activity_deliveries()["accepted"] == 2
+    assert enabled.messages[-1].subject == "Routine run skipped"
+    assert "The routine could not be run with its saved settings." in enabled.messages[-1].body
+
+
+@pytest.mark.parametrize("settled", [True, False])
+def test_two_records_of_one_missed_run_count_once(enabled, settled):
+    schedule = make_schedule(db.session)
+    enroll(db.session.get(Workspace, schedule.workspace_id), "routine_problem")
+    runs = []
+    for day, code in ((0, "outstanding_operation_limit"), (0, "busy"), (1, "outstanding_operation_limit"), (1, "busy"),
+                      (2, "misfire")):
+        runs.append(skip(db.session, schedule, day, code, metadata={"triggered_by": "scheduler"}))
+        if settled or code == "busy":
+            settle()
+    # Without a look in between, the later record is the one that is seen.
+    assert mailed_runs() == [runs[2 if settled else 3].id]
+
+
+@pytest.mark.parametrize("state", ["canceled", "refused", "unknown"])
+def test_an_email_that_is_not_known_to_have_gone_out_keeps_nothing_quiet(enabled, state):
+    schedule = make_schedule(db.session)
+    enroll(db.session.get(Workspace, schedule.workspace_id), "routine_problem")
+    dropped, = run_mail(schedule, "unchanged")
+    row, = rows()
+    row.state = state
+    told, _ = run_mail(schedule, "unchanged", "unchanged")
+    assert mailed_runs() == [dropped.id, told.id]
+
+
+def test_queued_mail_for_two_streaks_is_sent_in_full(enabled):
+    schedule = make_schedule(db.session)
+    enroll(db.session.get(Workspace, schedule.workspace_id), "routine_problem")
+    run_mail(schedule, "unchanged", "success", "unchanged", "success", "misfire", "misfire")
+    assert len(rows()) == 3 and delivery.drain_activity_deliveries()["accepted"] == 3
+
+
+@pytest.mark.parametrize(("ended", "mailed"), [("unchanged", 1), ("partial", 0)])
+def test_a_streak_sends_one_email_when_the_choice_is_turned_on_during_a_run(enabled, ended, mailed):
+    schedule = make_schedule(db.session)
+    queued = accepted(db.session, schedule, 0)
+    enroll(db.session.get(Workspace, schedule.workspace_id), "routine_problem",
+           at=queued.started_at + timedelta(minutes=1))
+    # The worker takes the run later and rewrites its start. One that stops partway is news when it ends.
+    queued.admitted_at, queued.started_at = queued.started_at, queued.started_at + timedelta(minutes=2)
+    finish(db.session, queued, ended)
+    settle()
+    runs = [queued, *run_mail(schedule, "unchanged", "unchanged")]
+    assert mailed_runs() == [runs[mailed].id]
+
+
+@pytest.mark.parametrize(("reason", "changed", "mailed"), [
+    ("schedule_disabled", True, False), ("configuration_changed", True, False), ("configuration_changed", False, True),
+])
+def test_a_queued_run_that_its_owner_stopped_by_pausing_or_changing_the_routine_is_no_problem(
+    enabled, reason, changed, mailed,
+):
+    schedule = make_schedule(db.session)
+    enroll(db.session.get(Workspace, schedule.workspace_id), "routine_problem")
+    run = accepted(db.session, schedule, 0)
+    if changed:
+        schedule.definition_changed_at = run.started_at + timedelta(seconds=1)
+    finish(db.session, run, "unchanged", reason=reason)
+    settle()
+    assert mailed_runs() == ([run.id] if mailed else [])
+
+
+def test_the_problem_choice_covers_reviews_repeated_skips_and_a_paused_connection(enabled):
+    schedule = make_schedule(db.session)
+    owner = db.session.get(Workspace, schedule.workspace_id)
+    enroll(owner, "routine_problem")
+    runs = run_mail(schedule, "unchanged", "unverified")
+    assert mailed_runs() == [run.id for run in runs]
+
+    other = make_schedule(db.session, "second")
+    enroll(db.session.get(Workspace, other.workspace_id), "routine_problem")
+    skip(db.session, other, 0)
+    settle()
+    assert len(rows()) == 2
+    second_busy = skip(db.session, other, 1)
+    settle()
+    assert (len(rows()), rows()[-1].activity_type, mailed_runs()[-1]) == (3, "routine_busy", second_busy.id)
+    skip(db.session, other, 2)
+    settle()
+    assert len(rows()) == 3
+
+    record_break(db.session, owner.spotify_connection, BrokenReason.APP_REJECTED, delivery.utcnow())
+    settle()
+    assert [row.activity_type for row in rows()] == [
+        "schedule_run", "routine_unverified", "routine_busy", "connection_paused",
+    ]
+    assert delivery.drain_activity_deliveries()["accepted"] == 4
+
+
+def test_one_run_sends_one_mail_when_both_choices_are_on(enabled):
+    schedule = make_schedule(db.session)
+    owner = db.session.get(Workspace, schedule.workspace_id)
+    enroll(owner, "schedule_run")
+    enroll(owner, "routine_problem")
+    runs = run_mail(schedule, "success", "unchanged", "success", "unchanged", "unchanged", "unchanged")
+    # The fifth run opens an incident and the sixth repeats it.
+    assert mailed_runs() == [run.id for run in runs[:4]]
