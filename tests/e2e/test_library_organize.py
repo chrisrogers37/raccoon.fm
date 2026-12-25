@@ -194,10 +194,18 @@ def test_a_playlist_remembers_its_own_method_until_it_returns_to_the_default(ope
     expect(spacing).to_have_value("4")
     _open_review(page, row.get_by_role("button", name=re.compile("^Shuffle now")))
     expect(_panel(page).get_by_role("region", name="Fresh action review")).to_contain_text("Artist Spacing")
+    # The panel returns the focus with the next frame. Here that frame comes after the keyboard has moved on.
+    page.evaluate("""() => {
+        const frame = window.requestAnimationFrame, late = [];
+        window.requestAnimationFrame = run => late.push(run);
+        window.drawNow = () => { window.requestAnimationFrame = frame; late.forEach(run => run(0)); };
+    }""")
     page.keyboard.press("Escape")
     expect(_panel(page)).to_have_count(0)
 
     press("Use my default")
+    expect(method).to_be_focused()
+    page.evaluate("drawNow()")
     expect(method).to_be_focused()
     expect(method).to_have_value("")
     expect(page.get_by_text("Saved shuffle:")).to_have_count(0)
