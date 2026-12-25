@@ -413,8 +413,11 @@ def workshop_context(playlist_id, api=None, workspace=None):
     tracks = data.pop("tracks")
     tracks, snapshot_id = _workshop_baseline(api, playlist_id, workspace.spotify_connection.spotify_id, tracks)
     pending = pending_source_save(db.session, workspace, playlist_id, [row["uri"] for row in tracks])
+    method = PlaylistPreferenceService.get_shuffle_methods(workspace.id).get(playlist_id)
     return json_success(
         "Workshop loaded.", playlist=data, tracks=tracks, algorithms=ShuffleService.list_algorithms(),
+        shuffle_defaults=UserSettingsService.get_default_shuffle_settings(workspace.id),
+        **({"shuffle_method": method} if method else {}),
         **({"snapshot_id": snapshot_id} if snapshot_id else {}),
         upstream_sources=sources,
         **({"pending_source_save": pending} if pending else {}),

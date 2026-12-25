@@ -34,6 +34,13 @@
             "$ref": "#/definitions/Algorithm"
           }
         },
+        "shuffle_method": {
+          "$ref": "#/definitions/ShuffleDefaults",
+          "description": "The playlist's own method. Absent while it starts from the default."
+        },
+        "shuffle_defaults": {
+          "$ref": "#/definitions/ShuffleDefaults"
+        },
         "upstream_sources": {
           "type": "object",
           "additionalProperties": {
@@ -316,6 +323,60 @@
         "default",
         "options"
       ],
+      "additionalProperties": false
+    },
+    "ShuffleDefaults": {
+      "type": "object",
+      "properties": {
+        "algorithm": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "params": {
+          "$ref": "#/definitions/ShuffleParams"
+        }
+      },
+      "required": [
+        "algorithm",
+        "params"
+      ],
+      "additionalProperties": false
+    },
+    "ShuffleParams": {
+      "type": "object",
+      "properties": {
+        "keep_first": {
+          "$ref": "#/definitions/Count"
+        },
+        "section_count": {
+          "$ref": "#/definitions/Count"
+        },
+        "shuffle_percentage": {
+          "type": "number"
+        },
+        "shuffle_location": {
+          "type": "string",
+          "enum": [
+            "front",
+            "back"
+          ]
+        },
+        "min_spacing": {
+          "$ref": "#/definitions/Count"
+        },
+        "jitter": {
+          "$ref": "#/definitions/Count"
+        },
+        "shuffle_within_albums": {
+          "type": "string",
+          "enum": [
+            "no",
+            "yes"
+          ]
+        }
+      },
       "additionalProperties": false
     },
     "UpstreamSource": {

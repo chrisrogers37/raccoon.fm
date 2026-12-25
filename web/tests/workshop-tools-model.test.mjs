@@ -236,6 +236,68 @@ test("all seven algorithms use server defaults and metadata constraints", async 
     undefined,
   );
 });
+test("the tool starts from the playlist's method, then the default, then the first in the list", async () => {
+  const m = await import("../src/pages/workshop/tools/model.ts");
+  const own = { algorithm: "BalancedShuffle", params: { section_count: 6 } };
+  const mine = { algorithm: "ArtistSpacingShuffle", params: { min_spacing: 3 } };
+  const retired = { algorithm: "RetiredShuffle", params: {} };
+  const none = { algorithm: null, params: {} };
+  const start = (shuffle_method, shuffle_defaults) =>
+    m.startingShuffle({ algorithms, shuffle_method, shuffle_defaults });
+  const fromOwn = {
+    selected: "BalancedShuffle",
+    values: { keep_first: "0", section_count: "6" },
+  };
+  const fromDefault = {
+    selected: "ArtistSpacingShuffle",
+    values: { min_spacing: "3" },
+  };
+  const first = { selected: "BasicShuffle", values: { keep_first: "0" } };
+  assert.deepEqual(start(own, mine), fromOwn);
+  assert.deepEqual(start(undefined, mine), fromDefault);
+  assert.deepEqual(start(retired, mine), fromDefault);
+  assert.deepEqual(start(none, none), first);
+  assert.deepEqual(start(undefined, undefined), first);
+  assert.equal(m.startingShuffle({ algorithms: [] }), undefined);
+  const spacing = algorithms.find(
+    (a) => a.class_name === "ArtistSpacingShuffle",
+  );
+  assert.deepEqual(
+    m.startingValues(
+      { algorithms, shuffle_method: own, shuffle_defaults: mine },
+      spacing,
+    ),
+    { min_spacing: "3" },
+  );
+});
+test("the controls read as saved only when they show the playlist's own method", async () => {
+  const { showsSaved } = await import("../src/pages/workshop/tools/model.ts");
+  const own = { algorithm: "BalancedShuffle", params: { section_count: 6 } };
+  const mine = { algorithm: "ArtistSpacingShuffle", params: { min_spacing: 3 } };
+  const context = { algorithms, shuffle_method: own, shuffle_defaults: mine };
+  const values = { keep_first: "0", section_count: "6" };
+  assert.equal(showsSaved(context, "BalancedShuffle", values), true);
+  assert.equal(
+    showsSaved(context, "BalancedShuffle", { ...values, section_count: "06" }),
+    true,
+  );
+  assert.equal(
+    showsSaved(context, "BalancedShuffle", { ...values, keep_first: "1" }),
+    false,
+  );
+  assert.equal(
+    showsSaved(context, "ArtistSpacingShuffle", { min_spacing: "3" }),
+    false,
+  );
+  assert.equal(
+    showsSaved(
+      { algorithms, shuffle_defaults: mine },
+      "ArtistSpacingShuffle",
+      { min_spacing: "3" },
+    ),
+    false,
+  );
+});
 test("lock labels and actions preserve tiers and expiry", async () => {
   const m = await import("../src/pages/workshop/tools/model.ts");
   const now = Date.parse("2026-10-15T12:00:00Z");

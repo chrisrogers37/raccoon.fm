@@ -285,13 +285,16 @@ export function PlaylistRow({
                   variant="secondary"
                   busy={s.preferenceBusy}
                   aria-disabled={preferenceDisabled}
-                  onClick={() =>
+                  onClick={(event) => {
+                    const button = event.currentTarget;
                     void c.forget(row.id).then((done) => {
                       if (!done) return;
                       setErrors({});
-                      select.current?.focus();
-                    })
-                  }
+                      const at = document.activeElement;
+                      if (at === button || at === document.body)
+                        select.current?.focus();
+                    });
+                  }}
                 >
                   Use my default
                   <span className="sh-sr-only"> for {row.name}</span>

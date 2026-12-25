@@ -1,9 +1,15 @@
-import type { Algorithm, WorkshopTrack } from "../../../api/contracts.ts";
+import type {
+  Algorithm,
+  ShuffleDefaults,
+  WorkshopTrack,
+} from "../../../api/contracts.ts";
 import {
   ConflictError,
   isOutcomeUnknown,
   retryDeadline,
 } from "../../../api/errors.ts";
+import { noteShuffleMethod } from "../../library/shuffle-methods.ts";
+import { typedMethod } from "../../library/model.ts";
 import type { WorkshopController } from "../core/controller.ts";
 import { freeze } from "../core/occurrences.ts";
 import type { DeepReadonly, WorkshopState } from "../core/types.ts";
@@ -12,7 +18,6 @@ import type { ToolsClient } from "./client.ts";
 import {
   externalIntent,
   observePinGroups,
-  parameterDefaults,
   parameterErrors,
   pinCompleteDatesRequiredMessage,
   pinSnapshotRequiredMessage,
@@ -20,6 +25,8 @@ import {
   requiresPinSnapshot,
   resolveLocks,
   savedLockSlots,
+  startingShuffle,
+  startingValues,
 } from "./model.ts";
 import type { PinGroupKnowledge } from "./model.ts";
 import type { ExternalResult, Snapshot, TrackLock } from "./types.ts";
@@ -36,6 +43,8 @@ interface ToolsState {
     values: Record<string, string>;
     errors: Record<string, string>;
   };
+  // doubted: what was shown as saved when a later save got no answer.
+  remember: Action & { doubted: ShuffleDefaults | undefined };
   locks: Action & {
     phase: "idle" | "loading" | "ready" | "error" | "installing";
     items: TrackLock[];
@@ -81,6 +90,7 @@ export function createToolsController(
 ) {
   let state: DeepReadonly<ToolsState> = freeze({
     algorithm: { ...action(), selected: "", values: {}, errors: {} },
+    remember: { ...action(), doubted: undefined },
     locks: {
       ...action(),
       phase: "idle",
@@ -316,15 +326,18 @@ export function createToolsController(
     )
       void loadLocks();
   });
+  // Until the user picks a method or changes an option, the controls follow
+  // what is saved.
+  let chosen = false;
   function configure() {
-    if (!state.algorithm.selected) {
-      const first = core.getSnapshot().context?.algorithms[0];
-      if (first)
-        update("algorithm", {
-          selected: first.class_name,
-          values: parameterDefaults(first as Algorithm),
-        });
-    }
+    const context = core.getSnapshot().context;
+    if (!context || chosen) return;
+    const start = startingShuffle(context);
+    const { selected, values } = state.algorithm;
+    if (!start || JSON.stringify(start) === JSON.stringify({ selected, values }))
+      return;
+    algorithmRevision++;
+    update("algorithm", { ...start, errors: {} });
   }
   async function loadLocks() {
     if (lockPending || state.locks.busy || !canRead() || waiting("locks"))
@@ -361,22 +374,27 @@ export function createToolsController(
     if (lockPending) await lockPending;
     else if (state.locks.phase === "idle") await loadLocks();
   }
+  function choose() {
+    chosen = true;
+    update("remember", { error: "", message: "" });
+  }
   function selectAlgorithm(name: string) {
-    const a = core
-      .getSnapshot()
-      .context?.algorithms.find((a) => a.class_name === name);
-    if (!a) return;
+    choose();
+    const context = core.getSnapshot().context;
+    const a = context?.algorithms.find((a) => a.class_name === name);
+    if (!context || !a) return;
     algorithmRevision++;
     core.configurationChanged("settings");
     update("algorithm", {
       selected: name,
-      values: parameterDefaults(a as Algorithm),
+      values: startingValues(context, a as Algorithm),
       errors: {},
       error: "",
       message: "",
     });
   }
   function setParameter(name: string, value: string) {
+    choose();
     algorithmRevision++;
     core.configurationChanged("settings");
     update("algorithm", {
@@ -386,6 +404,58 @@ export function createToolsController(
       message: "",
     });
   }
+  /** Save the playlist's own method; the empty method returns it to the default. */
+  async function saveMethod(method: ShuffleDefaults) {
+    const context = core.getSnapshot().context;
+    if (
+      !context ||
+      state.remember.busy ||
+      waiting("remember") ||
+      !core.accessConfirmed()
+    )
+      return false;
+    const revision = algorithmRevision;
+    const forgets = method.algorithm === null;
+    update("remember", { busy: true, error: "", message: "" });
+    try {
+      if (forgets) await client.forgetShuffle();
+      else await client.rememberShuffle(method);
+      // Controls changed while a method was being saved stay as they are.
+      if (revision === algorithmRevision) chosen = false;
+      noteShuffleMethod(core.api, core.actor, core.playlistId, method);
+      const { name } = context.playlist;
+      update("remember", {
+        message: forgets
+          ? `${name} is back to your default.`
+          : `Saved the shuffle method for ${name}.`,
+      });
+      return true;
+    } catch (e) {
+      error("remember", e);
+      if (isOutcomeUnknown(e))
+        update("remember", {
+          doubted: core.getSnapshot().context?.shuffle_method,
+        });
+      return false;
+    } finally {
+      update("remember", { busy: false });
+    }
+  }
+  async function rememberShuffle() {
+    const a = core
+      .getSnapshot()
+      .context?.algorithms.find(
+        (a) => a.class_name === state.algorithm.selected,
+      );
+    if (!a) return false;
+    const errors = parameterErrors(a as Algorithm, state.algorithm.values);
+    if (Object.keys(errors).length) {
+      update("algorithm", { errors });
+      return false;
+    }
+    return saveMethod(typedMethod(a as Algorithm, state.algorithm.values));
+  }
+  const forgetShuffle = () => saveMethod({ algorithm: null, params: {} });
   async function preview() {
     if (
       state.algorithm.busy ||
@@ -920,6 +990,8 @@ export function createToolsController(
     loadLocks,
     selectAlgorithm,
     setParameter,
+    rememberShuffle,
+    forgetShuffle,
     preview,
     toggleLock,
     unlockAll: () => removeLocks("all"),

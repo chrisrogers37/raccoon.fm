@@ -528,6 +528,9 @@ export interface WorkshopContext extends SuccessEnvelope {
   tracks: WorkshopTrack[];
   snapshot_id?: string;
   algorithms: Algorithm[];
+  /** The playlist's own method. Absent while it starts from the default. */
+  shuffle_method?: ShuffleDefaults;
+  shuffle_defaults?: ShuffleDefaults;
   upstream_sources: { [playlist_id: string]: UpstreamSource[] };
   previous: PlaylistRef | null;
   next: PlaylistRef | null;

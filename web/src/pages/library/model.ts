@@ -25,6 +25,16 @@ const starts = (row: LibraryRow, defaults: ShuffleDefaults) => [
   row.shuffle_method,
   defaults,
 ];
+/** The first of these that names a method in the list. */
+export const startingAlgorithm = <A extends { readonly class_name: string }>(
+  algorithms: readonly A[],
+  candidates: readonly ({ readonly algorithm: string | null } | undefined)[],
+): A | undefined =>
+  candidates
+    .map((start) =>
+      algorithms.find((method) => method.class_name === start?.algorithm),
+    )
+    .find(Boolean);
 function defaultsFor(
   algorithm: Algorithm,
   row: LibraryRow,
@@ -61,11 +71,7 @@ export function createShuffleDraft(
   defaults: ShuffleDefaults,
   revision = 0,
 ): ShuffleDraft {
-  const algorithm = starts(row, defaults)
-    .map((start) =>
-      algorithms.find((method) => method.class_name === start?.algorithm),
-    )
-    .find(Boolean);
+  const algorithm = startingAlgorithm(algorithms, starts(row, defaults));
   return {
     algorithm: algorithm?.class_name ?? "",
     values: algorithm
@@ -224,6 +230,21 @@ export function validateShuffle(
     }),
   );
 }
+/** A method with the options shown, typed as the server stores them. */
+export function typedMethod(
+  algorithm: Algorithm,
+  values: Readonly<Record<string, string>>,
+): { algorithm: string; params: ShuffleParams } {
+  return {
+    algorithm: algorithm.class_name,
+    params: Object.fromEntries(
+      Object.entries(algorithm.parameters).map(([name, info]) => {
+        const value = values[name]!;
+        return [name, info.type === "string" ? value : Number(value)];
+      }),
+    ) as ShuffleParams,
+  };
+}
 /** The method shown, with typed options as the server stores them. */
 export function shuffleMethod(
   draft: ShuffleDraft,
@@ -235,15 +256,7 @@ export function shuffleMethod(
   const method = algorithms.find(
     (value) => value.class_name === draft.algorithm,
   )!;
-  return {
-    algorithm: draft.algorithm,
-    params: Object.fromEntries(
-      Object.entries(method.parameters).map(([name, info]) => {
-        const value = draft.values[draft.algorithm]![name]!;
-        return [name, info.type === "string" ? value : Number(value)];
-      }),
-    ) as ShuffleParams,
-  };
+  return typedMethod(method, draft.values[draft.algorithm] ?? {});
 }
 export function shuffleForm(
   draft: ShuffleDraft,
