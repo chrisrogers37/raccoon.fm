@@ -303,8 +303,13 @@ picture, used through `RaccoonFace`.
   request whose CSRF token was refused, before anything happened. When no answer
   comes, the text is back in the box. A lock keeps two tabs from asking at the same
   time.
+- **Playlists to choose from** stand under the newest answer. A press sends the
+  choice's reference, never the playlist's name. A cover appears only with its link
+  to Spotify beside it.
 - **The conversation lives in the tab** (`sessionStorage`, by person and
   workspace), and goes with "Start over" and with signing out.
+- **Settings** has one switch for it: whether the raccoon can look things up. It
+  is no agent connection and stands apart from those.
 - **What the server says is text**, never markup.
 - Each answer is announced once through the shared Announcer. Escape makes the
   card small and returns the focus to the button.

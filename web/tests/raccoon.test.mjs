@@ -23,10 +23,10 @@ function setup({ storage = memory(), reply, now = () => 1_000, lock } = {}) {
   const conversation = createConversation({
     key: raccoonKey("me", 1), storage, now, ...(lock ? { lock } : {}),
     ask: (messages, signal) => {
-      asked.push(messages.map(({ from, text }) => ({ from, text })));
+      asked.push(messages.map(({ from, text, picked }) => (picked ? { from, picked } : { from, text })));
       if (reply) return Promise.resolve().then(() => reply(messages, asked.length));
       return new Promise((resolve, reject) => {
-        waiting.push({ resolve: (text) => resolve({ status: "answered", text }), reject, signal });
+        waiting.push({ resolve: (text, more) => resolve({ status: "answered", text, ...more }), reject, signal });
       });
     },
   });
@@ -267,7 +267,7 @@ test("a request carries the newest messages that fit, and always the last one", 
 
 test("an answer is taken only in the agreed shape, and only as text", () => {
   const good = { success: true, status: "answered", text: "<b>Hi</b>", choices: null, review: null, later: 1 };
-  assert.deepEqual(parseAnswer(good), { status: "answered", text: "<b>Hi</b>" });
+  assert.deepEqual(parseAnswer(good), { status: "answered", text: "<b>Hi</b>", choices: null });
   for (const bad of [null, {}, { ...good, status: "done" }, { ...good, text: 5 }, { ...good, text: "" }])
     assert.throws(() => parseAnswer(bad));
 });
@@ -328,4 +328,85 @@ test("the raccoon is on the app's own pages, and not on public, legal and setup 
   for (const path of ["/", "/signin", "/invite", "/guide", "/terms", "/privacy", "/setup/3", "/libraryish", "/ops/waitlist",
     "/settings/agent-connections/authorize", "/settings/agent-connections/authorize/"])
     assert.equal(isAppPage(path), false, path);
+});
+
+const spotify = "https://open.spotify.com/playlist/";
+const option = (ref, more = {}) => ({ ref, name: `List ${ref}`, image_url: null, spotify_url: spotify + ref, detail: null, ...more });
+const choices = { kind: "playlist", options: [option("a"), option("b", { detail: "12 songs" })] };
+
+test("a choice is taken only in the agreed shape, and a cover only with its link to Spotify", () => {
+  const answer = { success: true, status: "answered", text: "", choices, review: null };
+  assert.deepEqual(parseAnswer(answer).choices, choices.options);
+  const parsed = (more) => parseAnswer({ ...answer, choices: { kind: "playlist", options: [option("a", more), option("b")] } }).choices[0];
+  assert.deepEqual(parsed({ image_url: "https://i.scdn.co/x" }).image_url, "https://i.scdn.co/x");
+  for (const spotify_url of [undefined, null, "https://example.com/playlist/a", "javascript:alert(1)", "https://open.spotify.com.example.com/"])
+    assert.equal(parsed({ spotify_url, image_url: "https://i.scdn.co/x" }).spotify_url, null);
+  const ten = Array.from({ length: 11 }, (_, n) => option(`${n}`));
+  assert.equal(parseAnswer({ ...answer, choices: { kind: "playlist", options: ten.slice(1) } }).choices.length, 10);
+  for (const options of [ten, [option("a")], [option("a"), option("a")], [option("a"), { ref: "b" }], [option(""), option("b")]])
+    assert.throws(() => parseAnswer({ ...answer, choices: { kind: "playlist", options } }));
+  assert.throws(() => parseAnswer({ ...answer, choices: { ...choices, kind: "song" } }));
+});
+
+async function choosing(options = {}) {
+  const made = setup(options);
+  const sent = say(made.conversation, "Shuffle running");
+  made.waiting[0].resolve("Which one?", { choices: choices.options });
+  await sent;
+  return made;
+}
+
+test("a press on a choice sends its reference and never its name", async () => {
+  const { conversation, asked, waiting } = await choosing();
+  conversation.setDraft("half a thought");
+  const picked = conversation.pick("b");
+  await conversation.pick("a");
+  await conversation.pick("b");
+  assert.deepEqual(asked.slice(1), [[person("Shuffle running"), raccoon("Which one?"), { from: "person", picked: "b" }]]);
+  assert.deepEqual(words(conversation).at(-1), person("List b"));
+  assert.equal(conversation.getSnapshot().draft, "half a thought");
+  waiting[1].resolve("Good.");
+  await picked;
+  // Only the newest answer can be chosen from.
+  await conversation.pick("a");
+  assert.equal(asked.length, 2);
+  assert.equal(JSON.stringify(wireMessages(conversation.getSnapshot().entries, "UTC")).includes("List"), false);
+});
+
+test("after a failed choice the choices are back, and the box keeps its text", async () => {
+  for (const failure of [new NetworkError("POST", new TypeError("offline")), refused(503, "chat_unavailable", "Not now.")]) {
+    const { conversation, asked, waiting, storage } = await choosing();
+    conversation.setDraft("mine");
+    const picked = conversation.pick("a");
+    const reloaded = setup({ storage }).conversation.getSnapshot();
+    assert.match(reloaded.problem.text, /choose again/);
+    waiting[1].reject(failure);
+    await picked;
+    for (const state of [conversation.getSnapshot(), reloaded]) {
+      assert.deepEqual(state.entries.at(-1).choices, choices.options);
+      assert.deepEqual([state.draft, state.thinkingSince], ["mine", null]);
+      assert.doesNotMatch(state.problem.text, /in the box/);
+    }
+    assert.equal(asked.length, 2);
+  }
+});
+
+test("a reference that nobody offered is not sent", async () => {
+  const { conversation, asked } = await choosing();
+  await conversation.pick("c");
+  assert.equal(asked.length, 1);
+});
+
+test("a conversation with choices survives a page load", async () => {
+  const { storage } = await choosing();
+  assert.deepEqual(setup({ storage }).conversation.getSnapshot().entries.at(-1).choices, choices.options);
+});
+
+test("a Workshop page names its playlist in the request, no other page does", async () => {
+  const bodies = [];
+  const api = { request: async (_, init) => (bodies.push(init.json), { status: "completed", data: { success: true, status: "answered", text: "Yes." } }) };
+  for (const path of ["/workshop/37i9dQZ", "/workshop", "/workshop/%E0", "/library", "/playlist/x/setup"])
+    await askRaccoon(api, [person("Hi")], new AbortController().signal, "UTC", path);
+  assert.deepEqual(bodies.map(({ here }) => here), [{ playlist_id: "37i9dQZ" }, undefined, undefined, undefined, undefined]);
+  assert.deepEqual(Object.keys(bodies[1]), ["messages", "time_zone"]);
 });

@@ -101,6 +101,25 @@ test("what the raccoon says is text and never markup", async ({ page }) => {
   await expect(said.locator("img, a")).toHaveCount(0);
 });
 
+test("a playlist is chosen with one press, and its name stays on the page", async ({ page }, testInfo) => {
+  await open(page);
+  await box(page).fill("choose");
+  await box(page).press("Enter");
+  const option = (name: string) => card(page).getByRole("button", { name });
+  await expect(option("Running 42 songs")).toBeVisible();
+  await picture(page, testInfo, "choice");
+  await expect(card(page).getByRole("link", { name: "Open Running on Spotify", exact: true })).toHaveAttribute(
+    "href", "https://open.spotify.com/playlist/fixture",
+  );
+  for (const button of await card(page).locator(".sh-raccoon-choices button").all())
+    expect((await boxOf(button)).height).toBeGreaterThanOrEqual(44);
+  expect(await page.locator(".sh-raccoon-log").evaluate((log) => log.scrollWidth <= log.clientWidth)).toBe(true);
+  await option("Running 42 songs").click();
+  await expect(card(page).getByText("That one has a routine every Friday", { exact: false })).toBeVisible();
+  await expect(card(page).locator(".sh-raccoon-choices")).toHaveCount(0);
+  await expect(card(page).getByRole("listitem").filter({ hasText: "You: " }).last()).toContainText("Running");
+});
+
 test("the button stays clear of the page's last links, the Workshop's bar and open dialogs", async ({ page }, testInfo) => {
   await page.goto("/library?scenario=raccoon");
   await expect(opener(page)).toBeVisible();
@@ -157,4 +176,18 @@ test("without the feature, and signed out, there is no raccoon", async ({ page }
   await page.goto("/library?scenario=signed-out");
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await expect(page.locator(".sh-raccoon")).toHaveCount(0);
+});
+
+test("Settings says whether the raccoon may look things up, and turns it off", async ({ page }) => {
+  await page.goto("/settings?scenario=raccoon");
+  const line = page.getByRole("region", { name: "The raccoon", exact: true });
+  const allowed = line.getByRole("checkbox", { name: "The raccoon can look things up in my account", exact: true });
+  await expect(allowed).toBeChecked();
+  await expect(line).toContainText("It last looked something up on");
+  await allowed.click();
+  await expect(allowed).not.toBeChecked();
+  await expect(line.getByText("Off. The raccoon still talks with you.", { exact: true })).toBeVisible();
+  await page.goto("/settings");
+  await expect(page.getByRole("heading", { name: "Account", exact: true })).toBeVisible();
+  await expect(line).toHaveCount(0);
 });
