@@ -198,7 +198,7 @@ function Summary({ r }: { r: ReviewedAction }) {
               added.length && `${added.length} added`,
               removed.length && `${removed.length} removed`,
               kind === "move"
-                ? "1 song moved"
+                ? `${reordered.length} ${reordered.length === 1 ? "song" : "songs"} moved`
                 : kind === "swap"
                   ? "2 songs swapped"
                   : reordered.length &&
