@@ -7,7 +7,10 @@ operation and timing are shown in.
 """
 
 import re
+from datetime import date
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from apscheduler.triggers.cron.fields import DayOfWeekField
 
 from raccoon.enums import IntervalValue, JobType, ScheduleType
 from raccoon.services.live_review_bindings import fingerprint
@@ -28,7 +31,7 @@ def build_cron(schedule_value: str, schedule_time: str) -> str:
         schedule_time: Time in HH:MM format.
 
     Returns:
-        A 5-field cron expression string.
+        A 5-field cron expression string, with the weekday as a name.
 
     Raises:
         ValueError: If schedule_value is not time-capable.
@@ -39,7 +42,7 @@ def build_cron(schedule_value: str, schedule_time: str) -> str:
     if schedule_value == "every_3d":
         return f"{minutes} {hours} */3 * *"
     if schedule_value == "weekly":
-        return f"{minutes} {hours} * * 0"
+        return f"{minutes} {hours} * * mon"
     raise ValueError(
         f"Cannot build cron for frequency: {schedule_value}"
     )
@@ -69,8 +72,36 @@ _WEEKDAY_FIELD = re.compile(r"[0-6]")
 NAMED_WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 
-def normalize_timing(timing):
-    """Validate typed timing and return the exact fields stored on Schedule."""
+def and_list(names):
+    """Names as a sentence lists them: "a", "a and b", "a, b and c"."""
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def _weekday_numbers(expression):
+    """The weekday field of a cron if it has a number in it, else None."""
+    fields = str(expression).split()
+    return fields[4] if len(fields) == 5 and re.search(r"\d", fields[4]) else None
+
+
+def _weekday_note(expression):
+    """The days that the numbers in a saved weekday field stand for, or None if there are none to name."""
+    numbers = _weekday_numbers(expression)
+    if numbers is None:
+        return None
+    try:
+        field = DayOfWeekField("day_of_week", numbers)
+    except ValueError:  # An older row can have a field that APScheduler refuses, such as 7.
+        return None
+    # 1 January 2001 was a Monday.
+    days = [name for day, name in enumerate(WEEKDAYS) if field.get_next_value(date(2001, 1, 1 + day)) == day]
+    return f"Weekday numbers count from Monday as 0, so {numbers} means {and_list(days)}."
+
+
+def normalize_timing(timing, *, saved=None):
+    """Validate typed timing and return the exact fields stored on Schedule.
+
+    Weekdays are names, except in ``saved``, the routine's present expression.
+    """
     if not isinstance(timing, dict):
         raise ValueError("timing must be an object")
     zone = timing.get("timezone", "UTC")
@@ -103,6 +134,8 @@ def normalize_timing(timing):
         value = timing.get("expression")
         if not isinstance(value, str) or len(value) > 100 or len(value.split()) != 5:
             raise ValueError("expression must be five cron fields")
+        if value != saved and _weekday_numbers(value):
+            raise ValueError("Write weekdays as names, such as mon-fri.")
         schedule_type = ScheduleType.CRON
     else:
         raise ValueError("invalid timing kind")
@@ -199,7 +232,7 @@ def serialize_timing(schedule, *, effective_timezone=None):
         "schedule_value": value,
         "effective_timezone": zone,
         "legacy": legacy,
-        "explanation": (
+        "explanation": _weekday_note(value) or (
             "Legacy timing uses the scheduler timezone; it is unavailable."
             if legacy and zone is None
             else "Calendar day */3 is not a fixed 72-hour interval."

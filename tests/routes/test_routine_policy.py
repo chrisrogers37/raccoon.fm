@@ -131,6 +131,31 @@ def test_a_cron_without_a_date_in_the_next_ten_years_is_refused(accounts, provid
     assert accepted.status_code == 200 and accepted.json["schedule"]["schedule_value"] == "0 9 29 2 *"
 
 
+def test_weekdays_are_names_but_a_saved_number_can_stay(accounts, provider):
+    alice, _ = accounts
+    shuffle = {"job_type": "shuffle", "algorithm_name": "BasicShuffle"}
+
+    def timed(expression, zone="UTC"):
+        return {"timing": {"kind": "advanced", "expression": expression, "timezone": zone}}
+
+    refused, _ = review(alice, "mix0", {**shuffle, **timed("0 9 * * 1-5")})
+    assert refused.status_code == 422 and refused.json["message"] == "Write weekdays as names, such as mon-fri."
+    assert inventory(provider) == (0, 0, 0, 0, 0)
+    created, _ = create(alice, "mix0", definition={**shuffle, **timed("0 9 * * mon-fri")})
+    row = db.session.get(Schedule, created.json["schedule_id"])
+    assert row.schedule_value == "0 9 * * mon-fri"
+    # An older row can have a number. Everything around its expression can still change.
+    row.schedule_value = "0 9 * * 1-5"
+    db.session.commit()
+    for edit in ({"algorithm_params": {"keep_first": 2}}, timed("0 9 * * 1-5", "Europe/Berlin")):
+        kept, _ = create(alice, "mix0", definition=edit, schedule_id=row.id, expected_revision=schedule_revision(row))
+        assert kept.status_code == 200 and kept.json["schedule"]["schedule_value"] == "0 9 * * 1-5"
+    assert row.algorithm_params == {"keep_first": 2} and row.timezone == "Europe/Berlin"
+    refused, _ = review(alice, "mix0", timed("0 10 * * 1-5"),
+                        schedule_id=row.id, expected_revision=schedule_revision(row))
+    assert refused.status_code == 422 and row.schedule_value == "0 9 * * 1-5"
+
+
 def test_presets_still_activate_with_their_original_timing(accounts):
     alice, _ = accounts
     presets = [

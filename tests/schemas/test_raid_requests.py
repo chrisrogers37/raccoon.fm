@@ -229,7 +229,7 @@ class TestBuildCron:
         assert build_cron("every_3d", "09:00") == "00 09 */3 * *"
 
     def test_weekly_cron(self):
-        assert build_cron("weekly", "22:15") == "15 22 * * 0"
+        assert build_cron("weekly", "22:15") == "15 22 * * mon"
 
     def test_unsupported_frequency_raises(self):
         with pytest.raises(ValueError):

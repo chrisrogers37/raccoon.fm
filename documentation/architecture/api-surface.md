@@ -41,6 +41,8 @@ select one distinct minute in each matching hour. Lists, ranges and steps use
 APScheduler's minute-field rules. For example, `0 * * * *` runs hourly and
 `0,5 9 * * mon` is refused because its Monday fires are five minutes apart.
 It must also have a date in the next ten years, so `0 9 30 2 *` is refused.
+Weekdays are names, such as `mon-fri`. A number in that field is refused, because
+APScheduler counts from Monday as 0 and crontab counts from Sunday.
 If a timezone transition puts two advanced slots less than 60 elapsed minutes
 apart, the worker skips the later slot, including during restart recovery.
 Daily and weekly presets retain their original behavior in a repeated local
@@ -55,6 +57,8 @@ date in the next ten years. An enabled routine with valid
 timing continues firing if its owner or target already exceeds a count limit.
 An edit or resume requires compliant timing and projected totals within both
 limits. Correct the cron in an edit and delete excess routines as needed.
+A saved cron with a weekday number keeps its days, and an edit can leave it as it is.
+The routine page and Workshop name those days.
 State-only pause and deletion are available throughout. An exact activation
 replay still returns the original receipt and current row state.
 

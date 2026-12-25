@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import Field, model_validator
+from pydantic import ConfigDict, Field, model_validator
 
 from raccoon.enums import IntervalValue, JobType
 from raccoon.schemas.owner.library import PlaylistRef
@@ -21,6 +21,10 @@ class RoutineStateRequest(RoutineDeleteRequest):
 
 
 class RoutineTiming(PublicModel):
+    model_config = ConfigDict(json_schema_extra={
+        "description": "An advanced expression has five cron fields. Write weekdays as names, such as mon-fri.",
+    })
+
     kind: Literal["interval", "daily", "weekly", "advanced"]
     timezone: Annotated[str, Field(min_length=1, max_length=64)] = "UTC"
     interval: Literal[*IntervalValue] = None
