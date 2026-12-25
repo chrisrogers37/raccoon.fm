@@ -363,18 +363,15 @@ def test_a_group_move_saves_exactly_the_reviewed_copies(listener):
     listener.session.assert_clean()
 
 
-@journey("See in the review which three songs that move is about", known=474)
+@journey("See in the review which three songs that move is about")
 def test_the_review_of_a_group_move_names_the_moved_songs(listener):
     listener.open_long()
     listener.move_group(GROUP, GROUP_TO)
-    summary = listener.review().inner_text()
+    panel = listener.review()
+    expect(panel.get_by_text(f"{len(GROUP)} songs moved", exact=True)).to_be_visible()
+    for place, start in enumerate(GROUP):
+        expect(panel.get_by_text(f"#{start} → #{GROUP_TO + place}")).to_be_visible()
     listener.session.assert_clean()
-    missing = [f"#{start} → #{GROUP_TO + place}" for place, start in enumerate(GROUP)
-               if f"#{start} → #{GROUP_TO + place}" not in summary]
-    # Every song from the destination on shifted along, and today the review counts them all.
-    if len(missing) == len(GROUP) and f"{SONGS - GROUP_TO + 1} tracks changed relative order" in summary:
-        raise KnownFailure(f"the review leaves out {missing}: {summary}")
-    assert not missing, summary
 
 
 @journey("Remove one copy of a repeated song from the end of 555 and save")

@@ -149,6 +149,44 @@ import {
 import { commitSources, occurrences, planMove } from "../src/pages/workshop/core/occurrences.ts";
 import { describeEdits } from "../src/pages/workshop/core/review-diff.ts";
 
+test("review names the songs of a group move, tells copies apart and keeps its words for shuffles", () => {
+  // Every third song, those that move among them, repeats one of the first thirty.
+  const playlist = (size) =>
+    occurrences(Array.from({ length: size }, (_, i) => track(i % 3 === 2 ? (i % 30) + 1 : i + 1)));
+  const places = ({ reordered }) => reordered.map(({ row, from, to }) => [row.key, from, to]);
+  const rows = playlist(555);
+  const keys = [540, 543, 555].map((place) => rows[place - 1].key);
+  assert.ok([539, 542, 554].every((i) => rows[i].uri === rows[i % 30].uri));
+  const group = describeEdits(rows, planMove(rows, keys, 10, {}).rows);
+  assert.equal(group.kind, "move");
+  assert.deepEqual(places(group), [[keys[0], 540, 10], [keys[1], 543, 11], [keys[2], 555, 12]]);
+
+  const added = occurrences([...rows.map((row) => row.track), track(9999)]).at(-1);
+  const mixed = describeEdits(rows, [...planMove(rows, keys, 10, {}).rows.slice(1), added]);
+  assert.deepEqual([mixed.kind, mixed.added.length, mixed.removed.length], ["move", 1, 1]);
+  assert.deepEqual(places(mixed), [[keys[0], 540, 9], [keys[1], 543, 10], [keys[2], 555, 11]]);
+
+  const swapped = [...rows];
+  [swapped[4], swapped[499]] = [rows[499], rows[4]];
+  assert.equal(describeEdits(rows, swapped).kind, "reordered");
+  assert.deepEqual(places(describeEdits(rows, swapped)), [[rows[4].key, 5, 500], [rows[499].key, 500, 5]]);
+
+  // 7 has no factor in common with 555, so each step lands on another row.
+  const shuffled = rows.map((_, i) => rows[(i * 7 + 3) % rows.length]);
+  assert.equal(describeEdits(rows, shuffled).kind, "reordered");
+  assert.equal(describeEdits(rows, shuffled).reordered.length, shuffled.filter((row, i) => row !== rows[i]).length);
+
+  const seven = rows.slice(0, 7);
+  const short = [3, 1, 2, 5, 4, 7, 6].map((place) => seven[place - 1]);
+  assert.deepEqual([describeEdits(seven, short).kind, describeEdits(seven, short).reordered.length], ["reordered", 7]);
+
+  const many = playlist(10_000);
+  const last = many.slice(-40).map((row) => row.key);
+  assert.deepEqual(
+    describeEdits(many, planMove(many, last, 2, {}).rows).reordered.map(({ row }) => row.key),
+    last,
+  );
+});
 test("a twelve-track move places the exact copies at 251–262 in playlist order", () => {
   const rows = Object.freeze(occurrences(
     Array.from({ length: 555 }, (_, index) => track(index === 23 ? 5 : index + 1)),
