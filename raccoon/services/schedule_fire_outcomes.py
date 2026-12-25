@@ -6,9 +6,9 @@ from sqlalchemy import select
 
 from raccoon.models.db import DeferredScheduleFire, JobExecution, Schedule, SpotifyConnection
 from raccoon.models.routine_graph import RoutineGraphRun
-from raccoon.services.execution_result_service import SCHEDULE_SKIP_REASONS
+from raccoon.services.execution_result_service import GRAPH_SKIP_REASONS, SCHEDULE_SKIP_REASONS
 from raccoon.services.routine_graph_activation import GraphError
-from raccoon.services.routine_graph_runtime import check_timer, record_anchor, skip_anchor
+from raccoon.services.routine_graph_runtime import check_timer, record_anchor, record_unopened, skip_anchor
 from raccoon.services.scheduled_admission import (
     GRACE_SECONDS,
     AdmissionResult,
@@ -17,6 +17,7 @@ from raccoon.services.scheduled_admission import (
     history_skip_for,
     ineligible_fire,
     recorded_disposition,
+    skip_entry,
     utc,
 )
 from raccoon.services.starter_policy import STARTER_POLICY_VERSION
@@ -26,8 +27,7 @@ from raccoon.spotify.dispatch_guard import SpotifyDispatchBlocked
 
 
 def _record_skip(storage, schedule, due, result, now, *, had_waiter):
-    # A history row has no queue kind or scheduled_for key. A conflicting command
-    # keeps its own identity, and a later successful admission can still replay.
+    # A conflicting command keeps its own identity, and a later successful admission can still replay.
     # An earlier capacity skip does not account for a later hold or a waiter
     # reaching its deadline. Keep each actual terminal disposition once.
     previous = history_skip_for(due)
@@ -39,15 +39,7 @@ def _record_skip(storage, schedule, due, result, now, *, had_waiter):
     ).limit(1))
     if already_recorded is not None:
         return
-    row = JobExecution(
-        workspace_id=schedule.workspace_id, schedule_id=schedule.id,
-        started_at=due, completed_at=now, status="skipped",
-        error_message=SCHEDULE_SKIP_REASONS[result.code], result_json={
-            "schedule_created_at": utc(schedule.created_at).isoformat(),
-            "schedule_skip_code": result.code, "blocking_operation_id": result.blocking_operation_id,
-            "metadata": {"triggered_by": "scheduler"},
-        },
-    )
+    row = skip_entry(schedule, due, result.code, now, result.blocking_operation_id)
     if schedule.starter_policy_version == STARTER_POLICY_VERSION:
         grant = storage.execute(select(
             SpotifyConnection.id, SpotifyConnection.credential_generation, SpotifyConnection.control_generation,
@@ -111,8 +103,8 @@ def process_scheduled_fire(repository, schedule_id, expected_cadence, scheduled_
             )
         if result.code == "leadership_lost":
             return result
-        # Capacity, expiry and a conflicting fire key can bypass command capture.
-        if result.code in {"outstanding_operation_limit", "misfire", "fire_conflict"}:
+        # Capacity, expiry, a conflicting fire key and a changed graph can end a fire before its command is captured.
+        if result.code in {"outstanding_operation_limit", "misfire", "fire_conflict", *GRAPH_SKIP_REASONS}:
             reason = ineligible_fire(storage, schedule, expected_cadence, due, default_timezone, revalidate_due)
             if reason:
                 result = AdmissionResult("skipped", due, code=reason)
@@ -168,6 +160,7 @@ def process_scheduled_fire(repository, schedule_id, expected_cadence, scheduled_
                 or (schedule.starter_policy_version is not None and due == schedule.starter_first_due_at)
             ):
                 _record_skip(storage, schedule, due, result, utc(clock()), had_waiter=pending is not None)
+                record_unopened(storage, schedule_id, due)
             if pending is not None and pending.cadence == expected_cadence:
                 if result.state == "skipped":
                     skip_anchor(storage, schedule_id, due, result.code)

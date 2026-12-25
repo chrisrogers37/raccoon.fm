@@ -10,14 +10,13 @@ from sqlalchemy import select
 
 from raccoon.models.db import Schedule
 from raccoon.models.routine_graph import RoutineGraph, RoutineGraphMember
+from raccoon.services.execution_result_service import GRAPH_SKIP_REASONS
 from raccoon.services.routine_graph_activation import GraphError, validate_members
 
 REASONS = {
-    "member_removed": "A routine in this graph was deleted.",
-    "member_replaced": "A routine in this graph was replaced.",
-    "member_modified": "A routine in this graph was edited after approval.",
-    "member_ineligible": "A routine in this graph is paused or no longer eligible.",
-    "invalid_graph": "This graph's saved dependencies are no longer valid.",
+    **{code: GRAPH_SKIP_REASONS[code] for code in (
+        "member_removed", "member_replaced", "member_modified", "member_ineligible", "invalid_graph",
+    )},
     "graph_unverified": "This graph could not be checked right now.",
 }
 

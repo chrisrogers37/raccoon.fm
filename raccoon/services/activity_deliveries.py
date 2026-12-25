@@ -16,6 +16,7 @@ from raccoon.models.activity_email import ActivityEmailDelivery as Delivery
 from raccoon.models.activity_feed import RUN_LOG_TYPES, manual_collect_failure, manual_run_completed
 from raccoon.models.activity_feed import WorkspaceFeedEvent as Event
 from raccoon.models.db import JobExecution, Schedule, Workspace, db
+from raccoon.models.routine_graph import RoutineGraph
 from raccoon.models.routine_slot_fact import RoutineSlotFact as Slot
 from raccoon.services.account_closure import lock_account, utcnow
 from raccoon.services.activity_email import eligible_recipient, transport_for_owner
@@ -24,7 +25,9 @@ from raccoon.services.activity_feed import PROBLEM_MAIL, lookup_entry
 from raccoon.services.activity_mail_fence import mail_lock_busy, try_mail_submission
 from raccoon.services.base import begin_sqlite_write
 from raccoon.services.email_delivery import EmailAcceptance, PermanentEmailRefusal, TransientEmailRefusal
+from raccoon.services.execution_result_service import GRAPH_SKIP_REASONS
 from raccoon.services.live_review_bindings import fingerprint
+from raccoon.services.routine_graph_runtime import stops_others
 from raccoon.services.scheduler_service import EXECUTION_TIME
 from raccoon.services.workspace_control import lock_control
 
@@ -34,7 +37,7 @@ RESERVATION = timedelta(seconds=30)
 _PROBLEM_EPISODES = frozenset({"routine_unverified", "connection_paused"})
 _PROBLEM_TYPES = RUN_LOG_TYPES | {"routine_partial", "routine_unchanged_failure", "routine_busy"} | _PROBLEM_EPISODES
 # Why a scheduled run never started: what waits for somebody, and what usually passes by itself. A broken connection
-# has its own mail, and pausing or changing a routine records no skip.
+# has its own mail, and pausing or changing a routine records no skip, unless it stops others that are linked to it.
 _WAITING_SKIPS = ("invalid_schedule", "needs_attention")
 _PASSING_SKIPS = ("busy", "misfire", "fire_conflict", "outstanding_operation_limit")
 # How a queued run ends when its routine was paused or changed before the worker took it.
@@ -97,13 +100,20 @@ def _is_news(storage, event, since):
 
     A run that needs review always does. A run that fails, or cannot start until somebody acts, does unless an email
     has gone out for one of these. A run missed for a reason that passes by itself does the second time in a row,
-    unless an email has gone out for any problem. A good run, also by hand, and a change to the routine start anew.
+    unless an email has gone out for one of either kind. A good run, also by hand, and a change to the routine start
+    anew. A run that waits for the review of an operation does not, once an email has said that the operation needs
+    it, or that another run on the same playlist waits for it.
+    A graph of linked routines that cannot start at all is told of by its first routine, unless an email has gone out
+    for that. A routine that did not start because of another one never is news: the other one is.
     Nothing from before ``since``, when the choice took effect, counts.
     """
     code = JobExecution.result_json["schedule_skip_code"].as_string()
     kind = case(
         (and_(_NEVER_STARTED, code.in_(_PASSING_SKIPS)), "passing"),
         (and_(_NEVER_STARTED, code.in_(_WAITING_SKIPS)), "lasting"),
+        (and_(_NEVER_STARTED, code.in_(tuple(GRAPH_SKIP_REASONS)), select(RoutineGraph.id).where(
+            RoutineGraph.workspace_id == JobExecution.workspace_id, RoutineGraph.anchor_id == JobExecution.schedule_id,
+        ).exists()), "stopped"),
         # A closed Drip gate, a run canceled while queued, and one whose routine was paused or changed while queued.
         (or_(JobExecution.status == "skipped", Slot.outcome == "admitted",
              and_(Slot.reason.in_(_OWNER_STOPS), Schedule.definition_changed_at > EXECUTION_TIME)), null()),
@@ -112,16 +122,30 @@ def _is_news(storage, event, since):
     )
     runs = select(
         JobExecution.schedule_id, JobExecution.state, EXECUTION_TIME.label("at"),
-        Schedule.definition_changed_at.label("changed"), kind.label("kind"),
+        Schedule.definition_changed_at.label("changed"), kind.label("kind"), Slot.blocker,
+        Schedule.target_playlist_id.label("playlist"),
     ).select_from(JobExecution).outerjoin(Slot, Slot.id == JobExecution.id).outerjoin(
         Schedule, Schedule.id == JobExecution.schedule_id,
     ).where(JobExecution.workspace_id == event.workspace_id, or_(JobExecution.kind == "schedule_run", _NEVER_STARTED))
     run = storage.execute(runs.where(JobExecution.id == event.execution_id)).one_or_none()
-    if run is None or run.kind not in ("lasting", "passing"):
+    if run is None or run.kind not in ("lasting", "passing", "stopped"):
         return False
     if run.schedule_id is None or run.state == "needs_attention":
         # A deleted routine leaves no run before this one. One that needs review waits until somebody looks.
         return True
+    # An unconfirmed email may have arrived. One too many is better than none.
+    sent = and_(Delivery.created_at > since, Delivery.state.not_in(("canceled", "refused", "unknown")))
+    # The email of a scheduled run says how it ended, and its entry lists all its playlists. Any other operation is
+    # mailed when it is accepted, if at all, and has no slot. The first run on each playlist that waits tells of it.
+    review = select(Delivery.id).join(Event, and_(
+        Event.workspace_id == Delivery.workspace_id, Event.id == Delivery.event_id,
+    )).join(Slot, Slot.id == Event.execution_id).outerjoin(Schedule, Schedule.id == Slot.schedule_id).where(
+        Delivery.workspace_id == event.workspace_id, Event.id != event.id,
+        or_(Slot.id == run.blocker, and_(Slot.blocker == run.blocker, Schedule.target_playlist_id == run.playlist)),
+        sent,
+    )
+    if run.blocker is not None and storage.scalar(review.limit(1)) is not None:
+        return False
     runs = runs.where(JobExecution.schedule_id == run.schedule_id)
     good = storage.scalar(runs.with_only_columns(EXECUTION_TIME).where(kind == "good", EXECUTION_TIME < run.at)
                           .order_by(EXECUTION_TIME.desc()).limit(1))
@@ -132,18 +156,14 @@ def _is_news(storage, event, since):
     told = problems.join(Event, and_(Event.workspace_id == JobExecution.workspace_id,
                                      Event.execution_id == JobExecution.id)).join(
         Delivery, and_(Delivery.workspace_id == Event.workspace_id, Delivery.event_id == Event.id),
-    ).where(
-        Event.id != event.id, Delivery.created_at > since,
-        # An unconfirmed email may have arrived. One too many is better than none.
-        Delivery.state.not_in(("canceled", "refused", "unknown")),
-    )
+    ).where(Event.id != event.id, sent)
     # One missed time can have several records. An email for one of them is enough.
     before = or_(EXECUTION_TIME == run.at, and_(
-        EXECUTION_TIME < run.at, kind.in_(("lasting",) if run.kind == "lasting" else ("lasting", "passing")),
+        EXECUTION_TIME < run.at, kind.in_(("lasting", "passing") if run.kind == "passing" else (run.kind,)),
     ))
     if storage.execute(told.where(before).limit(1)).first() is not None:
         return False
-    return run.kind == "lasting" or storage.execute(problems.where(
+    return run.kind != "passing" or storage.execute(problems.where(
         EXECUTION_TIME < run.at, EXECUTION_TIME > since, kind.in_(("lasting", "passing")),
     ).limit(1)).first() is not None
 
@@ -185,7 +205,8 @@ def _message(storage, event, key):
     entry = lookup_entry(storage, event.workspace_id, entry_id=root_id, show_spotify=True)
     if entry is None or entry["type"] != event.type or not _routine_mail_allowed(storage, event, entry):
         return None
-    msg = render_activity_message(entry, recipient.address, key)
+    msg = render_activity_message(entry, recipient.address, key, stops_others=bool(entry.get("run")) and stops_others(
+        storage, event.workspace_id, entry["run"]["id"]))
     config = current_app.config
     backend = config.get("EMAIL_TRANSPORT_BACKEND", "disabled")
     sender = (config.get("EMAIL_FROM") or "").strip().lower()

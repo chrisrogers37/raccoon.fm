@@ -11,6 +11,7 @@ from raccoon.models.activity_email import ActivityEmailDelivery as Delivery
 from raccoon.models.activity_feed import WorkspaceFeedEvent as Event
 from raccoon.models.activity_feed import project_source
 from raccoon.models.db import ActivityLog, JobExecution, Workspace, db
+from raccoon.models.routine_graph import RoutineGraph
 from raccoon.services import activity_deliveries as delivery
 from raccoon.services import activity_email as consent
 from raccoon.services.connection_incidents import record_break
@@ -848,9 +849,12 @@ def test_the_problem_choice_reads_a_long_history_alike_on_both_databases(request
     with app.app_context():
         schedule = make_schedule(db.session)
         enroll(db.session.get(Workspace, schedule.workspace_id), "routine_problem")
+        db.session.add(RoutineGraph(workspace_id=schedule.workspace_id, request_key="k", digest="d", plan={"nodes": []},
+                                    anchor_id=schedule.id, accepted_at=MON - DAY))
         runs = run_mail(schedule, "misfire", "busy", "unchanged", "unchanged", ("by hand", "success"), "unchanged",
-                        "review", "late gate", "success", "invalid_schedule", "misfire")
-        assert mailed_runs() == [runs[i].id for i in (1, 2, 5, 6, 9)]
+                        "review", "late gate", "success", "invalid_schedule", "misfire", "member_ineligible",
+                        "member_modified")
+        assert mailed_runs() == [runs[i].id for i in (1, 2, 5, 6, 9, 11)]
 
 
 def test_a_run_that_never_started_is_named_as_skipped_and_only_the_problem_choice_mails_it(enabled):
