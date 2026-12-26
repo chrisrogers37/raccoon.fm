@@ -186,6 +186,7 @@ export function createConversation({
               text: answer.text,
               ...(answer.choices ? { choices: answer.choices } : {}),
               ...(answer.review ? { review: answer.review } : {}),
+              ...(answer.path ? { path: answer.path } : {}),
             }],
             thinkingSince: null,
             unread: !state.open,

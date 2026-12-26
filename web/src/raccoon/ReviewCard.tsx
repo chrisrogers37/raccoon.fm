@@ -4,6 +4,7 @@ import { Link, useLocation } from "react-router";
 import { Artwork } from "../components/Artwork";
 import { Button } from "../components/ui/controls";
 import type { Closed } from "./conversation";
+import { pageName } from "./model";
 import type { Review } from "./model";
 
 const closedWords: Record<Closed, string> = {
@@ -79,16 +80,12 @@ export function ReviewCard({ review, closed, replaced, old, busy, since, off, se
   );
 }
 
-const pageNames = [
-  ["/activity", "Open Activity"], ["/routines", "Open Routines"], ["/workshop", "Open the Workshop"],
-  ["/library", "Open the Library"], ["/inbox", "Open the Inbox"], ["/settings", "Open Settings"],
-] as const;
 type Leave = (samePage: boolean) => void;
 export function PageLink({ path, leave }: { path: string; leave: Leave }) {
   const { pathname, search, hash } = useLocation();
   return (
     <Link className="sh-raccoon-link" to={path} onClick={() => leave(path === pathname + search + hash)}>
-      {pageNames.find(([start]) => path.startsWith(start))?.[1] ?? "Open the page"}
+      {pageName(path)}
     </Link>
   );
 }

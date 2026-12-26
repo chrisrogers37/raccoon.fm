@@ -22,8 +22,8 @@ const boxOf = async (locator: Locator) => (await locator.boundingBox())!;
 
 test("the raccoon answers, and the conversation survives a page load and the way to the next page", async ({ page }, testInfo) => {
   await open(page);
-  await card(page).getByRole("button", { name: "What does Collect do?", exact: true }).click();
-  await expect(box(page)).toHaveValue("What does Collect do?");
+  await card(page).getByRole("button", { name: "Shuffle a playlist every week", exact: true }).click();
+  await expect(box(page)).toHaveValue("Shuffle a playlist every week");
   await expect(card(page).getByRole("listitem").filter({ hasText: "You: " })).toHaveCount(0);
   await box(page).press("Enter");
   await expect(card(page).getByText(/^Thinking/)).toBeVisible();
@@ -216,6 +216,14 @@ test("with a playlist open in the Workshop, the raccoon offers to shuffle it", a
   await card(page).getByRole("button", { name: "Shuffle this one", exact: true }).click();
   await expect(box(page)).toHaveValue("Shuffle this one");
   await expect(card(page).getByRole("listitem").filter({ hasText: "You: " })).toHaveCount(0);
+});
+
+test("an answer can lead to the page where the person does it by hand", async ({ page }) => {
+  await open(page);
+  await say(page, "link");
+  await card(page).getByRole("link", { name: "Create routine", exact: true }).click();
+  await expect(page).toHaveURL(/\/playlist\/target\/routines\/new\?origin=routines$/);
+  await expect(card(page)).toHaveCount(page.viewportSize()!.width < 640 ? 0 : 1);
 });
 
 test("the button stays clear of the page's last links, the Workshop's bar and open dialogs", async ({ page }, testInfo) => {

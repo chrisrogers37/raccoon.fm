@@ -19,6 +19,14 @@ export function ownPath(path: unknown): string | null {
   return url.origin === here && isAppPage(url.pathname) ? url.pathname + url.search + url.hash : null;
 }
 
+const pageNames: [RegExp, string][] = [
+  [/^\/playlist\/[^/]+\/routines\/new\b/u, "Create routine"],
+  [/^\/activity\b/u, "Open Activity"], [/^\/routines\b/u, "Open Routines"], [/^\/workshop\b/u, "Open the Workshop"],
+  [/^\/library\b/u, "Open the Library"], [/^\/inbox\b/u, "Open the Inbox"], [/^\/settings\b/u, "Open Settings"],
+];
+/** What a link to one of the app's pages says. */
+export const pageName = (path: string) => pageNames.find(([start]) => start.test(path))?.[1] ?? "Open the page";
+
 export type Choice = {
   ref: string;
   name: string;
@@ -41,7 +49,14 @@ export type Review = {
 export type Outcome = { status: "started" | "saved" | "cancelled"; text: string; path: string | null };
 /** A pressed choice shows the playlist's name as its text, and only its reference goes to the server. */
 export type Message = { from: "person" | "raccoon"; text: string; picked?: string };
-export type Answer = { status: "answered" | "month_full"; text: string; choices: Choice[] | null; review: Review | null };
+export type Answer = {
+  status: "answered" | "month_full";
+  text: string;
+  choices: Choice[] | null;
+  review: Review | null;
+  /** Where on the site the person can do by hand what the raccoon could not make out. */
+  path: string | null;
+};
 
 const bytes = new TextEncoder();
 const wire = ({ from, text, picked }: Message) => (picked ? { from, picked } : { from, text });
@@ -127,7 +142,7 @@ export function parseAnswer(value: unknown): Answer {
   }
   const review = value.review ? parseReview(value.review) : null;
   if (value.review ? !review || choices : value.text === "" && !choices) throw incomplete();
-  return { status: value.status, text: value.text, choices, review };
+  return { status: value.status, text: value.text, choices, review, path: ownPath(value.path) };
 }
 
 /** The playlist whose Workshop is open, so that "this playlist" has a meaning. */
@@ -136,9 +151,9 @@ function openPlaylist(path: string) {
   return id ? { here: { playlist_id: id } } : {};
 }
 
-/** What an empty conversation offers. Each one works on every account, so none names a playlist or a routine. */
+/** What an empty conversation offers. Each one works on every account, so none names one of its playlists or routines. */
 export const suggestions = (path: string): string[] => [
-  "here" in openPlaylist(path) ? "Shuffle this one" : "What does Collect do?",
+  "here" in openPlaylist(path) ? "Shuffle this one" : "Shuffle a playlist every week",
   "What runs tomorrow?",
   "Did my routines run last night?",
 ];

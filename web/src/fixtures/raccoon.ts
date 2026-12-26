@@ -45,6 +45,12 @@ export function createRaccoonFixtures(scenario: string) {
     if (text === "busy")
       return failure(429, "rate_limited", "That was a lot at once. Try again in 10 seconds.", { "Retry-After": "10" });
     if (text === "off") return failure(404, "not_found", "Not found.");
+    if (text === "link")
+      return json({
+        success: true, status: "answered", choices: null, review: null,
+        text: "I can't make out the day. You can choose it yourself on this page.",
+        path: "/playlist/target/routines/new?origin=routines",
+      });
     if (text === "choose")
       return json({
         success: true, status: "answered", text: "There are three of those. Which one?", review: null,

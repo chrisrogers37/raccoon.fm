@@ -18,7 +18,7 @@ import "../components/raccoon/raccoon.css";
 
 /** What it can do today. It changes with what the server can. */
 const abilities =
-  "I can explain raccoon.fm, look up your routines and runs, and prepare a shuffle, unless you turned that off in Settings. Nothing changes until you press the button.";
+  "I can explain raccoon.fm, look up your routines and runs, and prepare a shuffle or a routine, unless you turned that off in Settings. Nothing changes until you press the button.";
 
 const keyOf = (session: SessionContext) =>
   session.signed_in && session.features?.chat === true ? raccoonKey(session.user.id, session.workspace.id) : null;
