@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { checks, start, open, close, panel } from "./helpers";
 import { workshopContext, workshopTrack } from "../../src/fixtures/workshop";
+import { nextFrame } from "../next-frame";
 checks();
 test("move and shuffle replay the same copies with one preview and no writes", async ({ page }) => {
   const calls = await start(page);
@@ -11,6 +12,7 @@ test("move and shuffle replay the same copies with one preview and no writes", a
   const [first, middle, last] = await order();
   await rows.last().locator("[data-row-actions]").click();
   await button("Move up").press("Enter");
+  await nextFrame(page);
   await button("Close actions").press("Enter");
   const moved = [first, last, middle];
   const shuffled = [...moved].reverse();
