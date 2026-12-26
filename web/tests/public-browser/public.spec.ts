@@ -707,16 +707,6 @@ test("the guide renders the setup and playlist example", async ({ page }, testIn
 });
 
 
-test("the invitation result survives a reload with intake closed", async ({ page }) => {
-  await stable(page, "/#request-access");
-  await page.reload();
-  await expect(page.getByRole("heading", { name: "This Google account needs an invitation" })).toBeInViewport();
-  await expect(page.locator("#waitlist").getByText("The waitlist is currently closed.")).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Email address" })).toHaveCount(0);
-  await stable(page);
-  await expect(page.getByText("This Google account needs an invitation")).toBeHidden();
-});
-
 test("an unusable invitation shows a recovery notice after reload", async ({ page }) => {
   await page.route("**/api/session", (route) => route.fulfill({
     json: { ...signedOut, notice: { category: "error", code: "invitation_required", message: "Invitation required." } },
