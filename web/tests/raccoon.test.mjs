@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createApiClient } from "../src/api/client.ts";
 import { ApiRequestError, NetworkError, ProtocolError, RateLimitError } from "../src/api/errors.ts";
 import { canSettle, createConversation, tooLong } from "../src/raccoon/conversation.ts";
-import { askRaccoon, isAppPage, offered, ownPath, parseAnswer, settleReview, wireMessages } from "../src/raccoon/model.ts";
+import { askRaccoon, isAppPage, offered, ownPath, parseAnswer, settleReview, suggestions, wireMessages } from "../src/raccoon/model.ts";
 import { liftOver } from "../src/raccoon/place.ts";
 import { clearRaccoon, onRaccoonCleared, raccoonKey } from "../src/auth/browser-storage.ts";
 
@@ -417,6 +417,13 @@ test("a Workshop page names its playlist in the request, no other page does", as
     await askRaccoon(api, [person("Hi")], new AbortController().signal, "UTC", path);
   assert.deepEqual(bodies.map(({ here }) => here), [{ playlist_id: "37i9dQZ" }, undefined, undefined, undefined, undefined]);
   assert.deepEqual(Object.keys(bodies[1]), ["messages", "time_zone"]);
+});
+
+test("an empty conversation offers to shuffle the playlist that is open in the Workshop, elsewhere it starts with the site", () => {
+  const runs = ["What runs tomorrow?", "Did my routines run last night?"];
+  for (const path of ["/library", "/workshop", "/workshop/%E0", "/playlist/x/setup"])
+    assert.deepEqual(suggestions(path), ["What does Collect do?", ...runs], path);
+  assert.deepEqual(suggestions("/workshop/37i9dQZ"), ["Shuffle this one", ...runs]);
 });
 
 const review = {

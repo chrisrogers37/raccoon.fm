@@ -136,6 +136,13 @@ function openPlaylist(path: string) {
   return id ? { here: { playlist_id: id } } : {};
 }
 
+/** What an empty conversation offers. Each one works on every account, so none names a playlist or a routine. */
+export const suggestions = (path: string): string[] => [
+  "here" in openPlaylist(path) ? "Shuffle this one" : "What does Collect do?",
+  "What runs tomorrow?",
+  "Did my routines run last night?",
+];
+
 /** One request for one press. It costs money or changes something, so nothing here ever tries again. */
 async function post(api: ApiClient, path: string, json: unknown, signal: AbortSignal): Promise<unknown> {
   // Ends with the conversation or after the patience. AbortSignal.any would do both, but not in Safari before 17.4.

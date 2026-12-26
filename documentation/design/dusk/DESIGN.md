@@ -294,8 +294,10 @@ picture, used through `RaccoonFace`.
 
 - **An empty card** has the greeting, one line about what the raccoon can do today
   and three examples at the bottom, next to the box. The space above is the
-  raccoon's place. On a low screen it goes, and the examples scroll. The line is
-  written for what the server can do, so it changes together with that.
+  raccoon's place. On a low screen it goes, and the examples scroll. The line and
+  the examples are written for what the server can do, so they change together with
+  that. A press on an example only fills the box. With a playlist open in the
+  Workshop, the first one is to shuffle it.
 - **It is never in the way.** The button rises above the Workshop's bar
   (`place.ts`), the page's footer keeps room below its links, and the whole
   raccoon is gone while a dialog is open. On a phone the card uses the part of the
