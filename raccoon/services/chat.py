@@ -29,6 +29,7 @@ READY = "Here it is. Nothing happens before you press the button."
 STARTED = "It's on its way and can take a few minutes. Activity shows how it went."
 CANCELLED = "All right, I left everything as it was."
 PAUSED, RESUMED = "Done, that routine is paused.", "Done, that routine is on again."
+SAVED = "Done, that routine is saved."
 # One question: how often the model may be called for it, and how long all of it may take.
 MAX_CALLS, TURN_SECONDS, LEAST_SECONDS = 6, 60, 5
 GUIDE = """\
@@ -97,9 +98,15 @@ and what doesn't. Another shuffle is no way back.
 - Pausing one routine or resuming it, with prepare_pause and prepare_resume. Pausing all work is in Settings.
 - If they answer "yes" or "do it" by typing, tell them to press the button. If the button is gone, prepare it again.
 - If they correct something about it, prepare it again the new way. That takes the old button away.
+- A new routine that shuffles one playlist, with prepare_routine: every day, Monday to Friday, on one day of the week, \
+every 6 or 12 hours or every 3 days. With prepare_change, another day, time or shuffle for a routine that only shuffles.
+- Give a day and a time only as they said them, else null. "At 7" has no AM or PM, "in the morning" is no time and \
+"tomorrow" is no day for a routine. Never ask for them yourself: call the tool, and the page asks for what is missing.
+- The time is in the time zone of their browser, a changed routine keeps its own, and the page shows it. For another \
+one, for other days (Monday and Thursday), or for routines that do more than shuffle, name the Routines page.
 - One change at a time (one_at_a_time). You can't prepare anything else, and no options of a shuffle.
-- A wish for later or again and again (tonight, every friday, at 7) is a routine, and you can't set one up yet. Say \
-so first, say how to make it on the Routines page, and ask before you prepare a shuffle for now.
+- A wish for one time later (tonight, tomorrow) is no routine, and you can't prepare it. Say so, and offer a shuffle \
+now or a routine.
 - A shuffle from elsewhere on the site is not yours to take back. In the Library, "Restore previous saved version \
 now" is there if the site can do it. The Workshop has "Snapshots".
 - "error" there: playlist_busy means that something is still running on that playlist, workspace_paused that all work \
@@ -108,7 +115,11 @@ Workshop, then "Playlist tools", then "Review playlist hold". cannot_shuffle mea
 here. You don't know why, so don't guess. They can try it in the Library, which says what is in the way. \
 cannot_take_back means that the last thing they started here was no shuffle, that it did not go through, that it is \
 taken back already or that the playlist has changed since. You don't know which. routine_graph_linked means that the \
-routine only runs after the one it is linked to. With cannot_run or cannot_switch, name the Routines page."""
+routine is linked with others. does_more means that it does more than shuffle, no_time_of_day that every 6 hours, 12 \
+hours or 3 days have no time. existing_routine means that the playlist has a routine that shuffles it: ask whether to \
+change that one or to add a second one. cannot_save means that nothing would change or that it can't be saved from \
+here. If there is a "tell" with it, say that in their language. With cannot_run, cannot_switch, does_more or \
+cannot_save, name the Routines page."""
 CANNOT_LOOK = """
 What you can't look up:
 - The person has turned off in Settings that you look into their account. You can still explain the site."""
@@ -224,19 +235,39 @@ def _ask(setup, workspace_id, body, seconds):
     return answer
 
 
+def _since_saved(messages):
+    """What the person typed since a routine was last saved, the newest first, and the raccoon's last words.
+
+    A day and a time from before belong to that routine.
+    """
+    typed, before = [], None
+    for message in reversed(messages):
+        if message.sender == "raccoon":
+            if message.text == SAVED:
+                break
+            before = before or message.text
+        elif message.text:
+            typed.append(message.text)
+    return typed, before
+
+
 def _look(workspace, said):
     """This turn's look-ups, or None once the person has ended them in Settings."""
     if not agent_grants.raccoon_view(db.session, workspace.id)["allowed"]:
         return None
     here, workspace_id = said.here.playlist_id if said.here else None, workspace.id
     wrote = [message.text for message in reversed(said.messages) if message.sender == "person" and message.text]
-    return chat_tools.Look(lambda: access(db.session.get(Workspace, workspace_id)), said.time_zone, here, wrote)
+    typed, before = _since_saved(said.messages)
+    return chat_tools.Look(
+        lambda: access(db.session.get(Workspace, workspace_id)), said.time_zone, here, wrote, typed, before,
+    )
 
 
 def _answer(text, look=None, *, status="answered"):
     return {
         "status": status, "text": text,
         "choices": look.choices if look else None, "review": look.review if look else None,
+        "path": look.path if look else None,
     }
 
 
@@ -260,6 +291,8 @@ def reply(setup, workspace, said, still_there):
             for call in answer.calls:
                 found = look.run(call["name"], call["arguments"], max(0, end - monotonic()))
                 items.append(chat_model.result(call, found))
+            if look.question:
+                return _answer(look.question, look)
         raise chat_model.ModelUnavailable("the turn ran out of time or calls, or the browser has gone")
     except (chat_spend.CapReached, chat_model.ModelUnavailable) as error:
         # What the page can show already is worth more than the words that were to go with it.
@@ -308,6 +341,6 @@ def outcome(receipt):
     if receipt["status"] == "cancelled":
         return {"status": "cancelled", "text": CANCELLED, "path": None}
     if receipt["status"] == "applied":
-        text = RESUMED if receipt["enabled"] else PAUSED
+        text = SAVED if receipt["action"] != "routine.state" else RESUMED if receipt["enabled"] else PAUSED
         return {"status": "saved", "text": text, "path": f"/routines?routine_id={receipt['schedule_id']}"}
     return {"status": "started", "text": STARTED, "path": run_path(receipt["run_ref"])}

@@ -143,7 +143,9 @@ def test_paused_work_and_an_unknown_routine_prepare_nothing(agent, person, scrip
      "Every Sunday at 12:30 PM, Berlin time"),
     ({"kind": "interval", "interval": "every_3d", "timezone": None}, "Every 3 days"),
     ({"kind": "advanced", "expression": "0 7 * * mon-fri", "timezone": "America/New_York"},
-     "Custom timing (0 7 * * mon-fri), New York time"),
+     "Every weekday at 7:00 AM, New York time"),
+    ({"kind": "advanced", "expression": "0 7 1 * *", "timezone": "America/New_York"},
+     "Custom timing (0 7 1 * *), New York time"),
     ({"kind": "advanced", "timezone": None}, "Custom timing (not readable), unknown time"),
 ])
 def test_the_time_is_shown_as_people_say_it(timing, words):
