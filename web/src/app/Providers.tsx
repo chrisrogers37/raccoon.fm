@@ -5,6 +5,7 @@ import { TaskProvider } from "../components/tasks/TaskPanel";
 import { NavigationGuard } from "../navigation/NavigationGuard";
 import { SessionProvider } from "../auth/SessionProvider";
 import type { Services } from "../auth/SessionProvider";
+import { Raccoon } from "../raccoon/Raccoon";
 export function Providers({
   services,
   children,
@@ -18,6 +19,7 @@ export function Providers({
         <ConfirmProvider>
           <NavigationGuard>
             <TaskProvider>{children}</TaskProvider>
+            <Raccoon />
           </NavigationGuard>
         </ConfirmProvider>
       </SessionProvider>

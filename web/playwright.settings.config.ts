@@ -8,7 +8,7 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
 const baseURL = `http://127.0.0.1:${port}`;
 export default defineConfig({
   testDir: "./tests/settings-browser",
-  testMatch: fixtures ? "**/fixture.spec.ts" : "**/settings.spec.ts",
+  testMatch: fixtures ? ["**/fixture.spec.ts", "**/raccoon.spec.ts"] : "**/settings.spec.ts",
   fullyParallel: false,
   workers: 1,
   timeout: 30000,
