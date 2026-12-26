@@ -18,7 +18,7 @@ before(async () => {
   });
   await server.listen();
   origin = server.resolvedUrls.local[0];
-  browser = await chromium.launch({ chromiumSandbox: !process.env.GITHUB_ACTIONS });
+  browser = await chromium.launch({ chromiumSandbox: true, ...(process.env.GITHUB_ACTIONS ? { channel: "chrome" } : {}) });
 });
 
 after(async () => {

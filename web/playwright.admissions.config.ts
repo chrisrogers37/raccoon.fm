@@ -11,7 +11,7 @@ export default defineConfig({
   use: {
     baseURL: "http://127.0.0.1:4197",
     browserName: "chromium",
-    launchOptions: { chromiumSandbox: !process.env.GITHUB_ACTIONS },
+    launchOptions: { chromiumSandbox: true, ...(process.env.GITHUB_ACTIONS ? { channel: "chrome" } : {}) },
     colorScheme: "dark",
     reducedMotion: "reduce",
     trace: "retain-on-failure",
