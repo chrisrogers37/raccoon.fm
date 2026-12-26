@@ -451,7 +451,8 @@ def test_postgres_delete_waits_for_parent_before_removing_retry_or_history(
         return capture_schedule(*args, **kwargs)
 
     def observe_delete(_connection, _cursor, statement, *_):
-        if "schedules" in statement and "FOR UPDATE" in statement:
+        # The start took its own lock on the workspace before it captured. This is the deletion waiting for it.
+        if captured.is_set() and "workspaces" in statement and "FOR NO KEY UPDATE" in statement:
             deleting.set()
 
     def delete():

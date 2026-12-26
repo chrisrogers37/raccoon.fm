@@ -27,7 +27,7 @@ from raccoon.services.operations.commands.routine_capture import (
     CaptureRejected,
     capture_schedule,
 )
-from raccoon.services.routine_draft import InvalidRoutineDraft, routine_definition, trigger_input
+from raccoon.services.routine_draft import NEWEST_FIRST, InvalidRoutineDraft, routine_definition, trigger_input
 from raccoon.services.routine_graph import draft_routine_graph
 from raccoon.services.schedule_utils import NAMED_WEEKDAYS, normalize_timing, schedule_revision, serialize_timing
 from raccoon.services.workspace_control import lock_control, read_control, require_current_grant
@@ -198,13 +198,18 @@ def _frozen(command, steps):
     return frozen, list(command.reserved_targets)
 
 
+def _approval(schedule, frozen, *, enabled=None):
+    """The fingerprint an approval stores for one member, and every start of it is compared with."""
+    return fingerprint({"schedule": schedule_revision(schedule, enabled=enabled), "config": frozen})
+
+
 def _member(storage, workspace_id, schedule, node_id, steps):
     frozen, targets = _captured(storage, workspace_id, schedule, steps)
     return {
         "node_id": node_id,
         "schedule_id": schedule.id,
         "schedule_created_at": schedule.created_at.astimezone(timezone.utc).isoformat(),
-        "revision": fingerprint({"schedule": schedule_revision(schedule), "config": frozen}),
+        "revision": _approval(schedule, frozen),
         "config": frozen,
     }, targets
 
@@ -546,6 +551,47 @@ def validate_members(storage, graph):
     return result
 
 
+def _does(config, steps):
+    """What these steps do with this configuration, in words."""
+    lines = []
+    for step in steps:
+        if step["action"] == "collect":
+            lines += [f"Collect up to {source.raid_count} track{'s' * (source.raid_count != 1)} from "
+                      f"{source.source_name or source.search_query or source.source_playlist_id}"
+                      for source in config.sources]
+        elif step["action"] == "add":
+            lines.append(f"Add up to {step['count']} track{'s' * (step['count'] != 1)} from "
+                         f"{config.link.raid_playlist_name or 'the collection'}")
+        else:
+            lines.append("Put the newest tracks first" if step.get("method") == NEWEST_FIRST
+                         else "Shuffle the playlist")
+    return lines
+
+
+def current_members(storage, graph):
+    """``{node_id: (approval, does)}`` for each member that still exists: what an approval of it as it is now
+    would store, and what it does in words. ``None`` for one that no approval lets run as it is set up.
+
+    A paused member counts as resumed, because an approval is always for a routine that runs.
+    """
+    nodes, found = _plan_nodes(graph.plan), {}
+    for row, schedule in storage.execute(
+        select(RoutineGraphMember, Schedule).join(Schedule, Schedule.id == RoutineGraphMember.schedule_id)
+        .where(RoutineGraphMember.graph_id == graph.id, Schedule.workspace_id == graph.workspace_id)
+        .execution_options(populate_existing=True)
+    ).all():
+        node = nodes[row.node_id]
+        try:
+            _check_definition(schedule, _definition(graph.plan, node))
+            command = capture_schedule(storage, graph.workspace_id, schedule.id, triggered_by="scheduler")
+            frozen, _ = _frozen(command, node["steps"])
+        except (GraphError, *_CAPTURE_ERRORS):
+            found[row.node_id] = None
+            continue
+        found[row.node_id] = (_approval(schedule, frozen, enabled=True), _does(command.config, node["steps"]))
+    return found
+
+
 def capture_member(storage, graph, schedule_id, *, triggered_by="scheduler"):
     """Capture a member's command and prove that exact command is what the graph approved.
 
@@ -575,6 +621,6 @@ def capture_member(storage, graph, schedule_id, *, triggered_by="scheduler"):
     _check_definition(schedule, _definition(plan, node))
     command = capture_schedule(storage, graph.workspace_id, schedule_id, triggered_by=triggered_by)
     frozen, _ = _frozen(command, node["steps"])
-    if fingerprint({"schedule": schedule_revision(schedule), "config": frozen}) != member.revision:
+    if _approval(schedule, frozen) != member.revision:
         raise GraphError("member_modified")
     return command

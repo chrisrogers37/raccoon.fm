@@ -42,7 +42,7 @@ from raccoon.schemas.raid_requests import (
     UnwatchPlaylistRequest,
 )
 from raccoon.schemas.workshop_finalize_requests import FinalizeRaidRequest
-from raccoon.services.api_response import busy_error, error_payload
+from raccoon.services.api_response import busy_error, error_payload, linked_run_error
 from raccoon.services.base import is_commit_failure
 from raccoon.services.live_operation_service import (
     LIVE_ENDPOINT_KINDS,
@@ -80,6 +80,7 @@ from raccoon.services.raid_sync_service import (
 )
 from raccoon.services.routine_policy import RoutinePolicyError
 from raccoon.services.scheduler_service import (
+    LinkedRunUnderWay,
     ScheduleBusyError,
 )
 from raccoon.services.upstream_source_service import (
@@ -448,6 +449,8 @@ def raid_unwatch(playlist_id, api=None, workspace=None):
         )
 
         return json_success("Source removed.")
+    except LinkedRunUnderWay as error:
+        return json_reply(linked_run_error(error))
     except UpstreamSourceNotFoundError:
         return json_error("Source not found.", 404)
     except RaidSyncError as e:

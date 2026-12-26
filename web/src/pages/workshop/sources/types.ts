@@ -67,7 +67,12 @@ export interface RaidStatus {
   sources: UpstreamSource[];
   raid_link: RaidLink | null;
   // The routine that unwatching the only source also deletes.
-  last_source_routine: { id: number; job_type: JobType } | null;
+  last_source_routine: {
+    id: number;
+    job_type: JobType;
+    // What becomes of the routines linked with it. Null without any.
+    others?: "continue" | "changed" | "unusable" | "no_source" | null;
+  } | null;
   source_count: number;
   max_sources: number;
   raid_count_range: CountRange;

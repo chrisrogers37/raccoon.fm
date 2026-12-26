@@ -16,6 +16,10 @@ The write-family output schema describes lifecycle fields. Each domain keeps its
 
 Both web deletion controls require a reviewed schedule version, graph membership and a ten-minute confirmation intent. An old screen may receive HTTP 409. Reload, check the current consequences and confirm again. A replay of an accepted decision can recover the original result.
 
+Deleting one of several linked routines asks for one of two effects. By default the others go on: their links close up over the gap as a new graph revision, with the same time and order, and the last one left becomes an ordinary routine. The other choice deletes all of them. `preview_routine_delete` says the effect in `linked_note`. Closing up waits while a run of these routines is open (HTTP 409 `linked_run_under_way`, or `playlist_busy` for an agent), for 24 hours at most, because the steps left in that run would be lost. Take the workspace lock before any routine row, as every start of a run does. A deletion approves nothing else: a linked routine that was changed since its approval keeps the others stopped, and the review says so. Removing the last source is no such change, so the routines that matched their approval right before get a new one.
+
+"Let them go on" in Routines approves linked routines as they are now, after one was deleted or a source, the collection or a routine changed. Its review lists what each of them does. Its signature covers the current settings of every one of them, and exactly those are stored, so a change between the question and the press is refused with HTTP 409. Agents and the CLI can't approve links.
+
 ## Add an operation
 
 1. Give the operation a strict public request and a minimal response in `raccoon/schemas/owner/`. Keep an omitted field distinct from false, zero and explicit null. Reject client-supplied workspace identities, worker payloads and undeclared options. Use the existing domain service for validation and effects.

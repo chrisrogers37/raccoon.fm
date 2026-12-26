@@ -173,8 +173,8 @@ def stored_definition(schedule):
     return definition
 
 
-def schedule_revision(schedule):
-    """A definition/state token unaffected by execution bookkeeping."""
+def schedule_revision(schedule, *, enabled=None):
+    """A definition/state token unaffected by execution bookkeeping, or as if the routine were ``enabled``."""
     definition = stored_definition(schedule)
     version = getattr(schedule, "starter_policy_version", None)
     if version is not None:
@@ -190,7 +190,7 @@ def schedule_revision(schedule):
         **definition,
         "id": schedule.id,
         "workspace_id": schedule.workspace_id,
-        "is_enabled": schedule.is_enabled,
+        "is_enabled": schedule.is_enabled if enabled is None else enabled,
     })
 
 

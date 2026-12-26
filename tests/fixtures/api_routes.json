@@ -1514,6 +1514,13 @@
     "endpoint": "api.delete_schedule"
   },
   {
+    "path": "/api/schedules/<int:schedule_id>/close-links",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.close_schedule_links"
+  },
+  {
     "path": "/api/schedules/<int:schedule_id>/history",
     "methods": [
       "GET"

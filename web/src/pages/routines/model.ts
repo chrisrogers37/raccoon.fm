@@ -13,7 +13,8 @@ import { ProtocolError } from "../../api/errors.ts";
 import { countRange, digest, id, record } from "../../api/guards.ts";
 import type { CountRange } from "../../api/guards.ts";
 import { isStarterProgressState } from "../activity/model.ts";
-import { deviceTimeZone } from "./timingDisplay.ts";
+import type { useConfirm } from "../../components/tasks/ConfirmDialog.tsx";
+import { deviceTimeZone, timingLine } from "./timingDisplay.ts";
 export const labels: Record<JobType, string> = {
   raid: "Collect",
   shuffle: "Shuffle",
@@ -67,11 +68,77 @@ export function graphTiming(graph: NonNullable<RoutineRow["graph"]>) {
   const upstream = new Intl.ListFormat("en").format(graph.upstream_ids.map((value) => `Routine #${value}`));
   return `Waits for ${upstream} to succeed in the same run.`;
 }
-export function deletionMessage(row: RoutineRow) {
-  const graph = row.graph
-    ? " Removing this graph member stops the remaining routines from running as a graph."
-    : "";
-  return `Delete routine #${row.schedule_id} and its legacy history?${graph} The Spotify playlist, run receipts and snapshots stay available.`;
+const named = (row: RoutineRow) => `${operationLabel(row.definition.job_type)} (#${row.schedule_id})`;
+/** This routine and those linked with it that still exist, in the order in which they run. */
+const linkedRows = (row: RoutineRow, rows: readonly RoutineRow[]) => row.graph
+  ? rows.filter((other) => other.graph?.anchor_id === row.graph!.anchor_id)
+    .sort((a, b) => (a.graph!.position ?? 0) - (b.graph!.position ?? 0) || a.schedule_id - b.schedule_id)
+  : [];
+const listed = (rows: readonly RoutineRow[]) => new Intl.ListFormat("en").format(rows.map(named));
+function pausedNote(rows: readonly RoutineRow[]) {
+  const paused = rows.find((row) => !row.schedule.is_enabled);
+  return !paused ? "" : rows.length === 1 ? " It stays paused."
+    : ` ${named(paused)} is paused, so none of them runs until you resume it.`;
+}
+function goOn(rows: readonly RoutineRow[]) {
+  const time = timingLine(rows[0]!.timing);
+  return (rows.length === 1
+    ? `${named(rows[0]!)} goes on as an ordinary routine: ${time}.`
+    : `${time}: ${rows.map(named).join(", then ")}.`) + pausedNote(rows);
+}
+/** The first way to delete a linked routine. It approves nothing, so links that are stopped stay so. */
+function keepOthers(others: readonly RoutineRow[], after: NonNullable<RoutineRow["graph"]>["others"]) {
+  const choice = { value: "continue", label: "The others go on without it", confirmLabel: "Delete routine" };
+  if (after !== "changed" && after !== "unusable") return { ...choice, help: goOn(others) };
+  return {
+    ...choice,
+    label: "The others stay, but stopped",
+    help: `${listed(others)} stay stopped, because one of them ${after === "changed"
+      ? "was changed after they were linked. “Let them go on” starts them again afterwards."
+      : "can't run the way it is set up now."}`,
+  };
+}
+export function deletionReview(row: RoutineRow, rows: readonly RoutineRow[]) {
+  const others = linkedRows(row, rows).filter((other) => other.schedule_id !== row.schedule_id),
+    count = others.length + 1;
+  const kept = "The Spotify playlist, run receipts and snapshots stay available.";
+  return {
+    title: `Delete routine #${row.schedule_id}?`,
+    message: others.length
+      ? `${named(row)} is linked with ${listed(others)}. ` +
+        `Its legacy history is deleted too. ${kept}`
+      : `Delete routine #${row.schedule_id} and its legacy history? ${kept}`,
+    confirmLabel: "Delete routine",
+    danger: true,
+    choices: others.length ? [
+      keepOthers(others, row.graph?.others),
+      { value: "delete_all", label: "Delete all of them", confirmLabel: `Delete all ${count} routines`,
+        help: `All ${count} routines and their legacy history are deleted.` },
+    ] : undefined,
+  };
+}
+export type Linked = "continue" | "delete_all";
+/** What the owner confirmed, or null. Only linked routines have a choice. */
+export async function confirmDeletion(
+  { confirm, choose }: Pick<ReturnType<typeof useConfirm>, "confirm" | "choose">,
+  row: RoutineRow, rows: readonly RoutineRow[],
+): Promise<{ linked?: Linked } | null> {
+  const { choices, ...review } = deletionReview(row, rows);
+  if (!choices) return (await confirm(review)) ? {} : null;
+  const linked = await choose({ ...review, choices });
+  return linked === "continue" || linked === "delete_all" ? { linked } : null;
+}
+/** Confirming it approves the linked routines as they are now, so it shows what each of them does. */
+export function repairReview(row: RoutineRow, rows: readonly RoutineRow[]) {
+  const linked = linkedRows(row, rows), target = row.schedule.target_playlist_name ?? "Playlist name unavailable";
+  return {
+    title: "Let them go on?",
+    message: `${linked.length === 1 ? `${named(row)} goes on as an ordinary routine.`
+      : "These routines go on as they are now, one after the other."}${pausedNote(linked)} ${target}, ${
+      timingLine(linked[0]!.timing)}:`,
+    confirmLabel: "Let them go on",
+    routines: linked.map((one) => ({ id: one.schedule_id, name: named(one), does: one.graph?.does ?? [] })),
+  };
 }
 
 export function normalizeRow(value: unknown): RoutineRow {

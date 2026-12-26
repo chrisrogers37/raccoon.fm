@@ -318,11 +318,19 @@ export function describePendingDraft(
   return missing ? `${summary} · ${missing} missing from draft` : summary;
 }
 
+const linkedAfterUnwatch = {
+  continue: "go on without it.",
+  changed: "stay stopped, because one of them was changed after they were linked. " +
+    "“Let them go on” in Routines starts them again.",
+  unusable: "stay stopped, because one of them can't run the way it is set up now.",
+  no_source: "stop, because one of them collects too and has no source left.",
+};
 export function unwatchMessage(source: UpstreamSource, routine: RaidStatus["last_source_routine"]) {
   const name = source.source_name ?? source.search_query ?? source.source_playlist_id;
   return `Unwatch ${name} (#${source.id}). ${
     routine
-      ? `This is the last source. The routine “${labels[routine.job_type]}” (#${routine.id}) will be deleted with it. Existing inbox tracks remain.`
+      ? `This is the last source. The routine “${labels[routine.job_type]}” (#${routine.id}) will be deleted with it. ${
+        routine.others ? `The routines linked with it ${linkedAfterUnwatch[routine.others]} ` : ""}Existing inbox tracks remain.`
       : "Shared routines may change; existing inbox tracks remain."
   }`;
 }

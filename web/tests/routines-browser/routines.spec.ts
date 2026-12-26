@@ -1212,6 +1212,85 @@ test("replacement keeps saved settings while staged unlink hides controls and un
   expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
 });
 
+test("deleting a linked routine lets the others go on, or deletes all of them", async ({ page }) => {
+  let gone: number[] = [], broken = false, refuse = true;
+  const sent: { path: string; body: any }[] = [];
+  const { unexpected } = await setup(page, "/routines", "routines-happy", false, (body) => {
+    const [seed] = body.routines;
+    body.routines = (["raid", "raid_and_drip", "shuffle"] as const).map((job, index) => {
+      const id = 12 + index, row = structuredClone(seed);
+      row.schedule_id = row.schedule.id = id;
+      row.schedule.job_type = row.definition.job_type = job;
+      row.timing.text = "Every day at 4:00 AM";
+      row.timing.effective_timezone = "America/New_York";
+      delete row.starter_progress;
+      row.graph = {
+        role: index || broken ? "linked" : "anchor", anchor_id: 12, upstream_ids: index ? [id - 1] : [], position: index + 1,
+        reason: broken ? "member_removed" : null, reason_label: broken ? "A routine in this graph was deleted." : null,
+        others: "continue",
+        ...(broken ? {
+          close_intent: { version: 1, issued_at: 1, signature: "c".repeat(64) },
+          does: job === "shuffle" ? ["Shuffle the playlist"] : ["Collect up to 5 tracks from src1", "Add up to 3 tracks from New finds"],
+        } : {}),
+      };
+      return row;
+    }).filter((row) => !gone.includes(row.schedule_id));
+  });
+  await page.route(/\/api\/schedules\/\d+(?:\/close-links)?$/u, (route) => {
+    const path = new URL(route.request().url()).pathname, body = route.request().postDataJSON();
+    sent.push({ path, body });
+    if (refuse) {
+      refuse = false;
+      return route.fulfill({ status: 409, json: {
+        success: false, category: "error", error_code: "linked_run_under_way", retryable: true,
+        message: "These routines are running right now. Try again when they are done. You can follow the run in Activity.",
+      } });
+    }
+    const id = Number(path.split("/")[3]);
+    if (path.endsWith("/close-links")) broken = false;
+    else gone = body.linked === "delete_all" ? [12, 13, 14] : [...gone, id];
+    return route.fulfill({ json: { success: true, message: "Done.", schedule_id: id, deleted: true } });
+  });
+  const dialog = page.getByRole("dialog"), others = dialog.getByRole("radio", { name: "The others go on without it" });
+  await card(page, 12).getByRole("button", { name: "Delete routine", exact: true }).click();
+  await expect(others).toBeChecked();
+  await expect(others).toHaveAccessibleDescription(
+    "Every day at 4:00 AM · America/New_York: Collect and add (#13), then Shuffle (#14).");
+  await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+  expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await dialog.getByRole("button", { name: "Delete routine", exact: true }).click();
+  await expect(page.getByRole("link", { name: "Open Activity", exact: true })).toHaveAttribute("href", "/activity");
+  await expect(card(page, 12)).toBeVisible();
+
+  await card(page, 12).getByRole("button", { name: "Delete routine", exact: true }).click();
+  await dialog.getByRole("button", { name: "Delete routine", exact: true }).click();
+  await expect(card(page, 12)).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Open Activity", exact: true })).toHaveCount(0);
+
+  broken = true;
+  await page.getByRole("button", { name: "Reload routines", exact: true }).click();
+  await card(page, 13).getByRole("button", { name: "Let them go on", exact: true }).click();
+  await expect(dialog.getByRole("listitem")).toHaveText([
+    "Collect and add (#13) Collect up to 5 tracks from src1 Add up to 3 tracks from New finds", "Shuffle (#14) Shuffle the playlist",
+  ]);
+  await expect(dialog).toHaveAccessibleDescription(/go on as they are now, one after the other.*Shuffle the playlist$/);
+  expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await dialog.getByRole("button", { name: "Let them go on", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Let them go on", exact: true })).toHaveCount(0);
+
+  await card(page, 14).getByRole("button", { name: "Delete routine", exact: true }).click();
+  // The arrow keys and the label change the choice, and the button says what it does.
+  await others.press("ArrowDown");
+  await expect(dialog.getByRole("radio", { name: "Delete all of them" })).toBeChecked();
+  await dialog.getByRole("button", { name: "Delete all 2 routines", exact: true }).click();
+  await expect(page.locator(".sh-routine-card")).toHaveCount(0);
+  expect(sent.map(({ path, body }) => [path, body.linked])).toEqual([
+    ["/api/schedules/12", "continue"], ["/api/schedules/12", "continue"],
+    ["/api/schedules/13/close-links", undefined], ["/api/schedules/14", "delete_all"],
+  ]);
+  expect(unexpected).toEqual([]);
+});
+
 test("latest and history distinguish attention, failure, a recorded rollback and a skipped run", async ({ page }) => {
   await setup(page, "/routines", "routines-happy", false, ({ routines: [, row] }) => {
     row.timing.effective_timezone = "America/Los_Angeles";

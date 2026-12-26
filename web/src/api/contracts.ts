@@ -471,13 +471,22 @@ export interface RoutineGraphLink {
   upstream_ids: DatabaseId[];
   reason: string | null;
   reason_label: string | null;
+  /** The place in which the linked routines run, from 1. A deleted one leaves a gap. Older API versions omit it. */
+  position?: Count;
+  /** What becomes of the others if this one is deleted. Older API versions omit it. */
+  others?: 'continue' | 'changed' | 'unusable';
+  /** Only while a deleted or changed routine stops them: the review that approves them as they are now. */
+  close_intent?: ReviewIntent;
+  /** Comes with that review: what this routine does now, step by step. */
+  does?: string[];
 }
+export interface ReviewIntent { version: number; issued_at: number; signature: string }
 export interface RoutineRow {
   schedule_id: DatabaseId;
   schedule: Schedule;
   definition: RoutineDefinition;
   schedule_revision: string;
-  delete_intent?: { version: number; issued_at: number; signature: string };
+  delete_intent?: ReviewIntent;
   timing: RoutineTiming;
   registration: RoutineRegistration;
   graph?: RoutineGraphLink;

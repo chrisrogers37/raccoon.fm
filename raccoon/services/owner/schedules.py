@@ -33,10 +33,23 @@ from raccoon.services.routine_activation_service import (
     stage_state_change,
     validate_resume,
 )
-from raccoon.services.routine_graph_registration import schedule_membership
+from raccoon.services.routine_graph_closing import run_under_way
+from raccoon.services.routine_graph_registration import (
+    CHANGED,
+    CONTINUES,
+    linked_graph,
+    linked_schedules,
+    others_after,
+    schedule_membership,
+)
 from raccoon.services.routine_policy import NEWEST_FIRST_NOTICE, RoutinePolicyError, check_routine_write
 from raccoon.services.schedule_utils import schedule_revision, serialize_timing, stored_definition
-from raccoon.services.scheduler_service import stage_reviewed_delete
+from raccoon.services.scheduler_service import (
+    DELETE_ALL,
+    LINKED_RUN_MESSAGE,
+    ScheduleReviewChanged,
+    stage_linked_delete,
+)
 
 CREATE = "preview_routine_create"
 EDIT = "preview_routine_edit"
@@ -100,6 +113,41 @@ def _plan(context, tool, request, row, connection, dependencies, *, lock=False):
     }
 
 
+def _linked_effect(request, row):
+    """What a deletion does to the routines linked with this one, in words an agent can pass on."""
+    graph = linked_graph(db.session, row)
+    rows, effect = linked_schedules(db.session, graph), "all_deleted"
+    if request.linked_routines == DELETE_ALL:
+        note = f"All {len(rows)} linked routines are deleted, and none of them runs any more."
+    else:
+        rows = [other for other in rows if other.id != row.id]
+        after, effect = others_after(db.session, graph, row), "others_continue"
+        if len(rows) == 1:
+            note = "The other linked routine goes on without it, at the same time, on its own."
+        elif after == CONTINUES:
+            note = f"The other {len(rows)} linked routines go on without it, at the same time and in the same order."
+        else:
+            effect, note = "others_stay_stopped", f"The other {len(rows)} linked routines stay stopped, because " + (
+                "one of them was changed after they were linked. "
+                "Open Routines on the site and choose Let them go on."
+                if after == CHANGED else "one of them can't run the way it is set up now.")
+    return {
+        "graph_effect": effect, "linked_note": note,
+        "linked_routines": [{
+            "routine_ref": make_ref("routine", other.workspace_id, other.id), "schedule_id": other.id,
+            "job_type": other.job_type,
+        } for other in rows],
+    }
+
+
+def _check_linked_run(request, row):
+    """A chain can't close up while it runs. Deleting all of it needs no such wait."""
+    graph = linked_graph(db.session, row)
+    if graph is not None and request.linked_routines != DELETE_ALL and run_under_way(
+            db.session, graph, agent_grants.utcnow()):
+        raise ToolError("playlist_busy", retryable=True, next_action=LINKED_RUN_MESSAGE)
+
+
 def _summary(tool, request, row, graph):
     role = ("anchor" if row.id == graph[2] else "linked") if graph else None
     summary = {
@@ -111,7 +159,7 @@ def _summary(tool, request, row, graph):
         return {
             **summary, "action": "routine.delete", "removes_legacy_history": True,
             "retains_run_receipts": True, "retains_snapshots": True, "deletes_playlist": False,
-            "graph_effect": "member_removed" if graph else None,
+            "graph_effect": None, **(_linked_effect(request, row) if graph else {}),
         }
     return {
         **summary, "action": "routine.state", "desired_enabled": request.desired_enabled,
@@ -140,6 +188,8 @@ def prepare(context, tool, args):
         targets.require_current_binding(context, workspace, binding, write=True)
     row = _owned(context, request.routine_ref)
     plan = _plan(context, tool, request, row, _connection_binding(owner, binding), dependencies)
+    if tool == DELETE:
+        _check_linked_run(request, row)
     public = _summary(tool, request, row, plan["graph"])
     if tool == STATE and request.desired_enabled == row.is_enabled:
         return None, {**public, "status": "no_changes", "graph_effect": None}
@@ -187,7 +237,11 @@ def apply(context, plan, *, prior_receipt):
             stage_state_change(row, request.desired_enabled, broken_grant)
             db.session.flush()
             return {**receipt, "action": "routine.state", "enabled": row.is_enabled, "revision": schedule_revision(row)}
-        stage_reviewed_delete(row)
+        _check_linked_run(request, row)
+        try:
+            stage_linked_delete(row, linked=request.linked_routines)
+        except ScheduleReviewChanged:
+            raise ToolError("review_changed") from None
         return {**receipt, "action": "routine.delete", "deleted": True}
 
 

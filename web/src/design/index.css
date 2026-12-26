@@ -165,6 +165,25 @@
   .sh-confirm-dialog::backdrop {
     background: var(--sh-scrim);
   }
+  .sh-confirm-choices {
+    display: grid;
+    gap: var(--sh-space-3);
+    margin-top: var(--sh-space-4);
+  }
+  .sh-confirm-choices > div {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    column-gap: var(--sh-space-3);
+    align-items: center;
+  }
+  .sh-confirm-choices label {
+    display: flex;
+    min-height: var(--sh-space-control);
+    align-items: center;
+  }
+  .sh-confirm-choices p {
+    grid-column: 2;
+  }
   .sh-foundation-error {
     max-width: var(--sh-layout-error-panel);
     margin-inline: auto;

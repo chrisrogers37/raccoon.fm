@@ -25,7 +25,7 @@ from raccoon.routes import (
 from raccoon.routes.proof_scope import history_scope_changed, proof_read_scope_changed, proof_read_scope_error
 from raccoon.routes.routine_queue import admit_schedule, remember_review
 from raccoon.services.activity_feed import access_snapshot
-from raccoon.services.api_response import busy_error
+from raccoon.services.api_response import busy_error, linked_run_error
 from raccoon.services.live_executor_context_service import (
     LiveExecutorContextService,
 )
@@ -44,6 +44,9 @@ from raccoon.services.live_review_bindings import (
 )
 from raccoon.services.live_review_context import context_unavailable
 from raccoon.services.scheduler_service import (
+    CONTINUE,
+    DELETE_ALL,
+    LinkedRunUnderWay,
     ScheduleBusyError,
     ScheduleReviewChanged,
     SchedulerService,
@@ -78,6 +81,19 @@ def latest_schedule_results(api=None, workspace=None):
     )
 
 
+def _confirmed(body, *, linked=False):
+    """Whether this is a complete confirmation. Only the review can say if it still fits."""
+    if not isinstance(body, dict):
+        return False
+    if linked and "linked" in body and body["linked"] not in (CONTINUE, DELETE_ALL):
+        return False
+    return (
+        body.keys() - ({"linked"} if linked else set()) == {"expected_revision", "intent", "confirmed"}
+        and body["confirmed"] is True and isinstance(body["expected_revision"], str)
+        and DIGEST.fullmatch(body["expected_revision"]) is not None and isinstance(body["intent"], dict)
+    )
+
+
 @api_bp.route(
     "/schedules/<int:schedule_id>", methods=["DELETE"]
 )
@@ -94,18 +110,40 @@ def delete_schedule(
         "The review may have expired, or the routine or its graph may have changed. "
         "Refresh the page, review the routine and confirm deletion again."
     )
-    if (not isinstance(body, dict) or body.keys() != {"expected_revision", "intent", "confirmed"}
-            or body["confirmed"] is not True or not isinstance(body["expected_revision"], str)
-            or not DIGEST.fullmatch(body["expected_revision"]) or not isinstance(body["intent"], dict)):
+    if not _confirmed(body, linked=True):
         return json_error_response(changed, 409, error_code="review_changed")
     try:
         SchedulerService.delete_schedule(schedule_id, workspace.id, review=body)
     except ScheduleReviewChanged:
         return json_error_response(changed, 409, error_code="review_changed")
+    except LinkedRunUnderWay as error:
+        return json_reply(linked_run_error(error))
     except ScheduleBusyError as error:
         return json_reply(busy_error(str(error)))
 
     return json_success("Schedule deleted successfully.", schedule_id=schedule_id, deleted=True)
+
+
+@api_bp.route("/schedules/<int:schedule_id>/close-links", methods=["POST"])
+@no_store
+@require_auth_and_db
+def close_schedule_links(schedule_id, api=None, workspace=None):
+    """Approve linked routines as they are now, after one was deleted or changed, so that they go on."""
+    if proof_read_scope_changed(workspace):
+        return proof_read_scope_error()
+    body = request.get_json(silent=True)
+    try:
+        if not _confirmed(body):
+            raise ScheduleReviewChanged()
+        SchedulerService.close_links(schedule_id, workspace.id, body)
+    except ScheduleReviewChanged:
+        return json_error_response(
+            "The linked routines may have changed. Reload routines and try again.", 409, error_code="review_changed")
+    except LinkedRunUnderWay as error:
+        return json_reply(linked_run_error(error))
+    except ScheduleBusyError as error:
+        return json_reply(busy_error(str(error)))
+    return json_success("The linked routines go on.", schedule_id=schedule_id)
 
 
 def _run_result_response(result, *, message=None):

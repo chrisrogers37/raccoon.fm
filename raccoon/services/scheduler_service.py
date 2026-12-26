@@ -7,6 +7,7 @@ configurations. The worker admits due runs into the durable operation queue.
 
 import logging
 from contextlib import ExitStack, contextmanager
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import and_, func, or_, select
@@ -14,6 +15,7 @@ from sqlalchemy import and_, func, or_, select
 from raccoon.enums import ActivityType, ScheduleType
 from raccoon.models.activity_feed import WorkspaceFeedEvent, delete_feed_sources
 from raccoon.models.db import ActivityLog, DeferredScheduleFire, JobExecution, PlaylistSnapshot, Schedule, db
+from raccoon.models.routine_graph import RoutineGraphMember
 from raccoon.models.routine_slot_fact import RoutineSlotFact
 from raccoon.services import signed_digest
 from raccoon.services.activity_log_service import ActivityLogService
@@ -34,6 +36,12 @@ logger = logging.getLogger(__name__)
 LOCK_WAIT_S = 2.0
 DELETE_PURPOSE = "shuffify.routine.delete.v1"
 DELETE_AGE_S = 10 * 60
+CLOSE_PURPOSE = "raccoon.routine.links.close.v1"
+# What a deletion does to the routines linked with the deleted one.
+CONTINUE, DELETE_ALL = "continue", "delete_all"
+LINKED_RUN_MESSAGE = (
+    "These routines are running right now. Try again when they are done. You can follow the run in Activity."
+)
 
 
 # Claims rewrite started_at. Use the original admission instant for queued runs
@@ -88,6 +96,13 @@ class ScheduleBusyError(ScheduleError):
     pass
 
 
+class LinkedRunUnderWay(ScheduleBusyError):
+    """The linked routines have an open run whose remaining steps this change would drop."""
+
+    def __init__(self):
+        super().__init__(LINKED_RUN_MESSAGE)
+
+
 @contextmanager
 def _locked_exact_schedule(schedule_id, workspace_id, *, destination=None, execution=False):
     """Re-read an owned row under its target lock before a legacy mutation.
@@ -128,6 +143,24 @@ def deletion_facts(schedule, membership):
     }
 
 
+def closing_facts(facts, approves):
+    """Bind the repair to what every linked routine does now, because confirming it approves exactly that."""
+    return {**facts, "approves": sorted([node, approval] for node, approval in approves.items())}
+
+
+def _check_review(schedule, purpose, review, *, approves=None):
+    """The owner confirmed this routine, as it is now, together with the routines linked with it now."""
+    from raccoon.services.routine_graph_registration import schedule_membership
+
+    db.session.refresh(schedule, with_for_update=True)
+    facts = deletion_facts(schedule, schedule_membership(db.session, schedule, lock=True))
+    if approves is not None:
+        facts = closing_facts(facts, approves)
+    if (facts["expected_revision"] != review["expected_revision"] or signed_digest.verify(
+            purpose, facts, review["intent"], max_age_s=DELETE_AGE_S)):
+        raise ScheduleReviewChanged()
+
+
 def stage_reviewed_delete(schedule, *, receipt=None):
     """Both owner paths record the deletion in the same transaction as the effect."""
     stage_delete(schedule)
@@ -138,6 +171,35 @@ def stage_reviewed_delete(schedule, *, receipt=None):
         workspace_id=schedule.workspace_id, activity_type=ActivityType.SCHEDULE_DELETE,
         description=f"Deleted schedule {schedule.id}", metadata=metadata, commit=False,
     )
+
+
+def stage_linked_delete(schedule, *, linked=CONTINUE, receipt=None, reviewed=True, renew=()):
+    """Delete a routine, and let the ones linked with it go on or delete them too. Returns the deleted IDs.
+
+    The caller has the workspace lock, taken before any routine's row as every start of a run does it. ``renew``
+    names the nodes that matched their approval until this same transaction removed a source of all of them.
+    """
+    from raccoon.services.routine_graph_closing import approvals, close_over, run_under_way
+    from raccoon.services.routine_graph_registration import linked_graph, linked_schedules
+
+    graph, now = linked_graph(db.session, schedule), datetime.now(timezone.utc)
+    rows = [schedule]
+    if graph is not None and linked == DELETE_ALL:
+        rows = linked_schedules(db.session, graph)
+        if {row.target_playlist_id for row in rows} != {schedule.target_playlist_id}:
+            raise ScheduleReviewChanged()  # only this playlist is locked, and all links are made on one
+    elif graph is not None and run_under_way(db.session, graph, now):
+        raise LinkedRunUnderWay()
+    deleted = [row.id for row in rows]
+    for row in rows:
+        if reviewed:
+            stage_reviewed_delete(row, receipt=receipt if row is schedule else None)
+        else:
+            stage_delete(row)
+    if graph is not None and linked != DELETE_ALL:
+        db.session.flush()
+        close_over(db.session, graph, now, approvals(db.session, graph, renew) if renew else None)
+    return deleted
 
 
 def stage_delete(schedule):
@@ -155,6 +217,7 @@ def stage_delete(schedule):
     if db.session.get_bind().dialect.name == "sqlite":
         # SQLite dev databases can have foreign keys disabled; a bulk
         # delete also bypasses ORM callbacks. Expire both links and history.
+        RoutineGraphMember.query.filter_by(schedule_id=schedule_id).delete(synchronize_session=False)
         RoutineSlotFact.query.filter(
             RoutineSlotFact.workspace_id == workspace_id, RoutineSlotFact.id.in_(execution_ids),
         ).delete(synchronize_session=False)
@@ -327,7 +390,7 @@ class SchedulerService:
 
     @staticmethod
     def delete_schedule(
-        schedule_id: int, workspace_id: int, *, review=None
+        schedule_id: int, workspace_id: int, *, review=None, renew=()
     ) -> None:
         """
         Delete a schedule and legacy history, retaining durable receipts and snapshots.
@@ -337,7 +400,7 @@ class SchedulerService:
             ScheduleError: If deletion fails.
         """
         if review is None:
-            return SchedulerService._delete_once(schedule_id, workspace_id, review=None, receipt=None)
+            return SchedulerService._delete_once(schedule_id, workspace_id, review=None, receipt=None, renew=renew)
         try:
             receipt = fingerprint({"schedule_id": schedule_id, **review})
         except (TypeError, ValueError):
@@ -349,7 +412,8 @@ class SchedulerService:
         if db.session.scalar(recorded) is not None:
             return
         try:
-            SchedulerService._delete_once(schedule_id, workspace_id, review=review, receipt=receipt)
+            SchedulerService._delete_once(
+                schedule_id, workspace_id, review=review, receipt=receipt, linked=review.get("linked", CONTINUE))
         except (ScheduleNotFoundError, ScheduleReviewChanged, ScheduleBusyError):
             # An identical confirmation may have committed while this request waited for its
             # target lock. Recover only that exact workspace receipt, never infer it from absence.
@@ -357,25 +421,21 @@ class SchedulerService:
                 raise
 
     @staticmethod
-    def _delete_once(schedule_id, workspace_id, *, review, receipt):
+    def _delete_once(schedule_id, workspace_id, *, review, receipt, linked=CONTINUE, renew=()):
         with _locked_exact_schedule(schedule_id, workspace_id, execution=True) as schedule:
+            lock_control(db.session, workspace_id)
             if review is not None:
-                from raccoon.services.routine_graph_registration import schedule_membership
-
-                db.session.refresh(schedule, with_for_update=True)
-                facts = deletion_facts(schedule, schedule_membership(db.session, schedule, lock=True))
-                if (facts["expected_revision"] != review["expected_revision"] or signed_digest.verify(
-                        DELETE_PURPOSE, facts, review["intent"], max_age_s=DELETE_AGE_S)):
-                    raise ScheduleReviewChanged()
+                _check_review(schedule, DELETE_PURPOSE, review)
             try:
-                if review is None:
-                    # Internal maintenance (e.g. removing a raid link) has no browser confirmation.
-                    stage_delete(schedule)
-                else:
-                    stage_reviewed_delete(schedule, receipt=receipt)
+                # Internal maintenance (e.g. unwatching the last source) has no browser confirmation.
+                deleted = stage_linked_delete(
+                    schedule, linked=linked, receipt=receipt, reviewed=review is not None, renew=renew)
                 # Bulk UPDATE/DELETE execute immediately, so the transaction guard
                 # must include them as well as the final commit.
                 db.session.commit()
+            except ScheduleError:
+                db.session.rollback()
+                raise
             except Exception as error:
                 db.session.rollback()
                 logger.error(
@@ -389,7 +449,36 @@ class SchedulerService:
             logger.info("Success: delete schedule %s", schedule_id)
             # Remove the worker registration only after the DB delete commits, so a
             # failed delete never orphans a schedule row with no running job.
-            SchedulerService._remove_apscheduler_job(schedule_id)
+            for ident in deleted:
+                SchedulerService._remove_apscheduler_job(ident)
+
+    @staticmethod
+    def close_links(schedule_id, workspace_id, review):
+        """Let linked routines go on that stopped because one was deleted or changed, approved as they are now."""
+        from raccoon.services.routine_graph_closing import approvals, close_over, run_under_way
+        from raccoon.services.routine_graph_registration import linked_graph
+
+        with _locked_exact_schedule(schedule_id, workspace_id) as schedule:
+            try:
+                lock_control(db.session, workspace_id)
+                graph, now = linked_graph(db.session, schedule), datetime.now(timezone.utc)
+                if graph is None:
+                    raise ScheduleReviewChanged()
+                # Read once: what the confirmation is compared with is what gets approved.
+                approved = approvals(db.session, graph)
+                _check_review(schedule, CLOSE_PURPOSE, review, approves=approved)
+                if run_under_way(db.session, graph, now):
+                    raise LinkedRunUnderWay()
+                close_over(db.session, graph, now, approved)
+                ActivityLogService.log(
+                    workspace_id=workspace_id, activity_type=ActivityType.SCHEDULE_UPDATE,
+                    description="Linked routines go on as they are now", metadata={"schedule_id": schedule_id},
+                    commit=False,
+                )
+                db.session.commit()
+            except Exception:
+                db.session.rollback()
+                raise
 
     @staticmethod
     def get_execution_history(

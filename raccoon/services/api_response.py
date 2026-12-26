@@ -29,3 +29,8 @@ def error_payload(message, status_code, *, error_code=None, category="error", **
 def busy_error(message="A routine is using this playlist. Try again.", **extra):
     """Report a playlist lock conflict with a consistent retryable envelope."""
     return error_payload(message, 409, error_code="playlist_busy", retryable=True, **extra), 409
+
+
+def linked_run_error(error):
+    """Report that linked routines can't be changed while they run. Its code lets a page point to the run."""
+    return error_payload(str(error), 409, error_code="linked_run_under_way", retryable=True), 409

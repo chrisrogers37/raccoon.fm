@@ -1,7 +1,7 @@
 import type { Graph, GraphGet, GraphHistory, GraphPage, Routine, RoutineGet } from "../../api/owner.ts";
 import type { ApiClient, ApiResult } from "../../api/client.ts";
 import { spotifyGrantHeaders } from "../../api/client.ts";
-import type { JsonRecord, RoutineRow, RoutinesContext } from "../../api/contracts.ts";
+import type { JsonRecord, ReviewIntent, RoutineRow, RoutinesContext } from "../../api/contracts.ts";
 import { ProtocolError } from "../../api/errors.ts";
 import { digest, record } from "../../api/guards.ts";
 import {
@@ -15,6 +15,7 @@ import {
   stateCode,
 } from "./model.ts";
 import type {
+  Linked,
   ActivationReply,
   ReviewRequest,
   RoutineReview,
@@ -22,6 +23,10 @@ import type {
   SetupChange,
   SetupReview,
 } from "./model.ts";
+/** The body that confirms a review of this routine, if the list brought a complete one. */
+const confirmed = (row: RoutineRow, intent: ReviewIntent | undefined) =>
+  digest(row.schedule_revision) && intent?.version === 1 && Number.isSafeInteger(intent.issued_at) &&
+  digest(intent.signature) ? { expected_revision: row.schedule_revision, intent: { ...intent }, confirmed: true } : null;
 export function createRoutineClient(api: ApiClient, grant?: string) {
   async function completed<T>(
     path: string,
@@ -85,21 +90,25 @@ export function createRoutineClient(api: ApiClient, grant?: string) {
           json: { desired_enabled: enabled, expected_revision: revision },
         }),
       ),
-    remove: async (row: RoutineRow) => {
-      const intent = row.delete_intent;
-      if (!digest(row.schedule_revision) || intent?.version !== 1 ||
-          !Number.isSafeInteger(intent.issued_at) || !digest(intent.signature)) {
-        throw new ProtocolError("The review is missing or expired. Reload routines and confirm deletion again.");
-      }
+    remove: async (row: RoutineRow, linked?: Linked) => {
+      const review = confirmed(row, row.delete_intent);
+      if (!review) throw new ProtocolError("The review is missing or expired. Reload routines and confirm deletion again.");
       const receipt = await completed<{ schedule_id: number; deleted: boolean }>(
         `/api/schedules/${row.schedule_id}`, {
           method: "DELETE", headers: spotifyGrantHeaders(grant),
-          json: { expected_revision: row.schedule_revision, intent, confirmed: true },
+          json: { ...review, ...(linked ? { linked } : {}) },
         },
       );
       if (receipt.deleted !== true || receipt.schedule_id !== row.schedule_id) {
         throw new ProtocolError("Deletion could not be confirmed. Reload routines.");
       }
+    },
+    closeLinks: async (row: RoutineRow) => {
+      const review = confirmed(row, row.graph?.close_intent);
+      if (!review) throw new ProtocolError("The review is missing or expired. Reload routines and try again.");
+      await completed(`/api/schedules/${row.schedule_id}/close-links`, {
+        method: "POST", headers: spotifyGrantHeaders(grant), json: review,
+      });
     },
     history: async (id: number, signal?: AbortSignal) =>
       parseHistory(await completed(`/api/schedules/${id}/history`, proofRead(signal))),

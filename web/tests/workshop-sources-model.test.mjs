@@ -39,6 +39,18 @@ test("unwatching names the routine only if the last source takes it along", () =
     unwatchMessage(source, { id: 4, job_type: "raid_and_shuffle" }),
     "Unwatch new instrumental (#6). This is the last source. The routine “Collect and shuffle” (#4) will be deleted with it. Existing inbox tracks remain.",
   );
+  for (const [others, text] of [
+    ["continue", "The routines linked with it go on without it."],
+    ["changed", "The routines linked with it stay stopped, because one of them was changed after they were linked. " +
+      "“Let them go on” in Routines starts them again."],
+    ["unusable", "The routines linked with it stay stopped, because one of them can't run the way it is set up now."],
+    ["no_source", "The routines linked with it stop, because one of them collects too and has no source left."],
+  ])
+    assert.equal(
+      unwatchMessage(source, { id: 4, job_type: "raid_and_shuffle", others }).endsWith(
+        `will be deleted with it. ${text} Existing inbox tracks remain.`),
+      true, others,
+    );
   assert.equal(
     unwatchMessage({ ...source, source_name: "Night discoveries" }, null),
     "Unwatch Night discoveries (#6). Shared routines may change; existing inbox tracks remain.",

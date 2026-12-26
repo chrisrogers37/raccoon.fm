@@ -159,6 +159,17 @@
   .sh-setup-page aside button {
     overflow-wrap: anywhere;
   }
+  .sh-linked-now {
+    display: grid;
+    gap: var(--sh-space-3);
+    margin-top: var(--sh-space-4);
+    padding-inline-start: var(--sh-space-6);
+    list-style: decimal;
+  }
+  .sh-linked-now span {
+    display: block;
+    overflow-wrap: anywhere;
+  }
   @media (max-width: 639px) {
     .sh-routine-filters,
     .sh-routine-create {
