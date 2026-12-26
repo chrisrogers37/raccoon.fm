@@ -38,7 +38,9 @@ _NAMED_PART = re.compile(
 )
 # "7", "7:30", "7.30", "19h30", "19 uhr", "7 pm", "7 p.m." and "7 in the evening"
 _CLOCK = re.compile(
-    r"(?<![\d:.,])(?P<at>\b(?:at|um|à) )?(?P<hour>\d{1,2})(?! (?:new|more|of|percent|minutes?|hours?|days?)\b)"
+    r"(?<![\d:.,])(?P<at>\b(?:at|um|à) )?(?P<hour>\d{1,2})"
+    # "20 new ones" counts something, "19 New York time" doesn't.
+    r"(?! (?:new(?! (?:york|zealand) time\b)|more|of|percent|minutes?|hours?|days?)\b)"
     r"(?:[:.h](?P<minute>[0-5]\d))?"
     rf"(?: ?(?P<half>[ap])\.?m\b| ?(?P<full>uhr|h)\b|(?P<part> in the {_PART}\b| at night\b))?"
     rf"(?![\d:%]){_NOT_A_NAME}"

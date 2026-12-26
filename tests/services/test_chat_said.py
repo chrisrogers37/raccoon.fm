@@ -20,7 +20,7 @@ def typed(*texts):
     ("quarter to one pm", "12:45"), ("ten past seven pm", "19:10"), ("seven forty-five pm", "19:45"),
     ("7 at night", "19:00"), ("every friday at 7 pm mix my running playlist", "19:00"), ("at 12 noon", "12:00"),
     ("noon, please", "12:00"), ("midnight", "00:00"), ("every friday at 7 pm new york time", "19:00"),
-    ("19:00 new york time", "19:00"),
+    ("19:00 new york time", "19:00"), ("every friday at 19 New York time", "19:00"),
 ])
 def test_a_time_that_was_said(text, time):
     assert chat_said.time(time, typed(text))
@@ -36,6 +36,7 @@ def test_a_time_that_was_said(text, time):
     "half past midnight", "quarter to midnight", "keep it at 20 songs and shuffle it every friday",
     "keep it at 20 new ones every friday", "keep it at 10 songs every morning", "at 20% every friday",
     "shuffle my midnight playlist every friday", "shuffle my 3 am playlist every friday", "my 7 pm mix every friday",
+    "keep it at 20 new york songs every friday",
 ])
 def test_a_time_that_was_not_said(text):
     said = typed(text)
