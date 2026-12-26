@@ -86,6 +86,8 @@ class RoutinePage(PublicModel):
     items: list[Routine]
     next_cursor: Cursor | None
     advanced_count: int
+    # Only with a weekday: the listed routines whose timing alone doesn't tell whether they run on it.
+    weekday_unclear: list[int] = None
 
 
 class ScheduledSkip(PublicModel):

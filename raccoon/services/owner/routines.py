@@ -34,7 +34,7 @@ from raccoon.services import agent_read, signed_digest
 from raccoon.services.execution_result_service import operation_available, run_outcome, scheduled_skip
 from raccoon.services.live_review_bindings import fingerprint
 from raccoon.services.owner import history_access
-from raccoon.services.routine_activation_service import schedule_payloads
+from raccoon.services.routine_activation_service import routine_days, schedule_payloads
 from raccoon.services.routine_policy import check_timing
 from raccoon.services.scheduler_service import (
     EXECUTION_ORDER,
@@ -158,7 +158,9 @@ def list_routines(context, arguments):
     query = parse(RoutineList, arguments)
     target = _playlist_filter(context, query)
     control = read_control(db.session, context.workspace_id)
-    rows = [item for payload, item in _rows(context, control)
+    saved = list(_rows(context, control))
+    days = {} if query.weekday is None else routine_days([payload for payload, _ in saved])
+    rows = [item for payload, item in saved
             if (target is None or payload["definition"]["target_playlist_id"] == target)
             and (query.job_type is None or item.job_type == query.job_type)
             and (query.state is None or item.state == query.state)]
@@ -166,10 +168,12 @@ def list_routines(context, arguments):
     after, maximum = _page_bounds(query, key, rows[-1].schedule_id if rows else 0)
     advanced = sum(item.timing.kind == "advanced" for item in rows)
     wanted = [item for item in rows if after < item.schedule_id <= maximum
-              and (query.weekday is None or item.timing.weekday == query.weekday)]
+              and (query.weekday is None or query.weekday in days[item.schedule_id][0])]
     page = wanted[:query.limit]
     more = _next_cursor(key, page[-1].schedule_id, maximum) if len(wanted) > len(page) else None
-    result = RoutinePage(items=page, next_cursor=more, advanced_count=advanced)
+    result = RoutinePage(items=page, next_cursor=more, advanced_count=advanced, **({} if query.weekday is None else {
+        "weekday_unclear": [item.schedule_id for item in page if not days[item.schedule_id][1]],
+    }))
     return result.model_dump(mode="json", exclude_unset=True)
 
 

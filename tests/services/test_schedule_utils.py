@@ -18,6 +18,7 @@ from raccoon.services.schedule_utils import (
     build_cron,
     normalize_timing,
     operation_label,
+    running_days,
     schedule_revision,
     serialize_timing,
     timing_text,
@@ -170,6 +171,42 @@ def test_a_saved_weekday_number_is_explained_as_it_runs(weekday, meaning):
 def test_names_other_numbers_and_unreadable_rows_get_no_weekday_explanation(value):
     timing = saved_timing(value)
     assert timing["expression"] == value and timing["explanation"] is None
+
+
+EVERY_DAY = "mon tue wed thu fri sat sun"
+
+
+@pytest.mark.parametrize("schedule_type, value, days, sure", [
+    ("cron", "0 7 * * *", EVERY_DAY, True),
+    ("cron", "0 7 * * fri", "fri", True),
+    ("cron", "0 7 * * mon-fri", "mon tue wed thu fri", True),
+    ("cron", "0 7 * * 4", "fri", True),
+    ("cron", "0 7 */3 * *", EVERY_DAY, False),
+    ("cron", "0 7 * 12 sat,sun", "sat sun", False),
+    ("cron", "0 7 * * 7", EVERY_DAY, False),
+    ("cron", "0 7 * *", EVERY_DAY, False),
+    ("interval", "every_6h", EVERY_DAY, True),
+    ("interval", "every_12h", EVERY_DAY, True),
+    ("interval", "daily", EVERY_DAY, True),
+    ("interval", "every_3d", EVERY_DAY, False),
+    ("interval", "monthly", EVERY_DAY, False),
+])
+def test_a_timing_says_on_which_weekdays_it_can_run(schedule_type, value, days, sure):
+    from types import SimpleNamespace
+
+    timing = serialize_timing(SimpleNamespace(schedule_type=schedule_type, schedule_value=value, timezone="UTC"))
+    assert running_days(timing) == (days.split(), sure)
+
+
+def test_every_week_runs_on_the_day_of_its_next_run_in_its_own_zone():
+    from types import SimpleNamespace
+
+    timing, unknown = (
+        serialize_timing(SimpleNamespace(schedule_type="interval", schedule_value="weekly", timezone=zone))
+        for zone in ("Asia/Tokyo", None))
+    friday_evening = "2026-12-25T18:00:00+00:00"
+    assert running_days(timing, friday_evening) == (["sat"], True)
+    assert running_days(timing) == running_days(unknown, friday_evening) == (EVERY_DAY.split(), False)
 
 
 def test_typed_weekly_uses_named_day_and_explicit_zone():

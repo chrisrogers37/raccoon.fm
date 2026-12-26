@@ -17,6 +17,8 @@ from raccoon.models.db import JobExecution, db
 from raccoon.services import agent_grants, agent_read, agent_writes
 from raccoon.services.owner.bindings import BINDINGS, manifest
 from raccoon.services.owner.routines import routine_evidence
+from raccoon.services.routine_activation_service import routine_days
+from raccoon.services.schedule_utils import NAMED_WEEKDAYS
 from tests.routes.live_review_helpers import serving
 from tests.routes.test_agent_oauth import ORIGIN
 from tests.routes.test_agent_routine_run import _args, _dispatch, _friday
@@ -26,9 +28,10 @@ from tests.routes.test_mcp_read_tools import call, rpc
 from tests.routes.test_mcp_writes import _token
 from tests.routes.test_spotify_app import postgres_app as postgres_app
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
-from tests.services.test_agent_reorder import STAMPS, X
+from tests.services.test_agent_reorder import PLAYLIST, STAMPS, X
 from tests.services.test_agent_reorder import agent as agent
 from tests.services.test_agent_reorder import queued as queued
+from tests.services.test_routine_graph_activation import accept, graph_args, saved
 from tests.workspaces import session_values
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -469,7 +472,7 @@ def test_friday_selection_is_identical_and_never_picks_a_first_match(agent, brow
     assert page == browser.post("/api/owner/web/v1/routines/list", json=args).json["data"]
     assert page == call(agent.queued.app, token, "list_routines", args)["data"]
     jsonschema.validate(page, agent_read._DATA["list_routines"])
-    assert [entry["schedule_id"] for entry in page["items"]] == [first.id, second.id]
+    assert [entry["schedule_id"] for entry in page["items"]] == [first.id, second.id, advanced.id]
     assert cli("routine", "list", "--weekday", "fri", "--job-type", "shuffle") == page
     other = {"weekday": "fri", "job_type": "raid"}
     empty = cli("routine", "list", "--weekday", "fri", "--job-type", "raid")
@@ -487,6 +490,40 @@ def test_friday_selection_is_identical_and_never_picks_a_first_match(agent, brow
     assert cli("routine", "list", "--limit", "1", "--cursor", cursor)["items"] == [detail]
     assert cli("routine", "list", "--weekday", "mon", "--cursor", cursor, expected=2)["code"] == "invalid_cursor"
     assert call(agent.queued.app, token, "list_routines", {"cursor": cursor})["error"]["code"] == "invalid_cursor"
+
+
+def test_a_weekday_selects_every_routine_that_runs_on_it(agent, browser, cli):
+    token = _token(agent)
+    names = {saved(agent.queued.workspace, PLAYLIST, kind=kind, value=value, enabled=name != "off").id: name
+             for name, kind, value in (
+        ("friday", "cron", "0 18 * * fri"), ("monday", "cron", "0 18 * * mon"), ("every day", "cron", "0 7 * * *"),
+        ("off", "cron", "0 7 * * *"), ("6 hours", "interval", "every_6h"), ("weekdays", "cron", "0 7 * * mon-fri"),
+        ("weekend", "cron", "0 7 * * sat,sun"), ("3 days", "interval", "every_3d"), ("the first", "cron", "0 7 1 * *"),
+    )}
+    fits = {"every day", "off", "6 hours"}
+    for day, runs in (("fri", fits | {"friday", "weekdays"}), ("sat", fits | {"weekend"})):
+        page = cli("routine", "list", "--weekday", day)
+        assert page == browser.post("/api/owner/web/v1/routines/list", json={"weekday": day}).json["data"]
+        assert page == call(agent.queued.app, token, "list_routines", {"weekday": day})["data"]
+        jsonschema.validate(page, agent_read._DATA["list_routines"])
+        unclear = {names[key] for key in page["weekday_unclear"]}
+        assert unclear == {"3 days", "the first"}
+        assert {names[item["schedule_id"]] for item in page["items"]} == runs | unclear
+        assert {names[item["schedule_id"]] for item in page["items"] if not item["enabled"]} == {"off"}
+    assert "weekday_unclear" not in cli("routine", "list")
+
+
+def test_a_linked_routine_runs_on_the_day_of_its_first_one(agent, cli):
+    first, second = (saved(agent.queued.workspace, PLAYLIST, kind="cron", value=f"0 18 * * {day}")
+                     for day in ("fri", "mon"))
+    trigger = {"kind": "weekly", "weekday": "fri", "time": "18:00", "timezone": "UTC"}
+    accept(agent.queued.workspace, {**graph_args((1, [], None), (2, [1], None)), "trigger": trigger},
+           {1: first.id, 2: second.id})
+    db.session.commit()
+    friday, monday = (cli("routine", "list", "--weekday", day)["items"] for day in ("fri", "mon"))
+    assert [item["schedule_id"] for item in friday] == [first.id, second.id] and monday == []
+    alone = {"schedule_id": second.id, "graph": {"role": "linked", "anchor_id": first.id}}
+    assert routine_days([alone]) == {second.id: (list(NAMED_WEEKDAYS), False)}
 
 
 @pytest.mark.parametrize("tool,path,args", [
