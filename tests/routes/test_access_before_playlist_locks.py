@@ -113,6 +113,7 @@ STALE = (409, "stale_pin_baseline", "This playlist changed. Reload from Spotify 
 ANSWERS = {
     ("setup_save", "gone"): (404, "playlist_not_found", "That playlist doesn't exist or was deleted."),
     ("setup_save", "not_yours"): (403, "access_denied", "You can only set up your own or collaborative playlists."),
+    ("setup_save", "not_an_editor"): (403, "access_denied", "You can only set up your own or collaborative playlists."),
     ("activation", "gone"): (404, "playlist_not_found", "That playlist doesn't exist or was deleted."),
     ("activation", "not_yours"): (403, "access_denied", "You can only set up routines on playlists you can edit."),
     ("current_state", "not_an_editor"): (403, "forbidden", "Spotify refused access to this playlist."),
@@ -145,6 +146,30 @@ def test_an_editor_is_checked_again_under_the_locks(auth_client, name):
         response = send()
     assert response.status_code == 200, response.json
     assert locks.free[0] is True and locks.free[-1] is False
+
+
+@pytest.mark.parametrize("still_editor", [True, False])
+def test_shared_setup_rechecks_editor_access_under_the_locks(auth_client, still_editor):
+    api, send = setup_save(auth_client)
+    target = api.playlists[TARGET]
+    target.update(owner="someone", collaborative=True, collaborators=(api.owner,))
+    read = api.get_playlist_items_raw
+    checks = []
+
+    def check(*args, **kwargs):
+        checks.append(locks.free[-1])
+        result = read(*args, **kwargs)
+        if not still_editor:
+            target["collaborators"] = ()
+        return result
+
+    api.get_playlist_items_raw = check
+    locks = WatchedLocks(api)
+    with patch("raccoon.routes.require_auth", return_value=api):
+        response = send()
+    assert checks == [True, False]
+    assert response.status_code == (200 if still_editor else 403), response.json
+    assert UpstreamSource.query.count() == (1 if still_editor else 0)
 
 
 def test_a_pin_that_needs_no_spotify_read_makes_none(auth_client):

@@ -1073,23 +1073,23 @@ class _Reviewed:
     acknowledged: dict
 
 
-def _review_request(api, workspace, target_id, request, *, verify_acknowledgment=False):
+def _review_request(api, workspace, target_id, request, *, saving=False):
     """Impact's and Save's opening: a refusal reply, or the reviewed request.
 
     It checks the target, reads fresh state, refuses a stale revision with a
     Conflict, puts the changes in apply order, verifies Save's acknowledgment
     before the review (a null one is malformed), and reviews; a Spotify failure
-    becomes its refusal. Save therefore validates exactly as the preview does.
+    becomes its refusal. Save also repeats the editor check under the locks.
     """
     try:
-        target_name = _target_name(api, workspace, target_id)
+        target_name = _target_name(api, workspace, target_id, prove_editor=saving)
         state = read_state(workspace.id, target_id)
         revision = configuration_revision(state)
         if revision != request.configuration_revision:
             return _conflict(state, target_name, request)
         changes = _normalized(request.changes)
         acknowledged = _ack_payload(workspace, target_id, revision, _change_hash(target_id, changes))
-        if verify_acknowledgment:
+        if saving:
             reason = signed_digest.verify(ACK_PURPOSE, acknowledged, request.acknowledgment, max_age_s=ACK_MAX_AGE_S)
             if reason is not None:
                 return refusal("acknowledgment_invalid", 409, ACK_MESSAGES[reason], reason=reason)
@@ -1102,7 +1102,7 @@ def _review_request(api, workspace, target_id, request, *, verify_acknowledgment
 
 
 def _save_locked(api, workspace, target_id, request):
-    reviewed = _review_request(api, workspace, target_id, request, verify_acknowledgment=True)
+    reviewed = _review_request(api, workspace, target_id, request, saving=True)
     if not isinstance(reviewed, _Reviewed):
         return reviewed
     review = reviewed.review
@@ -1225,7 +1225,7 @@ class PlaylistSetupService:
         try:
             # Everyone who edits the playlist shares its locks, so an account that cannot is refused before
             # it takes one. The review under the locks checks again.
-            _target_name(api, workspace, target_id)
+            _target_name(api, workspace, target_id, prove_editor=True)
         except (PlaylistError, SpotifyError) as error:
             return _read_refusal(error)
         with playlist_lock(target_id, timeout_s=LOCK_WAIT_S) as execution_acquired:
