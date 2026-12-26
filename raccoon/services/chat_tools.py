@@ -12,19 +12,23 @@ import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from raccoon.enums import JobType
 from raccoon.models.db import Schedule, db
 from raccoon.schemas.playlist_setup_requests import is_playlist_id
 from raccoon.services import agent_playlist_match as match
 from raccoon.services import agent_playlist_targets as targets
+from raccoon.services import chat_said
 from raccoon.services.agent_grants import AgentAuthError
 from raccoon.services.agent_read import ToolError
 from raccoon.services.owner import undo
 from raccoon.services.owner.dispatch import execute
 from raccoon.services.page_context_service import playlist_row
 from raccoon.services.playlist_preference_service import PlaylistPreferenceService
-from raccoon.services.schedule_utils import INTERVALS, NAMED_WEEKDAYS, WEEKDAYS, operation_label
+from raccoon.services.routine_draft import ALGORITHM_NAME
+from raccoon.services.schedule_utils import INTERVALS, NAMED_WEEKDAYS, TIME_RE, WEEKDAYS, operation_label
 from raccoon.services.shuffle_service import ShuffleService
 from raccoon.services.user_settings_service import UserSettingsService
+from raccoon.services.workspace_control import read_control
 from raccoon.spotify.api import playlist_item_count
 from raccoon.spotify.deadline import fresh_spotify_deadline
 
@@ -37,29 +41,42 @@ SEVERAL = (
 )
 PREPARED = {"prepared": "The page shows it now, with a button. Nothing starts before the person clicks on it."}
 # What the model may hear when a change can't be prepared. Any other reason could be about the songs.
-REASONS = {"playlist_busy", "workspace_paused", "check_playlist", "routine_graph_linked", "not_found",
-           "invalid_input", "rate_limited", "unavailable"}
+REASONS = {"playlist_busy", "workspace_paused", "check_playlist", "routine_graph_linked", "existing_routine",
+           "not_found", "invalid_input", "rate_limited", "unavailable"}
 METHODS = {method["name"]: method for method in ShuffleService.list_algorithms()}
+# Saving a routine. What refuses it here is a limit of the site, told in the words of the Routines page.
+CREATE, EDIT = "preview_routine_create", "preview_routine_edit"
+SPANS = ("every_6h", "every_12h", "every_3d")
+NO_TIME_OF_DAY = "An interval has no time of day. It counts from when the routine was first activated"
+NEW_DATES = "Spotify will set Date Added to today for all songs each time it runs"
 
 
 def clock(zone, when):
     local = when.astimezone(ZoneInfo(zone))
-    return f"{local:%A, %B} {local.day}, {local.year}, {local.hour % 12 or 12}:{local:%M %p}"
+    return f"{local:%A, %B} {local.day}, {local.year}, {_time(local.hour, local.minute)}"
+
+
+def _time(hour, minute):
+    return f"{hour % 12 or 12}:{minute:02} {'AM' if hour < 12 else 'PM'}"
 
 
 class Look:
     """One turn's look-ups: the numbers it has given out, and what came up for the page: a choice or a change."""
 
-    def __init__(self, access, zone, here=None, wrote=()):
+    def __init__(self, access, zone, here=None, wrote=(), said=(), before=None):
         """``access`` gives the grant when it is first needed, ``here`` is the playlist open on the page.
 
-        ``wrote`` is what the person typed, the newest first.
+        ``wrote`` is what the person typed, the newest first, and ``said`` the part of it since a routine was last
+        saved. ``before`` is what the raccoon said right before their newest message.
         """
         self._access, self._zone, self._here, self._wrote = access, zone, here, [_plain(text) for text in wrote]
         self._numbered, self._grant, self._library = {}, None, (None, ())
         # Whether a name was not found in this turn, and the playlists found for something else than what was written.
         self._missed, self._unsure = False, {}
         self.choices = self.review = None
+        self._said, self._before = [chat_said.plain(text) for text in said], before
+        # A question the server asks itself, in fixed words, so that it is never asked twice in a row.
+        self.question = self.path = None
 
     # --- numbers instead of references ------------------------------------------
 
@@ -134,7 +151,11 @@ class Look:
         except (ValueError, RecursionError):
             answer = {"error": "invalid_input"}
         except ToolError as error:
-            answer = {"error": error.code}
+            code = error.code
+            if code == "unavailable" and read_control(db.session, self.grant.workspace_id).state == "paused":
+                # Then the site asks Spotify nothing.
+                code = "workspace_paused"
+            answer = {"error": code, **({"tell": error.next_action} if error.next_action else {})}
         except AgentAuthError:
             answer = {"error": "not_allowed"}
         return json.dumps(answer, ensure_ascii=False)
@@ -142,7 +163,8 @@ class Look:
     def _call(self, name, arguments, read=None):
         envelope = execute(self.grant, name, arguments, read)
         if not envelope["ok"]:
-            raise ToolError(envelope["error"]["code"])
+            tell = envelope["error"].get("next_action") if name in (CREATE, EDIT) else None
+            raise ToolError(envelope["error"]["code"], next_action=tell)
         return envelope["data"]
 
     def when(self, text):
@@ -249,7 +271,8 @@ class Look:
         try:
             plan = self._call(tool, given)
         except ToolError as error:
-            raise ToolError(error.code if error.code in REASONS else otherwise) from None
+            code = error.code if error.code in REASONS else otherwise
+            raise ToolError(code, next_action=error.next_action) from None
         if plan["status"] == "no_changes":
             raise ToolError(otherwise)
         return plan
@@ -258,6 +281,14 @@ class Look:
         if self.review is not None:
             return {"error": "one_at_a_time"}
         playlist_id = self._playlist_id(playlist)
+        given = {**self._sealed(playlist_id), **self._how(playlist_id, method)}
+        plan = self._plan("preview_playlist_shuffle", given, "cannot_shuffle")
+        shown = self._shown(playlist_id)
+        title = f"Shuffle {shown['name']}"
+        return self._prepared(plan, shown, title, _shuffle_lines(plan), confirm=title)
+
+    def _how(self, playlist_id, method):
+        """The shuffle the person named, else the playlist's usual one, else the default in Settings."""
         if method is not None and method not in METHODS:
             raise ToolError("invalid_input")
         usual = PlaylistPreferenceService.get_shuffle_methods(self.grant.workspace_id).get(playlist_id)
@@ -265,11 +296,7 @@ class Look:
         chosen = METHODS[method]["class_name"] if method else usual["algorithm"]
         # Saved options belong to the saved method.
         options = usual["params"] if chosen == usual["algorithm"] else {}
-        how = {"algorithm_name": chosen, "algorithm_params": options} if chosen else {}
-        plan = self._plan("preview_playlist_shuffle", {**self._sealed(playlist_id), **how}, "cannot_shuffle")
-        shown = self._shown(playlist_id)
-        title = f"Shuffle {shown['name']}"
-        return self._prepared(plan, shown, title, _shuffle_lines(plan), confirm=title)
+        return {"algorithm_name": chosen, "algorithm_params": options} if chosen else {}
 
     def prepare_take_back(self, playlist):
         if self.review is not None:
@@ -318,6 +345,96 @@ class Look:
         lines = [_every(plan), then, *([linked] if plan["graph_role"] else [])]
         return self._prepared(plan, shown, f"{verb}: {what}", lines, confirm=f"{verb} it")
 
+    def _timing(self, playlist_id, when, time, path, by_hand, saved=None):
+        """When a routine is to run. A change keeps what the person left out.
+
+        Anything else missing is asked for once. If the answer isn't clear either, the person gets the page (``path``)
+        where they can set it by hand.
+        """
+        if when not in (None, *chat_said.DAYS) or (time and not TIME_RE.fullmatch(time)):
+            raise ToolError("invalid_input")
+        saved, zone = _known(saved or {}), (saved or {}).get("timezone") or self._zone
+        if not saved.get("time"):
+            saved = {}
+        # The name is known if this turn has read the library.
+        name = next((row["name"] for row in self._library[1] if row["id"] == playlist_id), None)
+        texts = chat_said.without(name, self._said) if name else self._said
+        said_day = chat_said.day(when, texts) if when else bool(saved)
+        if when in SPANS and said_day:
+            if time:
+                raise ToolError("no_time_of_day")
+            return {"kind": "interval", "interval": when, "timezone": zone}
+        said_time = chat_said.time(time, texts) if time else bool(saved)
+        if missing := [part for part, said in (("day", said_day), ("time", said_time)) if not said]:
+            self.question = chat_said.question(missing, texts)
+            if self.question == self._before:
+                what = " and ".join(f"the {part}" for part in missing)
+                self.question, self.path = f"I can't make out {what}. {by_hand}", path
+            raise ToolError("asked")
+        when, time = when or saved.get("weekday") or "every_day", time or saved["time"]
+        if when == "weekdays":
+            hour, minute = map(int, time.split(":"))
+            return {"kind": "advanced", "expression": f"{minute} {hour} * * mon-fri", "timezone": zone}
+        day = {"kind": "daily"} if when == "every_day" else {"kind": "weekly", "weekday": when}
+        return {**day, "time": time, "timezone": zone}
+
+    def prepare_routine(self, playlist, when, time, method, another):
+        if self.review is not None:
+            return {"error": "one_at_a_time"}
+        playlist_id = self._playlist_id(playlist)
+        timing = self._timing(playlist_id, when, time, f"/playlist/{playlist_id}/routines/new?origin=routines",
+                              'You can set it yourself with "Create routine" on the Routines page.')
+        rows = self._call("list_routines", {"limit": 50, **self._sealed(playlist_id)})["items"]
+        there = [row for row in rows if row["job_type"] in (JobType.SHUFFLE, JobType.RAID_AND_SHUFFLE)]
+        if there and another != "yes":
+            # What a playlist has is told only once the person has said that it is the right one.
+            self._playlist(playlist)
+            return {"error": "existing_routine", "routines": [self._routine(row) for row in there]}
+        plan = self._plan(CREATE, {
+            **self._sealed(playlist_id), "job_type": JobType.SHUFFLE.value, "timing": timing,
+            **(self._how(playlist_id, method) or {"algorithm_name": ALGORITHM_NAME}), "create_another": bool(there),
+        }, "cannot_save")
+        shown = self._shown(playlist_id)
+        return self._prepared(plan, shown, f"Shuffle {shown['name']} {_day(plan['timing'])}", [
+            *_when_lines(plan), *_method_lines(plan), _date_line(plan),
+            *(f"It comes on top of the one that is there: {_every(row)}" for row in there),
+            "It starts on its own from then on, until you pause it",
+        ], confirm="Save this routine")
+
+    def prepare_change(self, routine, when, time, method):
+        if self.review is not None:
+            return {"error": "one_at_a_time"}
+        row = self._call("get_routine", {"routine_ref": self._behind("routine", routine)})
+        if row["graph_role"]:
+            raise ToolError("routine_graph_linked")
+        if row["job_type"] != JobType.SHUFFLE:
+            raise ToolError("does_more")
+        given, page = {}, f"/routines?routine_id={row['schedule_id']}"
+        if not (when or time or method):
+            raise ToolError("invalid_input")
+        saved = db.session.get(Schedule, row["schedule_id"])
+        playlist_id = saved.target_playlist_id
+        if when or time:
+            by_hand = "You can change it yourself on the Routines page."
+            given["timing"] = self._timing(playlist_id, when, time, page, by_hand, row["timing"])
+        if method:
+            how = self._how(playlist_id, method)
+            # The same shuffle keeps the options it was saved with.
+            if how["algorithm_name"] != saved.algorithm_name:
+                given.update(how)
+        if not given:
+            raise ToolError("cannot_save")
+        plan = self._plan(EDIT, {
+            "routine_ref": row["routine_ref"], "expected_revision": row["revision"], **given,
+        }, "cannot_save")
+        shown = self._shown(playlist_id)
+        was, (now, *options) = _method_name(saved.algorithm_name) or "a shuffle that is gone", _method_lines(plan)
+        return self._prepared(plan, shown, f"Change: Shuffle for {shown['name']}", [
+            f"Until now: {_every(row)}, {was}", f"From then on: {_every(plan)}, {now}", *_when_lines(plan)[1:],
+            *(options if now != was else []), _date_line(plan),
+            *([] if plan["desired_enabled"] else ["It stays paused"]),
+        ], confirm="Save this routine")
+
     def _prepared(self, plan, shown, title, lines, confirm):
         self.choices = None
         self.review = {
@@ -360,22 +477,48 @@ def _songs(count):
 
 def _shuffle_lines(plan):
     """What the page says about a shuffle: how, with which options, and what stays."""
-    name, method = next(item for item in METHODS.items() if item[1]["class_name"] == plan["algorithm_name"])
-    options = [
+    name, *options = _method_lines(plan)
+    return [f"{name}, {_songs(plan['track_count'])}", *options, *_locked(plan["pinned_count"])]
+
+
+def _method_name(class_name):
+    return next((name for name, method in METHODS.items() if method["class_name"] == class_name), None)
+
+
+def _method_lines(plan):
+    """A shuffle's name, and its options that are not the usual ones."""
+    name = _method_name(plan["algorithm_name"])
+    method = METHODS[name]
+    return [name] + [
         f"{method['parameters'][key]['description']}: {value}" for key, value in plan["algorithm_params"].items()
         if value != method["parameters"][key]["default"]
     ]
-    return [f"{name}, {_songs(plan['track_count'])}", *options, *_locked(plan["pinned_count"])]
+
+
+def _when_lines(plan):
+    return [_every(plan), *([NO_TIME_OF_DAY] if plan["timing"]["kind"] == "interval" else [])]
+
+
+def _date_line(plan):
+    return plan.get("date_warning") or NEW_DATES
 
 
 def _locked(count, where="in place"):
     return [f"{_songs(count)} with a track lock {'stays' if count == 1 else 'stay'} {where}"] if count else []
 
 
+def _known(timing):
+    """A timing with Monday to Friday as a day of its own. The site saves that as custom timing."""
+    found = re.fullmatch(r"(\d{1,2}) (\d{1,2}) \* \* mon-fri", timing.get("expression") or "")
+    if not found:
+        return timing
+    return {**timing, "kind": "weekly", "weekday": "weekdays", "time": f"{int(found[2]):02}:{int(found[1]):02}"}
+
+
 def _every(row):
     """When a routine runs, in words."""
-    timing = row["timing"]
-    if row["graph_role"] == "linked":
+    timing = _known(row["timing"])
+    if row.get("graph_role") == "linked":
         return "It runs after the routine it is linked to"
     if timing["kind"] == "interval":
         return INTERVALS[timing["interval"]]
@@ -383,14 +526,22 @@ def _every(row):
     zone = zone if zone == "UTC" else f"{zone.rsplit('/', 1)[-1].replace('_', ' ')} time"
     if timing["kind"] == "advanced":
         return f"Custom timing ({timing.get('expression', 'not readable')}), {zone}"
-    day = "day" if timing["kind"] == "daily" else WEEKDAYS[NAMED_WEEKDAYS.index(timing["weekday"])]
-    hour, minute = timing["time"].split(":")
-    return f"Every {day} at {int(hour) % 12 or 12}:{minute} {'AM' if int(hour) < 12 else 'PM'}, {zone}"
+    return f"E{_day(timing)[1:]} at {_time(*map(int, timing['time'].split(':')))}, {zone}"
+
+
+def _day(timing):
+    """On which days a routine runs, inside a sentence."""
+    timing = _known(timing)
+    if timing["kind"] == "interval":
+        return INTERVALS[timing["interval"]].lower()
+    if timing.get("weekday") == "weekdays":
+        return "every weekday"
+    return f"every {WEEKDAYS[NAMED_WEEKDAYS.index(timing['weekday'])]}" if timing.get("weekday") else "every day"
 
 
 def _run_lines(plan):
     """What the page says about one run of a routine: which songs come or go, in which order, what stays."""
-    method = next((name for name, item in METHODS.items() if item["class_name"] == plan["algorithm"]), None)
+    method = _method_name(plan["algorithm"])
     lines, add, swap = [], plan["drip"], plan["rotation"]
     if "raid" in plan["steps"]:
         lines.append("Collects new songs from its sources")
@@ -450,6 +601,13 @@ _PLAYLIST = {"type": ["string", "null"], "description": "A number such as playli
 _WEEKDAY = {"type": ["string", "null"], "enum": [*NAMED_WEEKDAYS, None],
             "description": "Only routines on this weekday, or null for all"}
 _ROUTINE = _text("A number such as routine_1")
+_METHOD = {"type": ["string", "null"], "enum": [*METHODS, None],
+           "description": "The shuffle the person named, or null for the usual one"}
+_WHEN = {"type": ["string", "null"], "enum": [*chat_said.DAYS, None],
+         "description": "The day or the interval the person said, or null if they said none (tomorrow is none). "
+                        "weekdays is Monday to Friday"}
+_TIME = {"type": ["string", "null"],
+         "description": "The time the person said, as 19:00, or null if they said none or only half of it (at 7)"}
 NOTHING_YET = "It starts nothing: the page shows it with a button for the person."
 TOOLS = {tool.name: tool for tool in (
     Tool(Look.find_playlist, "Find one of the person's own playlists by the name they said. With several, the page "
@@ -463,13 +621,17 @@ TOOLS = {tool.name: tool for tool in (
     Tool(Look.get_run, "One run in detail: its steps, whether it needs a look.", run=_text("A number such as run_1")),
     Tool(Look.account_state, "Whether Spotify is connected, whether all work is paused, how many routines are on."),
     Tool(Look.prepare_shuffle, f"Prepare a shuffle of one playlist now. {NOTHING_YET}",
-         playlist=_text("A number such as playlist_1, or this_playlist"),
-         method={"type": ["string", "null"], "enum": [*METHODS, None],
-                 "description": "The shuffle the person named, or null for the playlist's usual one"}),
+         playlist=_text("A number such as playlist_1, or this_playlist"), method=_METHOD),
     Tool(Look.prepare_take_back, "Prepare to take back the last shuffle that the person started with your button. "
          f"{NOTHING_YET}",
          playlist={"type": ["string", "null"],
                    "description": "A number such as playlist_1, or this_playlist, or null for the last one"}),
+    Tool(Look.prepare_routine, f"Prepare a new routine that shuffles one playlist. {NOTHING_YET}",
+         playlist=_text("A number such as playlist_1, or this_playlist"), when=_WHEN, time=_TIME, method=_METHOD,
+         another={"type": ["string", "null"], "enum": ["yes", None],
+                  "description": "yes only if the person wants a second routine beside the one that is there"}),
+    Tool(Look.prepare_change, "Prepare another day, time or shuffle for a saved routine that only shuffles. What is "
+         f"null stays as it is. {NOTHING_YET}", routine=_ROUTINE, when=_WHEN, time=_TIME, method=_METHOD),
     Tool(Look.prepare_run, f"Prepare one run of a saved routine now, besides its schedule. {NOTHING_YET}",
          routine=_ROUTINE),
     Tool(Look.prepare_pause, f"Prepare to pause one saved routine. {NOTHING_YET}", routine=_ROUTINE),

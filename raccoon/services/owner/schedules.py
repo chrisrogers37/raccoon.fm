@@ -313,7 +313,7 @@ def _prepare_definition(context, tool, args, workspace, owner, binding):
                             existing_id=request.get("schedule_id"), definition_edit=True)
     except RoutinePolicyError as error:
         raise ToolError("routine_graph_linked" if error.code == "routine_graph_member"
-                        else "setup_prerequisites") from None
+                        else "setup_prerequisites", next_action=str(error)) from None
     scope = review["resource_scope"]
     rebind = request.get("rebind_target", False)
     enabled = not rebind and request.get("desired_enabled", existing.is_enabled if existing else True)
