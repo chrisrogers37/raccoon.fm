@@ -173,6 +173,7 @@ test("run detail: references are checked before a request and the server's verif
   assert.equal(view.uncertain, true);
   assert.match(view.notes.join(" "), /could not be verified/);
   assert.match(view.notes.join(" "), /Spotify is disconnected/);
+  assert.match(describeRun(operation, true, effect, "none", true).notes.join(" "), /Your Spotify connection is broken/);
   // The state alone never implies the playlist is as expected.
   const done = { ...operation, state: "succeeded", result: null };
   assert.equal(describeRun(done, false, "target_verified").uncertain, false);

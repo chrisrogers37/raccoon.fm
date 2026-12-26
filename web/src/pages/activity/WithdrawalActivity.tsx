@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router";
 import { record } from "../../api/guards";
-import { useServices } from "../../auth/SessionProvider";
+import { connectionBroken, useServices, useSession } from "../../auth/SessionProvider";
 import { Button } from "../../components/ui/controls";
 import { activityRunSelection } from "./model";
 
@@ -18,6 +18,7 @@ function isWithdrawalStatus(value: unknown): value is WithdrawalStatus {
 
 export function WithdrawalActivity({ standalone = false }: { standalone?: boolean }) {
   const { api } = useServices();
+  const broken = connectionBroken(useSession());
   const selection = activityRunSelection(useLocation().search);
   const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState<WithdrawalStatus | "loading" | "error">("loading");
@@ -54,9 +55,10 @@ export function WithdrawalActivity({ standalone = false }: { standalone?: boolea
       {standalone && <header className="sh-foundation-heading">
         <h1 className="sh-heading" tabIndex={-1}>Activity</h1>
         {selection !== null && <p role="status">This run is unavailable.</p>}
-        <p>Spotify is disconnected. raccoon.fm can check its local withdrawal status.</p>
+        {!broken && <p>Spotify is disconnected. raccoon.fm can check its local withdrawal status.</p>}
       </header>}
       <section className="sh-foundation-card" aria-label="Spotify withdrawal status">
+        {broken && <p>Your Spotify connection is broken. Nothing was deleted. Reconnect in Settings.</p>}
         {status === "loading" ? (
           <p role="status">Loading withdrawal status…</p>
         ) : status === "error" ? (

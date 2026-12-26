@@ -32,7 +32,6 @@ export interface SettingsDraft {
   notifications_enabled?: boolean;
   auto_snapshot_enabled: boolean;
   max_snapshots_per_playlist: string;
-  dashboard_show_recent_activity: boolean;
 }
 export type FieldErrors = Partial<Record<keyof SettingsDraft, string>>;
 export interface SettingsProblem {
@@ -45,7 +44,6 @@ export function draftFromSettings(settings: UserSettings): SettingsDraft {
     default_algorithm: settings.default_algorithm ?? "",
     auto_snapshot_enabled: settings.auto_snapshot_enabled,
     max_snapshots_per_playlist: String(settings.max_snapshots_per_playlist),
-    dashboard_show_recent_activity: settings.dashboard_show_recent_activity,
   };
 }
 export function savedOptions(settings: UserSettings, algorithm: Algorithm): Record<string, number | string> {
@@ -85,7 +83,6 @@ export function updateFromDraft(draft: SettingsDraft, source?: SettingsContext):
     ...(draft.notifications_enabled !== undefined ? { notifications_enabled: draft.notifications_enabled } : {}),
     auto_snapshot_enabled: draft.auto_snapshot_enabled,
     max_snapshots_per_playlist: Number(draft.max_snapshots_per_playlist),
-    dashboard_show_recent_activity: draft.dashboard_show_recent_activity,
   };
   if (!source) return update;
   // Send just the fields edited against this document. Older servers can still accept the same patch.
@@ -220,7 +217,6 @@ export function settingsProblem(error: unknown): SettingsProblem {
           "notifications_enabled",
           "auto_snapshot_enabled",
           "max_snapshots_per_playlist",
-          "dashboard_show_recent_activity",
         ].includes(key)
       )
         fields[key as keyof SettingsDraft] = item.message;

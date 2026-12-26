@@ -1,8 +1,9 @@
 """Project live feed events and deliver the selected owner mail independently of playlist work."""
 
 from contextlib import ExitStack
-from datetime import timedelta
+from datetime import timedelta, timezone
 from uuid import uuid4
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import current_app
 from sqlalchemy import and_, case, null, or_, select, update
@@ -168,6 +169,18 @@ def _is_news(storage, event, since):
     ).limit(1)).first() is not None
 
 
+def _time_zone(storage, workspace_id, run):
+    """The zone in which the routine of this run keeps its times, else UTC."""
+    if not run or run["schedule_id"] is None:
+        return timezone.utc
+    name = storage.scalar(select(Schedule.timezone).where(
+        Schedule.id == run["schedule_id"], Schedule.workspace_id == workspace_id))
+    try:
+        return ZoneInfo(name or current_app.config.get("SCHEDULER_TIMEZONE", "UTC"))
+    except (ValueError, ZoneInfoNotFoundError):
+        return timezone.utc
+
+
 def _message(storage, event, key):
     if event.historical:
         return None
@@ -205,8 +218,11 @@ def _message(storage, event, key):
     entry = lookup_entry(storage, event.workspace_id, entry_id=root_id, show_spotify=True)
     if entry is None or entry["type"] != event.type or not _routine_mail_allowed(storage, event, entry):
         return None
-    msg = render_activity_message(entry, recipient.address, key, stops_others=bool(entry.get("run")) and stops_others(
-        storage, event.workspace_id, entry["run"]["id"]))
+    run = entry.get("run")
+    msg = render_activity_message(
+        entry, recipient.address, key, stops_others=bool(run) and stops_others(storage, event.workspace_id, run["id"]),
+        zone=_time_zone(storage, event.workspace_id, run),
+    )
     config = current_app.config
     backend = config.get("EMAIL_TRANSPORT_BACKEND", "disabled")
     sender = (config.get("EMAIL_FROM") or "").strip().lower()

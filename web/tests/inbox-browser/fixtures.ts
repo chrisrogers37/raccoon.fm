@@ -54,8 +54,13 @@ export function error(status: number, message: string, code = "read_failed") {
   );
 }
 
+type Setup = (typeof signedIn)["setup"];
+type SignedIn = Omit<typeof signedIn, "setup"> & {
+  setup: Omit<Setup, "broken_reason"> & { broken_reason: string | null };
+};
+
 export class InboxBackend {
-  session: typeof signedIn | typeof signedOut = structuredClone(signedIn);
+  session: SignedIn | typeof signedOut = structuredClone(signedIn);
   account = {
     state: "active",
     connected: true,

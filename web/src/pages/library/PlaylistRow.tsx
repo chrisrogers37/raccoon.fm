@@ -145,11 +145,8 @@ export function PlaylistRow({
               : "Private"}
           {savedMethod && ` · Saved shuffle: ${savedMethod.name}`}
         </p>
-        {c.pendingAction(row.id) && (
-          <p role="status">
-            {c.pendingAction(row.id)} is awaiting reconciliation. Open its
-            original review.
-          </p>
+        {c.pendingNotice(row.id) && (
+          <p role="status">{c.pendingNotice(row.id)}</p>
         )}
         <Link
           className="sh-library-link"

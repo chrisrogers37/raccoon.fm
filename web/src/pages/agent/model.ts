@@ -474,7 +474,7 @@ export type RunView = { title: string; uncertain: boolean; notes: string[] };
  * implies the playlist is as expected, and no effect is invented here.
  */
 export function describeRun(
-  operation: Operation, disconnected: boolean, effect: RunEffect, resolution: RunDetail["resolution"] = "none",
+  operation: Operation, disconnected: boolean, effect: RunEffect, resolution: RunDetail["resolution"] = "none", broken = false,
 ): RunView {
   if (operation.state === "needs_attention" && resolution === "restored")
     return { title: "Restoration verified", uncertain: false, notes: ["A later restore resolved this run."] };
@@ -505,6 +505,6 @@ export function describeRun(
   else if (effect === "baseline_verified") notes.push("The playlist was verified to be back at its original order.");
   else if (effect === "unchanged_verified") notes.push("Nothing was changed.");
   else if (effect === "inbox_verified") notes.push("New songs were added to the Inbox. No playlist was changed.");
-  if (disconnected) notes.push("Spotify is disconnected, so only the local status is shown. Playlist details and restore are unavailable.");
+  if (disconnected) notes.push(`${broken ? "Your Spotify connection is broken" : "Spotify is disconnected"}, so only the local status is shown. Playlist details and restore are unavailable${broken ? " until you reconnect in Settings" : ""}.`);
   return { title: runLabels[operation.state] ?? "Unknown", uncertain, notes };
 }

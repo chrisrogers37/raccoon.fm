@@ -169,6 +169,15 @@ export function isConnected(snapshot: SessionState): boolean {
     snapshot.session.setup.spotify_connected
   );
 }
+/** Whether Spotify refused the workspace's connection. raccoon.fm keeps the
+ * workspace's data while it waits for a reconnect. */
+export function connectionBroken(snapshot: SessionState): boolean {
+  return (
+    snapshot.status === "ready" &&
+    snapshot.session.signed_in &&
+    snapshot.session.setup.spotify_app === "broken"
+  );
+}
 export function AuthGuard({ children, returnTo, signedOutHint }: {
   children: ReactNode; returnTo?: string; signedOutHint?: string;
 }) {
@@ -186,6 +195,11 @@ export function AuthGuard({ children, returnTo, signedOutHint }: {
             <State kind="loading" title="Connecting your session…" />
           ) : snapshot.status === "error" ? (
             <SessionError retry={() => void session.refresh()} />
+          ) : connectionBroken(snapshot) ? (
+            <State heading="h1" kind="error" title="Your Spotify connection is broken">
+              <p>Nothing was deleted. Reconnect in Settings to go on.</p>
+              <p><Link className="sh-button-secondary" to="/settings">Open Settings</Link></p>
+            </State>
           ) : signedIn ? (
             <State heading="h1" kind="empty" title="Connect Spotify">
               <p>Check your account status and Spotify setup in Settings.</p>
