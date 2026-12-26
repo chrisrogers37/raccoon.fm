@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createApiClient } from "../src/api/client.ts";
 import { ApiRequestError, NetworkError, ProtocolError, RateLimitError } from "../src/api/errors.ts";
 import { canSettle, createConversation, tooLong } from "../src/raccoon/conversation.ts";
-import { askRaccoon, isAppPage, offered, ownPath, parseAnswer, settleReview, suggestions, wireMessages } from "../src/raccoon/model.ts";
+import { askRaccoon, isAppPage, offered, ownPath, pageName, parseAnswer, settleReview, suggestions, wireMessages } from "../src/raccoon/model.ts";
 import { liftOver } from "../src/raccoon/place.ts";
 import { clearRaccoon, onRaccoonCleared, raccoonKey } from "../src/auth/browser-storage.ts";
 
@@ -267,7 +267,7 @@ test("a request carries the newest messages that fit, and always the last one", 
 
 test("an answer is taken only in the agreed shape, and only as text", () => {
   const good = { success: true, status: "answered", text: "<b>Hi</b>", choices: null, review: null, later: 1 };
-  assert.deepEqual(parseAnswer(good), { status: "answered", text: "<b>Hi</b>", choices: null, review: null });
+  assert.deepEqual(parseAnswer(good), { status: "answered", text: "<b>Hi</b>", choices: null, review: null, path: null });
   for (const bad of [null, {}, { ...good, status: "done" }, { ...good, text: 5 }, { ...good, text: "" }])
     assert.throws(() => parseAnswer(bad));
 });
@@ -419,11 +419,37 @@ test("a Workshop page names its playlist in the request, no other page does", as
   assert.deepEqual(Object.keys(bodies[1]), ["messages", "time_zone"]);
 });
 
-test("an empty conversation offers to shuffle the playlist that is open in the Workshop, elsewhere it starts with the site", () => {
+test("an empty conversation offers to shuffle the playlist that is open in the Workshop, elsewhere a weekly shuffle", () => {
   const runs = ["What runs tomorrow?", "Did my routines run last night?"];
   for (const path of ["/library", "/workshop", "/workshop/%E0", "/playlist/x/setup"])
-    assert.deepEqual(suggestions(path), ["What does Collect do?", ...runs], path);
+    assert.deepEqual(suggestions(path), ["Shuffle a playlist every week", ...runs], path);
   assert.deepEqual(suggestions("/workshop/37i9dQZ"), ["Shuffle this one", ...runs]);
+});
+
+test("an answer can bring the page where the person does it by hand, and only one of the app's own", async () => {
+  const byHand = "/playlist/a/routines/new?origin=routines", answer = { success: true, status: "answered", text: "Which day?" };
+  for (const [path, taken] of [[byHand, byHand], ["/routines?routine_id=5", "/routines?routine_id=5"], [undefined, null], [null, null],
+    ["https://example.com/routines", null], ["//example.com/library", null], [5, null], ["/signin", null]])
+    assert.equal(parseAnswer({ ...answer, path }).path, taken, String(path));
+  const { conversation, waiting, storage } = setup();
+  const sent = say(conversation, "Every second full moon");
+  waiting[0].resolve("Which day?", { path: byHand });
+  await sent;
+  const next = say(conversation, "And then?");
+  waiting[1].resolve("Then nothing.", { path: null });
+  await next;
+  for (const { entries } of [conversation.getSnapshot(), setup({ storage }).conversation.getSnapshot()])
+    assert.deepEqual(entries.map(({ path }) => path), [undefined, byHand, undefined, undefined]);
+  // The address stays on the page.
+  assert.equal(JSON.stringify(wireMessages(conversation.getSnapshot().entries, "UTC")).includes("/playlist/"), false);
+});
+
+test("a link says which page it opens", () => {
+  for (const [path, name] of [
+    ["/playlist/a/routines/new?origin=routines", "Create routine"], ["/routines?routine_id=5", "Open Routines"],
+    ["/activity/runs/x", "Open Activity"], ["/workshop/a", "Open the Workshop"], ["/playlist/a/setup", "Open the page"],
+  ])
+    assert.equal(pageName(path), name);
 });
 
 const review = {

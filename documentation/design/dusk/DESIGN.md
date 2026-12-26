@@ -315,7 +315,8 @@ picture, used through `RaccoonFace`.
   button below it. The button stays off until it has stood on the screen for a
   moment, again after each new message, never takes the focus by itself, and goes on again only after a 429. When
   nobody knows whether a change went through, the raccoon points to Activity.
-- **A link** leads only to one of the app's own pages (`ownPath`).
+- **A link** leads only to one of the app's own pages (`ownPath`). It stands under what
+  the raccoon says, after a change or where the person has to do something by hand.
 - **The conversation lives in the tab** (`sessionStorage`, by person and
   workspace), and goes with "Start over" and with signing out.
 - **Settings** has one switch for it: whether the raccoon can look things up and
