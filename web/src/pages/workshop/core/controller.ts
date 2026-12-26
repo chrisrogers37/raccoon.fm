@@ -567,6 +567,7 @@ export function createWorkshopController(
     Object.freeze(plan.moved);
     return Object.freeze({
       ...plan,
+      preflight: commitPreflight(commitBody(plan.rows), lockedSlots()),
       selection,
       generation: previewGeneration,
       revision: state.revision,
@@ -961,11 +962,11 @@ export function createWorkshopController(
     captureReview(state, playlistId, ++reviewIssued, options.key?.() ?? crypto.randomUUID());
   const reviewCoordinators = new Map<number, SourceCoordinator>();
   const handedOff = new Set<number>();
-  function commitBody(): CommitBody {
+  function commitBody(rows: readonly Occurrence[] = state.working): CommitBody {
     return {
       baseline_track_uris: uris(state.baseline),
-      track_uris: uris(state.working),
-      ...commitSources(state.baseline, state.working),
+      track_uris: uris(rows),
+      ...commitSources(state.baseline, rows),
       baseline_added_at: state.baseline.map((row) => row.track.added_at ?? null),
       ...(state.baselineSnapshotId ? { baseline_snapshot_id: state.baselineSnapshotId } : {}),
     };
