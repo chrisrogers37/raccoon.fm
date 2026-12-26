@@ -203,7 +203,7 @@ export function AccountControls({
           ) : <p>The deadline to undo closure has passed.</p>}
         </>
       )}
-      {disconnected && <a href="/activity">View withdrawal activity</a>}
+      {disconnected && <a className="sh-settings-link" href="/activity">View withdrawal activity</a>}
     </div>
   );
 }

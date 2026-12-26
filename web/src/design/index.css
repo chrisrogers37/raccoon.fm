@@ -347,7 +347,8 @@
   .sh-settings-reconnect p {
     margin-bottom: var(--sh-space-4);
   }
-  .sh-settings-page .sh-form-error a {
+  .sh-settings-page .sh-form-error a,
+  .sh-settings-link {
     display: inline-flex;
     align-items: center;
     min-height: var(--sh-space-control);

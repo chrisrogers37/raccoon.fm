@@ -116,7 +116,7 @@ export function OwnerReview({ instruction, owner }: { instruction: string; owner
           {review.options.grant_ref && <p>Selected {review.audience === "cli" ? "CLI session" : "agent connection"} <code>{review.options.grant_ref}</code></p>}
           {review.options.enabled !== undefined && <p>Requested setting <strong>{review.options.enabled ? "On" : "Off"}</strong></p>}
         </header>}
-        <Link to="/settings" replace>Back to Settings</Link>
+        <Link className="sh-settings-link" to="/settings" replace>Back to Settings</Link>
       </div>
     </div>
     {review && <ReviewControls review={review} owner={owner} />}
@@ -143,8 +143,8 @@ function ReviewControls({ review, owner }: { review: Review; owner: Owner }) {
       : command === "email recipient" ? (owner.emailAvailable
         ? <ActivityEmail workspaceId={owner.workspaceId} action={options.action} />
         : <p role="status">Activity email is unavailable in this workspace.</p>)
-      : command === "spotify setup" ? <Link to="/setup/3">Open Spotify app setup</Link>
-      : command === "spotify connect" && options.intent === "repair" ? <Link to="/setup/problem">Review Spotify app settings</Link>
+      : command === "spotify setup" ? <Link className="sh-settings-link" to="/setup/3">Open Spotify app setup</Link>
+      : command === "spotify connect" && options.intent === "repair" ? <Link className="sh-settings-link" to="/setup/problem">Review Spotify app settings</Link>
       : <AccountControls account={account} onStatus={setAccount} review={review} />}
   </div></div>;
 }

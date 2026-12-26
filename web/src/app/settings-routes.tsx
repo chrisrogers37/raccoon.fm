@@ -96,11 +96,11 @@ function WorkspaceSettings({
                   <strong className="sh-settings-account-name">{signedIn.user.display_name || signedIn.user.id}</strong>.
                 </p>
                 <AccountControls account={account} onStatus={setAccount} />
-                <p><Link to="/settings/agent-connections">Agent connections</Link></p>
+                <p><Link className="sh-settings-link" to="/settings/agent-connections">Agent connections</Link></p>
                 {account?.state === "active" && <CliSessions />}
                 {showPreferences && (
                   <>
-                    <p><a href="/setup/3">Change Spotify app</a></p>
+                    <p><a className="sh-settings-link" href="/setup/3">Change Spotify app</a></p>
                     {!signedIn.activity_email_settings_enabled &&
                       <p className="sh-field-help">Activity email is unavailable in this workspace.</p>}
                   </>
@@ -173,8 +173,9 @@ function AgentConsentRoute() {
       {({ account }) => valid
         ? <AgentConsentPage request={request} account={account} />
         : <div className="sh-container sh-foundation-page">
-            <State heading="h1" kind="error" title="This connection request is not valid">
-              Start it again from your agent. <Link to="/settings/agent-connections">Agent connections</Link>
+            <State heading="h1" kind="error" title="This connection request is not valid"
+              action={<p><Link className="sh-settings-link" to="/settings/agent-connections">Agent connections</Link></p>}>
+              Start it again from your agent.
             </State>
           </div>}
     </AgentOwnerRoute>
