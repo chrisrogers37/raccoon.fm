@@ -4,6 +4,7 @@ import {
   STARTER_PENDING_KEY,
   starterStorageFallback,
 } from "../../auth/browser-storage";
+import { deviceTimeZone } from "./timingDisplay";
 
 export const weekdays = [
   ["sun", "Sunday"],
@@ -44,7 +45,7 @@ export function suggestStarterSchedule(now = new Date()): StarterSchedule {
     kind: "weekly",
     weekday: weekdays[tomorrow.getDay()]![0],
     time: "09:00",
-    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+    timezone: deviceTimeZone(),
   };
 }
 

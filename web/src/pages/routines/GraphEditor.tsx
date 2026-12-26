@@ -9,6 +9,7 @@ import { useNavigationBlocker } from "../../navigation/NavigationGuard";
 import { SourceComparison, ComparedSetup, sourceChanges } from "./SetupComparison";
 import type { Addition, Comparison, Source } from "./SetupComparison";
 import { playlistPath } from "./model";
+import { deviceTimeZone } from "./timingDisplay";
 
 type Part = { actions: string; count: string; newest: boolean; parents: number[] };
 const choices = [
@@ -144,7 +145,7 @@ export function GraphEditor({
   const [kind, setKind] = useState("weekly");
   const [day, setDay] = useState("fri");
   const [time, setTime] = useState("08:00");
-  const [zone, setZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+  const [zone, setZone] = useState(deviceTimeZone);
   const [interval, setIntervalValue] = useState("weekly");
   const [pin, setPin] = useState("");
   const [position, setPosition] = useState("1");

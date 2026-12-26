@@ -4,11 +4,13 @@ FROM python:3.12-slim
 # Set working directory
 WORKDIR /app
 
-# Install system dependencies
+# Install system dependencies. Browsers still report old time zone names such as
+# Asia/Calcutta and Europe/Kiev, which Debian keeps in tzdata-legacy.
 RUN apt-get update && apt-get install -y \
     build-essential \
     curl \
     libpq-dev \
+    tzdata-legacy \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy requirements first to leverage Docker cache

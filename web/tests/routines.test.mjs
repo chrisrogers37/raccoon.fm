@@ -13,8 +13,10 @@ import {
   safeAvailableDetail,
   parseSetup,
   countInputs,
+  changeTimingKind,
+  newRoutineDraft,
 } from "../src/pages/routines/model.ts";
-import { formatNextRun, nextRunDisplay, runTime } from "../src/pages/routines/timingDisplay.ts";
+import { deviceTimeZone, formatNextRun, nextRunDisplay, runTime } from "../src/pages/routines/timingDisplay.ts";
 import { createRoutinesFixtures } from "../src/fixtures/routines.ts";
 import { createLibraryFixtures } from "../src/fixtures/library.ts";
 import signedIn from "../fixtures/valid/session-signed-in.json" with { type: "json" };
@@ -114,6 +116,30 @@ test("a weekly shuffle shows the worker slot in New York, then 6 AM Los Angeles 
   assert.equal(nextRunLabel(row, fridayNow, "America/Toronto"), routineTime);
   const deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   assert.equal(nextRunLabel(row, fridayNow), nextRunLabel(row, fridayNow, deviceZone));
+});
+
+test("a new routine starts in the time zone of the device", (t) => {
+  const zone = t.mock.method(Intl.DateTimeFormat.prototype, "resolvedOptions", () => ({ timeZone: newYork }));
+  assert.equal(deviceTimeZone(), newYork);
+  assert.equal(newRoutineDraft().timing.timezone, newYork);
+  // Each new draft is its own object and asks again.
+  zone.mock.mockImplementation(() => ({ timeZone: losAngeles }));
+  assert.equal(newRoutineDraft().timing.timezone, losAngeles);
+  zone.mock.mockImplementation(() => ({ timeZone: undefined }));
+  assert.equal(deviceTimeZone(), "UTC");
+});
+
+test("another kind of timing keeps the time zone", (t) => {
+  t.mock.method(Intl.DateTimeFormat.prototype, "resolvedOptions", () => ({ timeZone: losAngeles }));
+  const kept = (timing) => changeTimingKind(timing, "weekly").timezone;
+  assert.equal(kept({ kind: "interval", timezone: newYork }), newYork);
+  assert.equal(kept({ kind: "interval", timezone: "UTC" }), "UTC");
+  // A saved routine from before the zones runs in the one the scheduler uses for it.
+  assert.equal(kept({ kind: "interval", timezone: null, effective_timezone: "UTC" }), "UTC");
+  assert.equal(kept({ kind: "interval", timezone: " " }), losAngeles);
+  assert.deepEqual(changeTimingKind({ kind: "daily", time: "18:00", timezone: newYork }, "advanced"), {
+    kind: "advanced", interval: "daily", time: "09:00", weekday: "mon", expression: "0 9 * * *", timezone: newYork,
+  });
 });
 
 test("the local equivalent uses the offset and date at the worker's slot, including DST changes", () => {

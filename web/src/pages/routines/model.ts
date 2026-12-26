@@ -13,6 +13,7 @@ import { ProtocolError } from "../../api/errors.ts";
 import { countRange, digest, id, record } from "../../api/guards.ts";
 import type { CountRange } from "../../api/guards.ts";
 import { isStarterProgressState } from "../activity/model.ts";
+import { deviceTimeZone } from "./timingDisplay.ts";
 export const labels: Record<JobType, string> = {
   raid: "Collect",
   shuffle: "Shuffle",
@@ -346,6 +347,24 @@ export function stageChange(changes: SetupChange[], change: SetupChange) {
     ...changes.filter((item) => subject(item) !== subject(change)),
     change.op === "set_drip" ? { ...previous, ...change } : change,
   ];
+}
+export const newRoutineDraft = (): RoutineDraft => ({
+  job_type: "shuffle",
+  algorithm_name: "BasicShuffle",
+  algorithm_params: {},
+  timing: { kind: "interval", interval: "daily", timezone: deviceTimeZone() },
+});
+/** The timing with the usual values for another kind. The time zone stays the one it had. */
+export function changeTimingKind({ timezone, effective_timezone }: JsonRecord, kind: string): JsonRecord {
+  const zone = [timezone, effective_timezone].find((value) => typeof value === "string" && value.trim());
+  return {
+    kind,
+    interval: "daily",
+    time: "09:00",
+    weekday: "mon",
+    expression: "0 9 * * *",
+    timezone: zone ?? deviceTimeZone(),
+  };
 }
 export function draftFromRow(row: RoutineRow): RoutineDraft {
   return {

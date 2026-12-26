@@ -18,11 +18,13 @@ import { countInputs } from "./model";
 import { createRoutineClient } from "./client";
 import {
   activationBody,
+  changeTimingKind,
   draftFromRow,
   graphEditMessage,
   labels,
   operationLabel,
   makeContinuation,
+  newRoutineDraft,
   parseNavigation,
   playlistPath,
   readContinuation,
@@ -45,12 +47,6 @@ const intervals: Record<IntervalTiming["interval"], string> = {
   every_3d: "Every 3 days",
   weekly: "Every week",
 };
-const defaultDraft: RoutineDraft = {
-  job_type: "shuffle",
-  algorithm_name: "BasicShuffle",
-  algorithm_params: {},
-  timing: { kind: "interval", interval: "daily", timezone: "UTC" },
-};
 export function RoutineSetupPage() {
   const { playlistId = "" } = useParams(),
     location = useLocation(),
@@ -72,7 +68,7 @@ export function RoutineSetupPage() {
     }
   }, [location.search]);
   const [context, setContext] = useState<GuidedContext | null>(null),
-    [draft, setDraft] = useState<RoutineDraft>(structuredClone(defaultDraft)),
+    [draft, setDraft] = useState<RoutineDraft>(newRoutineDraft),
     [selected, setSelected] = useState<number | null>(
       navigation?.scheduleId ?? null,
     ),
@@ -686,16 +682,7 @@ export function RoutineSetupPage() {
                         value={String(draft.timing.kind)}
                         onChange={(event) => {
                           setTimingDirty(true);
-                          edit({
-                            timing: {
-                              kind: event.currentTarget.value,
-                              interval: "daily",
-                              time: "09:00",
-                              weekday: "mon",
-                              expression: "0 9 * * *",
-                              timezone: "UTC",
-                            },
-                          });
+                          edit({ timing: changeTimingKind(draft.timing, event.currentTarget.value) });
                         }}
                       >
                         {["interval", "daily", "weekly", "advanced"].map(
@@ -788,8 +775,10 @@ export function RoutineSetupPage() {
                   )}
                   <Field
                     id="routine-timezone"
-                    label="IANA timezone"
-                    help="Review validates the named timezone on the server."
+                    label="Time zone"
+                    help={draft.timing.kind === "interval"
+                      ? "An interval has no time of day. It counts from when the routine was first activated."
+                      : "9:00 means 9:00 in this time zone."}
                   >
                     {(props) => (
                       <Input
