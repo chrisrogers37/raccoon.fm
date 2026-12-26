@@ -13,7 +13,7 @@ from flask import current_app
 from sqlalchemy.exc import SQLAlchemyError
 
 from raccoon.models.db import db
-from raccoon.services import chat_model, chat_spend
+from raccoon.services import agent_grants, chat_model, chat_spend
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +96,16 @@ def setup_for(user):
     if None in settings.values() or not user.is_active or user.google_sub not in settings["CHAT_SUBJECTS"]:
         return None
     return Setup(settings["OPENAI_API_KEY"], settings["CHAT_MONTHLY_CAP_USD"], settings["CHAT_PERSON_CAP_USD"])
+
+
+def access(workspace):
+    """What the raccoon may look things up with, or None: not for this person, or ended in Settings."""
+    if setup_for(workspace.user) is None:
+        return None
+    try:
+        return agent_grants.raccoon_access(db.session, workspace.user_id, workspace.id)
+    except agent_grants.AgentAccessConflict:
+        return None
 
 
 def _clock(zone):

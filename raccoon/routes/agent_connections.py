@@ -24,14 +24,15 @@ def _owner():
     return workspace, None
 
 
-def _storage_failure(error):
+def _storage_failure(error, check):
     db.session.rollback()
     current_app.logger.warning("Agent access write could not be confirmed (%s)", type(error).__name__)
     report_blocking_incident(BlockingIncident.SERVER_FAILURE)
-    return json_error("The change could not be confirmed. Check the connection list.", 503)
+    return json_error(f"The change could not be confirmed. {check}", 503)
 
 
-def _mutate(change, message, status=200, *, invalid_message="Check the name and lifetime."):
+def mutate(change, message, status=200, *, invalid_message="Check the name and lifetime.",
+           check="Check the connection list."):
     workspace, error = _owner()
     if error:
         return error
@@ -49,7 +50,7 @@ def _mutate(change, message, status=200, *, invalid_message="Check the name and 
         db.session.rollback()
         return json_error("Agent access cannot make this change in its current state.", 409)
     except SQLAlchemyError as failure:
-        return _storage_failure(failure)
+        return _storage_failure(failure, check)
     extra = result or {}
     return json_success(message, **extra), status
 
@@ -98,7 +99,7 @@ def agent_connection_history():
 @api_bp.post("/agent-connections/enable")
 @no_store
 def enable_agent_connections():
-    return _mutate(
+    return mutate(
         lambda workspace, body: _switch(workspace, True),
         "Agent access is on.",
     )
@@ -107,7 +108,7 @@ def enable_agent_connections():
 @api_bp.post("/agent-connections/disable")
 @no_store
 def disable_agent_connections():
-    return _mutate(
+    return mutate(
         lambda workspace, body: _switch(workspace, False),
         "Agent access is off and every agent connection is revoked.",
     )
@@ -124,7 +125,7 @@ def _with_token(grant, token):
 @api_bp.post("/agent-connections/grants")
 @no_store
 def create_agent_grant():
-    return _mutate(
+    return mutate(
         lambda workspace, body: _with_token(*agent_grants.create_grant(
             db.session, workspace.user_id, workspace.id, body.get("label"), body.get("expires_in_days"),
         )),
@@ -136,7 +137,7 @@ def create_agent_grant():
 @api_bp.post("/agent-connections/grants/<ref>/rotate")
 @no_store
 def rotate_agent_grant(ref):
-    return _mutate(
+    return mutate(
         lambda workspace, body: _with_token(*agent_grants.rotate_grant(
             db.session, workspace.user_id, workspace.id, ref, body.get("expires_in_days"),
         )),
@@ -165,7 +166,7 @@ def _set_write_access(ref, audience):
         )
         return {"grant": agent_grants.grant_view(grant)}
 
-    return _mutate(
+    return mutate(
         change, "Confirmed changes permission updated.",
         invalid_message="Choose whether to allow confirmed changes.",
     )
@@ -184,7 +185,7 @@ def revoke_cli_session(ref):
 
 
 def _revoke(ref, audience):
-    return _mutate(
+    return mutate(
         lambda workspace, body: {"grant": agent_grants.grant_view(
             agent_grants.revoke_grant(db.session, workspace.user_id, workspace.id, ref, audience=audience),
         )},
