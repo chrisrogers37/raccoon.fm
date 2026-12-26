@@ -78,13 +78,11 @@ async function backend(
       if (!op) {
         op = {
           id: 501 + receipts.size,
-          kind: path.includes("/shuffle/")
-            ? "shuffle"
-            : path.endsWith("/commit")
-              ? "workshop_commit"
-              : path.endsWith("/run")
-                ? "schedule_run"
-                : "setup_playlist_create",
+          kind: path.endsWith("/run")
+            ? "schedule_run"
+            : path.endsWith("/spotify-playlists")
+              ? "setup_playlist_create"
+              : "workshop_commit",
           state: "queued",
           targets: mode === "routine" ? ["other", "alice-mix"] : ["alice-mix"],
           started_at: null,
