@@ -19,14 +19,32 @@ export function clearRoutineContinuation() {
   }
 }
 
-/** Unconfirmed saved drafts, for every account and playlist used in this tab. */
-export function clearSavedDrafts() {
+function clearKeys(start: string, except?: string, storage?: Storage) {
   try {
-    const storage = window.sessionStorage;
-    for (const key of Object.keys(storage)) {
-      if (key.startsWith(SAVED_DRAFT_KEY)) storage.removeItem(key);
+    const tab = storage ?? window.sessionStorage;
+    for (const key of Object.keys(tab)) {
+      if (key.startsWith(start) && key !== except) tab.removeItem(key);
     }
   } catch {
     // As above: sign-out goes ahead.
   }
+}
+
+/** Unconfirmed saved drafts, for every account and playlist used in this tab. */
+export const clearSavedDrafts = () => clearKeys(SAVED_DRAFT_KEY);
+
+const RACCOON_KEY = "raccoon.chat.v1:";
+export const raccoonKey = (user: string, workspace: number) => RACCOON_KEY + JSON.stringify([user, workspace]);
+
+const openConversations = new Set<() => void>();
+/** Ends an open conversation before the tab's conversations are cleared, so that it writes nothing back. */
+export function onRaccoonCleared(end: () => void) {
+  openConversations.add(end);
+  return () => void openConversations.delete(end);
+}
+
+/** The raccoon's conversations in this tab, except one that goes on. */
+export function clearRaccoon(except?: string, storage?: Storage) {
+  if (except === undefined) openConversations.forEach((end) => end());
+  clearKeys(RACCOON_KEY, except, storage);
 }

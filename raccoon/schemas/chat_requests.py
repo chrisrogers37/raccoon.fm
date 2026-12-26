@@ -3,7 +3,10 @@
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+
+from raccoon.schemas.owner.library import PlaylistRef
+from raccoon.schemas.playlist_setup_requests import PlaylistID
 
 MAX_BODY = 32 * 1024
 MAX_PERSON_TEXT = 1_000
@@ -14,7 +17,23 @@ class ChatMessage(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     sender: Literal["person", "raccoon"] = Field(alias="from")
-    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_ANSWER)]
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_ANSWER)] = None
+    # The reference of a playlist the person chose on the page. Its name stays there.
+    picked: PlaylistRef = None
+
+    @model_validator(mode="after")
+    def says_or_picks(self):
+        if len(self.model_fields_set) != 2 or (self.sender == "raccoon" and self.picked):
+            raise ValueError("A message is either words or a choice")
+        return self
+
+
+class Here(BaseModel):
+    """What the page shows while the person talks."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    playlist_id: PlaylistID
 
 
 class ChatRequest(BaseModel):
@@ -24,13 +43,14 @@ class ChatRequest(BaseModel):
 
     messages: Annotated[list[ChatMessage], Field(min_length=1, max_length=20)]
     time_zone: Annotated[str, StringConstraints(min_length=1, max_length=64)]
+    here: Here = None
 
     @field_validator("messages")
     @classmethod
     def ends_with_the_person(cls, messages):
         if messages[-1].sender != "person":
             raise ValueError("The last message comes from the person")
-        if any(message.sender == "person" and len(message.text) > MAX_PERSON_TEXT for message in messages):
+        if any(message.sender == "person" and len(message.text or "") > MAX_PERSON_TEXT for message in messages):
             raise ValueError("A message is too long")
         return messages
 

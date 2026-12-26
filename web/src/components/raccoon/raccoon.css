@@ -1,0 +1,258 @@
+/* The raccoon in the corner of every page of the app, and its card. */
+@layer components {
+  .sh-raccoon {
+    position: fixed;
+    right: max(var(--sh-space-4), env(safe-area-inset-right));
+    /* --raccoon-lift is the height of a page's own bar at the bottom of the screen (place.ts). */
+    bottom: calc(var(--raccoon-lift, 0px) + max(var(--sh-space-4), env(safe-area-inset-bottom)));
+    z-index: 45;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: var(--sh-space-3);
+    color: var(--sh-ink);
+    font-family: var(--sh-font-ui);
+    font-size: var(--sh-type-body);
+    line-height: var(--sh-type-leading-body);
+    color-scheme: dark;
+    pointer-events: none;
+  }
+  .sh-raccoon > * {
+    pointer-events: auto;
+  }
+  html:has(dialog[open]) .sh-raccoon {
+    display: none;
+  }
+  /* The end of a page can be scrolled clear of the raccoon. */
+  html:has(.sh-raccoon:not([hidden])) .sh-app-shell .sh-footer {
+    padding-bottom: calc(var(--sh-space-14) + 2 * var(--sh-space-4) + env(safe-area-inset-bottom));
+  }
+  /* From the workspace width a task panel scrolls inside itself, and reaches under the button until the
+     page's margin is wide enough for both. */
+  @media (1024px <= width < 1264px) {
+    html:has(.sh-raccoon:not([hidden])) .sh-task-panel:not(.sh-panel-modal) .sh-panel-body {
+      padding-bottom: calc(var(--sh-space-14) + var(--sh-space-4));
+    }
+  }
+  .sh-raccoon :focus-visible {
+    outline: 3px solid var(--sh-accent);
+    outline-offset: 2px;
+  }
+  .sh-raccoon-button {
+    position: relative;
+    display: grid;
+    width: var(--sh-space-14);
+    height: var(--sh-space-14);
+    place-items: center;
+    border: 1px solid var(--sh-control-border);
+    border-radius: var(--sh-radius-full);
+    background: var(--sh-raised);
+    box-shadow: var(--sh-shadow-popover);
+    cursor: pointer;
+  }
+  .sh-raccoon-button:hover {
+    border-color: var(--sh-accent);
+  }
+  .sh-raccoon-new {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: var(--sh-space-4);
+    height: var(--sh-space-4);
+    border: 2px solid var(--sh-base);
+    border-radius: var(--sh-radius-full);
+    background: var(--sh-accent);
+  }
+
+  .sh-raccoon-card {
+    display: grid;
+    /* On a very low screen the whole card scrolls, so that Send stays within reach. */
+    grid-template-rows: auto minmax(var(--sh-space-22), 1fr) auto;
+    width: min(var(--sh-layout-message), calc(100vw - 2 * var(--sh-space-4)));
+    height: min(
+      600px,
+      calc(100dvh - var(--raccoon-lift, 0px) - var(--sh-space-14) - var(--sh-space-3) - 2 * var(--sh-space-4))
+    );
+    overflow-y: auto;
+    border: 1px solid var(--sh-control-border);
+    border-radius: var(--sh-radius-panel);
+    background: var(--sh-surface);
+    box-shadow: var(--sh-shadow-panel);
+  }
+  .sh-raccoon-header {
+    display: flex;
+    align-items: center;
+    gap: var(--sh-space-2);
+    border-bottom: 1px solid var(--sh-border);
+    padding: var(--sh-space-2) var(--sh-space-4) var(--sh-space-2) var(--sh-space-2);
+  }
+  /* The raccoon's place is on the right, so the buttons stand on the left. */
+  .sh-raccoon-header h2 {
+    order: 1;
+    margin-left: auto;
+    font-size: var(--sh-type-card);
+  }
+  .sh-raccoon-header .sh-button-secondary {
+    padding-inline: var(--sh-space-3);
+    font-size: var(--sh-type-detail);
+  }
+
+  .sh-raccoon-log {
+    container: raccoon-log / size;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: var(--sh-space-4);
+    scrollbar-color: var(--sh-control-border) var(--sh-surface);
+    scrollbar-width: thin;
+  }
+  .sh-raccoon-log ol {
+    display: grid;
+    gap: var(--sh-space-3);
+  }
+  .sh-raccoon-log li p {
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+  /* Right-to-left writing keeps its own direction. */
+  .sh-raccoon-log p {
+    unicode-bidi: plaintext;
+  }
+  .sh-raccoon-person,
+  .sh-raccoon-raccoon {
+    max-width: 88%;
+    border-radius: var(--sh-radius-panel);
+    padding: var(--sh-space-2) var(--sh-space-3);
+  }
+  .sh-raccoon-person {
+    justify-self: end;
+    background: var(--sh-raised);
+  }
+  .sh-raccoon-raccoon {
+    justify-self: start;
+    border: 1px solid var(--sh-border);
+    background: var(--sh-base);
+  }
+  /* The words and the examples stand at the bottom, next to the box. What is left above is the raccoon's place. */
+  .sh-raccoon-hello {
+    display: grid;
+    min-height: 100%;
+    grid-template-rows: 1fr;
+    grid-auto-rows: auto;
+    gap: var(--sh-space-2);
+  }
+  .sh-raccoon-stage {
+    display: grid;
+    place-items: center;
+  }
+  @container raccoon-log (height < 340px) {
+    .sh-raccoon-hello {
+      grid-template-rows: none;
+      align-content: end;
+    }
+    .sh-raccoon-stage {
+      display: none;
+    }
+  }
+  .sh-raccoon-hello ul {
+    display: grid;
+    gap: var(--sh-space-2);
+    margin-top: var(--sh-space-1);
+  }
+  .sh-raccoon-example {
+    width: 100%;
+    min-height: var(--sh-space-11);
+    border: 1px solid var(--sh-control-border);
+    border-radius: var(--sh-radius-control);
+    padding: var(--sh-space-2) var(--sh-space-3);
+    color: var(--sh-ink);
+    text-align: left;
+    cursor: pointer;
+  }
+  .sh-raccoon-example:hover {
+    background: var(--sh-raised);
+  }
+
+  .sh-raccoon-thinking {
+    color: var(--sh-muted);
+  }
+  .sh-raccoon-dots i {
+    display: inline-block;
+    width: var(--sh-space-1);
+    height: var(--sh-space-1);
+    margin-left: var(--sh-space-1);
+    border-radius: var(--sh-radius-full);
+    background: currentColor;
+    animation: sh-raccoon-dot 1200ms infinite;
+  }
+  .sh-raccoon-dots i:nth-child(2) {
+    animation-delay: 200ms;
+  }
+  .sh-raccoon-dots i:nth-child(3) {
+    animation-delay: 400ms;
+  }
+
+  .sh-raccoon-form {
+    display: grid;
+    gap: var(--sh-space-2);
+    border-top: 1px solid var(--sh-border);
+    padding: var(--sh-space-3) var(--sh-space-4) var(--sh-space-4);
+  }
+  .sh-raccoon-form textarea {
+    /* Below 16px a phone zooms into the page when the box is tapped. */
+    font-size: var(--sh-type-reading);
+    resize: none;
+  }
+  .sh-raccoon-form textarea:read-only {
+    background: var(--sh-raised);
+    color: var(--sh-muted);
+    cursor: not-allowed;
+  }
+  .sh-raccoon-problem {
+    border-radius: var(--sh-radius-control);
+    padding: var(--sh-space-2) var(--sh-space-3);
+    background: var(--sh-warning-surface);
+    color: var(--sh-warning);
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+  .sh-raccoon-send {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sh-space-3);
+  }
+
+  @media (width < 640px) {
+    /* The page behind the card can't be used while it is open (place.ts). */
+    .sh-raccoon[data-open]::before {
+      position: fixed;
+      inset: 0;
+      background: var(--sh-scrim);
+      content: "";
+    }
+    .sh-raccoon-card {
+      position: fixed;
+      top: calc(var(--raccoon-view-top, 0px) + max(var(--sh-space-2), env(safe-area-inset-top)));
+      right: var(--sh-space-2);
+      left: var(--sh-space-2);
+      width: auto;
+      /* The part of the screen that the keyboard leaves free. */
+      height: calc(
+        var(--raccoon-view-height, 100dvh) - max(var(--sh-space-2), env(safe-area-inset-top)) - var(--sh-space-2)
+      );
+    }
+    .sh-raccoon[data-open] .sh-raccoon-button {
+      display: none;
+    }
+  }
+}
+@keyframes sh-raccoon-dot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.25;
+  }
+  30% {
+    opacity: 1;
+  }
+}

@@ -12,7 +12,7 @@ import { useBlocker } from "react-router";
 import { useConfirm } from "../components/tasks/ConfirmDialog";
 import { useServices } from "../auth/SessionProvider";
 import type { SessionState } from "../auth/session-store";
-import { clearRoutineContinuation, clearSavedDrafts } from "../auth/browser-storage";
+import { clearRaccoon, clearRoutineContinuation, clearSavedDrafts } from "../auth/browser-storage";
 import { checkpointStore, clearStoredOrders } from "../pages/workshop/core/checkpoint-store";
 import { decideNavigation } from "./decisions";
 import type { NavigationDecision } from "./decisions";
@@ -152,6 +152,7 @@ export function NavigationGuard({ children }: { children: ReactNode }) {
           // Last, so nothing settling during the wait leaves a key behind.
           clearRoutineContinuation();
           clearSavedDrafts();
+          clearRaccoon();
         }
         approvedDocumentNavigation.current = true;
         HTMLFormElement.prototype.submit.call(form);

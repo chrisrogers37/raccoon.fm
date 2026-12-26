@@ -3,6 +3,7 @@ import { workshopContext, workshopTrack } from "../../src/fixtures/workshop";
 import { createWorkshopFixtures } from "../../src/fixtures/workshop";
 import signedIn from "../../fixtures/valid/session-signed-in.json" with { type: "json" };
 import type { Page } from "@playwright/test";
+import { nextFrame } from "../next-frame";
 const browserErrors = new WeakMap<Page, string[]>();
 test.beforeEach(async ({ page }) => {
   const errors: string[] = [];
@@ -1236,6 +1237,7 @@ test("Stay preserves the filter and the exact choice in Switch playlist", async 
   await edit(page);
   await page.getByRole("button", { name: "Switch playlist" }).click();
   const search = page.getByLabel("Find a playlist");
+  await expect(search).toBeFocused();
   await search.fill("morning");
   const choice = page.locator(".sh-picker-choice > a").first();
   await choice.press("Enter");
@@ -1519,6 +1521,7 @@ test("after a position move, review returns to that exact song and the finder st
   await search.press("Enter");
   const rows = page.locator("[data-occurrence]");
   const moved = await rows.nth(249).getAttribute("data-occurrence");
+  await expect(rows.nth(249).locator("[data-row-actions]")).toBeFocused();
   await page.keyboard.press("Enter");
   await page.getByRole("button", { name: "Move down", exact: true }).click();
   await expect(rows.nth(250)).toHaveAttribute("data-occurrence", moved!);
@@ -1622,13 +1625,16 @@ test("numeric group move previews both neighbors and restores the same twelve co
   expect((await visible()).length).toBeGreaterThanOrEqual(mobile ? 5 : 8);
   await expect(check(24)).toHaveAccessibleName(/Example Artist, copy 2 of 2, position 24/);
   await check(24).click();
+  await nextFrame(page);
   await check(20).press("Space");
+  await nextFrame(page);
   await check(30).press("Shift+Space");
   await check(90).click();
   await button("Show 12 selected tracks").click();
   await expect(page.locator(".sh-group-list li")).toHaveCount(12);
   await expect(page.locator(".sh-group-list")).toContainText(/#24 .*copy 2 of 2/);
   await button("Back to selection").click();
+  await expect(button("Move")).toBeFocused();
   const find = page.getByRole("searchbox", { name: /Find song/ });
   await find.fill("#5");
   await find.press("Enter");
@@ -1722,6 +1728,7 @@ test.describe("numeric group touch controls", () => {
     await anchor.tap();
     await anchor.tap();
     await expect(checked).toHaveCount(0);
+    await nextFrame(page);
     await button("Select through").press("Enter");
     await expect(button("Cancel")).toBeFocused();
     await page.keyboard.press("Enter");
@@ -1902,8 +1909,9 @@ test("Playlist overview finds exact copies, preserves Find and selection, and ma
     await expect(rows.nth(311)).toHaveAttribute("aria-current", "true");
     await expect(check).toBeChecked();
     expect(await width()).toBe(editorWidth);
-    await page.keyboard.press("Tab");
     const rowReturn = rows.nth(position - 1).getByRole("button", { name: "Return to overview" });
+    await expect(rowReturn).toBeVisible();
+    await page.keyboard.press("Tab");
     await expect(rowReturn).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(jump).toBeFocused();
@@ -1972,6 +1980,7 @@ test("Playlist overview follows a run through a local move and Undo", async ({ p
   await resumed.click();
   await expect(rows.nth(247)).toHaveAttribute("data-occurrence", inspectedKey);
   await expect(rows.nth(247).locator("[data-row-actions]")).toBeFocused();
+  await expect(rows.nth(247).getByRole("button", { name: "Return to overview" })).toBeVisible();
   await page.keyboard.press("Tab");
   await expect(rows.nth(247).getByRole("button", { name: "Return to overview" })).toBeFocused();
   await page.keyboard.press("Enter");

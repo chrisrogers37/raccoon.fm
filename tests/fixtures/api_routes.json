@@ -183,6 +183,20 @@
     "endpoint": "api.chat_message"
   },
   {
+    "path": "/api/chat/access",
+    "methods": [
+      "GET"
+    ],
+    "endpoint": "api.chat_access"
+  },
+  {
+    "path": "/api/chat/access",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.set_chat_access"
+  },
+  {
     "path": "/api/cli-sessions",
     "methods": [
       "GET"

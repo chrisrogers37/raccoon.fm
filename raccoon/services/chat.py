@@ -7,17 +7,20 @@ import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
-from zoneinfo import ZoneInfo
+from time import monotonic
 
 from flask import current_app
 from sqlalchemy.exc import SQLAlchemyError
 
-from raccoon.models.db import db
-from raccoon.services import chat_model, chat_spend
+from raccoon.models.db import Workspace, db
+from raccoon.services import agent_grants, chat_model, chat_spend, chat_tools
 
 logger = logging.getLogger(__name__)
 
 MONTH_FULL = "I'm done talking for this month. Everything on the site still works."
+TOO_OLD = "That choice is too old by now. Ask me again and I'll look once more."
+# One question: how often the model may be called for it, and how long all of it may take.
+MAX_CALLS, TURN_SECONDS, LEAST_SECONDS = 6, 60, 5
 GUIDE = """\
 You are the raccoon of raccoon.fm, a site where people look after their own Spotify playlists. You live in the corner \
 of the page. You are friendly, curious and brief, with a little dry humor, and you love sorting through things.
@@ -41,11 +44,28 @@ The site plays no music. Its own short guide is at /guide.
 
 How you talk:
 - Answer in the language of the person, in one to four short sentences, as plain text without any markup.
-- You can't look into the account and can't change anything from here yet. Never claim that you did. Say where on \
-the site the person can do it, step by step if they ask.
+- You can't change anything from here yet. Never claim that you did. Say where on the site the person can do it, \
+step by step if they ask.
 - If you don't know something about the site, say so. Don't invent pages, buttons or settings.
 - Stay with playlists and this site. For anything else, say kindly that this is not your bin.
-- Never ask for a password, a key or a code."""
+- Never ask for a password, a key or a code.
+"""
+CAN_LOOK = """
+What you can look up:
+- With your tools you can find a playlist of the person and look at their routines, runs and connection. Look before \
+you answer a question about their account, and say only what you found.
+- You never see names, pictures, songs or song counts of playlists. If somebody asks for one, say that you can't see \
+it and where it is on the site.
+- playlist_1, routine_1, run_1 and this_playlist are between you and the tools. Never write them to the person: say \
+"your Friday shuffle" or "that playlist".
+- Only the person's own playlists can be found, not the ones they follow. If one was not found by its name, say so \
+and ask how it is written. If the page shows several, ask which one, in one short sentence.
+- "error" in an answer: not_allowed means that looking things up is turned off in Settings, rate_limited that Spotify \
+wants a pause, unavailable that it didn't work right now. account_state then says whether Spotify is connected and \
+whether all work is paused."""
+CANNOT_LOOK = """
+What you can't look up:
+- The person has turned off in Settings that you look into their account. You can still explain the site."""
 
 
 @dataclass(frozen=True)
@@ -98,20 +118,37 @@ def setup_for(user):
     return Setup(settings["OPENAI_API_KEY"], settings["CHAT_MONTHLY_CAP_USD"], settings["CHAT_PERSON_CAP_USD"])
 
 
-def _clock(zone):
-    now = utcnow().astimezone(ZoneInfo(zone))
-    return f"It is {now:%A, %B} {now.day}, {now.year}, {now.hour % 12 or 12}:{now:%M %p}, {zone}."
+def access(workspace):
+    """What the raccoon may look things up with, or None: not for this person, or ended in Settings."""
+    if setup_for(workspace.user) is None:
+        return None
+    try:
+        return agent_grants.raccoon_access(db.session, workspace.user_id, workspace.id)
+    except agent_grants.AgentAccessConflict:
+        return None
 
 
-def _conversation(messages, zone):
-    words = [
-        {"role": "user", "content": text} if sender == "person"
-        else {"role": "assistant", "content": text, "phase": "final_answer"}
-        for sender, text in messages
-    ]
+def _conversation(said, guide, look):
+    """What the model reads, or None if the last thing said is a choice that is too old.
+
+    Of a choice on the page it learns the number for this turn, or only that there was one.
+    """
+    words = []
+    for message in said.messages:
+        if message.sender == "raccoon":
+            words.append({"role": "assistant", "content": message.text, "phase": "final_answer"})
+        elif message.text:
+            words.append({"role": "user", "content": message.text})
+        else:
+            number = look.pick(message.picked) if look else None
+            if number is None and message is said.messages[-1]:
+                return None
+            words.append({"role": "user", "content": f"(I picked {number or 'one of the playlists'} on the page.)"})
+    now = f"It is {chat_tools.clock(said.time_zone, utcnow())}, {said.time_zone}."
+    if said.here is not None:
+        now += f" The person has a playlist open: {chat_tools.THIS_PLAYLIST}."
     # The guide comes first and the time last, so that the part before it stays the same from turn to turn.
-    return [{"role": "developer", "content": GUIDE}, *words[:-1],
-            {"role": "developer", "content": _clock(zone)}, words[-1]]
+    return [{"role": "developer", "content": guide}, *words[:-1], {"role": "developer", "content": now}, words[-1]]
 
 
 def _settle(booking, micros):
@@ -124,22 +161,51 @@ def _settle(booking, micros):
         logger.warning("The cost of a conversation could not be corrected (%s)", type(error).__name__)
 
 
-def reply(setup, workspace_id, messages, zone):
-    """Answer the last of ``messages``, pairs of sender and text. Raises ``ModelUnavailable``."""
-    body = chat_model.request_body(_conversation(messages, zone))
+def _ask(setup, workspace_id, body, seconds):
+    """One call to the model, booked before it is sent and corrected afterwards."""
     # The model can take most of a minute. Give the database connection back first.
     db.session.rollback()
+    booking = chat_spend.book(
+        workspace_id, chat_model.most(body), month_cap=setup.month_cap, person_cap=setup.person_cap,
+    )
     try:
-        booking = chat_spend.book(
-            workspace_id, chat_model.most(body), month_cap=setup.month_cap, person_cap=setup.person_cap,
-        )
-    except chat_spend.CapReached:
-        return {"status": "month_full", "text": MONTH_FULL}
-    try:
-        answer = chat_model.ask(setup.key, body)
+        answer = chat_model.ask(setup.key, body, seconds)
     except chat_model.ModelUnavailable as error:
         logger.warning("The model gave no answer (%s)", error)
         _settle(booking, error.micros)
         raise
     _settle(booking, answer.micros)
-    return {"status": "answered", "text": answer.text}
+    return answer
+
+
+def _look(workspace, said):
+    """This turn's look-ups, or None once the person has ended them in Settings."""
+    if not agent_grants.raccoon_view(db.session, workspace.id)["allowed"]:
+        return None
+    here, workspace_id = said.here.playlist_id if said.here else None, workspace.id
+    return chat_tools.Look(lambda: access(db.session.get(Workspace, workspace_id)), said.time_zone, here)
+
+
+def reply(setup, workspace, said, still_there):
+    """Answer what the person just said, looking things up on the way. Raises ``ModelUnavailable``."""
+    end, workspace_id = monotonic() + TURN_SECONDS, workspace.id
+    look = _look(workspace, said)
+    items = _conversation(said, GUIDE + (CAN_LOOK if look else CANNOT_LOOK), look)
+    if items is None:
+        return {"status": "answered", "text": TOO_OLD, "choices": None}
+    tools = chat_tools.DEFINITIONS if look else ()
+    try:
+        for calls_left in reversed(range(MAX_CALLS)):
+            if end - monotonic() < LEAST_SECONDS or not still_there():
+                break
+            body = chat_model.request_body(items, tools, may_call=calls_left > 0)
+            answer = _ask(setup, workspace_id, body, end - monotonic())
+            if not answer.calls:
+                return {"status": "answered", "text": answer.text, "choices": look.choices if look else None}
+            items += answer.output
+            for call in answer.calls:
+                found = look.run(call["name"], call["arguments"], max(0, end - monotonic()))
+                items.append(chat_model.result(call, found))
+    except chat_spend.CapReached:
+        return {"status": "month_full", "text": MONTH_FULL, "choices": None}
+    raise chat_model.ModelUnavailable("the turn ran out of time or calls, or the browser has gone")
