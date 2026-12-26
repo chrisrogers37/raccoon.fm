@@ -2,13 +2,17 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
-from threading import Barrier
+from threading import Event, get_ident
+from time import monotonic
 
 import pytest
+from sqlalchemy import event, text
+from sqlalchemy.engine import Engine
 
 from raccoon.models import RoutineGraph, RoutineGraphMember, RoutineGraphRun, Schedule, db
 from raccoon.models.db import JobExecution
 from raccoon.models.workspace_control import WorkspaceControl
+from raccoon.services import routine_graph_activation, routine_graph_closing, routine_graph_runtime, scheduler_service
 from raccoon.services.operations.repository import OperationRepository
 from raccoon.services.routine_graph_activation import GraphError, _member, validate_members
 from raccoon.services.routine_graph_closing import close_over, run_under_way
@@ -177,7 +181,7 @@ def linked(postgres_app, postgres_repository):  # noqa: F811
             db.session.add(workspace)
             db.session.flush()
             _, bindings = approve(db.session, workspace.id, [(1, []), (2, [1]), (3, [2])])
-            Schedule.query.filter(Schedule.id.in_(bindings.values())).update({"target_playlist_id": f"mix-{name}"})
+            Schedule.query.filter(Schedule.id.in_(bindings.values())).update({"target_playlist_id": f"mix{name}"})
             for member in RoutineGraphMember.query.filter(RoutineGraphMember.schedule_id.in_(bindings.values())):
                 schedule = db.session.get(Schedule, member.schedule_id, populate_existing=True)
                 member.revision = _member(db.session, workspace.id, schedule, member.node_id, SHUFFLE)[0]["revision"]
@@ -187,63 +191,120 @@ def linked(postgres_app, postgres_repository):  # noqa: F811
         yield postgres_app, postgres_repository, build
 
 
-def at_once(app, *actions):
-    barrier = Barrier(len(actions))
+def in_order(app, monkeypatch, where, first, second):
+    """Both at once. ``first`` stops at ``where``, inside its transaction, until ``second`` is blocked or done.
 
-    def run(action):
+    If no lock makes it wait, ``second`` is done by then, in the middle of ``first``.
+    """
+    module, name = where
+    real, inside, finished = getattr(module, name), Event(), Event()
+    second_thread, backends = [], set()
+    blocked = text("SELECT bool_or(cardinality(pg_blocking_pids(pid)) > 0) FROM unnest(:pids) AS pid")
+
+    def stop(*args, **kwargs):
+        if not inside.is_set():
+            inside.set()
+            deadline = monotonic() + 10
+            with db.engine.connect() as observer:
+                while not finished.wait(0.01) and not (
+                        backends and observer.scalar(blocked, {"pids": list(backends)})):
+                    assert monotonic() < deadline, "the second one is neither blocked nor done"
+        return real(*args, **kwargs)
+
+    def watch(_connection, cursor, *_):
+        if second_thread == [get_ident()]:
+            backends.add(cursor.connection.get_backend_pid())
+
+    def follow():
         with app.app_context():
-            barrier.wait(timeout=10)
-            return action()
-
-    with ThreadPoolExecutor(len(actions)) as pool:
-        return [one.result(timeout=30) for one in [pool.submit(run, action) for action in actions]]
-
-
-@pytest.mark.integration
-def test_postgres_a_start_and_a_deletion_at_once_lose_neither_the_run_nor_the_links(linked):
-    app, repository, build = linked
-    due = upcoming()
-    for attempt in range(4):
-        workspace_id, bindings, review = build(f"start-{attempt}")
-        cadence = build_cadence(db.session.get(Schedule, bindings[1])).fingerprint
-        db.session.commit()
-
-        def delete():
+            assert inside.wait(10)
+            second_thread.append(get_ident())
             try:
-                return SchedulerService.delete_schedule(bindings[2], workspace_id, review=review)
-            except LinkedRunUnderWay:
-                return "refused"
+                return second()
+            finally:
+                finished.set()
 
-        refused, started = at_once(app, delete, lambda: admit_scheduled(repository, bindings[1], cadence, due))
-        db.session.expire_all()
-        run, = RoutineGraphRun.query.join(RoutineGraph).filter(RoutineGraph.workspace_id == workspace_id)
-        graph = db.session.get(RoutineGraph, run.graph_id)
-        assert started.state == "admitted" and run.state == "running"
-        # The run belongs to the links that count now, whichever of the two came first.
-        assert set(validate_members(db.session, graph)) == ({1, 2, 3} if refused else {1, 3})
-        db.session.commit()
-        done(repository, started.operation_id)
-        assert advance_graphs(repository) == 1 and job_for(bindings, 2 if refused else 3, due)
+    def lead():
+        with app.app_context():
+            return first()
+
+    event.listen(Engine, "before_cursor_execute", watch)
+    try:
+        with monkeypatch.context() as patch, ThreadPoolExecutor(2) as pool:
+            patch.setattr(module, name, stop)
+            results = [pool.submit(lead), pool.submit(follow)]
+            return [one.result(timeout=30) for one in results]
+    finally:
+        event.remove(Engine, "before_cursor_execute", watch)
+
+
+def deletion(schedule_id, workspace_id, review):
+    def delete():
+        try:
+            SchedulerService.delete_schedule(schedule_id, workspace_id, review=review)
+        except LinkedRunUnderWay:
+            return "refused"
+        return "deleted"
+    return delete
 
 
 @pytest.mark.integration
-def test_postgres_deleting_all_while_the_next_one_is_released_ends_the_run(linked):
+@pytest.mark.parametrize("start_first", [True, False])
+def test_postgres_a_start_and_a_deletion_at_once_lose_neither_the_run_nor_the_links(linked, monkeypatch, start_first):
     app, repository, build = linked
     due = upcoming()
-    for attempt in range(4):
-        workspace_id, bindings, review = build(f"all-{attempt}")
-        cadence = build_cadence(db.session.get(Schedule, bindings[1])).fingerprint
-        db.session.commit()
-        done(repository, admit_scheduled(repository, bindings[1], cadence, due).operation_id)
-        at_once(app, lambda: SchedulerService.delete_schedule(
-            bindings[2], workspace_id, review={**review, "linked": "delete_all"}), lambda: advance_graphs(repository))
-        advance_graphs(repository)
-        db.session.expire_all()
-        assert Schedule.query.filter_by(workspace_id=workspace_id).count() == 0
-        for job in JobExecution.query.filter_by(workspace_id=workspace_id, state="queued").all():
-            end(repository, job.id, "failed")  # one that was released first ends on its own
-        advance_graphs(repository)
-        db.session.expire_all()
-        run, = RoutineGraphRun.query.join(RoutineGraph).filter(RoutineGraph.workspace_id == workspace_id)
-        assert run.state == "blocked"
-        db.session.commit()
+    workspace_id, bindings, review = build("start")
+    cadence = build_cadence(db.session.get(Schedule, bindings[1])).fingerprint
+    db.session.commit()
+    delete = deletion(bindings[2], workspace_id, review)
+
+    def start():
+        return admit_scheduled(repository, bindings[1], cadence, due)
+
+    if start_first:
+        started, deleted = in_order(app, monkeypatch, (routine_graph_activation, "capture_member"), start, delete)
+    else:
+        deleted, started = in_order(app, monkeypatch, (routine_graph_closing, "close_over"), delete, start)
+    assert (started.state, deleted) == ("admitted", "refused" if start_first else "deleted")
+    db.session.expire_all()
+    run, = RoutineGraphRun.query.join(RoutineGraph).filter(RoutineGraph.workspace_id == workspace_id)
+    # The run belongs to the links that count now, whichever of the two came first.
+    assert run.state == "running"
+    assert set(validate_members(db.session, db.session.get(RoutineGraph, run.graph_id))) == (
+        {1, 2, 3} if start_first else {1, 3})
+    db.session.commit()
+    done(repository, started.operation_id)
+    assert advance_graphs(repository) == 1 and job_for(bindings, 2 if start_first else 3, due)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("release_first", [True, False])
+def test_postgres_deleting_all_while_the_next_one_is_released_ends_the_run(linked, monkeypatch, release_first):
+    app, repository, build = linked
+    due = upcoming()
+    workspace_id, bindings, _ = build("all")
+    cadence = build_cadence(db.session.get(Schedule, bindings[1])).fingerprint
+    # A deletion locks the row of the routine that it was started from. The one that is released now is another one.
+    review = reviewed_delete(db.session.get(Schedule, bindings[3]))
+    db.session.commit()
+    done(repository, admit_scheduled(repository, bindings[1], cadence, due).operation_id)
+    delete = deletion(bindings[3], workspace_id, {**review, "linked": "delete_all"})
+
+    def release():
+        return advance_graphs(repository)
+
+    if release_first:
+        _, deleted = in_order(app, monkeypatch, (routine_graph_runtime, "capture_member"), release, delete)
+    else:
+        deleted, _ = in_order(app, monkeypatch, (scheduler_service, "stage_reviewed_delete"), delete, release)
+    advance_graphs(repository)
+    db.session.expire_all()
+    assert deleted == "deleted" and Schedule.query.filter_by(workspace_id=workspace_id).count() == 0
+    released = JobExecution.query.filter_by(workspace_id=workspace_id, state="queued").all()
+    assert len(released) == release_first  # nothing starts after the deletion
+    for job in released:
+        end(repository, job.id, "failed")  # one that was released first ends on its own
+    advance_graphs(repository)
+    db.session.expire_all()
+    run, = RoutineGraphRun.query.join(RoutineGraph).filter(RoutineGraph.workspace_id == workspace_id)
+    assert run.state == "blocked"
