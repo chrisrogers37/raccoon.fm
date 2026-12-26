@@ -277,26 +277,33 @@ test("scheduled proof revalidates on return, keeps filters and drops withdrawn n
     checking.resolve();
   }
 });
-test("weekday and operation filters select saved Friday shuffles", async ({ page }) => {
-  await setup(page, "/routines", "routines-happy", false, ({ routines }) => {
-    routines[0].timing = { ...routines[0].timing, kind: "weekly", weekday: "fri", time: "18:00", text: "Every Friday at 18:00" };
-    routines[1].timing = { ...routines[1].timing, kind: "weekly", weekday: "mon", time: "18:00", text: "Every Monday at 18:00" };
-    routines[2].timing = { ...routines[2].timing, kind: "daily", time: "18:00", text: "Every day at 18:00" };
+test("a weekday shows every routine that runs on that day", async ({ page }) => {
+  await setup(page, "/routines", "routines-happy", false, ({ routines: [friday, workdays, daily] }) => {
+    friday.weekdays = ["fri"];
+    workdays.weekdays = ["mon", "tue", "wed", "thu", "fri"];
+    daily.weekdays = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
   });
   const weekday = page.getByLabel("Weekday", { exact: true });
   const operation = page.getByLabel("Operation", { exact: true });
+  const cards = page.locator(".sh-routine-card");
   await weekday.selectOption({ label: "Friday" });
   await expect(weekday).toHaveValue("fri");
   await operation.selectOption("shuffle");
-  await expect(page.getByText("1 of 3 routines shown", { exact: true })).toBeVisible();
-  await expect(card(page, 1).getByText(/Every Friday at 18:00/u)).toBeVisible();
+  await expect(page.getByText("3 of 3 routines shown", { exact: true })).toBeVisible();
   await operation.selectOption("raid");
   await expect(page.getByText("0 of 3 routines shown", { exact: true })).toBeVisible();
   await operation.selectOption("");
+  // The answer to a pause has no days in it.
+  await card(page, 1).getByRole("button", { name: "Pause", exact: true }).click();
+  await expect(card(page, 1).getByRole("button", { name: "Resume", exact: true })).toBeVisible();
   await weekday.selectOption("mon");
-  await expect(card(page, 2)).toBeVisible();
+  await expect(cards).toHaveCount(2);
+  await expect(card(page, 1)).toHaveCount(0);
+  await weekday.selectOption("sun");
+  await expect(cards).toHaveCount(1);
+  await expect(card(page, 3)).toBeVisible();
   await weekday.selectOption("");
-  await expect(page.locator(".sh-routine-card")).toHaveCount(3);
+  await expect(cards).toHaveCount(3);
 });
 test("exact cards, local filters, deep links and desired state retain identity", async ({
   page,

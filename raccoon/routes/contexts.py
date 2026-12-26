@@ -54,7 +54,7 @@ from raccoon.services.page_context_service import (
 )
 from raccoon.services.playlist_preference_service import PlaylistPreferenceService
 from raccoon.services.playlist_service import PlaylistAccessError, PlaylistNotFoundError
-from raccoon.services.routine_activation_service import ROUTINE_STATES, schedule_payloads
+from raccoon.services.routine_activation_service import ROUTINE_STATES, routine_days, schedule_payloads
 from raccoon.services.routine_starter_eligibility import (
     STARTER_SURFACES,
     record_starter_visit,
@@ -279,8 +279,10 @@ def routines_context(api=None, workspace=None):
             grant=starter_grant(workspace) if can_show_spotify_history(workspace) else None,
             preferred_id=request.args.get("routine_id", type=int),
         )
+    days = routine_days(rows)
     for row in rows:
         row["state_label"] = ROUTINE_STATES[row["state"]]
+        row["weekdays"], _ = days[row["schedule_id"]]
         if (starter_progress := progress.get(row["schedule_id"])) is not None:
             row["starter_progress"] = starter_progress
     return json_success(
