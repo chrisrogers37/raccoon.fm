@@ -12,7 +12,7 @@ import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from raccoon.models.db import db
+from raccoon.models.db import Schedule, db
 from raccoon.schemas.playlist_setup_requests import is_playlist_id
 from raccoon.services import agent_playlist_match as match
 from raccoon.services import agent_playlist_targets as targets
@@ -22,7 +22,7 @@ from raccoon.services.owner import undo
 from raccoon.services.owner.dispatch import execute
 from raccoon.services.page_context_service import playlist_row
 from raccoon.services.playlist_preference_service import PlaylistPreferenceService
-from raccoon.services.schedule_utils import NAMED_WEEKDAYS, operation_label
+from raccoon.services.schedule_utils import INTERVALS, NAMED_WEEKDAYS, WEEKDAYS, operation_label
 from raccoon.services.shuffle_service import ShuffleService
 from raccoon.services.user_settings_service import UserSettingsService
 from raccoon.spotify.api import playlist_item_count
@@ -37,8 +37,8 @@ SEVERAL = (
 )
 PREPARED = {"prepared": "The page shows it now, with a button. Nothing starts before the person clicks on it."}
 # What the model may hear when a change can't be prepared. Any other reason could be about the songs.
-REASONS = {"playlist_busy", "workspace_paused", "check_playlist", "not_found", "invalid_input", "rate_limited",
-           "unavailable"}
+REASONS = {"playlist_busy", "workspace_paused", "check_playlist", "routine_graph_linked", "not_found",
+           "invalid_input", "rate_limited", "unavailable"}
 METHODS = {method["name"]: method for method in ShuffleService.list_algorithms()}
 
 
@@ -288,6 +288,36 @@ class Look:
             "If the playlist changes before you press the button, nothing happens",
         ], confirm="Put the old order back")
 
+    def _of_routine(self, tool, routine, otherwise, **given):
+        """A routine's change as it was reviewed, what the routine does, and its playlist for the page."""
+        row = self._call("get_routine", {"routine_ref": self._behind("routine", routine)})
+        plan = self._plan(
+            tool, {"routine_ref": row["routine_ref"], "expected_revision": row["revision"], **given}, otherwise,
+        )
+        shown = self._shown(db.session.get(Schedule, plan["schedule_id"]).target_playlist_id)
+        return plan, shown, f"{operation_label(plan['job_type'])} for {shown['name']}"
+
+    def prepare_run(self, routine):
+        if self.review is not None:
+            return {"error": "one_at_a_time"}
+        plan, shown, what = self._of_routine("preview_routine_run", routine, "cannot_run")
+        return self._prepared(plan, shown, f"Run now: {what}", _run_lines(plan), confirm="Run it now")
+
+    def prepare_pause(self, routine):
+        return self._switch(routine, False, "Pause", "It doesn't run until you resume it",
+                            "The routines linked with it don't run until then either")
+
+    def prepare_resume(self, routine):
+        return self._switch(routine, True, "Resume", "It runs again at its next time, not right now",
+                            "The routines linked with it run again too, unless something else has stopped one of them")
+
+    def _switch(self, routine, on, verb, then, linked):
+        if self.review is not None:
+            return {"error": "one_at_a_time"}
+        plan, shown, what = self._of_routine("preview_routine_state", routine, "cannot_switch", desired_enabled=on)
+        lines = [_every(plan), then, *([linked] if plan["graph_role"] else [])]
+        return self._prepared(plan, shown, f"{verb}: {what}", lines, confirm=f"{verb} it")
+
     def _prepared(self, plan, shown, title, lines, confirm):
         self.choices = None
         self.review = {
@@ -335,9 +365,50 @@ def _shuffle_lines(plan):
         f"{method['parameters'][key]['description']}: {value}" for key, value in plan["algorithm_params"].items()
         if value != method["parameters"][key]["default"]
     ]
-    pinned = plan["pinned_count"]
-    stays = [f"{_songs(pinned)} with a track lock {'stays' if pinned == 1 else 'stay'} in place"] if pinned else []
-    return [f"{name}, {_songs(plan['track_count'])}", *options, *stays]
+    return [f"{name}, {_songs(plan['track_count'])}", *options, *_locked(plan["pinned_count"])]
+
+
+def _locked(count, where="in place"):
+    return [f"{_songs(count)} with a track lock {'stays' if count == 1 else 'stay'} {where}"] if count else []
+
+
+def _every(row):
+    """When a routine runs, in words."""
+    timing = row["timing"]
+    if row["graph_role"] == "linked":
+        return "It runs after the routine it is linked to"
+    if timing["kind"] == "interval":
+        return INTERVALS[timing["interval"]]
+    zone = timing.get("timezone") or "unknown"
+    zone = zone if zone == "UTC" else f"{zone.rsplit('/', 1)[-1].replace('_', ' ')} time"
+    if timing["kind"] == "advanced":
+        return f"Custom timing ({timing.get('expression', 'not readable')}), {zone}"
+    day = "day" if timing["kind"] == "daily" else WEEKDAYS[NAMED_WEEKDAYS.index(timing["weekday"])]
+    hour, minute = timing["time"].split(":")
+    return f"Every {day} at {int(hour) % 12 or 12}:{minute} {'AM' if int(hour) < 12 else 'PM'}, {zone}"
+
+
+def _run_lines(plan):
+    """What the page says about one run of a routine: which songs come or go, in which order, what stays."""
+    method = next((name for name, item in METHODS.items() if item["class_name"] == plan["algorithm"]), None)
+    lines, add, swap = [], plan["drip"], plan["rotation"]
+    if "raid" in plan["steps"]:
+        lines.append("Collects new songs from its sources")
+    if add:
+        lines.append("Adds no songs: adding is switched off" if add["gate"] == "closed" else
+                     f"Adds up to {add['count']} collected {'song' if add['count'] == 1 else 'songs'}")
+    if swap:
+        lines += [f"Swaps up to {_songs(swap['count'])} with the archive",
+                  f"If the playlist has more than {_songs(swap['cap'])}, the extra ones move to the archive instead"]
+    lines += [f"Order: {method}"] if method else []
+    # A swap leaves a locked song in the playlist, but songs before it may go.
+    lines += _locked(len(plan["pinned_positions"]), "in the playlist" if swap else "in place")
+    lines += [plan[key] for key in ("date_warning", "recovery_warning") if plan.get(key)]
+    if "shuffle" in plan["steps"] and "order_method" not in plan:
+        # Only an exact Newest First moves the songs. Every other order is written anew.
+        lines.append("Spotify will set Date Added to today for all songs, as with each of its runs")
+    lines.append(f"Its schedule stays as it is: {_every(plan)}" if plan["enabled"] else "It stays paused")
+    return lines + (["The routines linked with it don't run this time"] if plan["graph_role"] else [])
 
 
 def _row(row):
@@ -378,24 +449,30 @@ def _text(description):
 _PLAYLIST = {"type": ["string", "null"], "description": "A number such as playlist_1 or this_playlist, or null for all"}
 _WEEKDAY = {"type": ["string", "null"], "enum": [*NAMED_WEEKDAYS, None],
             "description": "Only routines on this weekday, or null for all"}
+_ROUTINE = _text("A number such as routine_1")
+NOTHING_YET = "It starts nothing: the page shows it with a button for the person."
 TOOLS = {tool.name: tool for tool in (
     Tool(Look.find_playlist, "Find one of the person's own playlists by the name they said. With several, the page "
          "lets them choose.",
          name=_text("The playlist's name or a part of it, first as the person wrote it")),
     Tool(Look.list_routines, "The saved routines: what each does, when, and whether it is on.",
          playlist=_PLAYLIST, weekday=_WEEKDAY),
-    Tool(Look.get_routine, "One saved routine.", routine=_text("A number such as routine_1")),
+    Tool(Look.get_routine, "One saved routine.", routine=_ROUTINE),
     Tool(Look.latest_runs, "The latest run of each routine: when, how it ended, why it was skipped.",
          playlist=_PLAYLIST),
     Tool(Look.get_run, "One run in detail: its steps, whether it needs a look.", run=_text("A number such as run_1")),
     Tool(Look.account_state, "Whether Spotify is connected, whether all work is paused, how many routines are on."),
-    Tool(Look.prepare_shuffle, "Prepare a shuffle of one playlist now. It starts nothing: the page shows it with a "
-         "button for the person.", playlist=_text("A number such as playlist_1, or this_playlist"),
+    Tool(Look.prepare_shuffle, f"Prepare a shuffle of one playlist now. {NOTHING_YET}",
+         playlist=_text("A number such as playlist_1, or this_playlist"),
          method={"type": ["string", "null"], "enum": [*METHODS, None],
                  "description": "The shuffle the person named, or null for the playlist's usual one"}),
-    Tool(Look.prepare_take_back, "Prepare to take back the last shuffle that the person started with your button. It "
-         "starts nothing: the page shows it with a button for the person.",
+    Tool(Look.prepare_take_back, "Prepare to take back the last shuffle that the person started with your button. "
+         f"{NOTHING_YET}",
          playlist={"type": ["string", "null"],
                    "description": "A number such as playlist_1, or this_playlist, or null for the last one"}),
+    Tool(Look.prepare_run, f"Prepare one run of a saved routine now, besides its schedule. {NOTHING_YET}",
+         routine=_ROUTINE),
+    Tool(Look.prepare_pause, f"Prepare to pause one saved routine. {NOTHING_YET}", routine=_ROUTINE),
+    Tool(Look.prepare_resume, f"Prepare to resume one paused routine. {NOTHING_YET}", routine=_ROUTINE),
 )}
 DEFINITIONS = [tool.definition() for tool in TOOLS.values()]

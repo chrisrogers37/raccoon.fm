@@ -28,6 +28,7 @@ CHOOSE, THIS_ONE = "Which one do you mean?", "Do you mean this playlist?"
 READY = "Here it is. Nothing happens before you press the button."
 STARTED = "It's on its way and can take a few minutes. Activity shows how it went."
 CANCELLED = "All right, I left everything as it was."
+PAUSED, RESUMED = "Done, that routine is paused.", "Done, that routine is on again."
 # One question: how often the model may be called for it, and how long all of it may take.
 MAX_CALLS, TURN_SECONDS, LEAST_SECONDS = 6, 60, 5
 GUIDE = """\
@@ -92,9 +93,11 @@ question. With two wishes, do what you can and say what is still open.
 one short sentence that it is ready there. It has not started, and only the person's click on the button starts it.
 - Taking back the last shuffle they started with your button, with prepare_take_back. The page says what comes back \
 and what doesn't. Another shuffle is no way back.
+- One run of a saved routine now, with prepare_run. Its schedule stays as it is.
+- Pausing one routine or resuming it, with prepare_pause and prepare_resume. Pausing all work is in Settings.
 - If they answer "yes" or "do it" by typing, tell them to press the button. If the button is gone, prepare it again.
 - If they correct something about it, prepare it again the new way. That takes the old button away.
-- One change at a time (one_at_a_time). You can't prepare anything else yet, and no options of a shuffle.
+- One change at a time (one_at_a_time). You can't prepare anything else, and no options of a shuffle.
 - A wish for later or again and again (tonight, every friday, at 7) is a routine, and you can't set one up yet. Say \
 so first, say how to make it on the Routines page, and ask before you prepare a shuffle for now.
 - A shuffle from elsewhere on the site is not yours to take back. In the Library, "Restore previous saved version \
@@ -104,7 +107,8 @@ is paused in Settings, check_playlist that something on that playlist needs a lo
 Workshop, then "Playlist tools", then "Review playlist hold". cannot_shuffle means that it can't be prepared from \
 here. You don't know why, so don't guess. They can try it in the Library, which says what is in the way. \
 cannot_take_back means that the last thing they started here was no shuffle, that it did not go through, that it is \
-taken back already or that the playlist has changed since. You don't know which."""
+taken back already or that the playlist has changed since. You don't know which. routine_graph_linked means that the \
+routine only runs after the one it is linked to. With cannot_run or cannot_switch, name the Routines page."""
 CANNOT_LOOK = """
 What you can't look up:
 - The person has turned off in Settings that you look into their account. You can still explain the site."""
@@ -303,4 +307,7 @@ def outcome(receipt):
     """What the page shows for a receipt."""
     if receipt["status"] == "cancelled":
         return {"status": "cancelled", "text": CANCELLED, "path": None}
+    if receipt["status"] == "applied":
+        text = RESUMED if receipt["enabled"] else PAUSED
+        return {"status": "saved", "text": text, "path": f"/routines?routine_id={receipt['schedule_id']}"}
     return {"status": "started", "text": STARTED, "path": run_path(receipt["run_ref"])}

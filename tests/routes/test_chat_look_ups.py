@@ -243,7 +243,7 @@ def test_the_open_playlist_is_known_as_this_one(person, script):
 def test_the_model_can_ask_for_these_and_for_nothing_else():
     assert set(chat_tools.TOOLS) == {
         "find_playlist", "list_routines", "get_routine", "latest_runs", "get_run", "account_state",
-        "prepare_shuffle", "prepare_take_back",
+        "prepare_shuffle", "prepare_take_back", "prepare_run", "prepare_pause", "prepare_resume",
     }
     with patch.object(chat_tools, "execute", autospec=True) as execute:
         for name in FORBIDDEN:
