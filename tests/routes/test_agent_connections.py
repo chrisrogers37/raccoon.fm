@@ -598,7 +598,7 @@ def test_session_advertises_connections_to_each_owner_before_opt_in(agent_app, o
     for client in (first, second):
         session = client.get("/api/session").json
         assert session["signed_in"] is True
-        assert session["features"] == {"agent_connections": True, "mcp_url": mcp_url}
+        assert session["features"] == {"agent_connections": True, "chat": False, "mcp_url": mcp_url}
         assert client.get(BASE).json["enabled"] is False
 
     create(first)

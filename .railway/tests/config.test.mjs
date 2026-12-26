@@ -153,6 +153,14 @@ test("config plans leave alone the optional variables the app reads and the file
   }
 });
 
+test("config plans leave alone the raccoon's settings on the API", () => {
+  for (const name of ["OPENAI_API_KEY", "CHAT_MONTHLY_CAP_USD", "CHAT_PERSON_CAP_USD", "CHAT_SUBJECTS"]) {
+    assert.equal(api.variables[name], undefined);
+    assert.ok(plan.variables.ignore.some((pattern) => ignores(pattern, "api", name)), name);
+    assert.equal(plan.variables.ignore.some((pattern) => ignores(pattern, "worker", name)), false, name);
+  }
+});
+
 test("in every email mode, no ignore pattern matches a variable the file declares, which the CLI refuses", async () => {
   for (const mode of emailModes) {
     const graph = await evaluate({ ...sourceInputs, [emailModeInput]: mode });

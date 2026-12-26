@@ -176,6 +176,13 @@
     "endpoint": "api.agent_oauth_token"
   },
   {
+    "path": "/api/chat",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.chat_message"
+  },
+  {
     "path": "/api/cli-sessions",
     "methods": [
       "GET"
