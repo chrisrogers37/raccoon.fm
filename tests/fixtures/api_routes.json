@@ -197,6 +197,20 @@
     "endpoint": "api.set_chat_access"
   },
   {
+    "path": "/api/chat/cancel",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.chat_cancel"
+  },
+  {
+    "path": "/api/chat/confirm",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.chat_confirm"
+  },
+  {
     "path": "/api/cli-sessions",
     "methods": [
       "GET"

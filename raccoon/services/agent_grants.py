@@ -401,10 +401,15 @@ def _raccoon_grant(storage, workspace_id, grant, now):
         grant = AgentGrant(
             ref=_ref(), workspace_id=workspace_id, label="The raccoon", scope=SCOPE_READ, token_class=TOKEN_CLASS,
             audience=RACCOON, state="active", generation=1, created_at=now, expires_at=now, last_used_at=used,
-            write_enabled=False, write_version=0,
+            write_enabled=True, write_version=1,
         )
         storage.add(grant)
         _event(storage, workspace_id, "grant_created", grant.ref, now, audience=RACCOON)
+    elif not grant.write_enabled:
+        # A grant from before the raccoon could prepare changes.
+        grant.write_enabled = True
+        grant.write_version += 1
+        _event(storage, workspace_id, "grant_write_enabled", grant.ref, now, audience=RACCOON)
     grant.expires_at = now + timedelta(days=MAX_LIFETIME_DAYS)
     storage.flush()
     return grant

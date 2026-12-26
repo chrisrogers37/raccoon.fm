@@ -36,6 +36,14 @@ class Here(BaseModel):
     playlist_id: PlaylistID
 
 
+class ChatDecision(BaseModel):
+    """A click on a prepared change."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    ref: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{32}$")]
+
+
 class ChatRequest(BaseModel):
     """The conversation so far, ending with what the person just said."""
 

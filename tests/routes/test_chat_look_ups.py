@@ -143,6 +143,63 @@ def test_with_several_playlists_the_page_shows_them_and_the_model_learns_only_th
         assert said == ["what about running?", f"(I picked {words} on the page.)", "and when?"]
 
 
+def own(monkeypatch, person, **names):
+    """The person's library. Each playlist has a routine of another kind, so that an answer tells which one it is."""
+    rows = [{"id": key, "name": name, "owner": {"id": "owner-a"}, "items": {"total": 3}} for key, name in names.items()]
+    monkeypatch.setattr(person.api, "get_current_user_playlists", lambda: rows)
+    for key, job in zip(sorted(names), ("shuffle", "drip")):
+        add_routine(person.workspace, job, target=key)
+
+
+@pytest.mark.parametrize("wrote,asked,does", [
+    ("What does My  finds do?", "my finds", "Shuffle"), ("what does my finds do", "finds", "Shuffle"),
+    ("What does Finds do?", "finds", "Add collected tracks"),
+])
+@pytest.mark.parametrize("turned", [False, True])
+def test_the_playlist_of_the_name_they_wrote_is_taken_without_a_question(
+    person, script, monkeypatch, wrote, asked, does, turned,
+):
+    both = [("aMine", "My Finds"), ("bOther", "Finds")]
+    own(monkeypatch, person, **dict(reversed(both) if turned else both))
+    script.play(calls("find_playlist", name=asked), calls("list_routines", playlist="playlist_1", weekday=None),
+                answered("There."))
+    assert say(person, "I like my finds.", {"from": "raccoon", "text": "Hi."}, wrote).json["choices"] is None
+    found, listed = script.found()
+    assert found == {"found": "playlist_1"} and [row["does"] for row in listed["routines"]] == [does]
+
+
+@pytest.mark.parametrize("wrote,tries", [
+    ("what does runing do?", ["runing", "running"]), ("what does runing do?", ["running"]),
+    ("what does run do?", ["run"]), ("what does outrunning do?", ["running"]),
+    ("what does my running hard mix do?", ["running hard mix", "running"]),
+])
+def test_a_playlist_of_another_name_than_they_wrote_is_shown_before_anything_is_said_about_it(
+    person, script, monkeypatch, wrote, tries,
+):
+    own(monkeypatch, person, aRun="Running")
+    look = calls("list_routines", playlist="playlist_1", weekday=None)
+    script.play(*(calls("find_playlist", name=name) for name in tries), look, answered(""))
+    answer = say(person, wrote).json
+    (option,) = answer["choices"]["options"]
+    assert (option["name"], answer["text"]) == ("Running", chat.THIS_ONE)
+    assert script.found()[-2:] == [{"found": "playlist_1"}, {"error": "ask_first"}] and "ask_first" in chat.CAN_LOOK
+    script.play(look, answered("It is shuffled."))
+    assert say(person, wrote, {"from": "person", "picked": option["ref"]}).json["choices"] is None
+    assert [row["does"] for row in script.found()[0]["routines"]] == ["Shuffle"]
+
+
+def test_the_newest_message_that_speaks_of_a_name_decides(person, script, monkeypatch):
+    own(monkeypatch, person, aOld="Old Gym", bRap="Gym Rap")
+    look = calls("list_routines", playlist="playlist_1", weekday=None)
+    before = ("what does old gym do?", {"from": "raccoon", "text": "It is shuffled."})
+    script.play(calls("find_playlist", name="gym"), answered("Which one?"))
+    options = say(person, *before, "and the other gym one?").json["choices"]["options"]
+    assert {option["name"] for option in options} == {"Old Gym", "Gym Rap"}
+    script.play(calls("find_playlist", name="old gym"), look, answered("At seven."))
+    assert say(person, *before, "and when?").json["choices"] is None
+    assert [row["does"] for row in script.found()[1]["routines"]] == ["Shuffle"]
+
+
 def test_somebody_elses_playlist_is_not_found(person, script):
     (theirs, *_) = [row["name"] for row in SPOTIFY.values() if row.get("owner", "owner-a") != "owner-a"]
     script.play(calls("find_playlist", name=theirs), answered("I can't find that one."))
@@ -183,9 +240,10 @@ def test_the_open_playlist_is_known_as_this_one(person, script):
     assert script.found() == [{"error": "not_found"}]
 
 
-def test_the_model_can_ask_for_these_six_and_for_nothing_else():
+def test_the_model_can_ask_for_these_and_for_nothing_else():
     assert set(chat_tools.TOOLS) == {
         "find_playlist", "list_routines", "get_routine", "latest_runs", "get_run", "account_state",
+        "prepare_shuffle",
     }
     with patch.object(chat_tools, "execute", autospec=True) as execute:
         for name in FORBIDDEN:
@@ -293,7 +351,7 @@ def test_a_look_up_makes_the_grant_and_stands_in_its_history(person, script):
     script.play(calls("find_playlist", name="running"), calls("account_state"), answered("Done."))
     say(person, "look")
     (grant,) = db.session.query(AgentGrant).all()
-    assert (grant.audience, grant.write_enabled) == ("raccoon", False)
+    assert (grant.audience, grant.write_enabled) == ("raccoon", True)
     history = db.session.query(AgentHistory).filter_by(kind="call").order_by(AgentHistory.id).all()
     assert [(row.tool, row.result_class, row.audience) for row in history] == [
         ("find_playlist", "ok", "raccoon"), ("get_account_status", "ok", "raccoon"),
