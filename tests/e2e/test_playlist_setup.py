@@ -75,7 +75,7 @@ def _sent(s):
 def _settled(page, action, quiet=0.5, timeout=15):
     """Run the action, then wait until the requests it led to have finished and none follow for a moment.
 
-    The next navigation would cancel any still running, and the session counts a cancelled request as a failure."""
+    The next navigation would cancel any still running, and the session counts a cancelled write as a failure."""
     running = set()
 
     def started(request):

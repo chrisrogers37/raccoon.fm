@@ -12,7 +12,8 @@ must:
   server or script;
 - log no console error and throw no uncaught exception (the browser reports
   a CSP violation as a console error);
-- have every request it makes succeed;
+- have every request it makes succeed, apart from a read that is cancelled
+  because the page or the browser moves on;
 - at phone widths, not scroll sideways: 360px, the most common Android
   width, and 280px, a folding phone's cover screen.
 
@@ -96,7 +97,7 @@ class Visit:
         self.page.on("websocket", lambda ws: self._problem(f"opened a real WebSocket to {ws.url}"))
         self.page.on("console", self._check_console)
         self.page.on("pageerror", lambda error: self._problem(f"uncaught exception: {error}"))
-        self.page.on("requestfailed", lambda req: self._problem(f"request failed: {req.url} ({req.failure})"))
+        self.page.on("requestfailed", self._check_failed)
         self.page.on("response", self._check_response)
         self.current = ""
         self.problems = []
@@ -123,6 +124,13 @@ class Visit:
         )
         if msg.type == "error" and not own_404 and not expected:
             self._problem(f"console error: {msg.text}")
+
+    def _check_failed(self, request) -> None:
+        # The app cancels its own reads when it leaves a view, and so does the browser when it leaves a page.
+        # A cancelled write could be a lost one, so it counts like every other failure.
+        if request.method == "GET" and request.failure == "net::ERR_ABORTED":
+            return
+        self._problem(f"request failed: {request.url} ({request.failure})")
 
     def _check_response(self, response) -> None:
         if (response.status >= 400 and response.url != f"{APP}{MISSING}"
@@ -207,6 +215,36 @@ def visit(request, browser, fake):
     v = Visit(browser, request.param)
     yield v
     v.close()
+
+
+@pytest.mark.parametrize("visit", ["desktop"], indirect=True)
+def test_only_a_cancelled_read_may_fail(visit):
+    page = visit.page
+    visit.current = "failed-requests"
+    page.goto(f"{APP}/terms", wait_until="networkidle")
+    unanswered = []
+    # No answer comes, so the request is still running when the page cancels it.
+    page.route("**/unanswered", lambda route: unanswered.append(route))
+    page.route("**/refused", lambda route: route.abort("connectionrefused"))
+
+    def cancel(method):
+        with page.expect_request("**/unanswered"):
+            page.evaluate("""method => {
+                window.leaving = new AbortController();
+                fetch("/unanswered", {method, signal: window.leaving.signal}).catch(() => {});
+            }""", method)
+        with page.expect_event("requestfailed"):
+            page.evaluate("() => window.leaving.abort()")
+        unanswered.pop().abort()
+
+    cancel("GET")
+    assert visit.problems == []
+    cancel("POST")
+    assert visit.problems == [f"failed-requests [desktop]: request failed: {APP}/unanswered (net::ERR_ABORTED)"]
+    visit.problems.clear()
+    with page.expect_event("requestfailed"):
+        page.evaluate("() => { fetch('/refused').catch(() => {}); }")
+    assert f"failed-requests [desktop]: request failed: {APP}/refused (net::ERR_CONNECTION_REFUSED)" in visit.problems
 
 
 def test_logged_out_pages(visit):
