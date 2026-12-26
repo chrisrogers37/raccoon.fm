@@ -12,7 +12,7 @@ import type { Conversation, ConversationState } from "./conversation";
 import { askRaccoon, isAppPage, limits } from "./model";
 import { useCoveredPage, useFreePlace } from "./place";
 import { RaccoonFace } from "./RaccoonFace";
-import "./raccoon.css";
+import "../components/raccoon/raccoon.css";
 
 /** What it can do today. It changes with what the server can. */
 const abilities =

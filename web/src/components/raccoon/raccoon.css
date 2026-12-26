@@ -1,12 +1,10 @@
 /* The raccoon in the corner of every page of the app, and its card. */
 @layer components {
   .sh-raccoon {
-    --raccoon-button: var(--sh-space-14);
-    --raccoon-edge: var(--sh-space-4);
     position: fixed;
-    right: max(var(--raccoon-edge), env(safe-area-inset-right));
+    right: max(var(--sh-space-4), env(safe-area-inset-right));
     /* --raccoon-lift is the height of a page's own bar at the bottom of the screen (place.ts). */
-    bottom: calc(var(--raccoon-lift, 0px) + max(var(--raccoon-edge), env(safe-area-inset-bottom)));
+    bottom: calc(var(--raccoon-lift, 0px) + max(var(--sh-space-4), env(safe-area-inset-bottom)));
     z-index: 45;
     display: flex;
     flex-direction: column;
@@ -43,8 +41,8 @@
   .sh-raccoon-button {
     position: relative;
     display: grid;
-    width: var(--raccoon-button);
-    height: var(--raccoon-button);
+    width: var(--sh-space-14);
+    height: var(--sh-space-14);
     place-items: center;
     border: 1px solid var(--sh-control-border);
     border-radius: var(--sh-radius-full);
@@ -70,10 +68,10 @@
     display: grid;
     /* On a very low screen the whole card scrolls, so that Send stays within reach. */
     grid-template-rows: auto minmax(var(--sh-space-22), 1fr) auto;
-    width: min(var(--sh-layout-message), calc(100vw - 2 * var(--raccoon-edge)));
+    width: min(var(--sh-layout-message), calc(100vw - 2 * var(--sh-space-4)));
     height: min(
       600px,
-      calc(100dvh - var(--raccoon-lift, 0px) - var(--raccoon-button) - var(--sh-space-3) - 2 * var(--raccoon-edge))
+      calc(100dvh - var(--raccoon-lift, 0px) - var(--sh-space-14) - var(--sh-space-3) - 2 * var(--sh-space-4))
     );
     overflow-y: auto;
     border: 1px solid var(--sh-control-border);
