@@ -289,7 +289,7 @@ export function AgentConnectionsPage({ mcpUrl, account, review }: {
         <header className="sh-settings-heading">
           {!review && <h1 className="sh-heading" tabIndex={-1}>Agent connections</h1>}
           <p className="sh-text-muted">Connections start read-only. {agentAccess.reads} {agentAccess.privacy} With read-only access, your agent can’t activate routines or change playlists or settings.</p>
-          {!review && <p><Link to="/settings">Back to Settings</Link></p>}
+          {!review && <p><Link className="sh-settings-link" to="/settings">Back to Settings</Link></p>}
         </header>
         {error && <p className="sh-field-error" role="alert">{error}</p>}
         {loadError && (

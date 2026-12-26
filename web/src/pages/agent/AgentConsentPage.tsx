@@ -94,7 +94,7 @@ function ConsentRequest({ request, account }: { request: string; account: AgentA
           {!consent && problem && !fatal && (
             <Button variant="secondary" onClick={() => setLoad({ ...load })}>Retry loading request</Button>
           )}
-          {fatal && <p><Link to="/settings">Back to Settings</Link></p>}
+          {fatal && <p><Link className="sh-settings-link" to="/settings">Back to Settings</Link></p>}
           {consent && !fatal && !leaving && (
             <>
               <dl className="sh-agent-facts">

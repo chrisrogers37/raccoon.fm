@@ -126,7 +126,7 @@ test("complete settings groups use typed saved values, current identity, local f
     ),
   ).toBeVisible();
   const controls = page.locator(
-    "#settings-form select,#settings-form input:not([type=hidden]),#settings-form button,#settings-logout-form button",
+    "#settings-form select,#settings-form input:not([type=hidden]),#settings-form button,.sh-settings-account a,#settings-logout-form button",
   );
   for (const control of await controls.all()) {
     const box = await control.evaluate((el) =>
