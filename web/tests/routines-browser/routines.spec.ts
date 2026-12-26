@@ -1193,9 +1193,12 @@ test("replacement keeps saved settings while staged unlink hides controls and un
 });
 
 test("latest and history distinguish attention, failure, a recorded rollback and a skipped run", async ({ page }) => {
-  await setup(page);
+  await setup(page, "/routines", "routines-happy", false, ({ routines: [, row] }) => {
+    row.timing.effective_timezone = "America/Los_Angeles";
+  });
   const history = ["needs_attention", "failed", "rolled_back", "skipped"].map((outcome, index) => ({
     id: 74 - index, status: index === 3 ? "skipped" : "failed", outcome,
+    started_at: index === 3 ? null : `2026-12-${25 - index}T09:00:00+00:00`,
     result_detail: { detail_status: "unavailable", version: null, steps: null },
   }));
   await page.route("**/api/schedules/latest-results", (route) =>
@@ -1204,11 +1207,29 @@ test("latest and history distinguish attention, failure, a recorded rollback and
     route.fulfill({ json: { success: true, history } }));
   await page.reload();
   const routine = card(page, 2);
-  await expect(routine).toContainText("Last run: needs attention");
+  await expect(routine).toContainText("Last run: needs attention · Dec 25, 2026, 1:00 AM PST");
   await routine.getByRole("button", { name: "History", exact: true }).click();
   await expect(routine.locator(".sh-routine-history-row h3")).toHaveText([
-    "Run #74 · needs attention", "Run #73 · failed", "Run #72 · rollback recorded", "Run #71 · skipped",
+    "Run #74 · needs attention · Dec 25, 2026, 1:00 AM PST", "Run #73 · failed · Dec 24, 2026, 1:00 AM PST",
+    "Run #72 · rollback recorded · Dec 23, 2026, 1:00 AM PST", "Run #71 · skipped",
   ]);
+});
+
+test("reload reads the last results again and does not keep an old one that it cannot renew", async ({ page }) => {
+  await setup(page);
+  const routine = card(page, 2);
+  const reload = page.getByRole("button", { name: "Reload routines", exact: true });
+  const answer = (results: unknown) => page.route("**/api/schedules/latest-results", (route) =>
+    results ? route.fulfill({ json: { success: true, results } }) : route.abort());
+  await answer({ 1: null, 2: { id: 80, status: "failed", outcome: "failed", started_at: null } });
+  await reload.click();
+  await expect(routine).toContainText("Last run: failed");
+  await answer({ 1: null, 2: { id: 81, status: "success", outcome: "succeeded", started_at: null } });
+  await reload.click();
+  await expect(routine).toContainText("Last run: success");
+  await answer(null);
+  await reload.click();
+  await expect(routine).toContainText("Latest result unavailable.");
 });
 
 test("history shows the reason and original time of a skipped fire", async ({ page }) => {

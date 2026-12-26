@@ -105,11 +105,12 @@ def sent(sink):
 def test_five_linked_routines_and_one_failure_are_one_email(owner, enabled):
     enroll(owner, "routine_problem", at=ACCEPTED)
     graph = Graph(owner, FIVE)
+    first = graph.bindings[1]
     graph.day(0, "failed")
     assert missed(graph.bindings) == dict.fromkeys((2, 3, 4, 5), "upstream_failed")
     assert graph.mailed() == [(1, 0)] and sent(enabled) == [("Routine run failed", True)]
     body = enabled.messages[0].body
-    assert f"The run failed.\nRoutine: Mix\n{LINE}\n\nOpen Activity:" in body
+    assert f"The run failed.\nRoutine #{first} · Shuffle\nPlaylist: Mix\n{LINE}\n\nOpen Activity:" in body
     graph.day(1, "failed")
     assert graph.mailed() == [(1, 0)]
     graph.good_day(2)

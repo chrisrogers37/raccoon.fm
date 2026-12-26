@@ -82,6 +82,18 @@ export function nextRunDisplay(
   }
 }
 
+/** When a run started, in its routine's zone, or null when that is not known. */
+export function runTime(started: unknown, zone?: string | null): string | null {
+  const instant = typeof started === "string" ? workerInstant(started) : null;
+  if (instant === null) return null;
+  try {
+    return formatNextRun(instant, zone ?? undefined);
+  } catch {
+    // The text names its zone, so the viewer's cannot be mistaken for an unsupported one.
+    return formatNextRun(instant);
+  }
+}
+
 /** Expire a displayed time in place. The existing refresh controls read a new slot. */
 export function NextRunTime({ row, stale, className }: { row: RoutineRow; stale: boolean; className?: string }) {
   const { label, expiresAt } = nextRunDisplay(row, Date.now());

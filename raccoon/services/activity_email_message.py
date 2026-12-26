@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 from raccoon.services.activity_feed import FEED_TYPES
 from raccoon.services.email_delivery import EmailMessage
+from raccoon.services.schedule_utils import OPERATIONS
 from raccoon.services.waitlist import normalize_email
 
 # Mail clients linkify even plain text. Only include a display name when it
@@ -24,8 +25,16 @@ def _display_name(value):
     return " ".join(value.split()) or None
 
 
-def render_activity_message(entry, recipient, delivery_id, *, stops_others=False):
-    """Render the permitted subset of the same owner DTO used on the Activity page."""
+def _routine_name(run):
+    """A routine has no name of its own. The Routines page shows its number and what it does."""
+    if not run.get("schedule_id"):
+        return None
+    does = OPERATIONS.get(run.get("job_type"))
+    return f"Routine #{run['schedule_id']}" + (f" · {does}" if does else "")
+
+
+def render_activity_message(entry, recipient, delivery_id, *, stops_others=False, zone=timezone.utc):
+    """Render the permitted subset of the same owner DTO used on the Activity page. Times are in ``zone``."""
     title = FEED_TYPES[entry["type"]]
     if entry["type"] == "schedule_run":
         ending = _RUN_ENDINGS.get((entry.get("run") or {}).get("status"))
@@ -36,7 +45,7 @@ def render_activity_message(entry, recipient, delivery_id, *, stops_others=False
     occurred = datetime.fromisoformat(entry["occurred_at"])
     if occurred.tzinfo is None:
         raise ValueError("Missing Activity event timezone")
-    stamp = occurred.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    stamp = occurred.astimezone(zone).strftime("%Y-%m-%d %H:%M %Z")
     lines = [title, stamp]
     if entry["type"] == "connection_paused":
         # The current repair reason may change after enrollment.
@@ -53,9 +62,12 @@ def render_activity_message(entry, recipient, delivery_id, *, stops_others=False
         if description and description != title:
             lines.append(description)
         if entry.get("run"):
-            name = _display_name(entry["run"].get("schedule_name"))
-            if name:
-                lines.append(f"Routine: {name}")
+            routine = _routine_name(entry["run"])
+            if routine:
+                lines.append(routine)
+            playlist = _display_name(entry["run"].get("schedule_name"))
+            if playlist:
+                lines.append(f"Playlist: {playlist}")
             if stops_others:
                 lines.append("The routines linked after it did not start either.")
     lines.extend(("", f"Open Activity: https://raccoon.fm/activity#entry-{entry_id}",

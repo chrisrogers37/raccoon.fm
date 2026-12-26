@@ -870,6 +870,21 @@ def test_a_run_that_never_started_is_named_as_skipped_and_only_the_problem_choic
     assert "The routine could not be run with its saved settings." in enabled.messages[-1].body
 
 
+@pytest.mark.parametrize(("zone", "time"), [
+    ("America/New_York", "07:00 EST"), (None, "21:00 JST"), ("Nowhere/Unknown", "12:00 UTC"),
+])
+def test_the_email_about_a_run_names_the_routine_and_uses_its_time_zone(enabled, db_app, monkeypatch, zone, time):
+    monkeypatch.setitem(db_app.config, "SCHEDULER_TIMEZONE", "Asia/Tokyo")
+    schedule = make_schedule(db.session)
+    schedule.timezone, schedule.target_playlist_name = zone, "Sunday mix"
+    enroll(db.session.get(Workspace, schedule.workspace_id), "routine_problem")
+    run_mail(schedule, "invalid_schedule")
+    assert delivery.drain_activity_deliveries()["accepted"] == 1
+    body = enabled.messages[0].body
+    assert f"\n2026-12-07 {time}\n" in body
+    assert f"\nRoutine #{schedule.id} · Shuffle\nPlaylist: Sunday mix\n" in body
+
+
 @pytest.mark.parametrize("settled", [True, False])
 def test_two_records_of_one_missed_run_count_once(enabled, settled):
     schedule = make_schedule(db.session)
