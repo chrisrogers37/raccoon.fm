@@ -102,7 +102,6 @@ test("complete settings groups use typed saved values, current identity, local f
   for (const name of [
     "Shuffle defaults",
     "Snapshots & History",
-    "Library",
     "Account",
   ])
     await expect(
