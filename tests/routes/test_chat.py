@@ -8,7 +8,7 @@ import requests
 
 from raccoon.models.chat_spend import ChatSpend
 from raccoon.models.db import User, db
-from raccoon.services import chat, chat_model
+from raccoon.services import chat, chat_model, chat_tools
 from tests.paths import api_path
 
 ON = {
@@ -37,10 +37,12 @@ class Provider:
     """The model's side of the wire: what it was sent, and what it answers next."""
 
     def __init__(self):
-        self.sent, self.booked, self.next = [], [], (200, answered())
+        self.sent, self.booked, self.timeouts, self.next = [], [], [], (200, answered())
 
     def post(self, url, *, data, headers, timeout, allow_redirects, auth):
-        assert url == "https://api.openai.com/v1/responses" and allow_redirects is False and timeout == (5, 50)
+        assert url == "https://api.openai.com/v1/responses" and allow_redirects is False
+        assert timeout[0] == 5 and 0 < timeout[1] <= 50
+        self.timeouts.append(timeout[1])
         self.sent.append((headers["Authorization"], json.loads(data)))
         self.booked.append(spent())
         if isinstance(self.next, Exception):
@@ -109,6 +111,7 @@ def test_the_model_gets_the_words_the_time_and_nothing_else(person, provider, mo
     assert sent == {
         "model": "gpt-6.2-sol", "max_output_tokens": 2_000, "reasoning": {"effort": "low"},
         "store": False, "service_tier": "default",
+        "tools": chat_tools.DEFINITIONS, "tool_choice": "auto", "parallel_tool_calls": False,
     }
 
 
@@ -195,6 +198,8 @@ def test_a_remark_beside_the_answer_is_not_shown(person, provider):
     } for phase, text in (("commentary", "Let me think."), ("final_answer", "In the Workshop.")))
     provider.next = 200, answered(output=[remark, answer])
     assert say(person).json["text"] == "In the Workshop."
+    provider.next = 200, answered(status="incomplete", output=[remark])
+    assert say(person).status_code == 503
 
 
 def test_a_long_answer_is_cut_and_a_declined_one_says_so(person, provider):

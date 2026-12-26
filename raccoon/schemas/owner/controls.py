@@ -15,7 +15,7 @@ class WorkspacePause(PublicModel):
 
 
 class ConnectionView(PublicModel):
-    audience: Literal["mcp", "cli"]
+    audience: Literal["mcp", "cli", "raccoon"]
     kind: Literal["manual", "oauth"]
     grant_ref: str
     write_enabled: bool

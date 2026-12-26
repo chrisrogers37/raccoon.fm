@@ -1,5 +1,8 @@
 """Talk with the raccoon. Browser session only, and only for the people the settings name."""
 
+import select
+import socket
+
 from flask import abort, make_response, request
 from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.exceptions import RequestEntityTooLarge
@@ -60,6 +63,18 @@ def set_chat_access():
     )
 
 
+def _still_there():
+    """Whether the browser is still connected. Where the server can't tell, it counts as there."""
+    connection = request.environ.get("gunicorn.socket")
+    if connection is None:
+        return True
+    try:
+        readable, _, _ = select.select([connection], [], [], 0)
+        return not readable or connection.recv(1, socket.MSG_PEEK) != b""
+    except (OSError, ValueError):
+        return False
+
+
 @api_bp.post("/chat")
 @no_store
 def chat_message():
@@ -68,10 +83,9 @@ def chat_message():
     if said is None:
         return json_error_response("That was too much for me. Try a shorter message.", 400, error_code="invalid_input")
     try:
-        messages = [(message.sender, message.text) for message in said.messages]
-        answer = chat.reply(setup, workspace.id, messages, said.time_zone)
+        answer = chat.reply(setup, workspace, said, _still_there)
     except (ModelUnavailable, SQLAlchemyError):
         return json_error_response(
             "I can't think right now. Try again in a minute.", 503, error_code="chat_unavailable", retryable=True,
         )
-    return json_success("The raccoon answered.", **answer, choices=None, review=None)
+    return json_success("The raccoon answered.", **answer, review=None)

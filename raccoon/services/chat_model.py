@@ -18,7 +18,7 @@ PLAIN, CACHED, NEWLY_CACHED, WRITTEN = 2_000, 100, 2_500, 10_000
 MAX_WRITTEN_TOKENS = 2_000
 # What the provider may add to a request around its own text.
 EXTRA_TOKENS = 2_000
-TIMEOUT = (5, 50)
+CONNECT_SECONDS, MAX_SECONDS = 5, 50
 DECLINED = "I can't help with that one."
 
 
@@ -32,20 +32,32 @@ class ModelUnavailable(Exception):
 
 @dataclass(frozen=True)
 class Answer:
+    """Words for the person, or look-ups the model asks for. ``output`` goes back with their results."""
+
     text: str
     micros: int | None
+    calls: tuple = ()
+    output: tuple = ()
 
 
 def _micros(billionths):
     return -(-billionths // 1_000)
 
 
-def request_body(messages):
+def request_body(messages, tools=(), *, may_call=True):
     """The request as it goes over the wire. Its own tier and no storage, whatever the provider's project says."""
-    return json.dumps({
+    body = {
         "model": MODEL, "input": messages, "max_output_tokens": MAX_WRITTEN_TOKENS, "reasoning": {"effort": "low"},
         "store": False, "service_tier": "default",
-    }).encode()
+    }
+    if tools:
+        body.update(tools=tools, tool_choice="auto" if may_call else "none", parallel_tool_calls=False)
+    return json.dumps(body).encode()
+
+
+def result(call, answer):
+    """What a look-up found, in the shape the provider expects."""
+    return {"type": "function_call_output", "call_id": call["call_id"], "output": answer}
 
 
 def most(body):
@@ -69,8 +81,8 @@ def _cost(usage):
 def _text(output):
     """The words of an answer, a fixed sentence for a declined one, or nothing."""
     messages = [item for item in output if isinstance(item, dict) and item.get("type") == "message"]
-    # The model can put a remark beside its answer. Only the answer is shown.
-    messages = [item for item in messages if item.get("phase") == "final_answer"] or messages
+    # The model can put a remark beside its answer. Only the answer is shown, also when it is cut off after the remark.
+    messages = [item for item in messages if item.get("phase") != "commentary"]
     parts = [part for item in messages for part in item.get("content") or [] if isinstance(part, dict)]
     text = "".join(part["text"] for part in parts if part.get("type") == "output_text").strip()
     if not text and any(part.get("type") == "refusal" for part in parts):
@@ -78,13 +90,13 @@ def _text(output):
     return text if len(text) <= MAX_ANSWER else text[:MAX_ANSWER - 1].rstrip() + "…"
 
 
-def ask(key, body):
+def ask(key, body, seconds):
     """Send one request, once. A repeated one could be billed twice."""
     failure = None
     try:
         response = requests.post(
             URL, data=body, headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-            auth=UnchangedAuth(), timeout=TIMEOUT, allow_redirects=False,
+            auth=UnchangedAuth(), timeout=(CONNECT_SECONDS, min(MAX_SECONDS, seconds)), allow_redirects=False,
         )
     except requests.RequestException as error:
         # Raised after the handler: the caught exception carries the request with its key.
@@ -96,9 +108,13 @@ def ask(key, body):
         raise ModelUnavailable(f"HTTP {response.status_code}", 0 if 400 <= response.status_code < 500 else None)
     try:
         answer = response.json()
-        micros, text = _cost(answer.get("usage")), _text(answer["output"])
+        micros, output = _cost(answer.get("usage")), answer["output"]
+        text = _text(output)
+        calls = tuple(item for item in output if item.get("type") == "function_call")
+        if any(not isinstance(call[key], str) for call in calls for key in ("call_id", "name", "arguments")):
+            raise ValueError
     except (ValueError, AttributeError, KeyError, TypeError):
         raise ModelUnavailable("unreadable answer") from None
-    if not text:
+    if not text and not calls:
         raise ModelUnavailable("empty answer", micros)
-    return Answer(text, micros)
+    return Answer(text, micros, calls, tuple(output))
