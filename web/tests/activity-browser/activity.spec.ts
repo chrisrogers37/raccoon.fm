@@ -162,6 +162,17 @@ test("keyboard detail expand/collapse preserves focus and shows exact facts with
   await expect(summary).toBeFocused();
   expect(state.reads).toBe(1);
 });
+test("a Collect that could not read every source names them under its step", async ({ page }) => {
+  const context = structuredClone(initial);
+  const [collect, next] = context.executions[1]!.result_detail!.steps!;
+  Object.assign(collect!, { status: "partial", unread_sources: ["Morning Radio", "Indie Finds"] });
+  Object.assign(next!, { status: "not_started", resources: [] });
+  await setup(page, context);
+  const run = page.locator("#run-2");
+  await run.locator("summary").click();
+  const step = run.locator(".sh-result-step", { hasText: "Collect — Partly completed" });
+  await expect(step.getByText("Not every source could be read: Morning Radio, Indie Finds.", { exact: true })).toBeVisible();
+});
 test("unknown/restored/archive and in-progress detail retain their precise semantics", async ({
   page,
 }) => {

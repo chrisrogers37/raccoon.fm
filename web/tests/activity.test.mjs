@@ -17,6 +17,7 @@ import {
   eventTypes,
   filterRuns,
   filterEvents,
+  unreadSources,
   countLines,
 } from "../src/pages/activity/model.ts";
 const base = JSON.parse(
@@ -80,6 +81,19 @@ test("Activity filters only loaded rows with exact categories and safe event typ
   );
   assert.equal(filterEvents(base.activities, "manual").length, 1);
   assert.equal(filterEvents(base.activities, "type:schedule_run").length, 1);
+});
+test("a Collect names the sources it could not read, and Activity accepts only a bounded list of names", () => {
+  assert.equal(unreadSources(["Morning Radio", "Indie Finds"]), "Not every source could be read: Morning Radio, Indie Finds.");
+  assert.equal(unreadSources([]), "Not every source could be read.");
+  const withNames = (unread_sources) => {
+    const context = structuredClone(base);
+    context.executions[0].result_detail.steps[0].unread_sources = unread_sources;
+    return context;
+  };
+  for (const names of [[], ["Morning Radio"], Array(12).fill("Morning Radio")])
+    assert.deepEqual(parseActivityContext(withNames(names)), withNames(names));
+  for (const names of ["Morning Radio", null, [7], Array(13).fill("Morning Radio")])
+    assert.throws(() => parseActivityContext(withNames(names)), ProtocolError);
 });
 test("Activity renders only observed counts, including honest zeros; failed and pending steps suppress counts", () => {
   const counts = {

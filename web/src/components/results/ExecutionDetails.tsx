@@ -11,6 +11,7 @@ import {
   roles,
   steps,
   stepStatus,
+  unreadSources,
 } from "../../pages/activity/model";
 /** Bounded verified facts, shared by Activity and the later routine History port. */
 export function ExecutionDetails({
@@ -32,6 +33,9 @@ export function ExecutionDetails({
                   <li key={line}>{line}</li>
                 ))}
               </ul>
+            )}
+            {step.unread_sources && (
+              <p className="sh-result-record-warning">{unreadSources(step.unread_sources)}</p>
             )}
             {step.resources.length > 0 && (
               <ul className="sh-result-resources">

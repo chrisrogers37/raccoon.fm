@@ -910,6 +910,14 @@
         "counts": {
           "$ref": "#/definitions/ExecutionCounts"
         },
+        "unread_sources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The sources a Collect could not read. Empty when their names were not kept.",
+          "maxItems": 12
+        },
         "resources": {
           "type": "array",
           "items": {
