@@ -40,6 +40,7 @@ from raccoon.services import (
     SpotifyNotConnected,
     UserSettingsService,
     agent_oauth,
+    chat,
 )
 from raccoon.services.auth_notice import CONNECT_NOTICE, auth_notice, connect_notice
 from raccoon.services.base import lock_not_available
@@ -126,7 +127,10 @@ def read_setup(workspace):
 
 def read_features(workspace):
     """Keep the existing session contract for older web clients."""
-    return {"agent_connections": workspace.user.is_active, "mcp_url": agent_oauth.resource_url()}
+    return {
+        "agent_connections": workspace.user.is_active, "chat": chat.setup_for(workspace.user) is not None,
+        "mcp_url": agent_oauth.resource_url(),
+    }
 
 
 @api_bp.route("/session")

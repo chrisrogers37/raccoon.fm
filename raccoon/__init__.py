@@ -276,6 +276,7 @@ RATE_LIMITS = {
     "api.run_schedule_now": ("5/minute", _signed_in_queue_request, _address_key),
     "api.playlist_setup_create_playlist": ("10/minute", _signed_in_queue_request, _address_key),
     "api.save_spotify_app": ("10/minute", None, _user_or_address_key),
+    "api.chat_message": ("20/minute", None, _user_or_address_key),
 }
 
 
@@ -690,6 +691,7 @@ _SENTRY_SECRET_CONFIG_ATTRS = (
     "SECRET_KEY",
     "EMAIL_SMTP_PASSWORD",
     "RESEND_API_KEY",
+    "OPENAI_API_KEY",
     "WAITLIST_TELEGRAM_BOT_TOKEN",
     "WAITLIST_TELEGRAM_WEBHOOK_SECRET",
     "TOKEN_ENCRYPTION_KEY",
@@ -1166,6 +1168,9 @@ def create_app(config_name=None):
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
     logger.info("CONFIG_NAME: %s", app.config.get("CONFIG_NAME", config_name))
+    from raccoon.services.chat import describe
+
+    logger.info("Conversation: %s", describe(app.config))
 
     # Initialize extensions
     csrf = CSRFProtect(app)

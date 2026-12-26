@@ -1,0 +1,44 @@
+"""What the page may send to the raccoon."""
+
+from typing import Annotated, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+
+MAX_BODY = 32 * 1024
+MAX_PERSON_TEXT = 1_000
+MAX_ANSWER = 2_000  # The page sends an answer back with the next message.
+
+
+class ChatMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    sender: Literal["person", "raccoon"] = Field(alias="from")
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_ANSWER)]
+
+
+class ChatRequest(BaseModel):
+    """The conversation so far, ending with what the person just said."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    messages: Annotated[list[ChatMessage], Field(min_length=1, max_length=20)]
+    time_zone: Annotated[str, StringConstraints(min_length=1, max_length=64)]
+
+    @field_validator("messages")
+    @classmethod
+    def ends_with_the_person(cls, messages):
+        if messages[-1].sender != "person":
+            raise ValueError("The last message comes from the person")
+        if any(message.sender == "person" and len(message.text) > MAX_PERSON_TEXT for message in messages):
+            raise ValueError("A message is too long")
+        return messages
+
+    @field_validator("time_zone")
+    @classmethod
+    def known_time_zone(cls, zone):
+        try:
+            ZoneInfo(zone)
+        except (ZoneInfoNotFoundError, ValueError, OSError) as error:
+            raise ValueError("Unknown time zone") from error
+        return zone

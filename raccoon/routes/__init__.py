@@ -533,6 +533,7 @@ from raccoon.routes import (  # noqa: E402, F401
     activity_feed,
     agent_connections,
     agent_oauth,
+    chat,
     contexts,
     core,
     mcp,
