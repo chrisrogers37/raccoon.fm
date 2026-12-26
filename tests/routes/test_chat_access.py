@@ -84,6 +84,51 @@ def test_once_ended_in_settings_it_stays_ended_until_it_is_allowed_again(person)
     assert kinds == ["grant_created"]  # The two earlier entries are past their time.
 
 
+@pytest.mark.parametrize("pressed", [(False, True), (False, True, False), (False, True, False, True)])
+def test_the_last_press_counts_however_long_nobody_uses_it(person, pressed):
+    client, workspace_id, _ = person
+    look(workspace_id)
+    for allowed in pressed:
+        assert client.post(ACCESS, json={"allowed": allowed}).json["allowed"] is allowed
+    # The last use goes after 180 days, unless the raccoon is ended.
+    agent_grants.prune(db.session, 100, now=agent_grants.utcnow() + timedelta(days=181))
+    db.session.commit()
+    assert client.get(ACCESS).json["allowed"] is pressed[-1]
+    assert len(rows()) == (0 if pressed[-1] else 1)
+
+
+def test_allowing_it_again_counts_for_every_earlier_end(person):
+    client, workspace_id, _ = person
+    look(workspace_id)
+    for allowed in (False, True, False):
+        client.post(ACCESS, json={"allowed": allowed})
+    for row in rows():
+        row.end_reason = "owner"
+    db.session.commit()
+    assert client.post(ACCESS, json={"allowed": True}).json["allowed"] is True
+    agent_grants.prune(db.session, 100, now=agent_grants.utcnow() + timedelta(days=181))
+    db.session.commit()
+    assert client.get(ACCESS).json["allowed"] is True and rows() == []
+
+
+def test_allowing_it_again_changes_no_other_grant(person):
+    client, workspace_id, user_id = person
+    _, other_workspace, other_user = sign_in(client.application, "owner-b")
+    agent, _ = create(client)
+    assert client.post(f"/api/agent-connections/grants/{agent['ref']}/revoke", json={}).status_code == 200
+    look(workspace_id)
+    agent_grants.close_account(db.session, user_id)
+    agent_grants.allow_raccoon(db.session, other_user, other_workspace, False)
+    db.session.commit()
+    for allowed in (False, True):
+        assert client.post(ACCESS, json={"allowed": allowed}).json["allowed"] is allowed
+    assert [(row.audience, row.end_reason) for row in rows()] == [
+        ("mcp", "owner"), ("raccoon", "account_closed"), ("raccoon", "owner"), ("raccoon", "allowed_again"),
+        ("raccoon", None),
+    ]
+    assert agent_grants.raccoon_view(db.session, other_workspace)["allowed"] is False
+
+
 def test_it_can_be_ended_before_it_was_ever_used(person):
     client, workspace_id, _ = person
     ended = client.post(ACCESS, json={"allowed": False}).json

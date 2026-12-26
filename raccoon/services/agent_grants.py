@@ -437,6 +437,11 @@ def allow_raccoon(storage, user_id, workspace_id, allowed):
     if allowed != _ended_by_owner(newest):
         return
     now = utcnow()
+    if allowed:
+        # Or an ended grant would count again once every newer one is pruned.
+        storage.execute(update(AgentGrant).where(
+            AgentGrant.workspace_id == workspace_id, AgentGrant.audience == RACCOON, AgentGrant.end_reason == "owner",
+        ).values(end_reason="allowed_again"))
     grant = _raccoon_grant(storage, workspace_id, newest, now)
     if not allowed:
         end_grant(storage, grant, "owner", now)
