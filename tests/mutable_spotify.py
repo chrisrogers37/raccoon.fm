@@ -59,7 +59,7 @@ class MutableSpotify:
         fault = self.faults.get((method, playlist_id))
         if fault:
             return fault(self, playlist_id, uris)
-        if method == "update":
+        if method in ("update", "move"):
             self.playlists[playlist_id] = list(uris)
         elif method == "remove":
             self.playlists[playlist_id] = [u for u in self.playlists[playlist_id] if u not in set(uris)]

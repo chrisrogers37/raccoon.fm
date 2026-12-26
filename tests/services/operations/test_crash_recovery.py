@@ -9,6 +9,7 @@ from sqlalchemy import update
 
 from raccoon.models.db import JobExecution
 from raccoon.services.operations.journal import DurableJournal
+from raccoon.services.operations.planner import advance
 from raccoon.spotify.api import SpotifyAPI
 
 
@@ -90,8 +91,11 @@ class World:
         state = self.playlists[resource]
         before = deepcopy(state)
         if path.endswith("/items"):
-            if method == "PUT":
+            if method == "PUT" and "range_start" in body:
+                state.update(advance(state, {"method": method, "path": path, "body": body}))
+            elif method == "PUT":
                 state["track_uris"] = list(body["uris"])
+                state.pop("track_added_at", None)
             elif method == "POST":
                 position = body.get("position", len(state["track_uris"]))
                 state["track_uris"][position:position] = body["uris"]

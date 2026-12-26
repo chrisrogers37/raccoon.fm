@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Literal
 
 from raccoon.services.occurrence_moves import positional_save_fits_budget
+from raccoon.shuffle_algorithms.utils import assign_occurrence_sources
 
 WorkshopSaveMode = Literal["unchanged", "move", "add", "remove", "replace"]
 READ_PAGE_SIZE = 50
@@ -59,6 +60,20 @@ def large_workshop_order(baseline, sources):
     """Only a large permutation of unique rows can use reviewed replacement."""
     return (len(baseline) > 100 and len(set(baseline)) == len(baseline)
             and sources is not None and len(sources) == len(baseline) and None not in sources)
+
+
+def rows_to_move(observed, desired):
+    """The current row for each place of ``desired``, or None when the save cannot move the rows.
+
+    A moved row keeps its added date. Copies of one song keep the order they have now.
+    """
+    try:
+        sources = assign_occurrence_sources(observed.tracks, desired)
+    except ValueError:
+        return None
+    plan = plan_workshop_save(observed.track_uris, desired, sources, observed.track_added_at, observed.snapshot_id,
+                              observed_pages=observed.read_pages)
+    return sources if plan.mode == "move" else None
 
 
 def plan_workshop_save(baseline, desired, sources, added_at, snapshot_id, *, reviewed_mode=None, observed_pages=0):

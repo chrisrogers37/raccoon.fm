@@ -38,11 +38,13 @@ from raccoon.services.live_review_context import (
     review_context,
 )
 from raccoon.services.live_review_scope import DIRECT_STEPS
+from raccoon.services.occurrence_moves import positional_save_requests, range_move_count
 from raccoon.services.operations.repository import OperationRepository
 from raccoon.services.playlist_service import PlaylistService
 from raccoon.services.playlist_snapshot_service import PlaylistSnapshotNotFoundError, PlaylistSnapshotService
 from raccoon.services.state_service import StateService
 from raccoon.services.workshop_commit_service import _TRACK_URI, WorkshopCommitService
+from raccoon.services.workshop_save_plan import READ_PAGE_SIZE, rows_to_move
 from raccoon.shuffle_algorithms.registry import ShuffleRegistry
 from raccoon.spotify.api import MAX_PLAYLIST_TRACKS
 
@@ -63,6 +65,8 @@ _SAVED_BEFORE = {
 }
 # A Collect may name explicit extra sources, exactly as its mutation body may.
 _OPTIONAL_KEYS = {"raid": {"source_playlist_ids"}, "raid_and_drip": {"source_playlist_ids"}}
+# About two minutes on an ordinary day.
+_MANY_REQUESTS = 250
 _INSPECT_DESIRED = {"tracks": "desired_track_uris", "privacy": "desired_public"}
 # The operation kind each observer request reports.
 INSPECTION_KINDS = {"tracks": "track_inspection", "privacy": "privacy"}
@@ -120,6 +124,14 @@ def saved_before(snapshot):
             return "agent"
         return "shuffle" if action == "playlist.shuffle" else "workshop"
     return _SAVED_BEFORE.get(snapshot.snapshot_type, "change")
+
+
+def move_facts(sources, read_pages):
+    """What a review says of an order that is saved by moving rows. Nothing for one that is written anew."""
+    if sources is None:
+        return {}
+    requests = positional_save_requests(sources, read_page_size=READ_PAGE_SIZE, observed_pages=read_pages)
+    return {"move_count": range_move_count(sources), "takes_minutes": requests > _MANY_REQUESTS}
 
 
 class ContextRequestError(ValueError):
@@ -256,7 +268,8 @@ class LiveActionContextService:
         selection = StateService.peek_undo(session, playlist_id)
         desired, current = list(selection.desired_uris), list(observed.track_uris)
         LivePlaylistService.validate_order(desired)
-        bindings = undo_bindings(playlist_id, selection, current)
+        sources = rows_to_move(observed, desired)
+        bindings = undo_bindings(playlist_id, selection, current, moving=sources is not None)
         name = playlist_name(observed.name)
         return _context(
             "undo", playlist_id, name, label=_PREVIOUS_VERSION,
@@ -270,6 +283,7 @@ class LiveActionContextService:
                 "selected_index": selection.current_index - 1,
                 "desired_track_uris": desired,
                 "summary": summarize(current, desired),
+                **move_facts(sources, observed.read_pages),
             },
         )
 

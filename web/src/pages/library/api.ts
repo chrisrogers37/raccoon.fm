@@ -96,6 +96,9 @@ export type Review = ReviewBase &
           selected_index: number;
           desired_track_uris: string[];
           summary: OrderSummary;
+          /** The rows are moved, so each keeps its Date Added. Without it the list is written anew. */
+          move_count?: number;
+          takes_minutes?: boolean;
         };
       }
     | {
@@ -286,6 +289,7 @@ export function assertReview(
       !count(action.summary.added_count) ||
       !count(action.summary.removed_count) ||
       typeof action.summary.order_changed !== "boolean" ||
+      (action.move_count !== undefined && !count(action.move_count)) ||
       !digest(value.review_binding.before_order)
     )
       throw new ProtocolError("The saved-version review is incomplete.");

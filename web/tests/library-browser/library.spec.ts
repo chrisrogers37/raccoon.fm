@@ -445,6 +445,7 @@ test("Undo binds saved history and ordered duplicate occurrences; visibility sta
 }) => {
   const state = await setup(page);
   let panel = await review(page, "undo");
+  await expect(panel).toContainText("1 Spotify move · Date Added stays the same.");
   await expect(
     panel.getByText("0 added · 0 removed · order changes"),
   ).toBeVisible();

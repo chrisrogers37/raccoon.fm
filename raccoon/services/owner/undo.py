@@ -104,11 +104,13 @@ def prepare(context, args):
     playlist_id = targets.open_reference(context, binding, request.playlist_ref)
     plan, review = _review(context, workspace, owner, binding, playlist_id, request.expected_revision)
     action = review["action"]
+    changes = review["current"]["track_uris"] != action["desired_track_uris"]
+    moves = {key: action[key] for key in ("move_count", "takes_minutes") if key in action}
     return plan, {
         "action": "playlist.undo", "scope": "connection", "playlist_ref": request.playlist_ref,
         "revision": request.expected_revision, "current_track_count": review["current"]["track_count"],
         "track_count": len(action["desired_track_uris"]), "remaining_steps": action["selected_index"],
-        "changes_spotify": review["current"]["track_uris"] != action["desired_track_uris"], **action["summary"],
+        "changes_spotify": changes, "resets_add_dates": changes and not moves, **action["summary"], **moves,
     }
 
 

@@ -49,6 +49,7 @@ def review_undo(app, cli, args, revision):
     review = device_call(app, cli, "/playlists/undo/preview", {**args, "expected_revision": revision})["data"]
     assert review["remaining_steps"] == 0 and review["changes_spotify"] and review["order_changed"]
     assert not review["added_count"] and not review["removed_count"]
+    assert review["move_count"] and not review["takes_minutes"] and not review["resets_add_dates"]
     private(review)
     return {"preview_ref": review["preview_ref"], "confirmed": True}
 
@@ -131,6 +132,9 @@ def test_cli_parser_reviews_history_and_replays_an_exact_undo(db_app, worker, mo
             if kind == "undo":
                 history = cli("playlist", "history", "--playlist-ref", playlist)
                 review = cli("playlist", "undo", "--playlist-ref", playlist, "--expected-revision", history["revision"])
+                from raccoon_cli.render import readable
+                slow = "This can take a few minutes."
+                assert slow not in readable(review) and slow in readable({**review, "takes_minutes": True})
             else:
                 review = restore
             private(review)

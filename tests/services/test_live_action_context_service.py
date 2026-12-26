@@ -233,6 +233,18 @@ def test_undo_context_is_track_order_when_occurrences_agree():
     assert payload["context"]["action"]["summary"] == {"added_count": 0, "removed_count": 0, "order_changed": True}
 
 
+@pytest.mark.parametrize("size,minutes", [(30, False), (100, True), (300, None)])
+def test_undo_context_says_how_the_order_is_written_before_the_run(size, minutes):
+    """An order with too many moves is written anew, and the review binds that way as it did before."""
+    order = [uri(number) for number in range(size)]
+    api = MutableSpotify(OWNER.spotify_connection, target=order[::-1])
+    context = resolve(api, {"kind": "undo"}, seeded([order, order[::-1]]))[0]["context"]
+    facts = {key: context["action"].get(key) for key in ("move_count", "takes_minutes")}
+    moving = minutes is not None
+    assert facts == ({"move_count": size - 1, "takes_minutes": minutes} if moving else dict.fromkeys(facts))
+    assert (context["review_binding"]["scope"] == scope_fingerprint("undo", "target", {})) is not moving
+
+
 @pytest.mark.parametrize("states,index,code", [
     (None, None, "history_unavailable"),
     ([[uri(1)]], 0, "already_at_original"),

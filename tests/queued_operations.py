@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 import requests
 
 from raccoon.services.operations.commands.registry import COMMAND_HANDLERS
+from raccoon.services.operations.planner import advance
 from raccoon.spotify.api import SpotifyAPI
 from raccoon.spotify.auth import TokenInfo
 from raccoon.spotify.exceptions import (
@@ -89,6 +90,10 @@ def worker_api(provider, token):
                 entry = getattr(provider, "playlists", {}).get(playlist_id)
                 if isinstance(entry, dict):
                     entry.update(json)
+            elif method == "PUT" and "range_start" in json:
+                rows = {"track_uris": provider.playlists[playlist_id], "metadata": {}}
+                provider._write("move", playlist_id, advance(rows, {"method": method, "path": path, "body": json})[
+                    "track_uris"])
             elif method == "PUT":
                 assert len(json["uris"]) <= 100
                 if hasattr(provider, "_write"):

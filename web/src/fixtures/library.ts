@@ -106,6 +106,8 @@ export function fixtureReview(id: string, intent: Intent, sample = 1): Review {
           "spotify:track:bob",
         ],
         summary: { added_count: 0, removed_count: 0, order_changed: true },
+        move_count: 1,
+        takes_minutes: false,
       },
     };
   if (intent.kind === "snapshot_restore")
