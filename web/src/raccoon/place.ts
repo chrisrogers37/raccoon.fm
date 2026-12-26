@@ -60,7 +60,7 @@ export function useFreePlace(
 }
 
 /** The card covers the page below this width (raccoon.css). */
-const coversPage = () => matchMedia("(width < 640px)").matches;
+export const coversPage = () => matchMedia("(width < 640px)").matches;
 
 /** While the card covers the page, nothing behind it takes the focus or is read out. */
 export function useCoveredPage(open: boolean) {

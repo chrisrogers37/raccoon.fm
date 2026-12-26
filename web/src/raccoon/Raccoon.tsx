@@ -7,17 +7,18 @@ import type { SessionContext } from "../api/contracts";
 import { clearRaccoon, onRaccoonCleared, raccoonKey } from "../auth/browser-storage";
 import { useServices, useSession } from "../auth/SessionProvider";
 import { Button } from "../components/ui/controls";
-import { canAsk, canSend, createConversation, tooLong } from "./conversation";
+import { canAsk, canSend, canSettle, createConversation, tooLong, tooOld } from "./conversation";
 import type { Conversation, ConversationState } from "./conversation";
 import { Choices } from "./Choices";
-import { askRaccoon, isAppPage, limits } from "./model";
-import { useCoveredPage, useFreePlace } from "./place";
+import { askRaccoon, isAppPage, limits, offered, settleReview } from "./model";
+import { coversPage, useCoveredPage, useFreePlace } from "./place";
 import { RaccoonFace } from "./RaccoonFace";
+import { PageLink, ReviewCard } from "./ReviewCard";
 import "../components/raccoon/raccoon.css";
 
 /** What it can do today. It changes with what the server can. */
 const abilities =
-  "I can explain raccoon.fm, and look up your routines and runs unless you turned that off in Settings. I can’t change anything yet.";
+  "I can explain raccoon.fm, look up your routines and runs, and prepare a shuffle, unless you turned that off in Settings. Nothing changes until you press the button.";
 const examples = [
   "What does Collect do?",
   "How do I keep a song in its place?",
@@ -59,6 +60,7 @@ function Companion({ owner, hidden }: { owner: string; hidden: boolean }) {
     },
     ask: (messages, signal) =>
       askRaccoon(api, messages, signal, Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC", path.current),
+    settle: (what, ref, signal) => settleReview(api, what, ref, signal),
     ...(navigator.locks
       ? {
           lock: (work: () => Promise<void>) =>
@@ -121,7 +123,11 @@ function useAnnouncements({ open, entries, thinkingSince, problem, full, gone }:
     if (last?.from === "raccoon" && last.id > heard.current)
       announce(
         open
-          ? [last.text, last.choices && `${last.choices.length} playlists to choose from.`].filter(Boolean).join(" ")
+          ? [
+              last.text,
+              last.choices && offered(last.choices.length),
+              last.review && `Please check: ${last.review.title}.`,
+            ].filter(Boolean).join(" ")
           : "The raccoon has answered.",
         `${scope}-${last.id}`,
       );
@@ -146,10 +152,11 @@ function Card({ conversation, state, minimize, pressed }: {
   conversation: Conversation; state: ConversationState; minimize: () => void; pressed: RefObject<boolean>;
 }) {
   const id = useId();
-  const { entries, thinkingSince, problem, full } = state;
+  const { entries, thinkingSince, settling, problem, full } = state;
   const opened = useRef(0), heading = useRef<HTMLHeadingElement>(null), box = useRef<HTMLTextAreaElement>(null),
     log = useRef<HTMLDivElement>(null);
-  const now = useNow(problem?.until ?? null);
+  const newestReview = entries.findLast((entry) => entry.review);
+  const now = useNow(problem?.until, newestReview && Date.parse(newestReview.review!.expires_at));
   const thinking = thinkingSince !== null;
   // A wait that is over needs no words any more.
   const trouble = full ?? (problem?.until && now >= problem.until ? null : problem?.text);
@@ -170,6 +177,12 @@ function Card({ conversation, state, minimize, pressed }: {
     if (log.current && newest)
       log.current.scrollTop += newest.getBoundingClientRect().top - log.current.getBoundingClientRect().top;
   }, [entries, thinking]);
+  // On a phone the card would cover the page that the link opens.
+  const leave = (samePage: boolean) => {
+    if (!coversPage()) return;
+    if (samePage) minimize();
+    else conversation.show(false);
+  };
   return (
     <section
       className="sh-raccoon-card"
@@ -187,6 +200,7 @@ function Card({ conversation, state, minimize, pressed }: {
         {(entries.length > 0 || thinking) && (
           <Button
             variant="secondary"
+            aria-disabled={settling !== null}
             onClick={() => {
               conversation.startOver();
               takeFocus();
@@ -242,6 +256,23 @@ function Card({ conversation, state, minimize, pressed }: {
                   }}
                 />
               )}
+              {entry.review && (
+                <ReviewCard
+                  review={entry.review}
+                  closed={entry.closed}
+                  replaced={entry !== newestReview}
+                  old={tooOld(entry.review, now)}
+                  busy={settling === entry.id}
+                  since={entries.length}
+                  off={!canSettle(state, entry.id, now)}
+                  settle={(what) => {
+                    takeFocus();
+                    void conversation.settle(entry.id, what);
+                  }}
+                  leave={leave}
+                />
+              )}
+              {entry.path && <PageLink path={entry.path} leave={leave} />}
             </li>
           ))}
           {thinking && <li className="sh-raccoon-raccoon" data-newest=""><Thinking since={thinkingSince} /></li>}
@@ -304,13 +335,15 @@ function Thinking({ since }: { since: number }) {
   );
 }
 
-/** The time, read again when the wait is over. */
-function useNow(until: number | null) {
+/** The time, read again at each of these moments. */
+function useNow(...moments: (number | null | undefined)[]) {
   const [reads, read] = useReducer((count: number) => count + 1, 0);
+  const key = moments.join();
   useEffect(() => {
-    if (until === null || until <= Date.now()) return;
-    const timer = setTimeout(read, until - Date.now() + 1);
+    const now = Date.now(), next = Math.min(...key.split(",").map(Number).filter((moment) => moment > now));
+    if (next === Infinity) return;
+    const timer = setTimeout(read, next - now + 1);
     return () => clearTimeout(timer);
-  }, [until, reads]);
+  }, [key, reads]);
   return Date.now();
 }

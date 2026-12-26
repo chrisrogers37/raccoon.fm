@@ -308,10 +308,16 @@ picture, used through `RaccoonFace`.
 - **Playlists to choose from** stand under the newest answer. A press sends the
   choice's reference, never the playlist's name. A cover appears only with its link
   to Spotify beside it.
+- **A change happens only by a press on the review's own button.** The review
+  shows everything the server prepared, the raccoon's own words above all, with the
+  button below it. The button stays off until it has stood on the screen for a
+  moment, again after each new message, never takes the focus by itself, and goes on again only after a 429. When
+  nobody knows whether a change went through, the raccoon points to Activity.
+- **A link** leads only to one of the app's own pages (`ownPath`).
 - **The conversation lives in the tab** (`sessionStorage`, by person and
   workspace), and goes with "Start over" and with signing out.
-- **Settings** has one switch for it: whether the raccoon can look things up. It
-  is no agent connection and stands apart from those.
+- **Settings** has one switch for it: whether the raccoon can look things up and
+  prepare changes. It is no agent connection and stands apart from those.
 - **What the server says is text**, never markup.
 - Each answer is announced once through the shared Announcer. Escape makes the
   card small and returns the focus to the button.

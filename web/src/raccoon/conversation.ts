@@ -1,15 +1,26 @@
 import { ApiRequestError, ProtocolError, retryDeadline } from "../api/errors.ts";
 import { record } from "../api/guards.ts";
-import { limits, parseChoices } from "./model.ts";
-import type { Answer, Choice, Message } from "./model.ts";
+import { limits, ownPath, parseChoices, parseReview } from "./model.ts";
+import type { Answer, Choice, Message, Outcome, Review } from "./model.ts";
 
-export type Entry = Message & { id: number; choices?: Choice[] };
+/** How a review ended. `over`: refused, or nobody knows, so its button stays off. `reloaded`: open when the page left. */
+export type Closed = Outcome["status"] | "over" | "reloaded";
+export type Entry = Message & {
+  id: number;
+  choices?: Choice[];
+  review?: Review;
+  closed?: Closed;
+  /** One of the app's own pages, where the person can see more. */
+  path?: string;
+};
 export type Problem = { text: string; until: number | null };
 export type ConversationState = {
   open: boolean;
   entries: Entry[];
   draft: string;
   thinkingSince: number | null;
+  /** The review whose confirm or cancel is on its way. */
+  settling: number | null;
   problem: Problem | null;
   /** What the raccoon said when a cap was reached. The box stays closed until the page is loaded again. */
   full: string | null;
@@ -22,6 +33,7 @@ export type ConversationOptions = {
   key: string;
   storage: Pick<Storage, "getItem" | "setItem" | "removeItem">;
   ask: (messages: Message[], signal: AbortSignal) => Promise<Answer>;
+  settle: (what: "confirm" | "cancel", ref: string, signal: AbortSignal) => Promise<Outcome>;
   now?: () => number;
   /** Runs the work alone in this browser, or answers false without running it. */
   lock?: (work: () => Promise<void>) => Promise<boolean>;
@@ -37,17 +49,27 @@ const said = {
   otherTab: ["The raccoon is busy in another tab. Send this when it is done there.",
     "The raccoon is busy in another tab. You can choose again when it is done there."],
 } as const;
+const unclear = "I can’t tell whether that went through. Look in Activity before you ask again.";
+const leftAlone = "Okay, I left it alone.";
 /** What went wrong with the last message, a written one or a choice. */
 const sayOf = (state: ConversationState, what: keyof typeof said) => said[what][state.entries.at(-1)?.picked ? 1 : 0];
 const fresh: ConversationState = {
-  open: false, entries: [], draft: "", thinkingSince: null, problem: null, full: null, unread: false, gone: false,
+  open: false, entries: [], draft: "", thinkingSince: null, settling: null, problem: null, full: null, unread: false, gone: false,
 };
 
 export const tooLong = (draft: string) => draft.trim().length > limits.text;
-/** Whether the raccoon listens now. */
-export const canAsk = (state: ConversationState, now: number): boolean =>
-  state.thinkingSince === null && state.full === null && !state.gone &&
+/** Nothing is on its way, and no wait is open. */
+const free = (state: ConversationState, now: number) =>
+  state.thinkingSince === null && state.settling === null && !state.gone &&
   !(state.problem?.until && now < state.problem.until);
+/** Whether the raccoon listens now. */
+export const canAsk = (state: ConversationState, now: number): boolean => free(state, now) && state.full === null;
+export const tooOld = (review: Review, now: number) => now >= Date.parse(review.expires_at);
+/** Whether a press can confirm this review now: only the newest one, while it is open and fresh. */
+export function canSettle(state: ConversationState, id: number, now: number): boolean {
+  const newest = state.entries.findLast((entry) => entry.review);
+  return newest?.id === id && !newest.closed && !tooOld(newest.review!, now) && free(state, now);
+}
 /** Whether a press sends the text in the box. The box takes more than the server does. */
 export const canSend = (state: ConversationState, now: number): boolean =>
   canAsk(state, now) && state.draft.trim() !== "" && !tooLong(state.draft);
@@ -65,12 +87,34 @@ function restore(stored: string | null): ConversationState {
     !value.entries.every((entry) => record(entry) && typeof entry.id === "number" &&
       (entry.from === "person" || entry.from === "raccoon") && typeof entry.text === "string" &&
       (entry.picked === undefined || typeof entry.picked === "string") &&
-      (entry.choices === undefined || parseChoices(entry.choices) !== null))
+      (entry.choices === undefined || parseChoices(entry.choices) !== null) &&
+      (entry.review === undefined || parseReview(entry.review) !== null) &&
+      (entry.path === undefined || ownPath(entry.path) !== null))
   )
     return fresh;
-  const state = { ...fresh, open: value.open, draft: value.draft, entries: value.entries as Entry[] };
+  // No button that changes something comes out of the tab's memory.
+  const entries = (value.entries as Entry[]).map((entry): Entry =>
+    entry.review && !entry.closed ? { ...entry, closed: "reloaded" } : entry);
+  const state = { ...fresh, open: value.open, draft: value.draft, entries };
+  if (typeof value.settling === "number")
+    return {
+      ...state,
+      entries: close(
+        state.entries, value.settling, "over", { text: unclear, path: "/activity" }, lastId(state.entries) + 1,
+      ),
+    };
   return value.thinking ? takeBack(state, { text: sayOf(state, "interrupted"), until: null }) : state;
 }
+
+const lastId = (entries: Entry[]) => entries.at(-1)?.id ?? 0;
+
+/** Ends a review for good, and says how in the raccoon's words. */
+const close = (
+  entries: Entry[], id: number, closed: Closed, { text, path }: { text: string; path: string | null }, next: number,
+): Entry[] => [
+  ...entries.map((entry) => (entry.id === id ? { ...entry, closed } : entry)),
+  { id: next, from: "raccoon", text, ...(path ? { path } : {}) },
+];
 
 /** The unanswered message leaves the conversation. A written one stands in the box again. */
 function takeBack(state: ConversationState, problem: Problem | null): ConversationState {
@@ -88,9 +132,9 @@ function takeBack(state: ConversationState, problem: Problem | null): Conversati
   };
 }
 
-/** One person's conversation in one tab. It asks only on a call of `send` or `pick`, and never twice. */
+/** One person's conversation in one tab. It asks only on a call of `send`, `pick` or `settle`, and never twice. */
 export function createConversation({
-  key, storage, ask, now = Date.now, lock = async (work) => (await work(), true),
+  key, storage, ask, settle: end, now = Date.now, lock = async (work) => (await work(), true),
 }: ConversationOptions) {
   let state = fresh;
   let running = false;
@@ -102,13 +146,14 @@ export function createConversation({
     // Without storage the conversation lasts as long as the page.
   }
   // Goes on after "Start over": the page reads each number out once.
-  let id = state.entries.at(-1)?.id ?? 0;
+  let id = lastId(state.entries);
   const save = () => {
     try {
       if (state.gone) storage.removeItem(key);
       else
         storage.setItem(key, JSON.stringify({
-          v: 1, open: state.open, draft: state.draft, thinking: state.thinkingSince !== null, entries: state.entries,
+          v: 1, open: state.open, draft: state.draft, thinking: state.thinkingSince !== null,
+          settling: state.settling, entries: state.entries,
         }));
     } catch {
       // As above.
@@ -140,6 +185,7 @@ export function createConversation({
               from: "raccoon",
               text: answer.text,
               ...(answer.choices ? { choices: answer.choices } : {}),
+              ...(answer.review ? { review: answer.review } : {}),
             }],
             thinkingSince: null,
             unread: !state.open,
@@ -165,6 +211,33 @@ export function createConversation({
     const choice = state.entries.at(-1)?.choices?.find((option) => option.ref === ref);
     if (choice && running && canAsk(state, now())) await turn({ text: choice.name, picked: ref }, state.draft);
   };
+  /** The person's press on a review's own button. The change happens at most once, so an unclear end closes it too. */
+  const settle = async (which: number, what: "confirm" | "cancel") => {
+    const review = state.entries.find((entry) => entry.id === which)?.review;
+    if (!review || !running || !canSettle(state, which, now())) return;
+    const mine = (request = new AbortController());
+    update({ settling: which, problem: null });
+    const finish = (closed: Closed, said: { text: string; path: string | null }) => {
+      if (running && request === mine)
+        update({ settling: null, entries: close(state.entries, which, closed, said, ++id), unread: !state.open });
+    };
+    try {
+      const outcome = await end(what, review.ref, mine.signal);
+      finish(outcome.status, outcome);
+    } catch (error) {
+      if (!running || request !== mine) return;
+      const status = error instanceof ApiRequestError ? error.status : null;
+      if (status === 404) update({ ...fresh, gone: true });
+      else if (status === 429)
+        update({
+          settling: null, problem: { text: (error as Error).message, until: retryDeadline(error, now()) }, unread: !state.open,
+        });
+      // Without an answer to a cancel nothing confirms the review any more either.
+      else if (status === null && what === "cancel") finish("cancelled", { text: leftAlone, path: null });
+      else if (status === null) finish("over", { text: unclear, path: "/activity" });
+      else finish("over", { text: (error as Error).message, path: status >= 500 ? "/activity" : null });
+    }
+  };
   return {
     getSnapshot: () => state,
     subscribe: (listener: () => void) => {
@@ -184,12 +257,15 @@ export function createConversation({
       update({ draft, problem: state.problem?.until && now() < state.problem.until ? state.problem : null }),
     show: (open: boolean) => update({ open, unread: open ? false : state.unread }),
     startOver: () => {
+      // The outcome of a change must not get lost.
+      if (state.settling !== null) return;
       request?.abort();
       request = null;
       update({ entries: [], thinkingSince: null, problem: null, unread: false });
     },
     send,
     pick,
+    settle,
   };
 }
 export type Conversation = ReturnType<typeof createConversation>;

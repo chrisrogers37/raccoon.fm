@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createApiClient } from "../src/api/client.ts";
 import { ApiRequestError, NetworkError, ProtocolError, RateLimitError } from "../src/api/errors.ts";
-import { createConversation, tooLong } from "../src/raccoon/conversation.ts";
-import { askRaccoon, isAppPage, parseAnswer, wireMessages } from "../src/raccoon/model.ts";
+import { canSettle, createConversation, tooLong } from "../src/raccoon/conversation.ts";
+import { askRaccoon, isAppPage, offered, ownPath, parseAnswer, settleReview, wireMessages } from "../src/raccoon/model.ts";
 import { liftOver } from "../src/raccoon/place.ts";
 import { clearRaccoon, onRaccoonCleared, raccoonKey } from "../src/auth/browser-storage.ts";
 
@@ -18,10 +18,10 @@ const memory = (initial = {}) => Object.defineProperties({ ...initial }, {
   removeItem: { value(key) { delete this[key]; } },
 });
 const keysOf = (storage) => Object.keys(storage);
-function setup({ storage = memory(), reply, now = () => 1_000, lock } = {}) {
+function setup({ storage = memory(), reply, now = () => 1_000, lock, settle } = {}) {
   const asked = [], waiting = [];
   const conversation = createConversation({
-    key: raccoonKey("me", 1), storage, now, ...(lock ? { lock } : {}),
+    key: raccoonKey("me", 1), storage, now, settle, ...(lock ? { lock } : {}),
     ask: (messages, signal) => {
       asked.push(messages.map(({ from, text, picked }) => (picked ? { from, picked } : { from, text })));
       if (reply) return Promise.resolve().then(() => reply(messages, asked.length));
@@ -267,7 +267,7 @@ test("a request carries the newest messages that fit, and always the last one", 
 
 test("an answer is taken only in the agreed shape, and only as text", () => {
   const good = { success: true, status: "answered", text: "<b>Hi</b>", choices: null, review: null, later: 1 };
-  assert.deepEqual(parseAnswer(good), { status: "answered", text: "<b>Hi</b>", choices: null });
+  assert.deepEqual(parseAnswer(good), { status: "answered", text: "<b>Hi</b>", choices: null, review: null });
   for (const bad of [null, {}, { ...good, status: "done" }, { ...good, text: 5 }, { ...good, text: "" }])
     assert.throws(() => parseAnswer(bad));
 });
@@ -343,9 +343,17 @@ test("a choice is taken only in the agreed shape, and a cover only with its link
     assert.equal(parsed({ spotify_url, image_url: "https://i.scdn.co/x" }).spotify_url, null);
   const ten = Array.from({ length: 11 }, (_, n) => option(`${n}`));
   assert.equal(parseAnswer({ ...answer, choices: { kind: "playlist", options: ten.slice(1) } }).choices.length, 10);
-  for (const options of [ten, [option("a")], [option("a"), option("a")], [option("a"), { ref: "b" }], [option(""), option("b")]])
+  for (const options of [ten, [option("a"), option("a")], [option("a"), { ref: "b" }], [option(""), option("b")]])
     assert.throws(() => parseAnswer({ ...answer, choices: { kind: "playlist", options } }));
   assert.throws(() => parseAnswer({ ...answer, choices: { ...choices, kind: "song" } }));
+});
+test("a single playlist is a choice too, and is asked about as one", () => {
+  const one = { success: true, status: "answered", text: "", review: null,
+    choices: { kind: "playlist", options: [option("a")] } };
+  assert.deepEqual(parseAnswer(one).choices.map(({ ref }) => ref), ["a"]);
+  assert.throws(() => parseAnswer({ ...one, choices: { kind: "playlist", options: [] } }));
+  assert.equal(offered(1), "Do you mean this playlist?");
+  assert.equal(offered(3), "3 playlists to choose from.");
 });
 
 async function choosing(options = {}) {
@@ -409,4 +417,204 @@ test("a Workshop page names its playlist in the request, no other page does", as
     await askRaccoon(api, [person("Hi")], new AbortController().signal, "UTC", path);
   assert.deepEqual(bodies.map(({ here }) => here), [{ playlist_id: "37i9dQZ" }, undefined, undefined, undefined, undefined]);
   assert.deepEqual(Object.keys(bodies[1]), ["messages", "time_zone"]);
+});
+
+const review = {
+  ref: "r1", expires_at: "2026-12-25T20:40:00Z", title: "Shuffle Running",
+  playlist: { name: "Running", image_url: null, spotify_url: `${spotify}a` },
+  lines: ["Random order", "2 pinned songs stay where they are"],
+  wrote: [{ label: "Name", text: "Friday shuffle" }], confirm: "Shuffle now", path: "/workshop/a",
+};
+const expires = Date.parse(review.expires_at);
+
+test("a review is taken only complete, and never together with choices", () => {
+  const answer = { success: true, status: "answered", text: "", choices: null, review };
+  assert.deepEqual(parseAnswer(answer).review, review);
+  assert.equal(parseAnswer({ ...answer, review: { ...review, playlist: null } }).review.playlist, null);
+  for (const part of [{ ref: "" }, { expires_at: "soon" }, { title: "" }, { lines: null }, { lines: [1] }, { wrote: null },
+    { wrote: [{ label: "Name" }] }, { confirm: "" }, { playlist: { image_url: null } }])
+    assert.throws(() => parseAnswer({ ...answer, review: { ...review, ...part } }), JSON.stringify(part));
+  assert.throws(() => parseAnswer({ ...answer, choices }));
+});
+
+test("a link leads only to one of the app's own pages", () => {
+  for (const path of ["/activity/runs/x", "/workshop/a?tool=1#b"]) assert.equal(ownPath(path), path);
+  for (const path of [null, 5, "", "activity", "//example.com/library", "/\\example.com/library", "https://example.com/library",
+    "/library/../logout", "/logout", "/api/session", "javascript:alert(1)"])
+    assert.equal(ownPath(path), null, String(path));
+});
+
+async function reviewing({ now = () => expires - 60_000, ...options } = {}) {
+  const settled = [], open = [];
+  const made = setup({
+    now, ...options,
+    settle: (what, ref, signal) => {
+      settled.push([what, ref]);
+      return new Promise((resolve, reject) => open.push({ resolve, reject, signal }));
+    },
+  });
+  const sent = say(made.conversation, "Shuffle running");
+  made.waiting[0].resolve("Please check.", { review });
+  await sent;
+  const id = made.conversation.getSnapshot().entries.at(-1).id;
+  return { ...made, settled, open, id };
+}
+const started = { status: "started", text: "It is running.", path: "/activity/runs/x" };
+
+test("one press confirms once, whatever comes after it", async () => {
+  const { conversation, settled, open, asked, id } = await reviewing();
+  const pressed = conversation.settle(id, "confirm");
+  await conversation.settle(id, "confirm");
+  await conversation.settle(id, "cancel");
+  await say(conversation, "Hello?");
+  assert.deepEqual([settled, asked.length], [[["confirm", "r1"]], 1]);
+  assert.equal(conversation.getSnapshot().settling, id);
+  open[0].resolve(started);
+  await pressed;
+  await conversation.settle(id, "confirm");
+  assert.equal(settled.length, 1);
+  const { entries, settling } = conversation.getSnapshot();
+  assert.deepEqual([settling, entries.at(-2).closed], [null, "started"]);
+  assert.deepEqual([entries.at(-1).text, entries.at(-1).path], ["It is running.", "/activity/runs/x"]);
+});
+
+test("nothing confirms a review by itself, by sending or by a page load", async () => {
+  const { conversation, settled, storage, waiting, id } = await reviewing();
+  const sent = say(conversation, "yes");
+  waiting[1].resolve("Press the button, please.");
+  await sent;
+  assert.equal(canSettle(conversation.getSnapshot(), id, expires - 60_000), true);
+  setup({ storage, now: () => expires - 60_000, settle: async () => (settled.push("by itself"), started) });
+  await Promise.resolve();
+  assert.deepEqual(settled, []);
+});
+
+test("a canceled review is closed", async () => {
+  const { conversation, settled, open, id } = await reviewing();
+  const pressed = conversation.settle(id, "cancel");
+  open[0].resolve({ status: "cancelled", text: "Okay, not now.", path: null });
+  await pressed;
+  assert.deepEqual([settled, conversation.getSnapshot().entries.at(-2).closed], [[["cancel", "r1"]], "cancelled"]);
+});
+
+test("a review that is too old or replaced by a newer one can't be confirmed", async () => {
+  let now = expires - 1;
+  const { conversation, settled, waiting, id } = await reviewing({ now: () => now });
+  assert.equal(canSettle(conversation.getSnapshot(), id, now), true);
+  now = expires;
+  await conversation.settle(id, "confirm");
+  assert.deepEqual([settled, canSettle(conversation.getSnapshot(), id, now)], [[], false]);
+  now = expires - 1;
+  const sent = say(conversation, "Reversed instead");
+  waiting[1].resolve("Please check.", { review: { ...review, ref: "r2" } });
+  await sent;
+  assert.equal(canSettle(conversation.getSnapshot(), id, now), false);
+  assert.equal(canSettle(conversation.getSnapshot(), conversation.getSnapshot().entries.at(-1).id, now), true);
+});
+
+test("a refused or unclear confirmation keeps the button off and says what to do", async () => {
+  for (const [failure, text, path] of [
+    [refused(409, "review_changed", "The playlist has changed. Ask me again."), /has changed/, null],
+    [refused(409, "review_expired", "This is too old. Ask me again."), /too old/, null],
+    [refused(503, "unclear", "Look in Activity."), /Look in Activity/, "/activity"],
+    [new NetworkError("POST", new TypeError("offline")), /can’t tell/, "/activity"],
+    [new Error("unexpected"), /can’t tell/, "/activity"],
+  ]) {
+    const { conversation, settled, open, id } = await reviewing();
+    const pressed = conversation.settle(id, "confirm");
+    open[0].reject(failure);
+    await pressed;
+    await conversation.settle(id, "confirm");
+    const { entries, settling } = conversation.getSnapshot();
+    assert.deepEqual([settled.length, settling, entries.at(-2).closed, entries.at(-1).path ?? null], [1, null, "over", path]);
+    assert.match(entries.at(-1).text, text);
+  }
+});
+
+test("too many at once leaves the review open for a later press", async () => {
+  let now = expires - 60_000;
+  const { conversation, settled, open, id } = await reviewing({ now: () => now });
+  const pressed = conversation.settle(id, "confirm");
+  open[0].reject(refused(429, "rate_limited", "One moment, please.", 5_000));
+  await pressed;
+  assert.equal(conversation.getSnapshot().problem.text, "One moment, please.");
+  await conversation.settle(id, "confirm");
+  assert.equal(settled.length, 1);
+  now += 5_000;
+  void conversation.settle(id, "confirm");
+  assert.equal(settled.length, 2);
+});
+
+test("a cancel without an answer closes the review here, because nothing confirms it any more", async () => {
+  const { conversation, open, id } = await reviewing();
+  const pressed = conversation.settle(id, "cancel");
+  open[0].reject(new NetworkError("POST", new TypeError("offline")));
+  await pressed;
+  const { entries } = conversation.getSnapshot();
+  assert.deepEqual([entries.at(-2).closed, entries.at(-1).path], ["cancelled", undefined]);
+});
+
+test("a refused cancel says what the server says, and claims nothing", async () => {
+  for (const [failure, text, path] of [
+    [refused(409, "review_changed", "It was saved before."), "It was saved before.", undefined],
+    [refused(503, "unclear", "Look in Activity."), "Look in Activity.", "/activity"],
+  ]) {
+    const { conversation, open, id } = await reviewing();
+    const pressed = conversation.settle(id, "cancel");
+    open[0].reject(failure);
+    await pressed;
+    const { entries } = conversation.getSnapshot();
+    assert.deepEqual([entries.at(-2).closed, entries.at(-1).text, entries.at(-1).path], ["over", text, path]);
+  }
+});
+
+test("a page load during a confirmation asks nothing again and sends the person to Activity", async () => {
+  const { conversation, storage, id } = await reviewing();
+  void conversation.settle(id, "confirm");
+  const more = [];
+  const again = setup({ storage, now: () => expires - 60_000, settle: async () => (more.push("again"), started) }).conversation;
+  await again.settle(id, "confirm");
+  assert.deepEqual(more, []);
+  const { entries, settling } = again.getSnapshot();
+  assert.deepEqual([settling, entries.at(-2).closed, entries.at(-1).path], [null, "over", "/activity"]);
+});
+
+test("a review comes back from a page load without a way to confirm it", async () => {
+  const { conversation, storage, id } = await reviewing();
+  assert.equal(canSettle(conversation.getSnapshot(), id, expires - 60_000), true);
+  const more = [];
+  const again = setup({ storage, now: () => expires - 60_000, settle: async () => (more.push("from memory"), started) }).conversation;
+  const state = again.getSnapshot();
+  assert.deepEqual([state.entries.at(-1).closed, state.entries.at(-1).review.wrote], ["reloaded", review.wrote]);
+  assert.equal(canSettle(state, id, expires - 60_000), false);
+  await again.settle(id, "confirm");
+  assert.deepEqual(more, []);
+  // One that had ended keeps its own ending.
+  const ended = await reviewing();
+  const pressed = ended.conversation.settle(ended.id, "confirm");
+  ended.open[0].resolve(started);
+  await pressed;
+  assert.equal(setup({ storage: ended.storage }).conversation.getSnapshot().entries.at(-2).closed, "started");
+});
+
+test("starting over waits for a running confirmation, so that its outcome is not lost", async () => {
+  const { conversation, open, id } = await reviewing();
+  const pressed = conversation.settle(id, "confirm");
+  conversation.startOver();
+  assert.equal(open[0].signal.aborted, false);
+  open[0].resolve(started);
+  await pressed;
+  assert.equal(conversation.getSnapshot().entries.at(-1).text, "It is running.");
+  conversation.startOver();
+  assert.deepEqual(conversation.getSnapshot().entries, []);
+});
+
+test("confirm and cancel are one POST each with the reference alone", async () => {
+  const calls = [];
+  const api = { request: async (path, init) => (calls.push([path, init.method, init.json]), { status: "completed", data: { success: true, ...started, path: "//example.com" } }) };
+  assert.deepEqual(await settleReview(api, "confirm", "r1", new AbortController().signal), { ...started, path: null });
+  await settleReview(api, "cancel", "r1", new AbortController().signal);
+  assert.deepEqual(calls, [["/api/chat/confirm", "POST", { ref: "r1" }], ["/api/chat/cancel", "POST", { ref: "r1" }]]);
+  const odd = { request: async () => ({ status: "completed", data: { success: true, status: "answered", text: "x", path: null } }) };
+  await assert.rejects(settleReview(odd, "confirm", "r1", new AbortController().signal));
 });
