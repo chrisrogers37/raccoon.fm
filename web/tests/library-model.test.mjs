@@ -212,12 +212,12 @@ test("greeting preserves first visit, returning singular/plural and unnamed acco
   assert.deepEqual(greeting(base), {
     welcome: "Welcome back, Alice!",
     detail: "1 thing happened since your last visit.",
+    activity: true,
     onboarding: false,
   });
-  assert.equal(
-    greeting({ ...base, activity_since_last_login_count: 0 }).detail,
-    "Everything is up to date.",
-  );
+  const quiet = greeting({ ...base, activity_since_last_login_count: 0 });
+  assert.equal(quiet.detail, "Everything is up to date.");
+  assert.equal(quiet.activity, false);
   assert.equal(
     greeting({ ...base, display_name: null, is_returning_user: false }).welcome,
     "Welcome to raccoon.fm!",

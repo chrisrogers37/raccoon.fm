@@ -225,7 +225,9 @@ export function LibraryPage({
             {welcome && (
               <p className="sh-library-intro sh-text-muted">
                 <span className="sh-library-greeting">{welcome.welcome}</span>{" "}
-                <span>{welcome.detail}</span>{" "}
+                {welcome.activity
+                  ? <Link className="sh-library-link" to="/activity">{welcome.detail}</Link>
+                  : <span>{welcome.detail}</span>}{" "}
                 {welcome.onboarding
                   ? <StarterOffer surface="library" />
                   : <StarterSetupLink surface="library" />}
@@ -398,7 +400,7 @@ export function LibraryPage({
                               {context.sections.favorites.length ||
                               context.sections.hidden.length
                                 ? "Use Organize to show hidden playlists or change your favorites."
-                                : "Create a playlist in Spotify, then refresh your Library."}
+                                : "We only list playlists you made or can edit, not ones you follow. Create one in Spotify, then refresh your Library."}
                             </p>
                           </State>
                         )}

@@ -670,6 +670,64 @@ test("disconnect blocks setup until erasure, then opens workspace BYO and Spotif
   ]);
 });
 
+test("a new person goes from the start page to the Spotify step, with the way to Settings", async ({ page, context }, testInfo) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.route("**/api/session", (route) => route.fulfill({ json: {
+    ...signedIn, setup: { ...signedIn.setup, spotify_connected: false, spotify_app: "none" },
+  } }));
+  await page.route("**/api/account/status", (route) => route.fulfill({
+    json: { success: true, ...activeAccount, connected: false, reconnect_ready: true },
+  }));
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/setup\/3$/);
+  const steps = page.locator(".sh-setup-steps > li");
+  await expect(steps).toHaveCount(5);
+  await expect(steps.nth(0).getByRole("link")).toHaveAttribute("href", "https://developer.spotify.com/dashboard");
+  await expect(steps.nth(2)).toContainText("Add this as a Redirect URI (press Add if there is a button for it):");
+  await expect(steps.nth(3)).toContainText("If Spotify asks which API you will use, choose Web API.");
+  await steps.nth(2).getByRole("button", { name: "Copy Redirect URI" }).click();
+  await expect(steps.nth(2).getByRole("status")).toHaveText("Copied.");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(signedIn.setup.redirect_url);
+  await expect(page.getByRole("link", { name: "Read the guide" })).toHaveAttribute("href", "/guide");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath("spotify-first-steps.png"), fullPage: true });
+  // The app's menu, not the visitors' one with the waitlist.
+  await expect(page.getByRole("link", { name: "Join the waitlist" })).toHaveCount(0);
+  const menu = page.locator(".sh-app-menu summary");
+  if (await menu.isVisible()) await menu.click();
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  await expect(page.getByText("Spotify isn’t connected.")).toBeVisible();
+});
+
+test("somebody who repairs a connection is not told to create another app", async ({ page }) => {
+  await page.route("**/api/session", (route) => route.fulfill({ json: {
+    ...signedIn, setup: { ...signedIn.setup, spotify_connected: false, spotify_app: "broken", broken_reason: "app_rejected" },
+  } }));
+  await page.goto("/setup/problem");
+  await expect(page.getByText("You have an app already: open it in the Dashboard", { exact: false })).toBeVisible();
+  await expect(page.getByText("This is how you create one", { exact: false })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Retry connection" })).toBeVisible();
+});
+
+for (const [name, account] of [
+  ["a disconnect that is still running", { reconnect_ready: false }],
+  ["a closed account", {
+    state: "closed", paused: true, reconnect_ready: false, requested_at: "2026-12-01T13:00:00+00:00",
+    settled_at: "2026-12-01T14:15:22+00:00", purge_at: "2099-12-15T14:15:22+00:00",
+  }],
+] as const)
+  test(`${name} leads from the start page to Settings`, async ({ page }) => {
+    // The session has no app any more in both cases, as for a new person.
+    await page.route("**/api/session", (route) => route.fulfill({ json: {
+      ...signedIn, setup: { ...signedIn.setup, spotify_connected: false, spotify_app: "none" },
+    } }));
+    await page.route("**/api/account/status", (route) => route.fulfill({
+      json: { success: true, ...activeAccount, connected: false, ...account },
+    }));
+    await page.goto("/");
+    await expect(page).toHaveURL(/\/settings$/);
+  });
+
 test("disconnect asks first, says what it deletes, and sends nothing when canceled", async ({ page }, testInfo) => {
   const requests: string[] = [];
   await page.route("**/api/settings", (route) => route.fulfill({ json: initial }));
@@ -719,7 +777,7 @@ test("a broken connection offers the repair first, then a disconnect with its qu
     "Routines do not run until you reconnect, and missed runs are not made up. Everything raccoon.fm keeps about your playlists and routines is still here. It stays when you reconnect with the same Spotify account. If you remove raccoon.fm in your Spotify account before that, it is deleted. New work is also paused. You can resume it after reconnecting.",
     { exact: true },
   )).toBeVisible();
-  await expect(page.getByText("Spotify is disconnected.")).toHaveCount(0);
+  await expect(page.getByText("Spotify isn’t connected.")).toHaveCount(0);
   await expect(page.getByRole("link", { name: "View withdrawal activity" })).toHaveCount(0);
   const reconnect = page.getByRole("link", { name: "Reconnect Spotify" });
   await expect(reconnect).toHaveAttribute("href", "/setup/problem");
@@ -732,7 +790,7 @@ test("a broken connection offers the repair first, then a disconnect with its qu
   await dialog.getByRole("button", { name: "Disconnect Spotify", exact: true }).click();
   await expect(reconnect).toHaveCount(0);
   answer.resolve();
-  await expect(page.getByText("Spotify is disconnected.")).toBeVisible();
+  await expect(page.getByText("Spotify isn’t connected.")).toBeVisible();
   await expect(page.getByText(/finishes removing data/)).toBeVisible();
   expect(posts).toEqual(["disconnect"]);
 });
@@ -1118,7 +1176,8 @@ test("Activity settings offer the failure choice outside the list of types", asy
     }
     await route.fulfill({ json: state });
   });
-  await page.goto("/settings");
+  await page.goto("/settings#activity-email");
+  await expect(page.getByRole("heading", { name: "Activity email", exact: true })).toBeFocused();
   const choice = page.getByRole("checkbox", { name: problem.label });
   await expect(choice).toBeVisible();
   await expect(page.getByText(/starts failing, stops partway, needs your review/)).toBeVisible();

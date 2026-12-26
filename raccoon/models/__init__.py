@@ -15,6 +15,7 @@ from raccoon.models.activity_feed import WorkspaceFeedEvent
 from raccoon.models.agent_grant import AgentCredential, AgentGrant, AgentHistory, AgentWorkspaceAccess
 from raccoon.models.agent_oauth import AgentOAuthArtifact
 from raccoon.models.agent_preview import AgentPreview
+from raccoon.models.chat_spend import ChatSpend
 from raccoon.models.db import (
     ActivityLog,
     JobExecution,
@@ -74,4 +75,5 @@ __all__ = [
     "AgentHistory",
     "AgentOAuthArtifact",
     "AgentPreview",
+    "ChatSpend",
 ]
