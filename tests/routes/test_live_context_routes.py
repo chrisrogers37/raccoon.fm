@@ -202,7 +202,7 @@ def test_reviewed_undo_restores_the_reviewed_version_exactly_once(auth_client, a
         assert response.status_code == 200
         assert history(auth_client, TARGET)["current_index"] == 1
         again = post_and_run(auth_client, api, api_path(f"/undo/{TARGET}"), data=bundle)
-    assert api.writes == [("update", TARGET, context["action"]["desired_track_uris"])]
+    assert api.writes == [("move", TARGET, context["action"]["desired_track_uris"])]
     assert context["action"]["desired_track_uris"] == states[1]
     assert again.status_code == 200
     assert again.operation["state"] == "failed"

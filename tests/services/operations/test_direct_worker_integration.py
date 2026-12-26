@@ -1,5 +1,6 @@
 """Real queue/runtime/history transactions drive direct Spotify API mutations."""
 
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from urllib.parse import urlsplit
@@ -8,10 +9,13 @@ import pytest
 from sqlalchemy import update
 
 from raccoon.models.db import ActivityLog, JobExecution, PlaylistSnapshot, db
+from raccoon.services.live_review_bindings import undo_bindings
 from raccoon.services.operations.commands.direct import shuffle, snapshot_restore, undo, visibility
 from raccoon.services.operations.history import HistoryStore
 from raccoon.services.operations.repository import OperationRepository
 from raccoon.services.operations.runtime import OperationRuntime
+from raccoon.services.state_service import UndoSelection
+from raccoon.services.workshop_commit_service import WorkshopCommitService
 from raccoon.spotify.http_client import SpotifyHTTPClient
 from raccoon.worker import OperationWorker
 from tests.services.operations.test_crash_recovery import Crash, World, uri
@@ -292,3 +296,83 @@ def test_metadata_noop_recovery_does_not_report_stale_visibility_after_an_extern
     assert row.journal['result']['operation']['resources'][0]['current_metadata'] == {'public': True}
     assert world.playlists['target']['metadata']['public'] is True
     assert world.writes == []
+
+
+ORDER = [uri(number) for number in (4, 3, 2, 1)]
+
+
+def dated_undo(repository, workspace_id, world, reviewed=None):
+    """Four songs with a date each, and the reverse order as the previous version."""
+    world.playlists['target'].update(track_uris=ORDER[::-1], track_added_at=['d1', 'd2', 'd3', 'd4'])
+    selection = {'states': [ORDER, ORDER[::-1]], 'current_index': 1}
+    command = {'selection': selection, **({'reviewed': reviewed} if reviewed else {})}
+    return accept(repository, workspace_id, 'undo', command, legacy={'target': selection})
+
+
+def undo_review(moving):
+    return undo_bindings('target', UndoSelection((tuple(ORDER), tuple(ORDER[::-1])), 1), ORDER[::-1], moving=moving)
+
+
+@pytest.mark.parametrize('moving', [None, True, False])
+def test_an_undo_is_written_the_reviewed_way(setup, moving):
+    app, workspace_id, repository, world, _ = setup
+    accepted = dated_undo(repository, workspace_id, world, None if moving is None else undo_review(moving))
+    assert worker_for(app, repository, world).run_once(accepted.id) is True
+    assert repository.get(accepted.id).state == 'succeeded'
+    assert world.playlists['target']['track_uris'] == ORDER
+    if moving is False:
+        assert [set(body) for _, _, body in world.writes] == [{'uris'}]
+    else:
+        assert world.playlists['target']['track_added_at'] == ['d4', 'd3', 'd2', 'd1']
+        assert len(world.writes) == 3 and all('range_start' in body for _, _, body in world.writes)
+    entry, _ = HistoryStore(repository.engine).load(workspace_id, SCOPE, 'target')
+    assert entry['current_index'] == 0
+
+
+def test_an_undo_reviewed_as_moves_is_never_written_anew(setup, monkeypatch):
+    app, workspace_id, repository, world, _ = setup
+    accepted = dated_undo(repository, workspace_id, world, undo_review(True))
+    monkeypatch.setattr('raccoon.services.live_playlist_service.rows_to_move', lambda *args: None)
+    assert worker_for(app, repository, world).run_once(accepted.id) is True
+    row = repository.get(accepted.id)
+    assert row.state == 'failed' and row.journal['result']['operation']['error_code'] == 'review_changed'
+    assert world.writes == []
+
+
+def first_look_after(monkeypatch, world, moves, change):
+    """`change` happens to the list right before the first complete look after the last move."""
+    look, looked = WorkshopCommitService.read_complete, []
+
+    def read(self, *args, **kwargs):
+        if len(world.writes) == moves and not looked:
+            looked.append(change())
+        return look(self, *args, **kwargs)
+    monkeypatch.setattr(WorkshopCommitService, 'read_complete', read)
+
+
+def test_an_undo_waits_when_the_look_after_its_last_move_shows_the_old_list(setup, monkeypatch):
+    app, workspace_id, repository, world, _ = setup
+    accepted = dated_undo(repository, workspace_id, world, undo_review(True))
+    old = deepcopy(world.playlists['target'])
+    first_look_after(monkeypatch, world, 3, lambda: world.playlists.update(target=old))
+    assert worker_for(app, repository, world).run_once(accepted.id) is False
+    row = repository.get(accepted.id)
+    # It looks again later. Nothing has failed, so nothing is taken back.
+    assert row.state == 'running' and not row.journal.get('abort') and not row.journal.get('result')
+    assert len(world.writes) == 3
+
+
+def test_an_undo_notices_copies_that_changed_places_after_its_last_move(setup, monkeypatch):
+    app, workspace_id, repository, world, _ = setup
+    now, before = [uri(2), uri(1), uri(1)], [uri(1), uri(2), uri(1)]
+    world.playlists['target'].update(track_uris=now, track_added_at=['d2', 'old', 'new'])
+    selection = {'states': [before, now], 'current_index': 1}
+    accepted = accept(repository, workspace_id, 'undo', {'selection': selection}, legacy={'target': selection})
+    first_look_after(monkeypatch, world, 1, lambda: world.playlists['target'].update(
+        track_added_at=['new', 'd2', 'old'], snapshot_id='somebody',
+    ))
+    worker_for(app, repository, world).run_once(accepted.id)
+    row = repository.get(accepted.id)
+    assert row.state == 'needs_attention' and not (row.journal.get('result') or {}).get('success')
+    assert len(world.writes) == 1
+    assert HistoryStore(repository.engine).load(workspace_id, SCOPE, 'target') == (None, None)

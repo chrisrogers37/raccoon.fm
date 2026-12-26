@@ -83,10 +83,15 @@ def history_fingerprint(target_id, selection):
     })
 
 
-def undo_bindings(target_id, selection, track_uris):
-    """Undo's three bindings for one copied history selection and current order."""
+def undo_scope(target_id, *, moving):
+    """The scope also freezes the way of writing: a move keeps Date Added, a replacement may reset it."""
+    return scope_fingerprint("undo", target_id, {"method": "move"} if moving else {})
+
+
+def undo_bindings(target_id, selection, track_uris, *, moving):
+    """Undo's three bindings for one copied history selection, current order and way of writing."""
     return {
-        "reviewed_scope": scope_fingerprint("undo", target_id, {}),
+        "reviewed_scope": undo_scope(target_id, moving=moving),
         "reviewed_history": history_fingerprint(target_id, selection),
         "reviewed_before_order": before_order_fingerprint(target_id, track_uris),
     }

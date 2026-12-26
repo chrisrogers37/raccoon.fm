@@ -46,7 +46,7 @@ def _stationary_sources(sources: Sequence[Optional[int]]) -> set[int]:
     return stationary
 
 
-def positional_save_fits_budget(sources: Sequence[int], *, read_page_size: int, observed_pages: int = 0) -> bool:
+def positional_save_requests(sources: Sequence[int], *, read_page_size: int, observed_pages: int = 0) -> int:
     """Estimate requests using at least as many pages as the latest complete read.
 
     Preparation and service readback each scan once, and so does the journal
@@ -62,8 +62,13 @@ def positional_save_fits_budget(sources: Sequence[int], *, read_page_size: int, 
     scan = pages + 2
     paired_scan = 2 * scan + 1
     moves = range_move_count(sources)
-    requests = 2 * scan + 5 * paired_scan + moves * (scan + 1)
-    return requests <= _POSITIONAL_REQUEST_BUDGET
+    return 2 * scan + 5 * paired_scan + moves * (scan + 1)
+
+
+def positional_save_fits_budget(sources: Sequence[int], *, read_page_size: int, observed_pages: int = 0) -> bool:
+    return positional_save_requests(
+        sources, read_page_size=read_page_size, observed_pages=observed_pages,
+    ) <= _POSITIONAL_REQUEST_BUDGET
 
 
 def plan_moves(sources: Sequence[Optional[int]]) -> List[Tuple[int, int]]:

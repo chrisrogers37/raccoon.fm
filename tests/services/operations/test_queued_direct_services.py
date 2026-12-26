@@ -71,11 +71,12 @@ def api_for(world):
 
     def items(target, limit=50, offset=0, fields=None):
         values = world.playlists[target]['track_uris']
+        dates = world.playlists[target].get('track_added_at', ['2026-01-01T00:00:00Z'] * len(values))
         return {'offset': offset, 'total': len(values),
                 'next': f'?offset={offset + limit}' if offset + limit < len(values) else None,
-                'items': [{'added_at': '2026-01-01T00:00:00Z',
+                'items': [{'added_at': added_at,
                            'track': {'uri': value, 'name': value, 'artists': [], 'type': 'track'}}
-                          for value in values[offset:offset + limit]]}
+                          for value, added_at in list(zip(values, dates))[offset:offset + limit]]}
 
     api.get_playlist = api.get_playlist_summary = metadata
     api.get_playlist_items_raw = items
@@ -155,6 +156,7 @@ def test_recovered_restore_consumes_the_original_history_selection_once(kind):
 
     world = World([uri(1), uri(2)])
     world.playlists['target']['metadata']['description'] = None
+    world.playlists['target']['track_added_at'] = ['d1', 'd2']
     initial = {'playlist_states': {'target': {'states': [[uri(2), uri(1)], [uri(1), uri(2)]], 'current_index': 1}}}
     api, runtime = api_for(world), Runtime(world, initial)
     selected = UndoSelection(((uri(2), uri(1)), (uri(1), uri(2))), 1)
@@ -180,6 +182,53 @@ def test_recovered_restore_consumes_the_original_history_selection_once(kind):
     entry = recovered.history['playlist_states']['target']
     assert entry['states'][entry['current_index']] == [uri(2), uri(1)]
     assert entry['current_index'] == (0 if kind == 'undo' else 2)
+
+
+@pytest.mark.parametrize('stop,goes_on', [('spotify.before', True), ('spotify.applied', False)])
+def test_an_undo_stopped_at_a_move_never_sends_it_twice(stop, goes_on):
+    """When only the answer to a move is missing, a person has to look, as after a shuffle."""
+    from raccoon.services.operations.journal import NeedsAttention
+    from raccoon.services.state_service import UndoSelection
+
+    order = [uri(number) for number in (4, 3, 2, 1)]
+    states = [order, order[::-1]]
+    initial = {'playlist_states': {'target': {'states': states, 'current_index': 1}}}
+
+    def run(world):
+        runtime = Runtime(world, initial)
+        with runtime.journal.observe():
+            if world.saved:
+                runtime.journal.resume()
+            LivePlaylistService(api_for(world)).undo(
+                'target', runtime.workspace, runtime.history, runtime=runtime,
+                selected=UndoSelection(tuple(map(tuple, states)), 1),
+            )
+
+    def playlist():
+        world = World(order[::-1])
+        world.playlists['target']['metadata']['description'] = None
+        world.playlists['target']['track_added_at'] = ['d1', 'd2', 'd3', 'd4']
+        return world
+
+    whole = playlist()
+    run(whole)
+    second = [index for index, label in enumerate(whole.trace) if label == stop][1]
+    world = playlist()
+    world.cut = second + 1
+    with pytest.raises(Crash):
+        run(world)
+    halfway = deepcopy(world.playlists['target'])
+    dates = dict(zip(order, ['d4', 'd3', 'd2', 'd1']))
+    assert dict(zip(halfway['track_uris'], halfway['track_added_at'])) == dates
+    if not goes_on:
+        with pytest.raises(NeedsAttention):
+            run(world)
+        assert world.playlists['target'] == halfway
+        return
+    run(world)
+    assert world.playlists['target']['track_uris'] == order
+    assert world.playlists['target']['track_added_at'] == ['d4', 'd3', 'd2', 'd1']
+    assert len(world.writes) == len(whole.writes)
 
 
 def test_prepared_action_never_overwrites_an_external_edit_before_its_first_plan(monkeypatch):

@@ -239,7 +239,14 @@ def test_controls_after_verified_target_proof_keep_their_direction(direct, monke
 
     monkeypatch.setattr(OperationRuntime, "protect_verified", interrupted)
     assert runner.run_once(row.id) is (signal == "abort")
-    if signal == "abort":
+    if signal == "abort" and kind == "undo":
+        # Moved rows are not moved back, as with a shuffle that moves: that needs a look.
+        stopped_run = repository.get(row.id)
+        assert stopped_run.state == "needs_attention"
+        assert stopped_run.journal["recovery"]["reason"] == "move_compensation_unsupported"
+        assert world.playlists["target"]["track_uris"] == desired
+        assert len(world.writes) == 1
+    elif signal == "abort":
         assert repository.get(row.id).state == "rolled_back"
         assert world.playlists["target"]["track_uris"] == before
         assert len(world.writes) == 2

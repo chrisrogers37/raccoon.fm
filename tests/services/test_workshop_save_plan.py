@@ -8,7 +8,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from raccoon.services.workshop_save_plan import SAVE_PLAN_ERRORS, pinned_save_error, plan_workshop_save
+from raccoon.services.workshop_commit_service import ObservedPlaylist
+from raccoon.services.workshop_save_plan import (
+    SAVE_PLAN_ERRORS,
+    pinned_save_error,
+    plan_workshop_save,
+    rows_to_move,
+)
 
 VECTORS = json.loads(
     (Path(__file__).parents[1] / "fixtures" / "workshop_save_preflight.json").read_text()
@@ -121,3 +127,26 @@ def test_shared_preflight(case):
     if is_recipe:
         # Interpret the decision only. This planner does not perform any writes.
         assert _DATE_SCOPE_BY_OUTCOME[outcome] == case["date_scope"]
+
+
+def _observed(uris):
+    rows = tuple({"uri": uri, "added_at": f"date of row {row}"} for row, uri in enumerate(uris))
+    return ObservedPlaylist("Target", tuple(uris), rows, "now", "revision")
+
+
+@pytest.mark.parametrize("current,desired,rows", [
+    ("abc", "cab", [2, 0, 1]),
+    ("abab", "aabb", [0, 2, 1, 3]),  # Copies of one song keep the order they have now.
+    ("abc", "abc", None),
+    ("abc", "ab", None),
+    ("abc", "abd", None),
+    ("ab", "aab", None),
+])
+def test_an_order_is_moved_only_when_it_has_the_very_same_songs(current, desired, rows):
+    assert rows_to_move(_observed(current), list(desired)) == rows
+
+
+def test_an_order_above_the_request_limit_is_not_moved():
+    songs = [str(row) for row in range(1000)]
+    assert rows_to_move(_observed(songs), songs[::-1]) is None
+    assert rows_to_move(_observed(songs), songs[1:] + songs[:1]) == [*range(1, 1000), 0]

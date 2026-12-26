@@ -70,6 +70,9 @@ const Summary = ({ value }: { value: OrderSummary }) => (
     {value.order_changed ? "changes" : "unchanged"}
   </p>
 );
+const MovesKeepDates = ({ count }: { count: number }) => (
+  <>{count} Spotify {count === 1 ? "move" : "moves"} · Date Added stays the same.</>
+);
 function SavedVersion({
   review,
 }: {
@@ -236,7 +239,7 @@ export function ReviewPanel({
                   ) : (
                     <>
                       <p>
-                        {order.move_count} Spotify {order.move_count === 1 ? "move" : "moves"} · Date Added stays the same.
+                        <MovesKeepDates count={order.move_count} />
                         {order.expires_at && <> Confirm by <time dateTime={order.expires_at}>
                           {new Date(order.expires_at).toLocaleTimeString()}
                         </time>.</>}
@@ -272,8 +275,11 @@ export function ReviewPanel({
                   <p>
                     Restore saved version {review.action.selected_index + 1}{" "}
                     from version {review.action.current_index + 1}. Undo restores
-                    the saved song order. Spotify may reset Date Added when it
-                    replaces the tracks.
+                    the saved song order.{" "}
+                    {review.action.move_count
+                      ? <MovesKeepDates count={review.action.move_count} />
+                      : "Spotify may reset Date Added when it replaces the tracks."}
+                    {review.action.takes_minutes && " This can take a few minutes."}
                   </p>
                   <Summary value={review.action.summary} />
                 </>

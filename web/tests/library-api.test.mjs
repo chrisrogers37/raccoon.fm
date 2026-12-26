@@ -85,6 +85,21 @@ test("shuffle confirms only a complete frozen order using the review key", async
   assertReview(noChange, id, intent);
   assert.throws(() => libraryAdmission(id, intent, noChange, "unused"));
 });
+test("an undo review may say how many rows move, and only as a count", () => {
+  const undo = (facts) => ({
+    ...review,
+    kind: "undo",
+    review_binding: { ...review.review_binding, before_order: "b".repeat(64), history: "c".repeat(64) },
+    current: { track_count: 2, track_uris: ["one", "two"], loaded_at: "2026-01-01T00:00:00Z" },
+    action: {
+      current_index: 1, selected_index: 0, desired_track_uris: ["two", "one"],
+      summary: { added_count: 0, removed_count: 0, order_changed: true }, ...facts,
+    },
+  });
+  assertReview(undo({}), id, { kind: "undo" });
+  assertReview(undo({ move_count: 1, takes_minutes: true }), id, { kind: "undo" });
+  assert.throws(() => assertReview(undo({ move_count: "1" }), id, { kind: "undo" }));
+});
 test("a restore review names every track that goes and binds the snapshot it was read for", () => {
   const restore = { kind: "snapshot_restore" };
   const digest = "b".repeat(64);

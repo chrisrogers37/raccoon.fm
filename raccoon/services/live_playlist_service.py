@@ -16,10 +16,12 @@ from raccoon.services.live_operation_service import (
     operation_result,
 )
 from raccoon.services.live_review_bindings import (
+    REVIEW_CHANGED,
     require_bindings,
     shuffle_scope,
     snapshot_bindings,
     undo_bindings,
+    undo_scope,
 )
 from raccoon.services.playlist_service import PlaylistAccessError, PlaylistService
 from raccoon.services.shuffle_service import InvalidAlgorithmError, ShuffleService
@@ -31,6 +33,7 @@ from raccoon.services.state_service import (
     StateService,
 )
 from raccoon.services.workshop_commit_service import _TRACK_URI, UnsupportedPlaylistItems
+from raccoon.services.workshop_save_plan import rows_to_move
 from raccoon.spotify.exceptions import (
     SpotifyAuthError,
     SpotifyForbiddenError,
@@ -63,18 +66,24 @@ class LivePlaylistService:
             desired = ShuffleService.execute(algorithm, deepcopy(list(before.tracks)), dict(params or {}), api=self.api)
             if Counter(desired) != Counter(before.track_uris):
                 raise DirectFailure(502, "invalid_shuffle_result", "The shuffle could not be safely applied.")
-            return desired, None
+            return desired, None, None
 
         return self._execute("shuffle", playlist_id, workspace, session, select, runtime, algorithm=algorithm)
 
     def undo(self, playlist_id, workspace, session, *, runtime, selected, reviewed=None):
         def select(before):
             selection = StateService.peek_undo(session, playlist_id)
+            sources = rows_to_move(before, selection.desired_uris)
             if reviewed is not None:
-                # The server still selects the order; these only prove it is the reviewed one.
-                require_bindings(reviewed, undo_bindings(playlist_id, selection, before.track_uris))
+                # The server still selects the order; these only prove it is the reviewed one, saved the reviewed way.
+                moving = reviewed["reviewed_scope"] == undo_scope(playlist_id, moving=True)
+                require_bindings(reviewed, undo_bindings(playlist_id, selection, before.track_uris, moving=moving))
+                if not moving:
+                    sources = None
+                elif sources is None:
+                    raise DirectFailure(409, "review_changed", REVIEW_CHANGED)
             StateService.assert_undo_selection(session, playlist_id, selected)
-            return list(selection.desired_uris), selection
+            return list(selection.desired_uris), selection, sources
 
         return self._execute("undo", playlist_id, workspace, session, select, runtime)
 
@@ -95,7 +104,7 @@ class LivePlaylistService:
             # A reviewed restore compares inside the lock, before any auto-snapshot, write or history.
             if reviewed is not None:
                 require_bindings(reviewed, snapshot_bindings(playlist_id, snapshot_id, desired, before.track_uris))
-            return desired, None
+            return desired, None, None
 
         result = self._execute("snapshot_restore", playlist_id, workspace, session, select, runtime)
         result.update(playlist_id=playlist_id, snapshot=snapshot_data)
@@ -131,12 +140,12 @@ class LivePlaylistService:
                 )
                 if fresh.get("snapshot_id") != before.snapshot_id:
                     raise IncompletePlaylistRead("Playlist changed during preparation")
-                desired, selection = select(before)
+                desired, selection, sources = select(before)
                 desired = list(desired)
                 self.validate_order(desired)
                 return {"before": asdict(before), "metadata": fresh, "desired": desired,
                         "selection": selection.state_dict() if selection is not None else None,
-                        "changed": desired != list(before.track_uris)}
+                        "sources": sources, "changed": desired != list(before.track_uris)}
 
             prepared = runtime.prepare("direct.action.v1", prepare)
             metadata, desired = prepared["metadata"], prepared["desired"]
@@ -151,7 +160,7 @@ class LivePlaylistService:
             operation.observed[playlist_id] = before
             resource = operation.plan(playlist_id, desired, kind,
                                       mutation_type=track_mutation_type(desired, before.track_uris))
-            changed = prepared["changed"]
+            changed, sources = prepared["changed"], prepared.get("sources")
             saved = None
             if changed and kind != "undo":
                 def snapshot(db_session):
@@ -198,8 +207,13 @@ class LivePlaylistService:
                 if changed:
                     expected = {"track_uris": list(before.track_uris), "snapshot_id": before.snapshot_id,
                                 "metadata": {key: metadata.get(key) for key in ("name", "public", "description")}}
-                    runtime.journal.ensure_replace(playlist_id, desired, expected_baseline=expected)
-                    self.api.update_playlist_tracks(playlist_id, desired)
+                    if sources:
+                        expected["track_added_at"] = before.track_added_at
+                        runtime.journal.ensure_move(playlist_id, desired, sources, expected_baseline=expected)
+                        self.api.reorder_playlist_tracks(playlist_id, desired, sources)
+                    else:
+                        runtime.journal.ensure_replace(playlist_id, desired, expected_baseline=expected)
+                        self.api.update_playlist_tracks(playlist_id, desired)
                 after = operation.reader.read_complete(playlist_id, workspace.spotify_connection.spotify_id)
                 if list(after.track_uris) != desired:
                     from raccoon.services.executors.base_executor import PlaylistVerificationError

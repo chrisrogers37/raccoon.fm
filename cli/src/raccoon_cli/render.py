@@ -59,6 +59,9 @@ def readable(data):
             continue
         elif key == "move_count" and type(value) is int:
             lines.append(f"Planned range moves  {value}")
+        elif key == "takes_minutes":
+            if value:
+                lines.append("This can take a few minutes.")
         elif key == "effect" and value == "inbox_verified":
             lines.append("Verified in the Inbox. The playlist was unchanged.")
         elif key == "routine_detail":
