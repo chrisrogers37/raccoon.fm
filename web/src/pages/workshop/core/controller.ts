@@ -332,7 +332,7 @@ export function createWorkshopController(
       ? p
       : {
           allowed: false,
-          reason: `${held.request.label} is not reconciled. Open its original review before another Spotify change.`,
+          reason: `${admissions.notice(held)} Other changes to this playlist have to wait.`,
         };
   };
   admissions.subscribe(() => {

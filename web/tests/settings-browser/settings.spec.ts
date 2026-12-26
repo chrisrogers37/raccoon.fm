@@ -102,7 +102,6 @@ test("complete settings groups use typed saved values, current identity, local f
   for (const name of [
     "Shuffle defaults",
     "Snapshots & History",
-    "Library",
     "Account",
   ])
     await expect(
@@ -114,7 +113,7 @@ test("complete settings groups use typed saved values, current identity, local f
   await expect(limit(page)).toHaveValue("10");
   await expect(
     page.getByRole("checkbox", {
-      name: "Save a snapshot before shuffling",
+      name: "Snapshot before a shuffle, save or routine run",
       exact: true,
     }),
   ).toBeChecked();
@@ -161,12 +160,9 @@ test("keyboard save submits real booleans and numeric limit once with CSRF then 
     .selectOption("");
   await page
     .getByRole("checkbox", {
-      name: "Save a snapshot before shuffling",
+      name: "Snapshot before a shuffle, save or routine run",
       exact: true,
     })
-    .uncheck();
-  await page
-    .getByRole("checkbox", { name: "Show recent activity", exact: true })
     .uncheck();
   await limit(page).fill("25");
   await save(page).focus();
@@ -182,7 +178,6 @@ test("keyboard save submits real booleans and numeric limit once with CSRF then 
         default_algorithm: null,
         auto_snapshot_enabled: false,
         max_snapshots_per_playlist: 25,
-        dashboard_show_recent_activity: false,
       },
       csrf: signedIn.csrf_token,
     },

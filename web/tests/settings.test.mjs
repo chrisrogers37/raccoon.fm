@@ -34,13 +34,11 @@ test("Settings draft preserves types and sends only editable fields, leaving ric
       ...draft,
       default_algorithm: "",
       auto_snapshot_enabled: false,
-      dashboard_show_recent_activity: false,
       max_snapshots_per_playlist: "50",
     }),
     {
       default_algorithm: null,
       auto_snapshot_enabled: false,
-      dashboard_show_recent_activity: false,
       max_snapshots_per_playlist: 50,
     },
   );

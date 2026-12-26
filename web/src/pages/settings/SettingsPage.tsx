@@ -24,9 +24,8 @@ const labels: Record<keyof SettingsDraft, string> = {
   default_algorithm_params: "Shuffle options",
   theme: "Theme preference",
   notifications_enabled: "Legacy notification preference",
-  auto_snapshot_enabled: "Save a snapshot before shuffling",
+  auto_snapshot_enabled: "Snapshot before a shuffle, save or routine run",
   max_snapshots_per_playlist: "Maximum snapshots per playlist",
-  dashboard_show_recent_activity: "Show recent activity",
 };
 function useRetrySeconds(until: number): number {
   const [now, setNow] = useState(Date.now);
@@ -49,7 +48,7 @@ function SettingsToggle({
   error,
   onChange,
 }: {
-  name: "auto_snapshot_enabled" | "dashboard_show_recent_activity" | "notifications_enabled";
+  name: "auto_snapshot_enabled" | "notifications_enabled";
   checked: boolean;
   help: string;
   error?: string;
@@ -274,7 +273,7 @@ export function SettingsPage() {
                 <Field
                   id="default_algorithm"
                   label={labels.default_algorithm}
-                  help="Pre-select this algorithm when shuffling playlists."
+                  help="Selected for each playlist that has no saved shuffle of its own."
                   {...(fields.default_algorithm
                     ? { error: fields.default_algorithm }
                     : {})}
@@ -383,25 +382,6 @@ export function SettingsPage() {
                   )}
                 </Field>
                 <p className="sh-field-help">{storageHelp}</p>
-              </section>
-              <section
-                className="sh-settings-section"
-                aria-labelledby="library-settings-title"
-              >
-                <h2 className="sh-heading" id="library-settings-title">
-                  Library
-                </h2>
-                <SettingsToggle
-                  name="dashboard_show_recent_activity"
-                  checked={draft.dashboard_show_recent_activity}
-                  help="Show recent shuffle and raid activity in your library."
-                  {...(fields.dashboard_show_recent_activity
-                    ? { error: fields.dashboard_show_recent_activity }
-                    : {})}
-                  onChange={(value) =>
-                    change("dashboard_show_recent_activity", value)
-                  }
-                />
               </section>
               <section className="sh-settings-section" aria-labelledby="stored-settings-title">
                 <h2 className="sh-heading" id="stored-settings-title">Saved preferences</h2>

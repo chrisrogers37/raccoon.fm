@@ -339,7 +339,7 @@ for (const response of ["lost", 503] as const)
       }),
     ).toBeVisible();
     await expect(
-      page.getByText(/Shuffle now · Evening rotation is not reconciled/),
+      page.getByText(/Shuffle now · Evening rotation isn’t confirmed\. Check it with “View action results” in the Library\./),
     ).toBeVisible();
     await page
       .locator("[data-occurrence]")
@@ -401,7 +401,7 @@ test("Workshop unknown admission blocks Library after Leave page without repeati
     .getByRole("button", { name: "Leave page", exact: true })
     .click();
   await expect(
-    row(page).getByText(/Save Evening rotation is awaiting reconciliation/),
+    row(page).getByText(/Save Evening rotation isn’t confirmed\. Check it in Workshop with “Review save results”/),
   ).toBeVisible();
   await row(page).locator("summary").first().click();
   await expect(
@@ -437,7 +437,7 @@ test("routine source read claim blocks another feature writing that source playl
   await leave.getByRole("button", { name: "Leave page", exact: true }).click();
   await expect(
     row(page).getByText(
-      /Run routine #1 · Other playlist is awaiting reconciliation/,
+      /Run routine #1 · Other playlist isn’t confirmed\. Check it with “Check run request” on that routine\./,
     ),
   ).toBeVisible();
   await row(page).locator("summary").first().click();

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { ApiRequestError } from "../../api/errors";
 import type { RunDetail } from "./model";
-import { useServices, useSession } from "../../auth/SessionProvider";
+import { connectionBroken, useServices, useSession } from "../../auth/SessionProvider";
 import { Button } from "../../components/ui/controls";
 import { ErrorPage } from "../errors/ErrorPage";
 import { activityRunHref } from "../activity/model";
@@ -37,7 +37,7 @@ export function RunPage({ runRef }: { runRef: string | undefined }) {
   }, [api, runRef, attempt]);
 
   if (view.status === "missing") return <ErrorPage code={404} />;
-  const detail = view.status === "ready" ? describeRun(view.operation, disconnected, view.effect, view.resolution) : null;
+  const detail = view.status === "ready" ? describeRun(view.operation, disconnected, view.effect, view.resolution, connectionBroken(snapshot)) : null;
   return (
     <div className="sh-container sh-foundation-page">
       <header className="sh-foundation-heading">

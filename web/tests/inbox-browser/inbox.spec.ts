@@ -134,7 +134,7 @@ test("cursor pagination survives earlier removals, restarts on return and recove
   await expect(links).toHaveCount(0);
 });
 
-for (const loss of ["signed out", "disconnected", "blocked"] as const) {
+for (const loss of ["signed out", "disconnected", "broken", "blocked"] as const) {
   test(`a previously successful read clears its details when access becomes ${loss}`, async ({
     page,
     backend,
@@ -157,7 +157,13 @@ for (const loss of ["signed out", "disconnected", "blocked"] as const) {
           ? signedOut
           : {
               ...signedIn,
-              setup: { ...signedIn.setup, spotify_connected: false },
+              setup: {
+                ...signedIn.setup,
+                spotify_connected: false,
+                ...(loss === "broken"
+                  ? { spotify_app: "broken", broken_reason: "access_revoked" }
+                  : {}),
+              },
             };
     }
     await activate(button(page, "Refresh"));
@@ -168,7 +174,9 @@ for (const loss of ["signed out", "disconnected", "blocked"] as const) {
           ? "Sign in to continue"
           : loss === "disconnected"
             ? "Connect Spotify"
-            : stateError,
+            : loss === "broken"
+              ? "Your Spotify connection is broken"
+              : stateError,
       ),
     ).toBeVisible();
     for (const text of [

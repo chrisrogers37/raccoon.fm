@@ -343,7 +343,7 @@ def test_raid_routine_pauses_and_resumes_while_collect_runs(alice, fake, open_se
         assert alice.ok("get", f"/operations/{operation_id}")["operation"]["state"] == "running"
     card.get_by_role("button", name="Run now", exact=True).click()
     _panel(page).get_by_role("button", name="Run reviewed action", exact=True).click()
-    expect(_panel(page)).to_contain_text("is not reconciled. Open its original review")
+    expect(_panel(page)).to_contain_text("is still running. Other changes to the same playlists have to wait.")
     assert session.writes("POST", api_path(f"/schedules/{sid}/run")) == []
     _close_all_panels(page)
     fake.release()

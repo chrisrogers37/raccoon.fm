@@ -154,13 +154,46 @@ const sameTargets = (a: readonly string[], b: readonly string[]) =>
   new Set(a).size === a.length &&
   new Set(b).size === b.length &&
   JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
+/** Where the page that sent a request offers to check it. */
+const checks: Record<AdmissionRequest["feature"], string> = {
+  library: "Check it with “View action results” in the Library.",
+  routines: "Check it with “Check run request” on that routine.",
+  setup: "Choose “Refresh my playlists” in that playlist’s setup to see whether it exists.",
+  workshop: "Check it in Workshop with “Review save results” or “View linked updates”.",
+  restoration: "Check it in Activity.",
+};
+/** What Workshop's “Review save results” shows. Its other requests are checked in the tool that sent them. */
+const reviewedInWorkshop = new Set(["workshop_commit", "snapshot_restore", "visibility"]);
+function checkFor(a: Admission): string {
+  const { feature, expected } = a.request;
+  if (a.restoration) return `Check it in Activity with “View restoration for operation #${a.restoration.parentId}”.`;
+  return feature === "workshop" && !a.continuation && !reviewedInWorkshop.has(expected.kind)
+    ? "Open the tool you used in Workshop and choose “Check the same request”."
+    : checks[feature];
+}
+/** Why a request keeps its playlists busy: it is waiting or running, or somebody has to look at it.
+ * `unread` means that the page has stopped reading the status of the operation. */
+export function busyNotice(a: Admission, unread = false): string {
+  const { label, feature } = a.request;
+  if (a.status === "reserved") return `${label} is waiting for an earlier change.`;
+  if (a.status === "accepted" && unread)
+    return a.relation === "blocking"
+      ? "The status of an earlier change couldn’t be read. Open Activity to see its result."
+      : `${label} was accepted, but its status couldn’t be read. ${feature === "library" ? checks.library : "Open Activity to see its result."}`;
+  // The server refused this request because of another operation. The playlists are free once that one ends.
+  if (a.status === "accepted" && a.relation === "blocking") return "An earlier change is still running.";
+  if (a.status === "submitting" || a.status === "accepted") return `${label} is still running.`;
+  return a.status === "unknown"
+    ? `${label} isn’t confirmed. ${checkFor(a)}`
+    : `${label} needs your attention. Open Activity to see its result.`;
+}
 export class AdmissionBlockedError extends ApiRequestError {
-  constructor(admission: Admission) {
+  constructor(admission: Admission, unread = false) {
     super(409, {
       success: false,
       error_code: "local_admission_conflict",
       category: "error",
-      message: `${admission.request.label} is not reconciled. Open its original review before starting another Spotify change.`,
+      message: `${busyNotice(admission, unread)} Other changes to the same playlists have to wait.`,
     });
     this.name = "AdmissionBlockedError";
   }
@@ -307,6 +340,10 @@ export function createAdmissionRegistry(
     listeners.forEach((fn) => fn());
   };
   const conflictScope = (captured?: string) => captured ?? api.getConfirmedGrantScope?.(actor);
+  const unread = (a: Admission) =>
+    a.operationId !== null && operations.getSnapshot().get(a.operationId)?.observation === "unavailable";
+  const notice = (a: Admission) => busyNotice(a, unread(a));
+  const blockedBy = (a: Admission) => new AdmissionBlockedError(a, unread(a));
   function conflict(
     resources: readonly AdmissionResource[],
     exceptKey?: string,
@@ -592,7 +629,7 @@ export function createAdmissionRegistry(
         "The restoration must name its fresh owned parent, exact reviewed scope and every original target.",
       );
     const existing = snapshot.get(request.key);
-    if (existing && held(existing)) throw new AdmissionBlockedError(existing);
+    if (existing && held(existing)) throw blockedBy(existing);
     const browserScope = conflictScope(browserScopeOf(request));
     const resources = new Map(
       request.resources.map((r) => [r.resource, r.access]),
@@ -615,7 +652,7 @@ export function createAdmissionRegistry(
           (a.relation === "original" &&
             child?.kind === "operation_restore" &&
             child.state === "failed"));
-      if (prior && !freshRefusal) throw new AdmissionBlockedError(a);
+      if (prior && !freshRefusal) throw blockedBy(a);
       if (related || freshRefusal)
         for (const r of a.request.resources)
           resources.set(
@@ -639,7 +676,7 @@ export function createAdmissionRegistry(
         a.restoration?.parentId === parent.id
       )
         continue;
-      if (conflictsWith(a, effective.resources)) throw new AdmissionBlockedError(a);
+      if (conflictsWith(a, effective.resources)) throw blockedBy(a);
     }
     const a: Admission = {
       request: effective,
@@ -858,9 +895,9 @@ export function createAdmissionRegistry(
     const requests = [parent, ...continuations.map((c) => c.request)];
     for (const r of requests) {
       const existing = snapshot.get(r.key);
-      if (existing && held(existing)) throw new AdmissionBlockedError(existing);
+      if (existing && held(existing)) throw blockedBy(existing);
       const other = conflict(r.resources, undefined, browserScopeOf(r));
-      if (other) throw new AdmissionBlockedError(other);
+      if (other) throw blockedBy(other);
     }
     const values: [string, Admission][] = requests.map((r) => [
       r.key,
@@ -1033,7 +1070,7 @@ export function createAdmissionRegistry(
         held(a) &&
         conflictsWith(a, replacement.resources)
       )
-        throw new AdmissionBlockedError(a);
+        throw blockedBy(a);
     }
     const next: Admission = {
       request: frozen(replacement),
@@ -1085,7 +1122,7 @@ export function createAdmissionRegistry(
         held(other) &&
         conflictsWith(other, a.request.resources)
       )
-        throw new AdmissionBlockedError(other);
+        throw blockedBy(other);
     }
     return perform(a, confirmedActor, false);
   }
@@ -1101,6 +1138,8 @@ export function createAdmissionRegistry(
     submitContinuation,
     reserveContinuationRetry,
     refuseDependents,
+    notice,
+    blockedBy,
     subscribe(fn: () => void) {
       listeners.add(fn);
       return () => {
@@ -1122,9 +1161,9 @@ export function createAdmissionRegistry(
           "An exact named request and resources are required.",
         );
       const existing = snapshot.get(request.key);
-      if (existing && held(existing)) throw new AdmissionBlockedError(existing);
+      if (existing && held(existing)) throw blockedBy(existing);
       const other = conflict(request.resources, undefined, browserScopeOf(request));
-      if (other) throw new AdmissionBlockedError(other);
+      if (other) throw blockedBy(other);
       const admission: Admission = {
         request: frozen(request),
         status: "submitting",

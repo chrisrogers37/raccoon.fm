@@ -97,8 +97,9 @@ export function ArchiveSetupPanel(context: WorkshopToolContext) {
             }}
           />
           <p>
-            This setting saves now and affects future manual removals. Existing
-            queued occurrences stay staged.
+            This setting saves now. It applies to tracks removed in Workshop, by
+            an agent or from the command line. Routines don’t use it. Tracks
+            already staged for the archive stay staged.
           </p>
           <Button
             variant="danger"
