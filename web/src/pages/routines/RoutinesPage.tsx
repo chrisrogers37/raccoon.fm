@@ -22,7 +22,7 @@ import type {
 } from "../../api/contracts";
 import { ApiRequestError } from "../../api/errors";
 import { weekdays } from "./starter-state";
-import { formatNextRun, legacyTimingNote, NextRunTime, scheduledShufflesPaused, timingLine } from "./timingDisplay";
+import { formatNextRun, legacyTimingNote, NextRunTime, runTime, scheduledShufflesPaused, timingLine } from "./timingDisplay";
 import { useServices, useSession } from "../../auth/SessionProvider";
 import type { useProofReadAuthority } from "../../auth/useProofReadAuthority";
 import { useAnnouncer } from "../../a11y/Announcer";
@@ -352,6 +352,11 @@ function RunTask({
     </div>
   );
 }
+/** How a run ended, and when it started. */
+function runLabel(run: object, row: RoutineRow) {
+  const started = runTime("started_at" in run ? run.started_at : null, row.timing.effective_timezone);
+  return [executionLabel(run), started].filter(Boolean).join(" · ");
+}
 type ProofAuthority = ReturnType<typeof useProofReadAuthority>;
 export function RoutinesPage({ authority, owner }: {
   authority: ProofAuthority;
@@ -395,6 +400,7 @@ export function RoutinesPage({ authority, owner }: {
     [openHistory, setOpenHistory] = useState(new Set<number>()),
     [latestRead, setLatestRead] = useState<{ scope: AbortSignal; results: Record<string, unknown> }>();
   const listRequest = useRef<symbol | null>(null),
+    latestRequest = useRef<symbol | null>(null),
     historyRequests = useRef<{
       scope: AbortSignal;
       ids: Set<number>;
@@ -424,8 +430,24 @@ export function RoutinesPage({ authority, owner }: {
     historyRequests.current = null;
     setOpenHistory(new Set());
     setProblem(undefined);
+    void readLatest(signal);
     await readList(signal);
   }
+  const readLatest = useCallback(async (scope: AbortSignal) => {
+    const request = Symbol();
+    latestRequest.current = request;
+    const isCurrent = () => latestRequest.current === request && !scope.aborted;
+    await client.latest(scope).then(
+      (reply) => {
+        if (isCurrent()) setLatestRead({ scope, results: reply.results });
+      },
+      (problem) => {
+        if (!isCurrent()) return;
+        if (isSessionChanged(problem)) recheck();
+        else setLatestRead(undefined);
+      },
+    );
+  }, [client, recheck]);
   const readList = useCallback(async (scope: AbortSignal) => {
     const request = Symbol();
     listRequest.current = request;
@@ -450,21 +472,13 @@ export function RoutinesPage({ authority, owner }: {
   }, [client, preferredRoutine, recheck]);
   useEffect(() => {
     if (!signal) return;
-    let active = true;
     void readList(signal);
-    void client.latest(signal).then(
-      (reply) => {
-        if (active && !signal.aborted) setLatestRead({ scope: signal, results: reply.results });
-      },
-      (problem) => {
-        if (active && !signal.aborted && isSessionChanged(problem)) recheck();
-      },
-    );
+    void readLatest(signal);
     return () => {
-      active = false;
       listRequest.current = null;
+      latestRequest.current = null;
     };
-  }, [client, readList, recheck, signal]);
+  }, [readLatest, readList, signal]);
   useEffect(() => {
     document.title = "Routines · raccoon.fm";
     heading.current?.focus();
@@ -918,7 +932,7 @@ export function RoutinesPage({ authority, owner }: {
                       ) : latestRecord && typeof latestRecord === "object" ? (
                         <p>
                           Last run:{" "}
-                          {executionLabel(latestRecord)}
+                          {runLabel(latestRecord, row)}
                         </p>
                       ) : (
                         <p>Latest result unavailable.</p>
@@ -1113,7 +1127,7 @@ export function RoutinesPage({ authority, owner }: {
                                 key={run.id}
                               >
                                 <h3>
-                                  Run #{run.id} · {executionLabel(run)}
+                                  Run #{run.id} · {run.scheduled_skip ? executionLabel(run) : runLabel(run, row)}
                                 </h3>
                                 <p>
                                   {originLabel(
@@ -1127,7 +1141,8 @@ export function RoutinesPage({ authority, owner }: {
                                   <p>
                                     {run.scheduled_skip.reason} Scheduled for{" "}
                                     <time dateTime={run.scheduled_skip.scheduled_for}>
-                                      {new Date(run.scheduled_skip.scheduled_for).toLocaleString()}
+                                      {runTime(run.scheduled_skip.scheduled_for, row.timing.effective_timezone) ??
+                                        run.scheduled_skip.scheduled_for}
                                     </time>
                                   </p>
                                 ) : detail ? (

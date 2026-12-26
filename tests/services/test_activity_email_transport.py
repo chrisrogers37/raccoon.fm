@@ -2,7 +2,9 @@
 
 import smtplib
 import socket
+from datetime import UTC
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -17,12 +19,12 @@ from raccoon.services.email_delivery import (
 from tests.loopback_mail import loopback_mail
 
 
-def message(**overrides):
+def message(*, zone=UTC, **overrides):
     entry = {"type": "routine_partial", "id": 31, "title": "never trust a supplied title",
              "description": "Some changes were verified before this run stopped. Review its recorded results.",
              "occurred_at": "2030-01-07T09:00:00+00:00", "run": {"schedule_name": "Morning mix"},
              **overrides}
-    return render_activity_message(entry, "owner@example.test", "activity-31")
+    return render_activity_message(entry, "owner@example.test", "activity-31", zone=zone)
 
 
 def test_only_owner_presentation_and_first_party_destinations_go_into_mail():
@@ -39,6 +41,16 @@ def test_only_owner_presentation_and_first_party_destinations_go_into_mail():
     for status, subject in (("failed", "Routine run failed"), ("failed_rolled_back", "Routine run failed"),
                             ("skipped", "Routine run skipped"), ("success", "Routine run")):
         assert message(type="schedule_run", run={"schedule_name": "Morning mix", "status": status}).subject == subject
+
+
+def test_a_run_names_its_routine_and_playlist_in_the_routines_own_time():
+    run = {"schedule_id": 12, "job_type": "raid_and_shuffle", "schedule_name": "Morning mix"}
+    body = message(run=run, zone=ZoneInfo("America/New_York")).body
+    assert "\n2030-01-07 04:00 EST\n" in body
+    assert "\nRoutine #12 · Collect and shuffle\nPlaylist: Morning mix\n" in body
+    assert "\nRoutine #12\n" in message(run={**run, "job_type": "unknown"}).body
+    deleted = message(run={"schedule_id": None, "job_type": "unknown", "schedule_name": None}).body
+    assert "Routine #" not in deleted and "Playlist:" not in deleted
 
 
 @pytest.mark.parametrize(("mode", "accepted", "error"), [

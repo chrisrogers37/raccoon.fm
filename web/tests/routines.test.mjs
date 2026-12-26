@@ -14,7 +14,7 @@ import {
   parseSetup,
   countInputs,
 } from "../src/pages/routines/model.ts";
-import { formatNextRun, nextRunDisplay } from "../src/pages/routines/timingDisplay.ts";
+import { formatNextRun, nextRunDisplay, runTime } from "../src/pages/routines/timingDisplay.ts";
 import { createRoutinesFixtures } from "../src/fixtures/routines.ts";
 import { createLibraryFixtures } from "../src/fixtures/library.ts";
 import signedIn from "../fixtures/valid/session-signed-in.json" with { type: "json" };
@@ -132,6 +132,17 @@ test("the local equivalent uses the offset and date at the worker's slot, includ
   row.registration.next_run_at = after;
   assert.equal(nextRunDisplay(row, now).expiresAt, Date.parse("2026-03-08T10:00:00Z"));
   assert.equal(nextRunLabel(row, now, phoenix), formatNextRun(after, losAngeles));
+});
+
+test("a run's time is in its routine's zone, and an unreadable one is left out", () => {
+  const started = "2026-12-25T09:00:00.123456+00:00";
+  assert.equal(runTime(started, newYork), formatNextRun(started, newYork));
+  assert.match(runTime(started, newYork), /4:00/);
+  // The text names its zone, so the viewer's own is not mistaken for the routine's.
+  for (const zone of [undefined, null, "Nowhere/Unknown"])
+    assert.equal(runTime(started, zone), formatNextRun(started));
+  for (const missing of [null, undefined, 7, "", "2026-12-25", "2026-12-25T09:00:00"])
+    assert.equal(runTime(missing, newYork), null);
 });
 
 test("the slot expires at the scheduled instant and asks for a refresh", () => {
