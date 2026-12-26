@@ -386,7 +386,7 @@ test.describe("weekly Basic shuffle", () => {
     await expect(next).toHaveText(/Dec 18, 2026, 9:00 AM EST\nYour time: Dec 18, 2026, 6:00 AM PST/);
     await row.getByRole("link", { name: "Edit this routine" }).click();
     await expect(page.getByLabel("Local time")).toHaveValue("09:00");
-    await expect(page.getByLabel("IANA timezone")).toHaveValue(friday.timezone);
+    await expect(page.getByLabel("Time zone")).toHaveValue(friday.timezone);
     await page.getByLabel("Local time").fill("10:00");
     await page.getByLabel("keep first").fill("3");
     await page.getByRole("button", { name: "Review routine" }).click();
@@ -405,6 +405,24 @@ test.describe("weekly Basic shuffle", () => {
       } },
     });
     expect(unexpected).toEqual([]);
+  });
+
+  test("a new routine starts in the browser's time zone, and a chosen one stays", async ({ page }) => {
+    const { calls } = await setup(page, "/playlist/target1/routines/new?origin=routines");
+    const zone = page.getByLabel("Time zone"), kind = page.getByLabel("Timing type");
+    await expect(zone).toHaveValue("America/Los_Angeles");
+    await expect(zone).toHaveAccessibleDescription(/^An interval has no time of day\./);
+    await kind.selectOption("daily");
+    await expect(zone).toHaveValue("America/Los_Angeles");
+    await expect(zone).toHaveAccessibleDescription("9:00 means 9:00 in this time zone.");
+    await zone.fill("Europe/London");
+    await kind.selectOption("weekly");
+    await expect(zone).toHaveValue("Europe/London");
+    await page.getByRole("button", { name: "Review routine" }).click();
+    await expect.poll(() => calls.filter((call) => call.method === "POST")).toMatchObject([{
+      path: "/api/playlist/target1/routines/review",
+      body: { definition: { timing: { kind: "weekly", weekday: "mon", time: "09:00", timezone: "Europe/London" } } },
+    }]);
   });
 
   test("a passed slot expires in place and only a scoped reload supplies the next date", async ({ page }) => {

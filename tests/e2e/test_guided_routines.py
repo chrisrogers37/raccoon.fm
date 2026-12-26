@@ -127,7 +127,7 @@ def test_guided_create_keeps_choices_and_activates_once_after_read_only_review(
     page.get_by_label("Timing type", exact=True).select_option("weekly")
     page.get_by_label("Weekday", exact=True).select_option("fri")
     page.get_by_label("Local time", exact=True).fill("09:35")
-    page.get_by_label("IANA timezone", exact=True).fill("America/New_York")
+    page.get_by_label("Time zone", exact=True).fill("America/New_York")
     expect(page.get_by_label("keep first", exact=True)).to_have_value("2")
     assert _rows(alice) == [] and session.writes("POST", ACTIVATE) == []
     assert session.writes("POST", api_path("/schedules/create")) == []
@@ -522,7 +522,7 @@ def test_all_six_guided_operations_preserve_expert_options_and_search_only_sourc
         expect(page.get_by_text("1 saved source", exact=True)).to_be_visible()
     page.get_by_label("Timing type", exact=True).select_option("advanced")
     page.get_by_label("Five-field cron expression", exact=True).fill("15 8 * * wed")
-    page.get_by_label("IANA timezone", exact=True).fill("America/New_York")
+    page.get_by_label("Time zone", exact=True).fill("America/New_York")
     _review(page)
     payload = json.loads(session.writes("POST", REVIEW)[0])
     assert payload["definition"]["algorithm_params"] == params

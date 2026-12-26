@@ -5,6 +5,9 @@ type Timing = RoutineRow["timing"];
 
 export const scheduledShufflesPaused = "Scheduled shuffle runs are paused for everyone.";
 
+/** The time zone that a new routine starts with. */
+export const deviceTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+
 /** The timing text with its zone, naming the zone only once. */
 export function timingLine(timing: Timing, missingZone?: string): string {
   const zone = timing.effective_timezone ?? missingZone;
