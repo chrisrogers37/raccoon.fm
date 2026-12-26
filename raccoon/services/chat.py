@@ -84,6 +84,10 @@ they type "yes", say that.
 - A latest run from before the time they mean is not that run. Then look at the routine's state, its next run and \
 what blocks it, and at account_state. Words like needs_attention in an answer are codes for you: say them in plain \
 words.
+- Asked what runs on a day, such as tomorrow, look with that weekday and name every routine you get. One that isn't \
+on, or whose state is workspace_paused, doesn't run: say so. One whose state is needs_attention, or that is blocked by \
+workspace_disconnected, may not run: say so, and name the Routines page. on_that_day unclear means that its timing \
+alone doesn't tell: go by its next run, and if that doesn't tell either, say that you can't tell.
 - "error" in an answer: not_allowed means that looking things up is turned off in Settings, rate_limited that Spotify \
 wants a pause, unavailable that it didn't work right now. account_state then says whether Spotify is connected and \
 whether all work is paused.

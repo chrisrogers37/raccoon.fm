@@ -47,6 +47,7 @@ METHODS = {method["name"]: method for method in ShuffleService.list_algorithms()
 # Saving a routine. What refuses it here is a limit of the site, told in the words of the Routines page.
 CREATE, EDIT = "preview_routine_create", "preview_routine_edit"
 SPANS = ("every_6h", "every_12h", "every_3d")
+AFTER = "It runs after the routine it is linked to"
 NO_TIME_OF_DAY = "An interval has no time of day. It counts from when the routine was first activated"
 NEW_DATES = "Spotify will set Date Added to today for all songs each time it runs"
 
@@ -207,7 +208,10 @@ class Look:
 
     def list_routines(self, playlist, weekday):
         given = {"limit": 50, **self._playlist(playlist), **({"weekday": weekday} if weekday else {})}
-        return {"routines": [self._routine(row) for row in self._call("list_routines", given)["items"]]}
+        page = self._call("list_routines", given)
+        return {"routines": [{**self._routine(row), **({
+            "on_that_day": "unclear" if row["schedule_id"] in page["weekday_unclear"] else "yes",
+        } if weekday else {})} for row in page["items"]]}
 
     def get_routine(self, routine):
         return self._routine(self._call("get_routine", {"routine_ref": self._behind("routine", routine)}))
@@ -216,8 +220,9 @@ class Look:
         timing, parts = row["timing"], ("kind", "weekday", "time", "interval", "expression", "timezone")
         return {
             "routine": self.number("routine", row["routine_ref"]), "does": operation_label(row["job_type"]),
-            "state": row["state"], "shuffle": row["algorithm"],
-            "every": {part: timing.get(part) for part in parts},
+            "on": row["enabled"], "state": row["state"], "shuffle": row["algorithm"],
+            # A linked routine has a timing of its own, too, but nothing runs by it.
+            "every": AFTER if row["graph_role"] == "linked" else {part: timing.get(part) for part in parts},
             "next_run": self.when(row["next_run_at"]), "linked": row["graph_role"], "blocked": row["blocked_reason"],
         }
 
@@ -519,7 +524,7 @@ def _every(row):
     """When a routine runs, in words."""
     timing = _known(row["timing"])
     if row.get("graph_role") == "linked":
-        return "It runs after the routine it is linked to"
+        return AFTER
     if timing["kind"] == "interval":
         return INTERVALS[timing["interval"]]
     zone = timing.get("timezone") or "unknown"
@@ -599,7 +604,7 @@ def _text(description):
 
 _PLAYLIST = {"type": ["string", "null"], "description": "A number such as playlist_1 or this_playlist, or null for all"}
 _WEEKDAY = {"type": ["string", "null"], "enum": [*NAMED_WEEKDAYS, None],
-            "description": "Only routines on this weekday, or null for all"}
+            "description": "Only routines that run on this weekday, the daily ones too, or null for all"}
 _ROUTINE = _text("A number such as routine_1")
 _METHOD = {"type": ["string", "null"], "enum": [*METHODS, None],
            "description": "The shuffle the person named, or null for the usual one"}

@@ -7,7 +7,7 @@ operation and timing are shown in.
 """
 
 import re
-from datetime import date
+from datetime import date, datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from apscheduler.triggers.cron.fields import DayOfWeekField
@@ -83,18 +83,43 @@ def _weekday_numbers(expression):
     return fields[4] if len(fields) == 5 and re.search(r"\d", fields[4]) else None
 
 
-def _weekday_note(expression):
-    """The days that the numbers in a saved weekday field stand for, or None if there are none to name."""
-    numbers = _weekday_numbers(expression)
-    if numbers is None:
-        return None
+def _field_days(field):
+    """The days that a cron's weekday field stands for, Monday as 0, or None if it can't be read."""
     try:
-        field = DayOfWeekField("day_of_week", numbers)
+        parsed = DayOfWeekField("day_of_week", field)
     except ValueError:  # An older row can have a field that APScheduler refuses, such as 7.
         return None
     # 1 January 2001 was a Monday.
-    days = [name for day, name in enumerate(WEEKDAYS) if field.get_next_value(date(2001, 1, 1 + day)) == day]
-    return f"Weekday numbers count from Monday as 0, so {numbers} means {and_list(days)}."
+    return [day for day in range(7) if parsed.get_next_value(date(2001, 1, 1 + day)) == day]
+
+
+def _weekday_note(expression):
+    """The days that the numbers in a saved weekday field stand for, or None if there are none to name."""
+    numbers = _weekday_numbers(expression)
+    days = None if numbers is None else _field_days(numbers)
+    if days is None:
+        return None
+    return f"Weekday numbers count from Monday as 0, so {numbers} means {and_list([WEEKDAYS[day] for day in days])}."
+
+
+def running_days(timing, next_run_at=None):
+    """``(days, sure)``: the weekdays on which a serialized timing can run, and whether it runs on them every week.
+
+    One that can't be judged can run on any day. Every week from the day of saving has one day, told by its next run.
+    """
+    kind, everyday = timing["kind"], list(NAMED_WEEKDAYS)
+    if kind in ("daily", "weekly"):
+        return [timing["weekday"]] if kind == "weekly" else everyday, True
+    if kind == "interval":
+        if timing["interval"] == "weekly" and next_run_at and timing["effective_timezone"]:
+            local = datetime.fromisoformat(next_run_at).astimezone(ZoneInfo(timing["effective_timezone"]))
+            return [NAMED_WEEKDAYS[local.weekday()]], True
+        return everyday, timing["interval"] not in ("every_3d", "weekly")
+    fields = str(timing["expression"]).split()
+    days = _field_days(fields[4]) if timing["schedule_type"] == ScheduleType.CRON and len(fields) == 5 else None
+    if days is None:
+        return everyday, False
+    return [NAMED_WEEKDAYS[day] for day in days], fields[2:4] == ["*", "*"]
 
 
 def normalize_timing(timing, *, saved=None):

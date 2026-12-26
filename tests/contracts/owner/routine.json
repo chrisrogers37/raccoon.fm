@@ -1455,6 +1455,12 @@
               "type": "null"
             }
           ]
+        },
+        "weekday_unclear": {
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
         }
       },
       "required": [

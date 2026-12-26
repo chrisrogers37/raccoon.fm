@@ -86,7 +86,7 @@ def test_a_playlist_is_found_by_its_name_and_its_routines_come_without_it(person
     response = say(person, "what does my mORNING mix do?")
     assert response.json["text"] == "It collects and shuffles." and response.json["choices"] is None
     shown = {
-        "routine": "routine_1", "does": "Collect and shuffle", "state": "needs_attention", "shuffle": None,
+        "routine": "routine_1", "does": "Collect and shuffle", "on": False, "state": "needs_attention", "shuffle": None,
         "every": {"kind": "interval", "weekday": None, "time": None, "interval": "daily", "expression": None,
                   "timezone": None},
         "next_run": None, "linked": None, "blocked": None,
@@ -274,18 +274,19 @@ RUN_SHOWN = {"run": "run_1", "result": "succeeded", "started_by": "scheduler", "
              "started": "Friday, December 25, 2026, 3:27 PM", "ended": "Friday, December 25, 2026, 3:27 PM"}
 ROUTINE = {"schedule_id": 777, "routine_ref": REF, "revision": DIGEST, "job_type": JobType.SHUFFLE, "state": "active",
            "timing": {"kind": "weekly", "timezone": "UTC", "weekday": "fri", "time": "09:00"}, "enabled": True,
-           "graph_role": "linked", "blocked_reason": "routine_graph_linked", "algorithm": "NewestFirstShuffle",
+           "graph_role": "anchor", "blocked_reason": "routine_graph_linked", "algorithm": "NewestFirstShuffle",
            "jitter": 777, "next_run_at": WHEN}
 COUNTED = {"kind": None, "status": "complete", "affected_count": 777}
 
 
 @pytest.mark.parametrize("tool,arguments,data,shown", [
     ("list_routines", {"playlist": None, "weekday": "fri"},
-     RoutinePage(items=[ROUTINE], next_cursor="c", advanced_count=777), {"routines": [{
-         "routine": "routine_1", "does": "Shuffle", "state": "active", "shuffle": "NewestFirstShuffle",
+     RoutinePage(items=[ROUTINE], next_cursor="c", advanced_count=777, weekday_unclear=[777]), {"routines": [{
+         "routine": "routine_1", "does": "Shuffle", "on": True, "state": "active", "shuffle": "NewestFirstShuffle",
          "every": {"kind": "weekly", "weekday": "fri", "time": "09:00", "interval": None, "expression": None,
                    "timezone": "UTC"},
-         "next_run": "Friday, December 25, 2026, 3:27 PM", "linked": "linked", "blocked": "routine_graph_linked",
+         "next_run": "Friday, December 25, 2026, 3:27 PM", "linked": "anchor", "blocked": "routine_graph_linked",
+         "on_that_day": "unclear",
      }]}),
     ("latest_runs", {"playlist": None}, LatestResults(items=[
         {"routine_ref": REF, "latest": RUN}, {"routine_ref": OTHER, "latest": None},

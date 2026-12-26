@@ -29,6 +29,34 @@ def ask(person, script, tool, routine="routine_1"):
     return say(person, "my friday routine, please").json
 
 
+def test_asked_for_a_day_it_hears_of_every_routine_that_runs_on_it(agent, person, script):
+    workspace = agent.queued.workspace
+    _friday(agent)
+    saved(workspace, PLAYLIST, kind="cron", value="0 7 * * *")
+    saved(workspace, PLAYLIST, kind="cron", value="0 7 * * *", enabled=False)
+    saved(workspace, PLAYLIST, kind="interval", value="every_3d")
+    script.play(calls("list_routines", playlist=None, weekday="sat"), answered("One runs in the morning."))
+    say(person, "What runs tomorrow?")
+    told = script.found()[0]["routines"]
+    assert [(row["every"]["kind"], row["on_that_day"]) for row in told] == [
+        ("daily", "yes"), ("daily", "yes"), ("interval", "unclear")]
+    assert [row["on"] for row in told] == [True, False, True]
+
+
+def test_a_linked_routine_comes_on_the_day_of_its_first_one(agent, person, script):
+    first, second = (saved(agent.queued.workspace, PLAYLIST, kind="cron", value=f"0 7 * * {day}")
+                     for day in ("*", "mon"))
+    trigger = {"kind": "daily", "time": "07:00", "timezone": "UTC"}
+    accept(agent.queued.workspace, {**graph_args((1, [], None), (2, [1], None)), "trigger": trigger},
+           {1: first.id, 2: second.id})
+    db.session.commit()
+    script.play(calls("list_routines", playlist=None, weekday="sat"), answered("Two run."))
+    say(person, "What runs tomorrow?")
+    told = script.found()[0]["routines"]
+    assert [(row["linked"], row["on_that_day"]) for row in told] == [("anchor", "yes"), ("linked", "yes")]
+    assert told[1]["every"] == chat_tools.AFTER
+
+
 def test_one_run_starts_with_the_click_and_leaves_the_schedule_alone(agent, person, script):
     row = _friday(agent)
     before = (row.is_enabled, row.schedule_value, agent.queued.world.rows())

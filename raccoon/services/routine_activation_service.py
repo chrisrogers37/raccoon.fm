@@ -34,7 +34,9 @@ from raccoon.services.routine_policy import (
 )
 from raccoon.services.schedule_utils import (
     DEFINITION_COLUMNS,
+    NAMED_WEEKDAYS,
     normalize_timing,
+    running_days,
     schedule_revision,
     serialize_timing,
     stored_definition,
@@ -524,6 +526,21 @@ def schedule_payloads(schedules):
             links[row.id]["anchor_id"]) if row.id in links else None)
         for row in schedules
     ]
+
+
+def routine_days(payloads):
+    """``{schedule_id: running_days}`` for all ``schedule_payloads`` of a workspace.
+
+    A linked routine runs with the first one of its chain, whatever its own timing says.
+    """
+    by_id = {payload["schedule_id"]: payload for payload in payloads}
+    days = {}
+    for schedule_id, payload in by_id.items():
+        graph = payload.get("graph") or {}
+        first = by_id.get(graph["anchor_id"]) if graph.get("role") == "linked" else payload
+        days[schedule_id] = (list(NAMED_WEEKDAYS), False) if first is None else running_days(
+            first["timing"], first["registration"]["next_run_at"])
+    return days
 
 
 def _replay_receipt(workspace_id, target_id, receipt, payload_hash):
