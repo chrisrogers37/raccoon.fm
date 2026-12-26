@@ -31,6 +31,7 @@ import {
   spotifyResources,
 } from "../../operations/admissions";
 import { getOperationStore } from "../../operations/store";
+import { CheckRuns } from "./CheckRuns";
 import { createRoutineClient } from "./client";
 import { activationBody, matchesReviewedShuffle, type RunReview } from "./model";
 import { OperationView } from "./OperationView";
@@ -682,6 +683,7 @@ function StarterJourney({ actor }: { actor: string }) {
                   ? "Current scheduling status is unavailable for this session."
                   : registrationText(accepted.registration)}
               </p>
+              <p><CheckRuns /></p>
               <div className="sh-starter-actions">
                 <Link className="sh-button" to={routineLink(accepted.id)}>
                   View exact routine

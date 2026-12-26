@@ -14,6 +14,7 @@ import {
 } from "../../components/ui/controls";
 import { State } from "../../components/ui/States";
 import { useNavigationBlocker } from "../../navigation/NavigationGuard";
+import { CheckRuns } from "./CheckRuns";
 import { countInputs } from "./model";
 import { createRoutineClient } from "./client";
 import {
@@ -393,6 +394,7 @@ export function RoutineSetupPage() {
                 ? "Scheduling is registered."
                 : "The definition is saved. Check its scheduling status in Routines."}
           </p>
+          {accepted.state !== "deleted" && <p><CheckRuns /></p>}
           <Link
             className="sh-button"
             to={`/routines#routine-${accepted.schedule_id}`}

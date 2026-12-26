@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useLocation } from "react-router";
 import type { ApiClient, ApiRequestInit } from "../../api/client";
 import { ApiRequestError } from "../../api/errors";
 import { record } from "../../api/guards";
@@ -41,6 +42,16 @@ export function ActivityEmail({ workspaceId, action }: { workspaceId: number; ac
   const [busy, setBusy] = useState(false);
   const writing = useRef(false);
   const [revision, setRevision] = useState(0);
+  const { hash } = useLocation();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const loaded = settings !== null;
+
+  // The section has its height only once its settings are there.
+  useEffect(() => {
+    if (hash !== "#activity-email" || !loaded) return;
+    heading.current?.focus({ preventScroll: true });
+    heading.current?.scrollIntoView({ block: "start", behavior: "instant" });
+  }, [hash, loaded]);
 
   useEffect(() => {
     const match = /^#verify-activity-email=([A-Za-z0-9_-]{43})$/u.exec(window.location.hash);
@@ -91,7 +102,7 @@ export function ActivityEmail({ workspaceId, action }: { workspaceId: number; ac
   const types = settings?.types.filter(t => t !== problem) ?? [];
 
   return <section className="sh-settings-section" aria-labelledby="activity-email-title">
-    <h2 id="activity-email-title" className="sh-heading">Activity email</h2>
+    <h2 id="activity-email-title" className="sh-heading" ref={heading} tabIndex={-1}>Activity email</h2>
     {error && <p role="alert" className="sh-field-error">{error}</p>}
     {!settings ? error
       ? <Button variant="secondary" onClick={() => { setError(""); setRevision(value => value + 1); }}>Reload email settings</Button>

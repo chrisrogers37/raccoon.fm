@@ -9,7 +9,8 @@ import {
   agentAccess, claudeCodeCommand, codexCommand, createGrant, describeHistory, endpointUrl, grantStatus, readHistory, readOverview,
   refPrefix, revokeGrant, rotateGrant, setAccess, setWriteAccess, showTime, tokenVariable,
 } from "./model";
-import { AgentSetup, CheckAgentRead, CopyValue } from "./AgentSetup";
+import { CopyValue } from "../../components/ui/CopyValue";
+import { AgentSetup, CheckAgentRead } from "./AgentSetup";
 import type { Review } from "../settings/OwnerReview";
 import type { AgentAccount } from "./AgentSetup";
 import type { Grant, HistoryItem, Issued, Overview } from "./model";

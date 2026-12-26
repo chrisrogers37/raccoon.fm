@@ -145,8 +145,8 @@ test("ordered sections, returning greeting, Spotify links, responsive intact art
   await expect(page).toHaveTitle("Your playlists · raccoon.fm");
   await expect(page.getByText("Welcome back, Alice!")).toBeVisible();
   await expect(
-    page.getByText("1 thing happened since your last visit."),
-  ).toBeVisible();
+    page.getByRole("link", { name: "1 thing happened since your last visit." }),
+  ).toHaveAttribute("href", "/activity");
   await expect(
     page.locator('[data-section="favorites"]>.sh-library-row'),
   ).toHaveCount(1);
