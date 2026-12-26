@@ -53,7 +53,7 @@ test("the card fits the screen and the keyboard makes it small", async ({ page }
   // The examples stand next to the box, and the raccoon has the space above them.
   const words = await boxOf(card(page).getByText("Hi, I’m the raccoon.", { exact: false }));
   const stage = await boxOf(card(page).locator(".sh-raccoon-stage img"));
-  const example = await boxOf(card(page).getByRole("button", { name: "Can a routine run every Friday?", exact: true }));
+  const example = await boxOf(card(page).getByRole("button", { name: "Did my routines run last night?", exact: true }));
   expect(stage.y + stage.height).toBeLessThanOrEqual(words.y);
   expect((await boxOf(box(page))).y - (example.y + example.height)).toBeLessThan(48);
   await picture(page, testInfo, "open");
@@ -211,6 +211,13 @@ test("a canceled, changed, unclear or old review has no button any more", async 
   await expect(card(page).locator(".sh-raccoon-settle")).toHaveCount(0);
 });
 
+test("with a playlist open in the Workshop, the raccoon offers to shuffle it", async ({ page }) => {
+  await open(page, "/workshop/target");
+  await card(page).getByRole("button", { name: "Shuffle this one", exact: true }).click();
+  await expect(box(page)).toHaveValue("Shuffle this one");
+  await expect(card(page).getByRole("listitem").filter({ hasText: "You: " })).toHaveCount(0);
+});
+
 test("the button stays clear of the page's last links, the Workshop's bar and open dialogs", async ({ page }, testInfo) => {
   await page.goto("/library?scenario=raccoon");
   await expect(opener(page)).toBeVisible();
@@ -239,8 +246,8 @@ test("on a narrow, low screen nothing is cut off and Send can be reached", async
   await page.setViewportSize({ width: 320, height: 400 });
   await open(page);
   await expect(card(page).locator(".sh-raccoon-stage")).toBeHidden();
-  await card(page).getByRole("button", { name: "Can a routine run every Friday?", exact: true }).click();
-  await expect(box(page)).toHaveValue("Can a routine run every Friday?");
+  await card(page).getByRole("button", { name: "What runs tomorrow?", exact: true }).click();
+  await expect(box(page)).toHaveValue("What runs tomorrow?");
   await send(page).scrollIntoViewIfNeeded();
   const place = await boxOf(send(page));
   expect(place.x + place.width).toBeLessThanOrEqual(320);

@@ -10,7 +10,7 @@ import { Button } from "../components/ui/controls";
 import { canAsk, canSend, canSettle, createConversation, tooLong, tooOld } from "./conversation";
 import type { Conversation, ConversationState } from "./conversation";
 import { Choices } from "./Choices";
-import { askRaccoon, isAppPage, limits, offered, settleReview } from "./model";
+import { askRaccoon, isAppPage, limits, offered, settleReview, suggestions } from "./model";
 import { coversPage, useCoveredPage, useFreePlace } from "./place";
 import { RaccoonFace } from "./RaccoonFace";
 import { PageLink, ReviewCard } from "./ReviewCard";
@@ -19,11 +19,6 @@ import "../components/raccoon/raccoon.css";
 /** What it can do today. It changes with what the server can. */
 const abilities =
   "I can explain raccoon.fm, look up your routines and runs, and prepare a shuffle, unless you turned that off in Settings. Nothing changes until you press the button.";
-const examples = [
-  "What does Collect do?",
-  "How do I keep a song in its place?",
-  "Can a routine run every Friday?",
-];
 
 const keyOf = (session: SessionContext) =>
   session.signed_in && session.features?.chat === true ? raccoonKey(session.user.id, session.workspace.id) : null;
@@ -91,7 +86,7 @@ function Companion({ owner, hidden }: { owner: string; hidden: boolean }) {
   };
   return (
     <div className="sh-raccoon" ref={place} hidden={hidden} data-open={state.open || undefined}>
-      {state.open && <Card conversation={conversation} state={state} minimize={minimize} pressed={pressed} />}
+      {state.open && <Card conversation={conversation} state={state} path={pathname} minimize={minimize} pressed={pressed} />}
       <button
         type="button"
         className="sh-raccoon-button"
@@ -148,8 +143,8 @@ function useAnnouncements({ open, entries, thinkingSince, problem, full, gone }:
   }, [announce, scope, gone]);
 }
 
-function Card({ conversation, state, minimize, pressed }: {
-  conversation: Conversation; state: ConversationState; minimize: () => void; pressed: RefObject<boolean>;
+function Card({ conversation, state, path, minimize, pressed }: {
+  conversation: Conversation; state: ConversationState; path: string; minimize: () => void; pressed: RefObject<boolean>;
 }) {
   const id = useId();
   const { entries, thinkingSince, settling, problem, full } = state;
@@ -217,18 +212,18 @@ function Card({ conversation, state, minimize, pressed }: {
             <p>Hi, I’m the raccoon. Ask me anything about raccoon.fm.</p>
             <p className="sh-field-help">{abilities}</p>
             <ul>
-              {examples.map((example) => (
-                <li key={example}>
+              {suggestions(path).map((suggestion) => (
+                <li key={suggestion}>
                   <button
                     type="button"
                     className="sh-raccoon-example"
                     disabled={full !== null}
                     onClick={() => {
-                      conversation.setDraft(example);
+                      conversation.setDraft(suggestion);
                       if (!byTouch()) box.current?.focus();
                     }}
                   >
-                    {example}
+                    {suggestion}
                   </button>
                 </li>
               ))}
