@@ -49,11 +49,12 @@ def _response_limit(name, envelope):
     return limit
 
 
-def execute(grant, name, arguments):
+def execute(grant, name, arguments, read=None):
+    """Run a tool by name, or ``read`` under that name, and record the call."""
     started = time.monotonic()
     run_ref = None
     try:
-        data, run_ref = agent_read.run_tool(name, grant, arguments)
+        data, run_ref = read() if read else agent_read.run_tool(name, grant, arguments)
         envelope = {"ok": True, "data": data}
         result_class = "ok"
     except ToolError as error:

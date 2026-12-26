@@ -33,7 +33,9 @@ def _enabled(workspace_id):
 
 
 def _connection_view(grant):
-    path = "/settings#cli-sessions" if grant.audience == agent_grants.CLI else "/settings/agent-connections"
+    path = {agent_grants.CLI: "/settings#cli-sessions", agent_grants.RACCOON: "/settings"}.get(
+        grant.audience, "/settings/agent-connections",
+    )
     return {
         "audience": grant.audience, "kind": grant.token_class, "grant_ref": grant.ref,
         "write_enabled": grant.write_enabled, "expires_at": utc_text(grant.expires_at),

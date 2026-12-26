@@ -22,7 +22,7 @@ import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import and_, delete, func, select, update
+from sqlalchemy import and_, delete, func, not_, select, update
 
 from raccoon.models.agent_grant import AgentCredential, AgentGrant, AgentHistory, AgentWorkspaceAccess
 from raccoon.models.agent_oauth import AgentOAuthArtifact
@@ -37,6 +37,7 @@ TOKEN_CLASS = "manual"
 OAUTH_CLASS = "oauth"
 MCP = "mcp"
 CLI = "cli"
+RACCOON = "raccoon"
 CLI_CLIENT_ID = "raccoon-cli"
 TOKEN_PREFIX = "sfa1_"
 CLI_TOKEN_PREFIX = "sfc1_"
@@ -105,6 +106,14 @@ class GrantContext:
         if scope not in self.scopes or scope not in SCOPES:
             raise AgentAuthError("scope")
         return self
+
+
+def _context(grant, expires_at):
+    return GrantContext(
+        grant_id=grant.id, grant_ref=grant.ref, workspace_id=grant.workspace_id, scopes=frozenset({grant.scope}),
+        token_class=grant.token_class, generation=grant.generation, expires_at=expires_at,
+        write_enabled=grant.write_enabled, write_version=grant.write_version, audience=grant.audience,
+    )
 
 
 def _oauth_unavailable(token_class):
@@ -182,7 +191,7 @@ def _enabled(storage, workspace_id):
 
 
 def _end_grants(storage, workspace_id, reason, now, *, agents_only=False):
-    """The agent switch excludes CLI sessions. Account closure revokes both audiences."""
+    """The agent switch ends agent connections only. Account closure revokes every audience."""
     active = select(AgentGrant.id, AgentGrant.ref, AgentGrant.audience).where(
         AgentGrant.workspace_id == workspace_id, AgentGrant.state == "active",
     )
@@ -352,12 +361,12 @@ def lock_workspace(storage, workspace_id):
 
 
 def switch_open(storage, workspace_id, *, audience=MCP):
-    """Agent connections require an enabled switch. CLI sessions have their own consent."""
-    return audience == CLI or (audience == MCP and _enabled(storage, workspace_id))
+    """Agent connections require an enabled switch. CLI sessions and the raccoon have their own consent."""
+    return audience in (CLI, RACCOON) or (audience == MCP and _enabled(storage, workspace_id))
 
 
 def room_for_grant(storage, workspace_id, now, *, replacing=None):
-    """The connection limit applies to MCP, including manual grants. CLI sessions are independent."""
+    """The connection limit applies to MCP, including manual grants. CLI sessions and the raccoon are independent."""
     query = select(func.count(AgentGrant.id)).where(
         AgentGrant.workspace_id == workspace_id, AgentGrant.state == "active", AgentGrant.expires_at > now,
         AgentGrant.audience == MCP,
@@ -365,6 +374,67 @@ def room_for_grant(storage, workspace_id, now, *, replacing=None):
     if replacing is not None:
         query = query.where(AgentGrant.id != replacing.id)
     return storage.scalar(query) < MAX_ACTIVE_GRANTS
+
+
+def _raccoon_row(storage, workspace_id):
+    """The raccoon's newest grant. The raccoon is allowed unless its owner has ended this one."""
+    return storage.scalar(select(AgentGrant).where(
+        AgentGrant.workspace_id == workspace_id, AgentGrant.audience == RACCOON,
+    ).order_by(AgentGrant.id.desc()).limit(1).execution_options(populate_existing=True))
+
+
+def _ended_by_owner(grant):
+    return grant is not None and grant.state == "revoked" and grant.end_reason == "owner"
+
+
+def raccoon_view(storage, workspace_id):
+    """What Settings shows of the raccoon."""
+    grant = _raccoon_row(storage, workspace_id)
+    used = grant.last_used_at if grant is not None else None
+    return {"allowed": not _ended_by_owner(grant), "last_used_at": used.isoformat() if used else None}
+
+
+def _raccoon_grant(storage, workspace_id, grant, now):
+    """The newest ``grant`` if it is active, renewed for 90 days, or a new one. No credential, so no token opens it."""
+    if grant is None or grant.state != "active":
+        used = grant.last_used_at if grant is not None else None
+        grant = AgentGrant(
+            ref=_ref(), workspace_id=workspace_id, label="The raccoon", scope=SCOPE_READ, token_class=TOKEN_CLASS,
+            audience=RACCOON, state="active", generation=1, created_at=now, expires_at=now, last_used_at=used,
+            write_enabled=False, write_version=0,
+        )
+        storage.add(grant)
+        _event(storage, workspace_id, "grant_created", grant.ref, now, audience=RACCOON)
+    grant.expires_at = now + timedelta(days=MAX_LIFETIME_DAYS)
+    storage.flush()
+    return grant
+
+
+def raccoon_access(storage, user_id, workspace_id):
+    """The context the raccoon looks things up with, or None once its owner has ended it. The caller commits."""
+    _lock(storage, user_id, workspace_id)
+    newest = _raccoon_row(storage, workspace_id)
+    if _ended_by_owner(newest):
+        return None
+    now = utcnow()
+    grant = _raccoon_grant(storage, workspace_id, newest, now)
+    grant.last_used_at = now
+    storage.flush()
+    return _context(grant, grant.expires_at)
+
+
+def allow_raccoon(storage, user_id, workspace_id, allowed):
+    """End the raccoon's grant, or start a new one after that. The caller commits."""
+    if type(allowed) is not bool:
+        raise AgentInputInvalid()
+    _lock(storage, user_id, workspace_id)
+    newest = _raccoon_row(storage, workspace_id)
+    if allowed != _ended_by_owner(newest):
+        return
+    now = utcnow()
+    grant = _raccoon_grant(storage, workspace_id, newest, now)
+    if not allowed:
+        end_grant(storage, grant, "owner", now)
 
 
 def close_account(storage, user_id):
@@ -506,7 +576,9 @@ def prune(storage, limit, now=None):
     expired = select(AgentPreview.digest).where(AgentPreview.expires_at <= now).order_by(AgentPreview.expires_at)
     page = expired.limit(limit).with_for_update(skip_locked=True)
     gone += storage.execute(delete(AgentPreview).where(AgentPreview.digest.in_(page))).rowcount
-    revoked = and_(AgentGrant.state == "revoked", AgentGrant.ended_at <= cutoff)
+    # Without the row, the raccoon would count as never ended.
+    keeps_ended = and_(AgentGrant.audience == RACCOON, AgentGrant.end_reason == "owner")
+    revoked = and_(AgentGrant.state == "revoked", AgentGrant.ended_at <= cutoff, not_(keeps_ended))
     unrevoked_expired = and_(AgentGrant.state == "active", AgentGrant.expires_at <= cutoff)
     for condition in (revoked, unrevoked_expired):
         # Rotation can revive an expired grant. Claim still-eligible rows before deleting their children.
@@ -591,12 +663,7 @@ def authenticate(storage, header, *, now=None, audience=MCP):
         raise AgentAuthError("invalid")
     if not hmac.compare_digest(credential.digest, digest):
         raise AgentAuthError("invalid")
-    return GrantContext(
-        grant_id=grant.id, grant_ref=grant.ref, workspace_id=grant.workspace_id, scopes=frozenset({grant.scope}),
-        token_class=grant.token_class, generation=grant.generation,
-        expires_at=min(grant.expires_at, credential.expires_at),
-        write_enabled=grant.write_enabled, write_version=grant.write_version, audience=grant.audience,
-    )
+    return _context(grant, min(grant.expires_at, credential.expires_at))
 
 
 def playlist_access_current(storage, context):
