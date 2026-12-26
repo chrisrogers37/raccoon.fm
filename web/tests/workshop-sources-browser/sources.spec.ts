@@ -785,6 +785,36 @@ test("source setup shows restricted unknown count and saves one count edit, exac
       .source_id,
   ).toBe(5);
 });
+test("each change says before it is saved what it does to linked routines", async ({ page }) => {
+  await start(page, "workshop-sources-linked", "/workshop/target?setup=raids");
+  const goOn = "3 linked routines use this too. They go on with the change.";
+  await expect(panel(page).getByText(goOn, { exact: true })).toBeVisible();
+  await panel(page).locator('[data-source-id="5"]').getByRole("button", { name: "Unwatch source", exact: true }).click();
+  const unwatch = page.getByRole("dialog", { name: "Unwatch this source?" });
+  await expect(unwatch).toContainText(`${goOn} Existing inbox tracks remain.`);
+  await unwatch.getByRole("button", { name: "Cancel", exact: true }).click();
+  await panel(page).getByRole("button", { name: "Unlink raid playlist", exact: true }).click();
+  const unlink = page.getByRole("dialog", { name: "Unlink the raid playlist?" });
+  await expect(unlink).toContainText("3 linked routines use this too. They stop. To start them again,");
+  await unlink.getByRole("button", { name: "Cancel", exact: true }).click();
+  await close(page);
+  await open(page, "Inbox");
+  await expect(panel(page).getByText(
+    "If you switch it off: 3 linked routines use this too. They stop, and go on by themselves when adding is on again.",
+    { exact: true })).toBeVisible();
+  const own = panel(page).getByText("They keep their own number of tracks per run.", { exact: false });
+  await expect(own).toHaveCount(0);
+  await panel(page).getByLabel("Tracks per run").fill("7");
+  await expect(own).toBeVisible();
+  await panel(page).getByRole("checkbox", { name: "Add collected tracks automatically" }).click();
+  await expect(panel(page).getByText(
+    "If you switch it on: 3 linked routines use this too. They go on by themselves, unless something else was changed " +
+      "while adding was off.", { exact: true })).toBeVisible();
+  await close(page);
+  await open(page, "Archive");
+  await panel(page).getByRole("button", { name: "Archive setup", exact: true }).click();
+  await expect(panel(page).getByText("They are stopped while adding is off.", { exact: false })).toBeVisible();
+});
 test("unwatching names the routine that the last source takes along", async ({ page }) => {
   await start(page, "workshop-sources", "/workshop/target?setup=raids");
   const unwatch = async (id: number, message: string) => {

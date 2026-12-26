@@ -340,23 +340,25 @@ def test_watch_timer_and_source_commit_together_or_neither(owner, monkeypatch):
     assert not api.writes
 
 
-def test_new_graph_membership_blocks_a_reviewed_link_but_leaves_separate_creation_available(owner, monkeypatch):
+def test_a_review_from_before_the_links_still_links_an_archive(owner, monkeypatch):
     workspace, api, send = owner
     worker = {"leader": True, "scheduler_running": True, "agent_command_version": 1, "asset_review_version": 1}
     monkeypatch.setattr(agent_writes.WorkerControlClient, "registrations", lambda self, ids: worker)
-    first = saved(workspace, TARGET)
-    second = saved(workspace, "mine1")
+    add_link(workspace, enabled=True)
+    first = saved(workspace, TARGET, "drip", params={"drip_count": 3})
+    second = saved(workspace, TARGET)
     view = _get(send)
     args = {"playlist_ref": view["playlist_ref"], "expected_revision": view["revision"], "create_new": True}
     preview = send("preview_archive_link", args)["data"]
-    accept(workspace, graph_args((1, [], None), (2, [1], None)), {1: first.id, 2: second.id})
+    assert preview["linked_note"] is None
+    accept(workspace, graph_args((1, [], [{"action": "add", "count": 3}]), (2, [1], None)),
+           {1: first.id, 2: second.id})
     db.session.commit()
-    assert _apply(send, preview)["error"]["code"] in {"routine_graph_linked", "review_changed"}
-    current = _get(send)
-    args["expected_revision"] = current["revision"]
-    assert send("preview_archive_link", args)["error"]["code"] == "routine_graph_linked"
-    standalone = send("preview_asset_create", {
+    again = send("preview_archive_link", args)["data"]
+    assert again["linked_note"] == "2 linked routines use this too. They go on with the change."
+    separate = send("preview_asset_create", {
         "playlist_ref": view["playlist_ref"], "purpose": "archive", "name": "Separate asset",
-    })
-    assert standalone["ok"] and not standalone["data"]["links_playlist"]
-    assert not JobExecution.query.count() and not PlaylistPair.query.count() and not api.writes
+    })["data"]
+    assert not separate["links_playlist"] and separate["linked_note"] is None
+    assert _apply(send, preview)["ok"] and JobExecution.query.count() == 1
+    assert not PlaylistPair.query.count() and not api.writes

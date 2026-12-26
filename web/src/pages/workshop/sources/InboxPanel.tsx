@@ -43,6 +43,7 @@ export function InboxPanel(context: WorkshopToolContext) {
     selectedCount = checked?.length ?? 0,
     link = state.status.value?.raid_link,
     drip = state.status.value?.drip_count_range,
+    linked = state.status.value?.linked_routines,
     canDraft = c.permission("draft"),
     canSelect = t.canEditInbox();
   useEffect(() => {
@@ -384,6 +385,12 @@ export function InboxPanel(context: WorkshopToolContext) {
               void t.toggleDrip();
             }}
           />
+          {linked && (
+            <p>
+              {link.drip_enabled ? "If you switch it off: " : "If you switch it on: "}
+              {link.drip_enabled ? linked.off : linked.on}
+            </p>
+          )}
           <Field
             id="source-drip-count"
             label="Tracks per run"
@@ -400,6 +407,7 @@ export function InboxPanel(context: WorkshopToolContext) {
               />
             )}
           </Field>
+          {linked && state.dripInput !== String(link.drip_count) && <p>{linked.count}</p>}
           {state.dripInput !== String(link.drip_count) && (
             <Button
               busy={state.busy}

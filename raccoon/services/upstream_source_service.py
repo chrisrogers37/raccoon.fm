@@ -17,6 +17,7 @@ from raccoon.services.base import (
     safe_commit,
 )
 from raccoon.services.playlist_lock import locked_commit_target
+from raccoon.services.routine_graph_following import approvals_follow
 
 logger = logging.getLogger(__name__)
 
@@ -357,7 +358,8 @@ class UpstreamSourceService:
             raise UpstreamSourceNotFoundError(
                 f"Source {source_id} not found"
             )
-        source.raid_count = raid_count
+        with approvals_follow(db.session, workspace_id, target_playlist_id, commit=commit):
+            source.raid_count = raid_count
         commit_or_stage(
             commit,
             f"update raid_count for source {source_id}",

@@ -55,6 +55,15 @@ test("unwatching names the routine only if the last source takes it along", () =
     unwatchMessage({ ...source, source_name: "Night discoveries" }, null),
     "Unwatch Night discoveries (#6). Shared routines may change; existing inbox tracks remain.",
   );
+  const linked = { unwatch: "3 linked routines use this too. They go on with the change." };
+  assert.equal(
+    unwatchMessage(source, null, linked),
+    `Unwatch new instrumental (#6). ${linked.unwatch} Existing inbox tracks remain.`,
+  );
+  // The deleted one is linked: its own sentence is enough. It isn't: the linked ones lose the source as well.
+  assert.doesNotMatch(unwatchMessage(source, { id: 4, job_type: "raid", others: "continue" }, linked), /use this too/u);
+  assert.match(
+    unwatchMessage(source, { id: 4, job_type: "raid", others: null }, linked), /deleted with it\. 3 linked routines/u);
 });
 
 const staging = [

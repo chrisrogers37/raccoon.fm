@@ -7,6 +7,7 @@ import logging
 from raccoon.models.db import PlaylistPair, db
 from raccoon.services.base import commit_or_stage
 from raccoon.services.playlist_lock import locked_commit_target
+from raccoon.services.routine_graph_following import approvals_follow
 
 logger = logging.getLogger(__name__)
 
@@ -135,7 +136,8 @@ class PlaylistPairService:
             raise PlaylistPairNotFoundError(
                 "No pair found for this playlist"
             )
-        db.session.delete(pair)
+        with approvals_follow(db.session, workspace_id, production_playlist_id, commit=commit):
+            db.session.delete(pair)
         commit_or_stage(
             commit,
             f"delete playlist pair for "

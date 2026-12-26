@@ -20,6 +20,7 @@ from raccoon.services.operations.commands.asset_capture import (
 from raccoon.services.owner import direct_order, library
 from raccoon.services.owner.routines import parse
 from raccoon.services.playlist_lock import lock_configuration_targets
+from raccoon.services.routine_graph_following import SETTINGS, linked_notes
 
 _CREATE = "setup_playlist_create"
 _COLLECTION = "raid_link_create"
@@ -51,9 +52,7 @@ def _owned_names(api, owner, *ids):
 def _capture(storage, context, plan):
     try:
         return capture_asset(storage, context.workspace_id, plan["playlist_id"], **plan["choices"])
-    except AssetCaptureRejected as error:
-        if error.code == "routine_graph_linked":
-            raise ToolError(error.code) from None
+    except AssetCaptureRejected:
         raise ToolError("review_changed") from None
 
 
@@ -69,11 +68,10 @@ def prepare(context, tool, args):
         raise ToolError("invalid_input")
     try:
         state = reviewed_asset_state(
-            db.session, workspace.id, target, purpose, kind, request.expected_revision if linking else None,
+            db.session, workspace.id, target, purpose, request.expected_revision if linking else None,
         )
     except AssetCaptureRejected as error:
-        raise ToolError({"already_linked": "setup_prerequisites", "routine_graph_linked": "routine_graph_linked"}
-                        .get(error.code, "review_changed")) from None
+        raise ToolError("setup_prerequisites" if error.code == "already_linked" else "review_changed") from None
     other = (state.pair and state.pair.archive_playlist_id) if purpose == "collection" else (
         state.link and state.link.raid_playlist_id
     )
@@ -112,6 +110,7 @@ def prepare(context, tool, args):
         "asset_ref": request.asset_ref if linking else None, "creates_playlist": command.create_new,
         "requests_private": command.create_new, "links_playlist": linking, "changes_timers": False,
         "changes_tracks": False, "affected_routines": affected,
+        "linked_note": (linked_notes(db.session, workspace.id, target) or {}).get(SETTINGS) if linking else None,
     }
     if command.create_new:
         supplied = not linking or choices.get("archive_name") is not None

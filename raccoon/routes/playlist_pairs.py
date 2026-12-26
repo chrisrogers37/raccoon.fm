@@ -33,7 +33,7 @@ from raccoon.schemas.workshop_finalize_requests import (
     FinalizeArchiveRequest,
     FinalizeRestoreRequest,
 )
-from raccoon.services.api_response import busy_error, error_payload
+from raccoon.services.api_response import busy_error, error_payload, linked_run_error
 from raccoon.services.operations.commands.archive_move import ArchiveMoveRejected, capture_unarchive
 from raccoon.services.operations.history import HistoryStore, get_history_scope
 from raccoon.services.playlist_lock import PlaylistBusyError
@@ -41,6 +41,7 @@ from raccoon.services.playlist_pair_service import (
     PlaylistPairNotFoundError,
     PlaylistPairService,
 )
+from raccoon.services.scheduler_service import LinkedRunUnderWay
 from raccoon.services.state_service import PLAYLIST_STATES_KEY, StateError
 from raccoon.services.workshop_finalize_service import (
     WorkshopFinalizeResult,
@@ -145,6 +146,8 @@ def delete_pair(playlist_id, api=None, workspace=None):
             playlist_id=playlist_id,
         )
         return json_success("Archive pair removed")
+    except LinkedRunUnderWay as error:
+        return json_reply(linked_run_error(error))
     except PlaylistPairNotFoundError:
         return json_error("No pair found", 404)
     except PlaylistBusyError:

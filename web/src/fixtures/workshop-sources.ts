@@ -11,6 +11,7 @@ import type {
   PendingTrack,
   RaidLink,
   UpstreamSource,
+  RaidStatus,
 } from "../pages/workshop/sources/types";
 export const workshopSourcesScenarios = [
   "workshop-sources",
@@ -22,6 +23,7 @@ export const workshopSourcesScenarios = [
   "workshop-sources-finalize-refused",
   "workshop-sources-append-unknown",
   "workshop-sources-relink",
+  "workshop-sources-linked",
   "workshop-sources-create-unknown",
   "workshop-sources-unlinked",
   "workshop-sources-run-partial",
@@ -71,6 +73,23 @@ export function createWorkshopSourcesFixtures(scenario: string) {
     drip_count: 3,
     drip_enabled: false,
   };
+  const linkedChanges = (adding: boolean): RaidStatus["linked_routines"] => {
+    const use = "3 linked routines use this too.",
+      goOn = `${use} They go on with the change.`,
+      after = `${use} They are stopped while adding is off. After this change they also need “Let them go on” in Routines.`;
+    return adding
+      ? {
+        settings: goOn, unwatch: goOn, count: `${use} They keep their own number of tracks per run.`,
+        off: `${use} They stop, and go on by themselves when adding is on again.`, on: goOn,
+        stop: `${use} They stop. To start them again, switch adding on for a linked collection and choose “Let them go on” in Routines.`,
+      }
+      : {
+        settings: after, unwatch: after, count: after, off: after,
+        on: `${use} They go on by themselves, unless something else was changed while adding was off.`,
+        stop: `${use} They have stopped already, and this change doesn’t start them again.`,
+      };
+  };
+  if (scenario === "workshop-sources-linked") link.drip_enabled = true;
   let sources: UpstreamSource[] = [
     {
       id: 5,
@@ -509,6 +528,7 @@ export function createWorkshopSourcesFixtures(scenario: string) {
           sources,
           raid_link: link,
           last_source_routine: sources.length === 1 ? { id: 4, job_type: "raid_and_shuffle" } : null,
+          linked_routines: scenario === "workshop-sources-linked" ? linkedChanges(!!link?.drip_enabled) : null,
           source_count: sources.length,
           max_sources: 10,
           raid_count_range: [1, 100],

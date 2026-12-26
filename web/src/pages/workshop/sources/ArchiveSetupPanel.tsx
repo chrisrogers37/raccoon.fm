@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { Link } from "react-router";
 import { Button, Field, Select, Toggle } from "../../../components/ui/controls";
 import { useConfirm } from "../../../components/tasks/ConfirmDialog";
@@ -13,16 +14,20 @@ export function ArchiveSetupPanel(context: WorkshopToolContext) {
     { t, state } = useSources(c),
     confirm = useConfirm(),
     pair = state.pair.value,
+    linked = state.status.value?.linked_routines,
     old = state.archiveSource,
     changed =
       (state.stagedRestore.length > 0 || state.archiveQueue.length > 0) &&
       old?.id !== (pair?.archive_playlist_id ?? null);
+  useEffect(() => {
+    if (t.getSnapshot().status.phase === "idle") void t.loadStatus();
+  }, [t]);
   const unlink = async () => {
     if (!pair) return;
     if (
       await confirm.confirm({
         title: "Unlink the archive playlist?",
-        message: `${pair.archive_playlist_name ?? pair.archive_playlist_id} and its tracks remain on Spotify. Removed tracks will stop going there, and Rotate needs an archive.`,
+        message: `${pair.archive_playlist_name ?? pair.archive_playlist_id} and its tracks remain on Spotify. Removed tracks will stop going there, and Rotate needs an archive.${linked ? ` ${linked.settings}` : ""}`,
         confirmLabel: "Unlink archive",
         danger: true,
       })
@@ -48,6 +53,7 @@ export function ArchiveSetupPanel(context: WorkshopToolContext) {
         An archive is another Spotify playlist for music set aside. Rotate
         routines are managed separately in Routines.
       </p>
+      {linked && <p>{linked.settings}</p>}
       <Button
         variant="secondary"
         busy={state.pair.phase === "loading"}
