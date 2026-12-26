@@ -7,8 +7,9 @@ import type { SessionContext } from "../api/contracts";
 import { clearRaccoon, onRaccoonCleared, raccoonKey } from "../auth/browser-storage";
 import { useServices, useSession } from "../auth/SessionProvider";
 import { Button } from "../components/ui/controls";
-import { canSend, createConversation, tooLong } from "./conversation";
+import { canAsk, canSend, createConversation, tooLong } from "./conversation";
 import type { Conversation, ConversationState } from "./conversation";
+import { Choices } from "./Choices";
 import { askRaccoon, isAppPage, limits } from "./model";
 import { useCoveredPage, useFreePlace } from "./place";
 import { RaccoonFace } from "./RaccoonFace";
@@ -16,7 +17,7 @@ import "../components/raccoon/raccoon.css";
 
 /** What it can do today. It changes with what the server can. */
 const abilities =
-  "I can explain raccoon.fm. I can’t see your playlists or change anything yet.";
+  "I can explain raccoon.fm, and look up your routines and runs unless you turned that off in Settings. I can’t change anything yet.";
 const examples = [
   "What does Collect do?",
   "How do I keep a song in its place?",
@@ -43,6 +44,11 @@ export function Raccoon() {
 
 function Companion({ owner, hidden }: { owner: string; hidden: boolean }) {
   const { api } = useServices();
+  const { pathname } = useLocation();
+  const path = useRef(pathname);
+  useEffect(() => {
+    path.current = pathname;
+  }, [pathname]);
   const [conversation] = useState(() => createConversation({
     key: owner,
     // Reached only when it is used: a browser that blocks storage refuses the name itself.
@@ -52,7 +58,7 @@ function Companion({ owner, hidden }: { owner: string; hidden: boolean }) {
       removeItem: (name) => window.sessionStorage.removeItem(name),
     },
     ask: (messages, signal) =>
-      askRaccoon(api, messages, signal, Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"),
+      askRaccoon(api, messages, signal, Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC", path.current),
     ...(navigator.locks
       ? {
           lock: (work: () => Promise<void>) =>
@@ -113,7 +119,12 @@ function useAnnouncements({ open, entries, thinkingSince, problem, full, gone }:
   const last = entries.at(-1);
   useEffect(() => {
     if (last?.from === "raccoon" && last.id > heard.current)
-      announce(open ? last.text : "The raccoon has answered.", `${scope}-${last.id}`);
+      announce(
+        open
+          ? [last.text, last.choices && `${last.choices.length} playlists to choose from.`].filter(Boolean).join(" ")
+          : "The raccoon has answered.",
+        `${scope}-${last.id}`,
+      );
     if (last) heard.current = last.id;
   }, [announce, scope, last, open]);
   useEffect(() => {
@@ -151,7 +162,7 @@ function Card({ conversation, state, minimize, pressed }: {
     pressed.current = false;
     opened.current = Date.now();
   }, [pressed]);
-  // On a phone Send can appear under the finger that opens the card.
+  // On a phone Send and the choices can appear under the finger that opens the card.
   const secondTap = () => Date.now() - opened.current < 500;
   useLayoutEffect(() => {
     // The newest message begins at the top of the conversation if it is longer than that.
@@ -218,7 +229,19 @@ function Card({ conversation, state, minimize, pressed }: {
               data-newest={index === entries.length - 1 && !thinking ? "" : undefined}
             >
               <span className="sr-only">{entry.from === "person" ? "You: " : "The raccoon: "}</span>
-              <p>{entry.text}</p>
+              {entry.text && <p>{entry.text}</p>}
+              {entry.choices && index === entries.length - 1 && (
+                <Choices
+                  choices={entry.choices}
+                  off={!canAsk(state, now)}
+                  pick={(ref) => {
+                    if (secondTap()) return;
+                    // The buttons go with the press, so the focus moves first.
+                    takeFocus();
+                    void conversation.pick(ref);
+                  }}
+                />
+              )}
             </li>
           ))}
           {thinking && <li className="sh-raccoon-raccoon" data-newest=""><Thinking since={thinkingSince} /></li>}

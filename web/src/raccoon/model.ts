@@ -13,20 +13,49 @@ export const isAppPage = (path: string) =>
   pages.some((page) => path === page || path.startsWith(`${page}/`)) &&
   !path.startsWith("/settings/agent-connections/authorize");
 
-export type Message = { from: "person" | "raccoon"; text: string };
-export type Answer = { status: "answered" | "month_full"; text: string };
+export type Choice = {
+  ref: string;
+  name: string;
+  image_url: string | null;
+  spotify_url: string | null;
+  detail: string | null;
+};
+/** A pressed choice shows the playlist's name as its text, and only its reference goes to the server. */
+export type Message = { from: "person" | "raccoon"; text: string; picked?: string };
+export type Answer = { status: "answered" | "month_full"; text: string; choices: Choice[] | null };
 
 const bytes = new TextEncoder();
+const wire = ({ from, text, picked }: Message) => (picked ? { from, picked } : { from, text });
+type Wire = ReturnType<typeof wire>;
 
 /** The newest messages that fit into one request. The last one always goes. */
-export function wireMessages(conversation: Message[], timeZone: string): Message[] {
-  const messages = conversation
-    .filter(({ text }) => text !== "")
-    .map(({ from, text }) => ({ from, text }))
-    .slice(-limits.messages);
-  const size = () => bytes.encode(JSON.stringify({ messages, time_zone: timeZone })).length;
+export function wireMessages(conversation: Message[], timeZone: string, here = {}): Wire[] {
+  const messages = conversation.filter(({ text, picked }) => picked || text !== "").map(wire).slice(-limits.messages);
+  const size = () => bytes.encode(JSON.stringify({ messages, time_zone: timeZone, ...here })).length;
   while (messages.length > 1 && size() > limits.bytes) messages.shift();
   return messages;
+}
+
+const words = (value: unknown): value is string => typeof value === "string" && value !== "";
+const wordsOrNull = (value: unknown) => (words(value) ? value : null);
+/** Spotify wants its link beside a cover, so a cover without one is not shown. */
+const spotifyLink = (value: unknown) =>
+  words(value) && value.startsWith("https://open.spotify.com/") ? value : null;
+
+/** The offered playlists, or null when they are not in the agreed shape. */
+export function parseChoices(options: unknown): Choice[] | null {
+  if (!Array.isArray(options) || options.length < 2 || options.length > 10) return null;
+  const choices = options.flatMap((option): Choice[] =>
+    record(option) && words(option.ref) && words(option.name)
+      ? [{
+          ref: option.ref,
+          name: option.name,
+          image_url: wordsOrNull(option.image_url),
+          spotify_url: spotifyLink(option.spotify_url),
+          detail: wordsOrNull(option.detail),
+        }]
+      : []);
+  return new Set(choices.map(({ ref }) => ref)).size === options.length ? choices : null;
 }
 
 const incomplete = () => new ProtocolError("The raccoon's answer is incomplete.", 200);
@@ -35,11 +64,22 @@ export function parseAnswer(value: unknown): Answer {
   if (
     !record(value) ||
     (value.status !== "answered" && value.status !== "month_full") ||
-    typeof value.text !== "string" ||
-    value.text === ""
+    typeof value.text !== "string"
   )
     throw incomplete();
-  return { status: value.status, text: value.text };
+  let choices: Choice[] | null = null;
+  if (value.choices) {
+    choices = record(value.choices) && value.choices.kind === "playlist" ? parseChoices(value.choices.options) : null;
+    if (!choices) throw incomplete();
+  }
+  if (value.text === "" && !choices) throw incomplete();
+  return { status: value.status, text: value.text, choices };
+}
+
+/** The playlist whose Workshop is open, so that "this playlist" has a meaning. */
+function openPlaylist(path: string) {
+  const id = /^\/workshop\/(\w+)$/u.exec(path)?.[1];
+  return id ? { here: { playlist_id: id } } : {};
 }
 
 /** One request for one press. It costs money, so nothing here ever tries again. */
@@ -66,7 +106,9 @@ export async function askRaccoon(
   conversation: Message[],
   signal: AbortSignal,
   timeZone: string,
+  path = "",
 ): Promise<Answer> {
-  const json = { messages: wireMessages(conversation, timeZone), time_zone: timeZone };
+  const here = openPlaylist(path);
+  const json = { messages: wireMessages(conversation, timeZone, here), time_zone: timeZone, ...here };
   return parseAnswer(await post(api, "/api/chat", json, signal));
 }

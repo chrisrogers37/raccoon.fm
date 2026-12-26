@@ -20,6 +20,7 @@ import { AgentConnectionsPage } from "../pages/agent/AgentConnectionsPage";
 import { AgentConsentPage } from "../pages/agent/AgentConsentPage";
 import { grantRef } from "../pages/agent/model";
 import { State } from "../components/ui/States";
+import { RaccoonAccess } from "../raccoon/RaccoonAccess";
 
 function SettingsRoute() {
   const { hash } = useLocation();
@@ -87,6 +88,9 @@ function WorkspaceSettings({
             )}
             {signedIn?.activity_email_settings_enabled && account?.state === "active" && (
               <ActivityEmail workspaceId={signedIn.workspace.id} />
+            )}
+            {signedIn?.features?.chat === true && account?.state === "active" && (
+              <RaccoonAccess key={signedIn.workspace.id} />
             )}
             {signedIn && (
               <section className="sh-settings-section sh-settings-account" aria-labelledby="account-settings-title">
