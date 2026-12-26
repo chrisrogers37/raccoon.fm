@@ -800,9 +800,12 @@ test("suspending after a fence put prevents dispatch and releases the marker on 
 
   await page.evaluate(() => {
     active = originalProof;
+    // The view has said "kept" since before the suspension, so only a change from here on counts.
+    window.shown = "";
+    editor.subscribe(() => { shown = editor.getSnapshot().mode; });
     openEditor();
   });
-  await page.waitForFunction(() => editor.getSnapshot().mode === "kept", null, { timeout: 2000 });
+  await page.waitForFunction(() => shown === "kept", null, { timeout: 2000 });
   assert.deepEqual((await page.evaluate(() => inspect())).sources, [2, 0, 1]);
   assert.equal(await page.evaluate(() => fenceEditor("fresh-review")), true);
   assert.equal((await page.evaluate(() => read())).submission.key, "fresh-review");
