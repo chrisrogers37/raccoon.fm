@@ -158,7 +158,7 @@ export function AccountControls({
                 {connect && !action && <a className="sh-button-secondary" href="/setup/problem">Reconnect Spotify</a>}
               </>
             )}
-            {disconnected && review?.command === "spotify disconnect" && <p role="status">Spotify is disconnected.</p>}
+            {disconnected && review?.command === "spotify disconnect" && <p role="status">Spotify isn’t connected.</p>}
             {(account.connected || account.broken) && disconnect && (
               <>
                 {control("disconnect")}
@@ -167,7 +167,7 @@ export function AccountControls({
             )}
             {disconnected && connect && (
               <>
-                <p role="status">Spotify is disconnected.</p>
+                <p role="status">Spotify isn’t connected.</p>
                 {!account.reconnect_ready ? (
                   <>
                     <p className="sh-field-help">You can reconnect after raccoon.fm finishes removing data from your previous Spotify connection.</p>

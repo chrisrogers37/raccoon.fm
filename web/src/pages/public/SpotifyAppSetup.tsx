@@ -3,6 +3,7 @@ import { Link, useLocation } from "react-router";
 import { useSession, useServices } from "../../auth/SessionProvider";
 import { State } from "../../components/ui/States";
 import { Button, Input } from "../../components/ui/controls";
+import { CopyValue } from "../../components/ui/CopyValue";
 import type { ConnectNoticeCode } from "../../api/contracts";
 
 const notices: Record<ConnectNoticeCode, string> = {
@@ -67,10 +68,23 @@ export function SpotifyAppSetup() {
       {setup.connect_notice && <p role="status">{notices[setup.connect_notice]}</p>}
       {retry && <p className="sh-foundation-actions"><a className="sh-button-secondary" href="/spotify/connect">Retry connection</a></p>}
       <form className="sh-foundation-card" onSubmit={save} autoComplete="off">
-        <p>Open your app in the <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">Spotify Developer Dashboard</a>.</p>
-        {setup.redirect_url ? (
-          <p>Save this redirect URI in the app’s settings. <code>{setup.redirect_url}</code></p>
-        ) : <p role="alert">The site administrator needs to configure the Spotify redirect URI.</p>}
+        <p>{retry
+          ? "You have an app already: open it in the Dashboard, check its Redirect URI and go on with step 5. If it is gone, create a new one:"
+          : "You need Spotify Premium and a Spotify app of your own. This is how you create one:"}</p>
+        <ol className="sh-setup-steps">
+          <li>Open the <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">Spotify Developer Dashboard</a> and choose <strong>Create app</strong>.</li>
+          <li>Enter any <strong>App name</strong> and <strong>App description</strong>.</li>
+          <li>
+            Add this as a <strong>Redirect URI</strong> (press <strong>Add</strong> if there is a button for it):
+            {setup.redirect_url
+              ? <CopyValue label="Redirect URI" value={setup.redirect_url} />
+              : <p role="alert">The site administrator needs to configure the Spotify redirect URI.</p>}
+          </li>
+          <li>If Spotify asks which API you will use, choose <strong>Web API</strong>. Accept Spotify’s terms and choose <strong>Save</strong>.</li>
+          <li>Copy the address of your app’s page from your browser and paste it below.</li>
+        </ol>
+        {!retry && <p>Do you have an app already? Open it in the Dashboard, add the redirect URI to its settings and go on with step 5.</p>}
+        <p><a href="/guide" target="_blank" rel="noreferrer">Read the guide</a></p>
         <div className="sh-foundation-fields">
           <label className="sh-field">
             <span className="sh-field-label">Dashboard app URL</span>

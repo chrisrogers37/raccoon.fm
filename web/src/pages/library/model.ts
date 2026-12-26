@@ -355,6 +355,8 @@ export function moveRow(
 export function greeting(value: LibraryGreeting): {
   welcome: string;
   detail: string;
+  /** The detail is about something that Activity shows. */
+  activity: boolean;
   onboarding: boolean;
 } {
   const name = value.display_name ? `, ${value.display_name}` : "";
@@ -365,12 +367,14 @@ export function greeting(value: LibraryGreeting): {
           value.activity_since_last_login_count > 0
             ? `${value.activity_since_last_login_count} thing${value.activity_since_last_login_count === 1 ? "" : "s"} happened since your last visit.`
             : "Everything is up to date.",
+        activity: value.activity_since_last_login_count > 0,
         onboarding: false,
       }
     : {
         welcome: `Welcome to raccoon.fm${name}!`,
         detail:
           "Open a playlist to arrange its tracks, or use its Playlist actions for a quick shuffle.",
+        activity: false,
         onboarding: true,
       };
 }
