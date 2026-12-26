@@ -620,7 +620,9 @@ visit must:
 - log no console error and throw no uncaught exception (Chromium reports a
   CSP violation as a console error). The one exception is the line Chromium
   logs for the missing page's own 404;
-- have every request it makes succeed;
+- have every request it makes succeed. The one exception is a read (`GET`) that
+  is cancelled because the page or the browser moves on. A cancelled write
+  counts as a failure;
 - at both phone widths, not scroll sideways.
 
 Each test collects every problem before failing, so one run reports them all.

@@ -221,8 +221,6 @@ class Journey:
 def listener(fake, open_session, screen, record_property):
     fake.add_playlists(large_collection.playlists())
     session = open_session(screen.width, screen.height)
-    # Signing in can leave the landing page while it still loads, which the browser reports as an aborted request.
-    session.visit.problems[:] = [problem for problem in session.visit.problems if "net::ERR_ABORTED" not in problem]
     walk = Journey(fake, session, record_property)
     yield walk
     wait_for_queued_operations()
