@@ -30,7 +30,7 @@ from tests.services.test_agent_reorder import queued as queued
 from tests.workspaces import break_connection
 
 ORIGIN = {"Origin": "https://raccoon.example.test"}
-PREPARED = {"prepared": "The page shows it now, with a button. Only the person's click on it starts the shuffle."}
+PREPARED = {"prepared": "The page shows it now, with a button. Nothing starts before the person clicks on it."}
 
 
 @pytest.fixture

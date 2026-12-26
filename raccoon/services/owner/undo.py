@@ -3,12 +3,14 @@
 import hmac
 
 from pydantic import ValidationError
+from sqlalchemy import select
 
-from raccoon.models.db import db
+from raccoon.models.agent_grant import AgentHistory
+from raccoon.models.db import JobExecution, db
 from raccoon.schemas.owner.undo import HistoryGet, HistoryView, UndoPreview
 from raccoon.services import agent_playlist_targets as targets
 from raccoon.services import signed_digest
-from raccoon.services.agent_read import ToolError
+from raccoon.services.agent_read import ToolError, parse_ref
 from raccoon.services.agent_reorder import _connection_scope, history_scope
 from raccoon.services.live_action_context_service import LiveActionContextService
 from raccoon.services.live_operation_service import DirectFailure
@@ -68,6 +70,27 @@ def _read(context, workspace, owner, binding, playlist_id, *, write):
         "blocked_reason": reason, "next_action": _NEXT[reason],
     }
     return fields, review
+
+
+def last_changed(context):
+    """The playlist whose order this connection's last confirmed change was for, or None.
+
+    None also when that change did not go through or was an undo: an older one is never meant.
+    """
+    run_ref = db.session.scalar(
+        select(AgentHistory.run_ref).filter_by(
+            workspace_id=context.workspace_id, grant_ref=context.grant_ref, tool="apply_preview", result_class="ok",
+        ).order_by(AgentHistory.id.desc()).limit(1)
+    )
+    job = db.session.get(JobExecution, parse_ref("run", context.workspace_id, run_ref) or 0)
+    stopped = ("failed", "rolled_back", "needs_attention")
+    return job.targets[0] if job and job.kind == "workshop_commit" and job.state not in stopped else None
+
+
+def current_revision(context, playlist_id):
+    """The revision that a review of this playlist's undo has to name, without a look at Spotify."""
+    _, _, binding = targets.current_binding(context)
+    return _history(db.session, context, binding, playlist_id)[2]
 
 
 def get_playlist_history(context, args):
