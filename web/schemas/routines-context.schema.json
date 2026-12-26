@@ -57,6 +57,22 @@
         "timing": {
           "$ref": "#/definitions/RoutineTiming"
         },
+        "weekdays": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "mon",
+              "tue",
+              "wed",
+              "thu",
+              "fri",
+              "sat",
+              "sun"
+            ]
+          },
+          "description": "The days on which it can run, in its own timezone. A linked one has those of the first. Older API versions omit it."
+        },
         "registration": {
           "$ref": "#/definitions/RoutineRegistration"
         },

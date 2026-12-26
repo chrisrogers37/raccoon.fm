@@ -14,6 +14,7 @@ from raccoon.services.workspace_control import read_control, withdraw_workspace
 from raccoon.spotify.api import SpotifyAPI
 from tests.busy_workspace import busy_workspace, over_the_wire
 from tests.routes.test_core_routes import APP_ID, PUBLIC_ORIGIN, set_flow, spotify_callback
+from tests.services.test_routine_graph_activation import accept, graph_args, saved
 from tests.test_scheduler_registration import snapshot
 from tests.workspaces import make_workspace, workspace_of
 
@@ -466,6 +467,19 @@ def test_routines_include_machine_state_and_playlist_refs(auth_client, context_a
     assert response.status_code == 200
     assert {row["schedule_id"]: (row["state"], row["state_label"]) for row in response.json["routines"]} == expected
     assert response.json["playlists"] == [{"id": "target", "name": "target", "track_count": 3}]
+
+
+def test_a_routine_row_names_its_days_and_a_linked_one_has_those_of_the_first(auth_client, context_api, db_app):
+    context_api.get_user_playlists.return_value = []
+    timing = {"kind": "weekly", "weekday": "fri", "time": "09:00", "timezone": "UTC"}
+    with db_app.app_context():
+        workspace = workspace_of("user123")
+        ids = [saved(workspace, target, kind="cron", value=f"0 9 * * {day}").id
+               for target, day in (("first", "fri"), ("linked", "mon"), ("alone", "sat"))]
+        accept(workspace, {**graph_args((1, [], None), (2, [1], None)), "trigger": timing}, {1: ids[0], 2: ids[1]})
+        db.session.commit()
+    rows = auth_client.get("/api/routines").json["routines"]
+    assert {row["schedule_id"]: row["weekdays"] for row in rows} == dict(zip(ids, (["fri"], ["fri"], ["sat"])))
 
 
 def test_routines_answer_a_failed_playlist_fetch_with_a_fixed_message(auth_client, context_api):

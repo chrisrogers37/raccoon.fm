@@ -488,6 +488,8 @@ export interface RoutineRow {
   schedule_revision: string;
   delete_intent?: ReviewIntent;
   timing: RoutineTiming;
+  /** The days on which it can run, in its own timezone. A linked one has those of the first. Older API versions omit it. */
+  weekdays?: WeeklyTiming['weekday'][];
   registration: RoutineRegistration;
   graph?: RoutineGraphLink;
   starter_progress?: StarterProgress;

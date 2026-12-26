@@ -50,6 +50,7 @@
           "legacy": false,
           "explanation": null
         },
+        "weekdays": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
         "registration": {
           "status": "registered",
           "next_run_at": "2026-01-01T12:00:00+00:00",
@@ -105,6 +106,7 @@
           "explanation": null,
           "time": "09:30"
         },
+        "weekdays": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
         "registration": {
           "status": "paused",
           "next_run_at": null,
@@ -161,6 +163,7 @@
           "time": "09:30",
           "weekday": "mon"
         },
+        "weekdays": ["mon"],
         "registration": {
           "status": "unavailable",
           "next_run_at": null,

@@ -272,6 +272,7 @@ export function createRoutinesFixtures(scenario: string) {
       row.schedule_revision = "e".repeat(64);
       const changed = { ...row };
       delete changed.starter_progress;
+      delete changed.weekdays;
       return json({ success: true, ...changed });
     }
     const schedule =
@@ -410,6 +411,7 @@ export function createRoutinesFixtures(scenario: string) {
             kind: "weekly", weekday: "mon", time: "10:00", text: "Every Monday at 10:00",
             timezone: definition.timezone, effective_timezone: definition.timezone,
           } as RoutineTiming,
+          weekdays: ["mon" as const],
           registration: {
             status: "registered" as const, next_run_at: firstDue, effective_timezone: definition.timezone,
             starter_timing: { state: "future" as const, scheduled_for: firstDue },

@@ -532,7 +532,7 @@ export function RoutinesPage({ authority, owner }: {
       (row) =>
         (!playlist || row.schedule.target_playlist_id === playlist) &&
         (!kind || row.schedule.job_type === kind) &&
-        (!weekday || (row.timing.kind === "weekly" && row.timing.weekday === weekday)) &&
+        (!weekday || (row.weekdays?.some((day) => day === weekday) ?? true)) &&
         (!state || row.state === state),
     ) ?? [];
   const cues = playlistCues(context?.playlists ?? []);
@@ -570,7 +570,9 @@ export function RoutinesPage({ authority, owner }: {
         : null;
       if (signal.aborted) return;
       const updated = proofList?.routines.find((item) => item.schedule_id === row.schedule_id) ??
-        (row.graph && !changed.graph ? { ...changed, graph: row.graph } : changed);
+        // Only the list brings the weekdays.
+        { ...changed, ...(row.graph && !changed.graph && { graph: row.graph }),
+          ...(row.weekdays && { weekdays: row.weekdays }) };
       setRead((old) =>
         old?.scope === signal
           ? {
