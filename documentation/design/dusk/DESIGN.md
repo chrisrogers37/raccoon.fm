@@ -270,7 +270,9 @@ actor-scoped `scrollKey` retains scroll position across closure and reopening.
 Below the shared workspace breakpoint, the primary editor is hidden and inert;
 at desktop widths both panes remain available. Resizing preserves inputs and
 preferred scroll positions. Blocking confirmations use `ConfirmDialog`, an
-inert background and contained keyboard focus. Nested tasks preserve their
+inert background and contained keyboard focus. Where a confirmation has more
+than one way to go on, `choose` lists them with their effects, the mildest one
+first and selected. Nested tasks preserve their
 parents, while Escape applies to the active task. Close never cancels a
 dispatched business write or clears its recovery state.
 

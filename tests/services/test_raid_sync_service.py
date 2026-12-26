@@ -295,7 +295,7 @@ class TestUnwatchPlaylist:
         RaidSyncService.unwatch_playlist(workspace.id, source.id, TARGET)
 
         db.session.expire_all()
-        assert named == ({"id": routine_id, "job_type": "raid_and_shuffle"} if goes else None)
+        assert named == ({"id": routine_id, "job_type": "raid_and_shuffle", "others": None} if goes else None)
         assert (db.session.get(Schedule, routine_id) is None) is goes
 
     def test_with_two_collect_routines_the_named_one_is_the_one_that_goes(self, workspace):

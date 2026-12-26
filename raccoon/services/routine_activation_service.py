@@ -478,7 +478,7 @@ def _starter_intent(api, workspace, target_id, definition, existing, request):
 def _schedule_payload(schedule, registration=None, link=None, anchor_registration=None):
     from raccoon.scheduler import get_schedule_registration
     from raccoon.services.routine_graph_registration import apply_graph, graph_links
-    from raccoon.services.scheduler_service import DELETE_PURPOSE, deletion_facts
+    from raccoon.services.scheduler_service import CLOSE_PURPOSE, DELETE_PURPOSE, closing_facts, deletion_facts
 
     if registration is None:
         link = graph_links(db.session, [schedule]).get(schedule.id)
@@ -497,10 +497,13 @@ def _schedule_payload(schedule, registration=None, link=None, anchor_registratio
         code = "paused"
     else:
         code = "needs_attention"
+    facts = deletion_facts(schedule, link and link["_membership"])
+    if link is not None and "_approves" in link:
+        graph["close_intent"] = signed_digest.issue(CLOSE_PURPOSE, closing_facts(facts, link["_approves"]))
     payload = {
         "schedule_id": schedule.id, "schedule": schedule.to_dict(),
         "definition": stored_definition(schedule), "schedule_revision": schedule_revision(schedule),
-        "delete_intent": signed_digest.issue(DELETE_PURPOSE, deletion_facts(schedule, link and link["_membership"])),
+        "delete_intent": signed_digest.issue(DELETE_PURPOSE, facts),
         "timing": serialize_timing(schedule, effective_timezone=registration["effective_timezone"]),
         "registration": registration, "state": code,
     }

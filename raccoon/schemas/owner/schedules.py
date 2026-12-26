@@ -11,12 +11,19 @@ from raccoon.schemas.owner.settings import Algorithm
 from raccoon.schemas.routine_requests import JSONObject
 
 
-class RoutineDeleteRequest(PublicModel):
+class _SavedRoutine(PublicModel):
     routine_ref: Ref
     expected_revision: Revision
 
 
-class RoutineStateRequest(RoutineDeleteRequest):
+class RoutineDeleteRequest(_SavedRoutine):
+    linked_routines: Literal["continue", "delete_all"] = Field(default="continue", description=(
+        "Only for a linked routine. The others go on without it, at the same time and in the same order, "
+        "or all of them are deleted."
+    ))
+
+
+class RoutineStateRequest(_SavedRoutine):
     desired_enabled: bool
 
 

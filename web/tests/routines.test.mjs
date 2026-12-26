@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import {
   parseNavigation,
   normalizeRow,
-  deletionMessage,
+  confirmDeletion,
+  deletionReview,
+  repairReview,
   activationBody,
   stageChange,
   readContinuation,
@@ -390,7 +392,6 @@ test("delete confirms the displayed revision and intent and checks the receipt's
     },
   }), grant);
   const row = (await client.list()).routines[0];
-  assert.match(deletionMessage({ ...row, graph: { role: "linked" } }), /remaining routines/);
   await assert.rejects(client.remove({ ...row, delete_intent: undefined }), /Reload routines/);
   assert.equal(writes.length, 0);
   await client.remove(row);
@@ -405,6 +406,102 @@ test("delete confirms the displayed revision and intent and checks the receipt's
     request: async () => ({ status: "completed", data: { deleted: true, schedule_id: row.schedule_id + 1 } }),
   });
   await assert.rejects(mismatch.remove(row), /could not be confirmed/);
+  let body;
+  await createRoutineClient({ request: async (_, options) => {
+    body = options.json;
+    return { status: "completed", data: { deleted: true, schedule_id: row.schedule_id } };
+  } }).remove(row, "delete_all");
+  assert.equal(body.linked, "delete_all");
+});
+const chain = (...kinds) => kinds.map((job_type, index) => ({
+  schedule_id: 12 + index, definition: { job_type },
+  schedule: { is_enabled: true, target_playlist_name: "Evening Mix" },
+  timing: { text: "Every day at 4:00 AM", effective_timezone: "America/New_York" },
+  graph: { role: index ? "linked" : "anchor", anchor_id: 12, position: index + 1, reason: null },
+}));
+test("deleting a linked routine offers to let the others go on, or to delete all", () => {
+  const rows = chain("raid", "raid_and_drip", "shuffle");
+  // The list is not in the order in which they run.
+  const review = deletionReview(rows[0], [rows[2], rows[0], rows[1], { ...rows[1], schedule_id: 90, graph: undefined }]);
+  assert.match(review.message, /^Collect \(#12\) is linked with Collect and add \(#13\) and Shuffle \(#14\)\./);
+  assert.deepEqual(review.choices, [
+    { value: "continue", label: "The others go on without it", confirmLabel: "Delete routine",
+      help: "Every day at 4:00 AM · America/New_York: Collect and add (#13), then Shuffle (#14)." },
+    { value: "delete_all", label: "Delete all of them", confirmLabel: "Delete all 3 routines",
+      help: "All 3 routines and their legacy history are deleted." },
+  ]);
+  const [last] = deletionReview(rows[0], rows.slice(0, 2)).choices;
+  assert.equal(last.help,
+    "Collect and add (#13) goes on as an ordinary routine: Every day at 4:00 AM · America/New_York.");
+});
+test("a paused routine among the others is said, because linked ones all wait for it", () => {
+  const rows = chain("raid", "raid_and_drip", "shuffle");
+  rows[2].schedule.is_enabled = false;
+  assert.match(deletionReview(rows[0], rows).choices[0].help,
+    /Shuffle \(#14\) is paused, so none of them runs until you resume it\.$/);
+  assert.match(deletionReview(rows[0], [rows[0], rows[2]]).choices[0].help, /It stays paused\.$/);
+});
+test("if the others stay stopped, the question says why and what to do", () => {
+  const rows = chain("raid", "raid_and_drip", "shuffle"), first = (others) => {
+    rows[0].graph.others = others;
+    return deletionReview(rows[0], rows).choices[0];
+  };
+  const goesOn = first(undefined);  // an older server doesn't send it
+  assert.deepEqual(first("continue"), goesOn);
+  assert.deepEqual(first("changed"), {
+    value: "continue", label: "The others stay, but stopped", confirmLabel: "Delete routine",
+    help: "Collect and add (#13) and Shuffle (#14) stay stopped, because one of them was changed after they were linked. " +
+      "“Let them go on” starts them again afterwards.",
+  });
+  assert.equal(first("unusable").help,
+    "Collect and add (#13) and Shuffle (#14) stay stopped, because one of them can't run the way it is set up now.");
+});
+test("only a routine that others are linked with asks for a choice", async () => {
+  const [row, other] = chain("raid", "shuffle"), asked = [];
+  const dialog = {
+    confirm: async (review) => (asked.push(["confirm", review.message]), true),
+    choose: async (review) => (asked.push(["choose", review.choices.length]), "delete_all"),
+  };
+  assert.deepEqual(await confirmDeletion(dialog, row, [row, other]), { linked: "delete_all" });
+  assert.deepEqual(await confirmDeletion(dialog, { ...row, graph: undefined }, [row, other]), {});
+  // All others are gone already: there is nothing to choose.
+  assert.deepEqual(await confirmDeletion(dialog, row, [row]), {});
+  assert.deepEqual(asked.map(([kind]) => kind), ["choose", "confirm", "confirm"]);
+  assert.match(asked[1][1], /^Delete routine #12 and its legacy history\? The Spotify playlist/);
+  const no = { confirm: async () => false, choose: async () => null };
+  assert.equal(await confirmDeletion(no, row, [row, other]), null);
+  assert.equal(await confirmDeletion(no, row, [row]), null);
+});
+test("the repair shows what each routine does now, because it approves that", async () => {
+  const rows = chain("raid", "raid_and_drip", "shuffle").slice(1);
+  rows[0].graph.does = ["Collect up to 5 tracks from src1", "Add up to 3 tracks from New finds"];
+  rows[1].graph.does = ["Shuffle the playlist"];
+  // The list is not in the order in which they run.
+  assert.deepEqual(repairReview(rows[1], [rows[1], rows[0]]), {
+    title: "Let them go on?", confirmLabel: "Let them go on",
+    message: "These routines go on as they are now, one after the other. Evening Mix, Every day at 4:00 AM · America/New_York:",
+    routines: [
+      { id: 13, name: "Collect and add (#13)", does: ["Collect up to 5 tracks from src1", "Add up to 3 tracks from New finds"] },
+      { id: 14, name: "Shuffle (#14)", does: ["Shuffle the playlist"] },
+    ],
+  });
+  rows[1].schedule.is_enabled = false;
+  assert.equal(repairReview(rows[0], rows).message, "These routines go on as they are now, one after the other. " +
+    "Shuffle (#14) is paused, so none of them runs until you resume it. Evening Mix, Every day at 4:00 AM · America/New_York:");
+  assert.equal(repairReview(rows[0], [rows[0]]).message,
+    "Collect and add (#13) goes on as an ordinary routine. Evening Mix, Every day at 4:00 AM · America/New_York:");
+  const sent = [];
+  const client = createRoutineClient({ request: async (path, options) => {
+    sent.push([path, options.method, options.json]);
+    return { status: "completed", data: { success: true } };
+  } });
+  const row = { ...rows[0], schedule_revision: "a".repeat(64) };
+  await assert.rejects(client.closeLinks(row), /Reload routines/);
+  assert.equal(sent.length, 0);
+  const close_intent = { version: 1, issued_at: 1, signature: "c".repeat(64) };
+  await client.closeLinks({ ...row, graph: { ...row.graph, close_intent } });
+  assert.deepEqual(sent, [["/api/schedules/13/close-links", "POST",
+    { expected_revision: row.schedule_revision, intent: close_intent, confirmed: true }]]);
 });
 test("run request is sent once and carries only reviewed scope and a stable key; queued result stays distinct", async () => {
   const fixture = createRoutinesFixtures("routines-happy");

@@ -53,13 +53,13 @@ def test_children_are_linked_to_the_anchor_without_a_timer_of_their_own(
     anchor = after[1]
     assert anchor["state"] == "active" and anchor["registration"]["next_run_at"]
     assert anchor["graph"]["role"] == "anchor" and anchor["graph"]["reason"] is None
-    for node, upstream in ((2, [1]), (3, [1, 2]), (4, [])):
+    for position, (node, upstream) in enumerate(((2, [1]), (3, [1, 2]), (4, [])), 2):
         child = after[node]
         assert child["state"] == "active" and child["registration"]["next_run_at"] is None
         assert child["registration"]["status"] == "registered"
         assert child["graph"] == {
             "role": "linked", "anchor_id": bindings[1], "reason": None, "reason_label": None,
-            "upstream_ids": sorted(bindings[parent] for parent in upstream),
+            "upstream_ids": sorted(bindings[parent] for parent in upstream), "position": position, "others": "continue",
         }
 
 

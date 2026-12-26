@@ -7,7 +7,7 @@ raid source and schedule management operations.
 
 from contextlib import ExitStack, contextmanager
 
-from raccoon.enums import JobType, ScheduleType
+from raccoon.enums import JOB_STEPS, JobType, ScheduleType
 from raccoon.models.db import Schedule, Workspace, db
 from raccoon.schemas.playlist_setup_requests import DRIP_COUNT_RANGE, RAID_COUNT_RANGE
 from raccoon.services.playlist_lock import (
@@ -15,6 +15,9 @@ from raccoon.services.playlist_lock import (
     playlist_configuration_lock,
     playlist_lock,
 )
+from raccoon.services.routine_graph_closing import unchanged
+from raccoon.services.routine_graph_registration import linked_graph, linked_schedules, others_after
+from raccoon.services.workspace_control import lock_control
 
 
 class RaidSyncError(Exception):
@@ -160,6 +163,8 @@ class RaidSyncService:
         )
 
         with _source_schedule_mutation(target_playlist_id, edits_schedule=True):
+            # Before the source's row, as deleting a routine and every start of a run take it first.
+            lock_control(db.session, workspace_id)
             # Get source before deleting (need playlist_id). Scoped to the target
             # playlist as well as the owner: unwatching through a different
             # playlist's route must not reach this source.
@@ -170,6 +175,13 @@ class RaidSyncService:
             sources = UpstreamSourceService.list_sources(
                 workspace_id, target_playlist_id
             )
+            schedule = RaidSyncService._find_raid_schedule(
+                workspace_id, target_playlist_id
+            )
+            last = RaidSyncService._last_source_routine(schedule, sources)
+            graph = linked_graph(db.session, last) if last else None
+            # Read before the source goes. Its removal is no change of the routines that stay.
+            renew = unchanged(db.session, graph) if graph else ()
 
             # Delete the upstream source
             UpstreamSourceService.delete_source(
@@ -183,14 +195,11 @@ class RaidSyncService:
                     return True
 
             # Update or delete the raid schedule
-            schedule = RaidSyncService._find_raid_schedule(
-                workspace.id, target_playlist_id
-            )
-            if RaidSyncService._last_source_routine(schedule, sources):
+            if last:
                 # delete_schedule removes the APScheduler job after the DB
                 # delete commits.
                 SchedulerService.delete_schedule(
-                    schedule.id, workspace.id
+                    schedule.id, workspace.id, renew=renew
                 )
             elif schedule and source_playlist_id in (schedule.source_playlist_ids or []):
                 SchedulerService.update_schedule(
@@ -266,7 +275,8 @@ class RaidSyncService:
             ),
             # The routine that unwatching the only source also deletes.
             "last_source_routine": (
-                {"id": last_source_routine.id, "job_type": last_source_routine.job_type}
+                {"id": last_source_routine.id, "job_type": last_source_routine.job_type,
+                 "others": RaidSyncService._others_without_source(last_source_routine)}
                 if last_source_routine else None
             ),
             "raid_link": (
@@ -294,6 +304,17 @@ class RaidSyncService:
                 schedule.last_status if schedule else None
             ),
         }
+
+    @staticmethod
+    def _others_without_source(schedule):
+        """What becomes of the routines linked with the one that the last source takes along, if there are any."""
+        graph = linked_graph(db.session, schedule)
+        others = [row for row in linked_schedules(db.session, graph) if row.id != schedule.id] if graph else []
+        if not others:
+            return None
+        if any(JobType.RAID.value in JOB_STEPS[row.job_type] for row in others):
+            return "no_source"
+        return others_after(db.session, graph, schedule)
 
     @staticmethod
     def _last_source_routine(schedule, sources):

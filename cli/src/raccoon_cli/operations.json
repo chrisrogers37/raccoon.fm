@@ -4778,12 +4778,21 @@
       "expected_revision",
       "routine_ref"
     ],
-    "description": "Review deleting one saved routine. Explain graph consequences.",
+    "description": "Review deleting one saved routine. Tell the user what happens to the routines linked with it.",
     "input": {
       "additionalProperties": false,
       "properties": {
         "expected_revision": {
           "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "linked_routines": {
+          "default": "continue",
+          "description": "Only for a linked routine. The others go on without it, at the same time and in the same order, or all of them are deleted.",
+          "enum": [
+            "continue",
+            "delete_all"
+          ],
           "type": "string"
         },
         "routine_ref": {
@@ -5210,6 +5219,15 @@
             "raid_and_drip",
             "rotate",
             "drip"
+          ],
+          "type": "string"
+        },
+        "linked_routines": {
+          "default": "continue",
+          "description": "Only for a linked routine. The others go on without it, at the same time and in the same order, or all of them are deleted.",
+          "enum": [
+            "continue",
+            "delete_all"
           ],
           "type": "string"
         },

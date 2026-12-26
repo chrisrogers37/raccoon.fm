@@ -37,6 +37,7 @@ import { sameOrder } from "../core/occurrences.ts";
 
 import type { SourceStagingSnapshot } from "../core/types.ts";
 import { createRoutineClient } from "../../routines/client.ts";
+import type { Linked } from "../../routines/model.ts";
 import { createSourcesClient } from "./client.ts";
 import {
   cancelArchiveCopies,
@@ -2163,9 +2164,9 @@ export function createSourcesController(
       );
     }, loadRoutines, "settings");
   }
-  async function deleteRoutine(row: RoutineRow) {
+  async function deleteRoutine(row: RoutineRow, linked?: Linked) {
     if (!c.permission("routine", String(row.schedule_id)).allowed) return false;
-    return local(() => routineClient.remove(row), async () => {
+    return local(() => routineClient.remove(row, linked), async () => {
       // The status names the routine that goes with the last source.
       await Promise.all([loadRoutines(), loadStatus()]);
     }, "settings");

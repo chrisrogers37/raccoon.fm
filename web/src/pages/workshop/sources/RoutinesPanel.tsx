@@ -7,7 +7,7 @@ import { ExecutionDetails } from "../../../components/results/ExecutionDetails";
 import { executionLabel } from "../../../operations/domain-evidence";
 import type { JobExecution } from "../../../api/contracts";
 import type { WorkshopToolContext } from "../workspace";
-import { deletionMessage, graphEditMessage, graphRunMessage, graphTiming, labels, safeAvailableDetail } from "../../routines/model";
+import { confirmDeletion, graphEditMessage, graphRunMessage, graphTiming, labels, safeAvailableDetail } from "../../routines/model";
 import {
   NextRunTime,
   legacyTimingNote,
@@ -224,16 +224,8 @@ export function RoutinesPanel(context: WorkshopToolContext) {
                     "data-routine-id",
                     "a",
                   );
-                  if (
-                    await confirm.confirm({
-                      title: "Delete this routine?",
-                      message: deletionMessage(row),
-                      confirmLabel: "Delete routine",
-                      danger: true,
-                    })
-                  ) {
-                    if (await t.deleteRoutine(row)) back();
-                  }
+                  const accepted = await confirmDeletion(confirm, row, state.routines.value);
+                  if (accepted && (await t.deleteRoutine(row, accepted.linked))) back();
                 }}
               >
                 Delete routine

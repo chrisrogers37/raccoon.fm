@@ -44,10 +44,11 @@ import { GraphHistoryPanel } from "./GraphHistoryPanel";
 import { createRoutineClient } from "./client";
 import {
   labels,
-  deletionMessage,
+  confirmDeletion,
   graphEditMessage,
   graphRunMessage,
   graphTiming,
+  repairReview,
   operationLabel,
   playlistPath,
   listDeepLink,
@@ -355,6 +356,9 @@ function runLabel(run: object, row: RoutineRow) {
   const started = runTime("started_at" in run ? run.started_at : null, row.timing.effective_timezone);
   return [executionLabel(run), started].filter(Boolean).join(" · ");
 }
+/** Linked routines can't be changed while they run. Activity shows the run. */
+const runsNow = (problem: unknown) =>
+  problem instanceof ApiRequestError && problem.error.error_code === "linked_run_under_way";
 type ProofAuthority = ReturnType<typeof useProofReadAuthority>;
 export function RoutinesPage({ authority, owner }: {
   authority: ProofAuthority;
@@ -372,7 +376,7 @@ export function RoutinesPage({ authority, owner }: {
     entries = useSyncExternalStore(store.subscribe, store.getSnapshot),
     claims = useSyncExternalStore(admissions.subscribe, admissions.getSnapshot),
     tasks = useTasks(),
-    { confirm } = useConfirm(),
+    { confirm, choose } = useConfirm(),
     announce = useAnnouncer(),
     location = useLocation();
   const { signal, recheck } = authority;
@@ -385,7 +389,7 @@ export function RoutinesPage({ authority, owner }: {
     }
   }, [location.search, location.hash]);
   const [read, setRead] = useState<{ scope: AbortSignal; context: RoutinesContext; stale?: boolean }>(),
-    [problem, setProblem] = useState<{ scope: AbortSignal; message: string }>(),
+    [problem, setProblem] = useState<{ scope: AbortSignal; message: string; running?: boolean }>(),
     [playlist, setPlaylist] = useState(""),
     [kind, setKind] = useState(""),
     [weekday, setWeekday] = useState(""),
@@ -596,22 +600,13 @@ export function RoutinesPage({ authority, owner }: {
     }
   }
   async function remove(row: RoutineRow) {
-    if (
-      !signal || signal.aborted ||
-      inflight.current.has(row.schedule_id) ||
-      !(await confirm({
-        title: `Delete routine #${row.schedule_id}?`,
-        message: deletionMessage(row),
-        confirmLabel: "Delete routine",
-        danger: true,
-      }))
-    )
-      return;
-    if (signal.aborted) return;
+    if (!signal || signal.aborted || inflight.current.has(row.schedule_id)) return;
+    const accepted = await confirmDeletion({ confirm, choose }, row, context?.routines ?? []);
+    if (!accepted || signal.aborted) return;
     inflight.current.add(row.schedule_id);
     setPending(new Set(inflight.current));
     try {
-      await client.remove(row);
+      await client.remove(row, accepted.linked);
       if (signal.aborted) return;
       setRead((old) =>
         old?.scope === signal
@@ -629,11 +624,41 @@ export function RoutinesPage({ authority, owner }: {
       if (row.graph) await readList(signal);
       if (signal.aborted) return;
       heading.current?.focus();
-      announce(`Routine #${row.schedule_id} deleted.`, crypto.randomUUID());
+      announce(accepted.linked === "delete_all" ? "All linked routines deleted."
+        : `Routine #${row.schedule_id} deleted.`, crypto.randomUUID());
     } catch (problem) {
       if (signal.aborted) return;
-      setProblem({ scope: signal, message: problem instanceof Error
+      setProblem({ scope: signal, running: runsNow(problem), message: problem instanceof Error
         ? problem.message : "Deletion could not be confirmed. Reload routines." });
+    } finally {
+      inflight.current.delete(row.schedule_id);
+      setPending(new Set(inflight.current));
+    }
+  }
+  async function closeLinks(row: RoutineRow) {
+    if (!signal || signal.aborted || inflight.current.has(row.schedule_id)) return;
+    const { routines, ...review } = repairReview(row, context?.routines ?? []);
+    const details = (
+      <ol className="sh-linked-now" id="linked-now">
+        {routines.map(({ id, name, does }) => (
+          <li key={id}><strong>{name}</strong>{does.map((step, index) => <span key={index}> {step}</span>)}</li>
+        ))}
+      </ol>
+    );
+    if (!(await confirm({ ...review, details, describedBy: "linked-now" })) || signal.aborted) return;
+    inflight.current.add(row.schedule_id);
+    setPending(new Set(inflight.current));
+    try {
+      await client.closeLinks(row);
+      if (signal.aborted) return;
+      await readList(signal);
+      if (signal.aborted) return;
+      heading.current?.focus();
+      announce("The linked routines go on.", crypto.randomUUID());
+    } catch (problem) {
+      if (signal.aborted) return;
+      setProblem({ scope: signal, running: runsNow(problem), message: problem instanceof Error
+        ? problem.message : "The change could not be confirmed. Reload routines." });
     } finally {
       inflight.current.delete(row.schedule_id);
       setPending(new Set(inflight.current));
@@ -673,6 +698,7 @@ export function RoutinesPage({ authority, owner }: {
         {signal && error && (
           <State kind="error" title="Routines need attention">
             {error}
+            {problem?.running && <>{" "}<Link to="/activity">Open Activity</Link></>}
           </State>
         )}
         {signal && <GraphEditor key={browserScope} playlists={error ? [] : context?.playlists ?? []}
@@ -875,6 +901,12 @@ export function RoutinesPage({ authority, owner }: {
                       )}
                       {row.graph && <p className="sh-text-muted">{graphTiming(row.graph)}</p>}
                       {row.graph?.reason_label && <p className="sh-caption">{row.graph.reason_label}</p>}
+                      {row.graph?.close_intent && (
+                        <Button variant="secondary" busy={pending.has(row.schedule_id)} aria-describedby={description}
+                          onClick={() => void closeLinks(row)}>
+                          Let them go on
+                        </Button>
+                      )}
                       {row.graph && (
                         <div id={graphRestrictions} className="sh-caption">
                           <p>{graphEditMessage}</p>

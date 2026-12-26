@@ -196,7 +196,7 @@ def test_membership_change_invalidates_delete_and_reveals_effects(owner):
     assert resume["graph_effect"] == "recheck_all_members" and _apply(send, resume)["ok"]
     delete = _review(send, first)
     sibling = _review(send, second)
-    assert delete["graph_role"] == "anchor" and delete["graph_effect"] == "member_removed"
+    assert delete["graph_role"] == "anchor" and delete["graph_effect"] == "others_continue"
     assert _apply(send, delete)["ok"] and db.session.get(Schedule, second.id)
     assert _apply(send, sibling)["error"]["code"] == "review_changed"
 

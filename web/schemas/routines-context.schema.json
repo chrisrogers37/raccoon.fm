@@ -52,24 +52,7 @@
           "type": "string"
         },
         "delete_intent": {
-          "type": "object",
-          "properties": {
-            "version": {
-              "type": "number"
-            },
-            "issued_at": {
-              "type": "number"
-            },
-            "signature": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "version",
-            "issued_at",
-            "signature"
-          ],
-          "additionalProperties": false
+          "$ref": "#/definitions/ReviewIntent"
         },
         "timing": {
           "$ref": "#/definitions/RoutineTiming"
@@ -350,6 +333,26 @@
         "schedule_type",
         "schedule_value",
         "timezone"
+      ],
+      "additionalProperties": false
+    },
+    "ReviewIntent": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "number"
+        },
+        "issued_at": {
+          "type": "number"
+        },
+        "signature": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "issued_at",
+        "signature"
       ],
       "additionalProperties": false
     },
@@ -720,6 +723,30 @@
             "string",
             "null"
           ]
+        },
+        "position": {
+          "$ref": "#/definitions/Count",
+          "description": "The place in which the linked routines run, from 1. A deleted one leaves a gap. Older API versions omit it."
+        },
+        "others": {
+          "type": "string",
+          "enum": [
+            "continue",
+            "changed",
+            "unusable"
+          ],
+          "description": "What becomes of the others if this one is deleted. Older API versions omit it."
+        },
+        "close_intent": {
+          "$ref": "#/definitions/ReviewIntent",
+          "description": "Only while a deleted or changed routine stops them: the review that approves them as they are now."
+        },
+        "does": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Comes with that review: what this routine does now, step by step."
         }
       },
       "required": [
@@ -730,6 +757,10 @@
         "reason_label"
       ],
       "additionalProperties": false
+    },
+    "Count": {
+      "type": "integer",
+      "minimum": 0
     },
     "StarterProgress": {
       "type": "object",
@@ -801,10 +832,6 @@
         "failed",
         "uncertain"
       ]
-    },
-    "Count": {
-      "type": "integer",
-      "minimum": 0
     },
     "RoutinePlaylist": {
       "type": "object",
