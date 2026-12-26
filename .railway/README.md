@@ -54,6 +54,8 @@ Set the same nonsecret `EMAIL_TRANSPORT_BACKEND` on the API and worker. Railway 
 Use port `465` unless the SMTP relay specifies another implicit TLS port. Keep credential values in Railway shared secrets.
 Operators sign into raccoon.fm and open `/ops/waitlist` to review requests, admit a person or resend an invitation. Set `WAITLIST_OPERATOR_SUBJECTS` on the API to the Google subjects of authorized operators.
 
+The raccoon answers questions with a language model that is billed per call. It is off unless the API has all four of these: `OPENAI_API_KEY`, `CHAT_MONTHLY_CAP_USD` (what all conversations together may cost in a calendar month, in dollars), `CHAT_PERSON_CAP_USD` (the same for one person) and `CHAT_SUBJECTS` (the Google subjects of the people who have it). When the API starts, its log says `Conversation: on for` and the number of people, or names the settings that are missing.
+
 Private Telegram approvals use a dedicated raccoon.fm bot. Configure `WAITLIST_TELEGRAM_BOT_TOKEN`, `WAITLIST_TELEGRAM_OPERATOR_ID` (the operator’s numeric private chat/user ID) and `WAITLIST_TELEGRAM_WEBHOOK_SECRET` on the API. After the operator starts the bot, register its HTTPS webhook at `https://raccoon.fm/api/ops/telegram/waitlist` with the same secret and the `callback_query` update type. Existing waitlist entries can always be reviewed in the operator page. Approvals use the same invitation transaction as the CLI. Verify each deployment’s resolved settings without logging secret values.
 
 ## Database and deployment

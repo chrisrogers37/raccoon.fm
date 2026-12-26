@@ -5,6 +5,7 @@ import { createRoutinesFixtures, routinesScenarios } from "./routines.ts";
 import { createLibraryFixtures, libraryScenarios } from "./library.ts";
 import { createActivityFixtures, activityScenarios } from "./activity.ts";
 import { createSettingsFixtures, settingsScenarios } from "./settings.ts";
+import { createRaccoonFixtures, raccoonScenarios } from "./raccoon.ts";
 import signedIn from "../../fixtures/valid/session-signed-in.json";
 import signedOut from "../../fixtures/valid/session-signed-out.json";
 import signedOutNotice from "../../fixtures/valid/session-signed-out-notice.json";
@@ -20,6 +21,7 @@ const scenarios = [
   ...routinesScenarios,
   ...settingsScenarios,
   ...activityScenarios,
+  ...raccoonScenarios,
   "workshop-source-http",
   "happy",
   "signed-out",
@@ -54,13 +56,14 @@ const failure = (message: string, code = "fixture_error") => ({
 });
 export function createFixtureTransport(scenario: Scenario): Transport {
   if (scenario === "workshop-source-http") return (input, init) => fetch(input, init);
-  const workshop = createWorkshopFixtures(scenario);
+  const workshop = createWorkshopFixtures(scenario === "raccoon" ? "workshop-happy" : scenario);
   const sources = createWorkshopSourcesFixtures(scenario);
   const workshopTools = createWorkshopToolsFixtures(scenario, workshop);
   const settings = createSettingsFixtures(scenario);
   const activity = createActivityFixtures(scenario);
   const libraryFixture = createLibraryFixtures(scenario);
   const routines = createRoutinesFixtures(scenario);
+  const raccoon = createRaccoonFixtures(scenario);
   let sessionCalls = 0,
     polls = 0,
     accepted = false;
@@ -68,6 +71,8 @@ export function createFixtureTransport(scenario: Scenario): Transport {
     if (init?.signal?.aborted) throw init.signal.reason;
     const path = String(input),
       method = init?.method ?? "GET";
+    const raccoonResponse = await raccoon(path, method, init);
+    if (raccoonResponse) return raccoonResponse;
     const sourcesResponse = await sources(path, method, init);
     if (sourcesResponse) return sourcesResponse;
     const toolsResponse = await workshopTools(path, method, init);

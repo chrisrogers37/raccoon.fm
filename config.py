@@ -251,6 +251,13 @@ class Config:
         subject.strip() for subject in os.getenv("WAITLIST_OPERATOR_SUBJECTS", "").split(",") if subject.strip()
     )
     WAITLIST_OPERATOR_EMAIL = os.getenv("WAITLIST_OPERATOR_EMAIL", "")
+    # The raccoon talks only while all four are set, and only with these people (Google subjects).
+    OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
+    CHAT_MONTHLY_CAP_USD = os.getenv("CHAT_MONTHLY_CAP_USD", "")
+    CHAT_PERSON_CAP_USD = os.getenv("CHAT_PERSON_CAP_USD", "")
+    CHAT_SUBJECTS = frozenset(
+        subject.strip() for subject in os.getenv("CHAT_SUBJECTS", "").split(",") if subject.strip()
+    )
     EMAIL_TRANSPORT_BACKEND = os.getenv("EMAIL_TRANSPORT_BACKEND", "disabled")
     EMAIL_FROM = os.getenv("EMAIL_FROM", "")
     RESEND_API_KEY = os.getenv("RESEND_API_KEY", "")
@@ -398,6 +405,8 @@ class TestConfig(Config):
     TESTING = True
     BLOCKING_INCIDENT_OPERATOR_EMAIL = ""
     WAITLIST_OPERATOR_EMAIL = ""
+    OPENAI_API_KEY = ""
+    CHAT_SUBJECTS = frozenset()
     EMAIL_TRANSPORT_BACKEND = "disabled"
     WTF_CSRF_ENABLED = False
     SESSION_COOKIE_SECURE = False

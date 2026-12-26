@@ -649,6 +649,8 @@ test("exact edit preserves timing and submits reviewed normalized body rather th
   await expect(
     page.getByRole("heading", { name: "Routine #2 saved", exact: true }),
   ).toBeVisible();
+  await expect(page.getByText("To check a run, open Activity. We only email you if you ask.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Email settings" })).toHaveAttribute("href", "/settings#activity-email");
   const body = state.calls.find((value) => value.path.endsWith("/activate"))
       ?.body as Record<string, unknown>,
     review = state.calls.find((value) => value.path.endsWith("/review"))

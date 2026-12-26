@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { spotifyGrantHeaders } from "../../api/client";
 import type { JsonRecord, RoutinePlaylist } from "../../api/contracts";
 import { ApiRequestError } from "../../api/errors";
@@ -8,6 +8,7 @@ import { Button, Input, Select } from "../../components/ui/controls";
 import { useNavigationBlocker } from "../../navigation/NavigationGuard";
 import { SourceComparison, ComparedSetup, sourceChanges } from "./SetupComparison";
 import type { Addition, Comparison, Source } from "./SetupComparison";
+import { CheckRuns } from "./CheckRuns";
 import { playlistPath } from "./model";
 import { deviceTimeZone } from "./timingDisplay";
 
@@ -163,7 +164,7 @@ export function GraphEditor({
     name: string;
     count: number;
   }>();
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState<ReactNode>("");
   const [busy, setBusy] = useState(false);
   const [unknown, setUnknown] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -275,12 +276,10 @@ export function GraphEditor({
       )
         throw new Error("No receipt");
       setMessage(
-        "Activated " +
-          receipt.routines +
-          " routines at " +
-          receipt.accepted_at +
-          ". No run was started. Receipt " +
-          receipt.graph_ref,
+        <>
+          Activated {receipt.routines} routines at {receipt.accepted_at}. No run was started. Receipt{" "}
+          {receipt.graph_ref}. <CheckRuns />
+        </>,
       );
       setDecision(undefined);
       setReview(undefined);

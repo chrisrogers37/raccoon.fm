@@ -104,11 +104,11 @@ test("fixture account actions persist across status and session reads", async ({
   await expect(page.getByText("New work is enabled.", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Disconnect Spotify", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Disconnect Spotify", exact: true }).click();
-  await expect(page.getByText("Spotify is disconnected.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Spotify isn’t connected.", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Save settings", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Close account", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Close account", exact: true }).click();
   await expect(page.locator("time")).toHaveAttribute("datetime", "2026-12-17T12:00:00.000Z");
   await page.getByRole("button", { name: "Undo account closure", exact: true }).click();
-  await expect(page.getByText("Spotify is disconnected.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Spotify isn’t connected.", { exact: true })).toBeVisible();
 });

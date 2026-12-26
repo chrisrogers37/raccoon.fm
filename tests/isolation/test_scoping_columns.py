@@ -46,7 +46,12 @@ def test_only_account_scoped_tables_have_a_user_id_column():
 
 
 def test_the_product_tables_and_the_spotify_connection_have_a_workspace_id_column():
-    assert tables_with("workspace_id") == WORKSPACE_TABLES | {"spotify_connections"}
+    assert tables_with("workspace_id") == WORKSPACE_TABLES | {"spotify_connections", "chat_spend"}
+
+
+def test_the_cost_of_conversations_outlives_the_workspace_without_its_name():
+    column = db.metadata.tables["chat_spend"].columns["workspace_id"]
+    assert column.nullable and [key.ondelete for key in column.foreign_keys] == ["SET NULL"]
 
 
 @pytest.mark.parametrize("name", sorted(WORKSPACE_TABLES))

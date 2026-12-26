@@ -11,6 +11,7 @@ from sqlalchemy.exc import DBAPIError
 
 from raccoon.models.agent_grant import AgentGrant
 from raccoon.models.agent_preview import AgentPreview
+from raccoon.models.chat_spend import ChatSpend
 from raccoon.models.db import (
     AccountClosure,
     AccountErasureFence,
@@ -483,7 +484,10 @@ def _erase(storage, user, lifecycle):
     for table in reversed(db.metadata.sorted_tables):
         if table is Workspace.__table__ or table is AccountClosure.__table__:
             continue
-        if "workspace_id" in table.c:
+        if table is ChatSpend.__table__:
+            # The month's total stays. The row no longer names anybody.
+            storage.execute(update(ChatSpend).where(ChatSpend.workspace_id.in_(workspaces)).values(workspace_id=None))
+        elif "workspace_id" in table.c:
             storage.execute(delete(table).where(table.c.workspace_id.in_(workspaces)))
         elif "user_id" in table.c:
             storage.execute(delete(table).where(table.c.user_id == user.id))

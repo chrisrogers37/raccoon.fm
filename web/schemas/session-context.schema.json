@@ -330,6 +330,10 @@
             "null"
           ],
           "description": "The public MCP endpoint; null where no public origin is configured. Never holds a credential."
+        },
+        "chat": {
+          "type": "boolean",
+          "description": "Whether this person can talk to the raccoon. Older API versions omit it."
         }
       },
       "required": [

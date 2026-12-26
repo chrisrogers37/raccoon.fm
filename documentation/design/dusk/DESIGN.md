@@ -284,6 +284,33 @@ ordinary fragment navigation retain their native behavior. Feature controllers
 register explicit leave decisions, including Save, Discard and Stay where a
 draft requires resolution.
 
+### The raccoon
+
+`web/src/raccoon/` draws the raccoon in the bottom right corner of the app's own
+pages: a round button, and above it a card with a conversation. It exists only
+while the session's `features.chat` is true, and stays out of sight on public,
+legal and setup pages. On a phone the card covers the page. The face is one
+picture, used through `RaccoonFace`.
+
+- **An empty card** has the greeting, one line about what the raccoon can do today
+  and three examples at the bottom, next to the box. The space above is the
+  raccoon's place. On a low screen it goes, and the examples scroll. The line is
+  written for what the server can do, so it changes together with that.
+- **It is never in the way.** The button rises above the Workshop's bar
+  (`place.ts`), the page's footer keeps room below its links, and the whole
+  raccoon is gone while a dialog is open. On a phone the card uses the part of the
+  screen the keyboard leaves free.
+- **One press sends one request** (`conversation.ts`). A message costs money, so
+  nothing is ever sent again by itself. The one exception is the API client's own: a
+  request whose CSRF token was refused, before anything happened. When no answer
+  comes, the text is back in the box. A lock keeps two tabs from asking at the same
+  time.
+- **The conversation lives in the tab** (`sessionStorage`, by person and
+  workspace), and goes with "Start over" and with signing out.
+- **What the server says is text**, never markup.
+- Each answer is announced once through the shared Announcer. Escape makes the
+  card small and returns the focus to the button.
+
 ### Contrast and focus
 
 Calculated WCAG relative-luminance ratios for the token pairs:

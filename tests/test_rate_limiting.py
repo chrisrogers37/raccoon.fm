@@ -322,6 +322,7 @@ LIMITED_ENDPOINTS = {
     "api.run_schedule_now": ("5 per 1 minute", raccoon._address_key),
     "api.playlist_setup_create_playlist": ("10 per 1 minute", raccoon._address_key),
     "api.save_spotify_app": ("10 per 1 minute", raccoon._user_or_address_key),
+    "api.chat_message": ("20 per 1 minute", raccoon._user_or_address_key),
 }
 
 

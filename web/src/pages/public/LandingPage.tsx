@@ -1,19 +1,24 @@
 import { useEffect } from "react";
 import { Link, useNavigate } from "react-router";
-import { isConnected, useSession } from "../../auth/SessionProvider";
+import { useServices, useSession } from "../../auth/SessionProvider";
+import { readAccount } from "../settings/account";
+import { signedInHome } from "./home";
 import { useWaitlistStatus, WaitlistForm } from "./WaitlistForm";
 import { ShuffleDemo } from "./ShuffleDemo";
 import { Example, Flow, MiniPlaylist, PlaylistRow, Showcase } from "./showcase";
 export function LandingPage() {
   const session = useSession(),
+    { api } = useServices(),
     navigate = useNavigate();
   const waitlist = useWaitlistStatus();
   useEffect(() => {
-    if (session.status === "ready" && session.session.signed_in) {
-      const destination = isConnected(session) ? "/library" : "/settings";
-      void navigate(destination, { replace: true });
-    }
-  }, [session, navigate]);
+    if (session.status !== "ready" || !session.session.signed_in) return;
+    const controller = new AbortController();
+    void signedInHome(session.session.setup, () => readAccount(api, controller.signal)).then((path) => {
+      if (!controller.signal.aborted) void navigate(path, { replace: true });
+    });
+    return () => controller.abort();
+  }, [session, api, navigate]);
   return (
     <div className="sh-landing">
       <section
