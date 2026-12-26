@@ -1,11 +1,14 @@
-"""What the raccoon can look up, and exactly what of it the language model gets.
+"""What the raccoon can look up and prepare, and exactly what of it the language model gets.
 
 Each tool builds the model's answer field by field. Nothing from Spotify is in it: no name, picture, song, count or
 position. Playlists, routines and runs are numbered for one turn ("playlist_1"), and the references behind the numbers
 stay here. A choice between playlists goes to the page, with names and pictures, and not to the model.
+
+A change is only prepared here. The page shows it with a button, and nothing in this table can press it.
 """
 
 import json
+import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -17,7 +20,10 @@ from raccoon.services.agent_grants import AgentAuthError
 from raccoon.services.agent_read import ToolError
 from raccoon.services.owner.dispatch import execute
 from raccoon.services.page_context_service import playlist_row
+from raccoon.services.playlist_preference_service import PlaylistPreferenceService
 from raccoon.services.schedule_utils import NAMED_WEEKDAYS, operation_label
+from raccoon.services.shuffle_service import ShuffleService
+from raccoon.services.user_settings_service import UserSettingsService
 from raccoon.spotify.api import playlist_item_count
 from raccoon.spotify.deadline import fresh_spotify_deadline
 
@@ -28,6 +34,10 @@ SEVERAL = (
     "The page shows up to ten of them now, instead of any it showed before, and the person picks one there. "
     "A longer part of the name finds fewer."
 )
+# What the model may hear when a change can't be prepared. Any other reason could be about the songs.
+REASONS = {"playlist_busy", "workspace_paused", "check_playlist", "not_found", "invalid_input", "rate_limited",
+           "unavailable"}
+METHODS = {method["name"]: method for method in ShuffleService.list_algorithms()}
 
 
 def clock(zone, when):
@@ -36,13 +46,18 @@ def clock(zone, when):
 
 
 class Look:
-    """One turn's look-ups: the numbers it has given out, and a choice for the page if one came up."""
+    """One turn's look-ups: the numbers it has given out, and what came up for the page: a choice or a change."""
 
-    def __init__(self, access, zone, here=None):
-        """``access`` gives the grant when it is first needed, ``here`` is the playlist open on the page."""
-        self._access, self._zone, self._here = access, zone, here
+    def __init__(self, access, zone, here=None, wrote=()):
+        """``access`` gives the grant when it is first needed, ``here`` is the playlist open on the page.
+
+        ``wrote`` is what the person typed, the newest first.
+        """
+        self._access, self._zone, self._here, self._wrote = access, zone, here, [_plain(text) for text in wrote]
         self._numbered, self._grant, self._library = {}, None, (None, ())
-        self.choices = None
+        # Whether a name was not found in this turn, and the playlists found for something else than what was written.
+        self._missed, self._unsure = False, {}
+        self.choices = self.review = None
 
     # --- numbers instead of references ------------------------------------------
 
@@ -59,12 +74,27 @@ class Look:
                 return thing
         raise ToolError("not_found")
 
+    def _playlist_id(self, number):
+        here = self._here if number == THIS_PLAYLIST else None
+        return here or self._behind("playlist", number)
+
     def _playlist(self, number):
-        """The argument that keeps a look-up to one playlist, or none for all."""
+        """The argument that keeps a look-up to one playlist, or none for all.
+
+        The answer to a look-up can't name its playlist. So one whose name is not what the person wrote goes to the
+        page first, and they say whether it is the right one.
+        """
         if number is None:
             return {}
-        here = self._here if number == THIS_PLAYLIST else None
-        playlist_id = here or self._behind("playlist", number)
+        playlist_id = self._playlist_id(number)
+        if playlist_id in self._unsure:
+            if self.review is not None:
+                raise ToolError("one_at_a_time")
+            self.choices = {"kind": "playlist", "options": [self._unsure[playlist_id]]}
+            raise ToolError("ask_first")
+        return self._sealed(playlist_id)
+
+    def _sealed(self, playlist_id):
         _, _, binding = targets.current_binding(self.grant)
         return {"playlist_ref": targets.seal_reference(self.grant, binding, playlist_id)}
 
@@ -121,16 +151,27 @@ class Look:
     def find_playlist(self, name):
         def read():
             workspace, owner, binding = targets.current_binding(self.grant)
-            rows = targets.guarded_read(
-                self.grant, workspace, binding, lambda api: _own(self._listed(api, binding), owner, name),
+            rows, as_written = targets.guarded_read(
+                self.grant, workspace, binding, lambda api: _own(self._listed(api, binding), owner, name, self._wrote),
             )
-            return [
+            return ([
                 (row["id"], _choice(row, targets.seal_reference(self.grant, binding, row["id"]))) for row in rows
-            ], None
+            ], as_written), None
 
-        found = self._call("find_playlist", {}, read)
+        try:
+            found, as_written = self._call("find_playlist", {}, read)
+        except ToolError as error:
+            self._missed = self._missed or error.code == "not_found"
+            raise
         if len(found) == 1:
-            return {"found": self.number("playlist", found[0][0])}
+            (playlist_id, choice), = found
+            if as_written and not self._missed:
+                self._unsure.pop(playlist_id, None)
+            elif playlist_id not in self._numbered.get("playlist", ()):
+                self._unsure[playlist_id] = choice
+            return {"found": self.number("playlist", playlist_id)}
+        if self.review is not None:
+            return {"error": "one_at_a_time"}
         self.choices = {"kind": "playlist", "options": [choice for _, choice in found]}
         return {"several": SEVERAL}
 
@@ -190,30 +231,106 @@ class Look:
             "waiting": row["queued_count"], "running": row["running_count"],
         }
 
+    # --- preparing a change -----------------------------------------------------
 
-def _own(library, owner, name):
-    """The person's own playlists of that name, else those whose name contains it."""
-    wanted = match._normalize(name)
-    rows = {row["id"]: row for row in library
-            if is_playlist_id(row["id"]) and row["owner"]["id"] == owner}.values()
-    named = [row for row in rows if match._fold(row["name"]) == wanted]
-    named = named or [row for row in rows if wanted in match._fold(row["name"])]
+    def _shown(self, playlist_id):
+        """A playlist for the page. If this turn has not read the library, one small request, without the picture."""
+        workspace, _, binding = targets.current_binding(self.grant)
+        library = self._library[1] if self._library[0] == binding else ()
+        row = next((row for row in library if row["id"] == playlist_id), None) or targets.guarded_read(
+            self.grant, workspace, binding, lambda api: api.get_playlist_summary(playlist_id),
+        )
+        return _row(row)
+
+    def _plan(self, tool, given, otherwise):
+        """A change as it was reviewed. What else is in its way reaches the model only as ``otherwise``."""
+        try:
+            plan = self._call(tool, given)
+        except ToolError as error:
+            raise ToolError(error.code if error.code in REASONS else otherwise) from None
+        if plan["status"] == "no_changes":
+            raise ToolError(otherwise)
+        return plan
+
+    def prepare_shuffle(self, playlist, method):
+        if self.review is not None:
+            return {"error": "one_at_a_time"}
+        playlist_id = self._playlist_id(playlist)
+        if method is not None and method not in METHODS:
+            raise ToolError("invalid_input")
+        usual = PlaylistPreferenceService.get_shuffle_methods(self.grant.workspace_id).get(playlist_id)
+        usual = usual or UserSettingsService.get_default_shuffle_settings(self.grant.workspace_id)
+        chosen = METHODS[method]["class_name"] if method else usual["algorithm"]
+        # Saved options belong to the saved method.
+        options = usual["params"] if chosen == usual["algorithm"] else {}
+        how = {"algorithm_name": chosen, "algorithm_params": options} if chosen else {}
+        plan = self._plan("preview_playlist_shuffle", {**self._sealed(playlist_id), **how}, "cannot_shuffle")
+        shown = self._shown(playlist_id)
+        self.choices = None
+        self.review = {
+            "ref": plan["preview_ref"], "expires_at": plan["expires_at"], "title": f"Shuffle {shown['name']}",
+            "playlist": shown,
+            "lines": _shuffle_lines(plan), "wrote": [], "confirm": f"Shuffle {shown['name']}", "path": None,
+        }
+        return {"prepared": "The page shows it now, with a button. Only the person's click on it starts the shuffle."}
+
+
+def _plain(text):
+    return " ".join(match._fold(text).split())
+
+
+def _own(library, owner, name, wrote):
+    """The person's own playlists for a name, and whether they wrote exactly that.
+
+    What they wrote comes first: a playlist whose whole name is in it, the longest one if they overlap ("my finds" is
+    My Finds, not Finds). Then a playlist of the name asked for, then those whose name contains it.
+    """
+    wanted = _plain(match._normalize(name))
+    rows = {row["id"]: row for row in library if is_playlist_id(row["id"]) and row["owner"]["id"] == owner}
+    named = [(title, row) for title, row in ((_plain(row["name"]), row) for row in rows.values()) if wanted in title]
     if not named:
         raise match.MatchError("not_found")
-    return named[:MAX_CHOICES]
+    for text in wrote:
+        whole = [(title, row) for title, row in named if re.search(rf"(?<!\w){re.escape(title)}(?!\w)", text)]
+        if whole:
+            longest = max(len(title) for title, _ in whole)
+            return [row for title, row in whole if len(title) == longest][:MAX_CHOICES], True
+        if wanted in text:
+            # The newest message that speaks of it decides, not an older one.
+            break
+    same = [row for title, row in named if title == wanted]
+    return (same or [row for _, row in named])[:MAX_CHOICES], False
+
+
+def _songs(count):
+    return f"{count} {'song' if count == 1 else 'songs'}"
+
+
+def _shuffle_lines(plan):
+    """What the page says about a shuffle: how, with which options, and what stays."""
+    name, method = next(item for item in METHODS.items() if item[1]["class_name"] == plan["algorithm_name"])
+    options = [
+        f"{method['parameters'][key]['description']}: {value}" for key, value in plan["algorithm_params"].items()
+        if value != method["parameters"][key]["default"]
+    ]
+    pinned = plan["pinned_count"]
+    stays = [f"{_songs(pinned)} with a track lock {'stays' if pinned == 1 else 'stay'} in place"] if pinned else []
+    return [f"{name}, {_songs(plan['track_count'])}", *options, *stays]
+
+
+def _row(row):
+    shown = playlist_row(row)
+    return {key: shown[key] for key in ("name", "image_url", "spotify_url")}
 
 
 def _choice(row, ref):
-    """What the page shows of one playlist."""
-    shown, count = playlist_row(row), playlist_item_count(row, None)
-    return {
-        "ref": ref, **{key: shown[key] for key in ("name", "image_url", "spotify_url")},
-        "detail": None if count is None else f"{count} {'song' if count == 1 else 'songs'}",
-    }
+    """What the page shows of one playlist to choose."""
+    count = playlist_item_count(row, None)
+    return {"ref": ref, **_row(row), "detail": None if count is None else _songs(count)}
 
 
 class Tool:
-    """A look-up as the model sees it. It can ask for nothing that is not in this table."""
+    """A tool as the model sees it. It can ask for nothing that is not in this table."""
 
     def __init__(self, function, description, **parameters):
         self._function, self.name = function, function.__name__
@@ -241,7 +358,8 @@ _WEEKDAY = {"type": ["string", "null"], "enum": [*NAMED_WEEKDAYS, None],
             "description": "Only routines on this weekday, or null for all"}
 TOOLS = {tool.name: tool for tool in (
     Tool(Look.find_playlist, "Find one of the person's own playlists by the name they said. With several, the page "
-         "lets them choose.", name=_text("The name or a part of it, exactly as the person wrote it")),
+         "lets them choose.",
+         name=_text("The playlist's name or a part of it, first as the person wrote it")),
     Tool(Look.list_routines, "The saved routines: what each does, when, and whether it is on.",
          playlist=_PLAYLIST, weekday=_WEEKDAY),
     Tool(Look.get_routine, "One saved routine.", routine=_text("A number such as routine_1")),
@@ -249,5 +367,9 @@ TOOLS = {tool.name: tool for tool in (
          playlist=_PLAYLIST),
     Tool(Look.get_run, "One run in detail: its steps, whether it needs a look.", run=_text("A number such as run_1")),
     Tool(Look.account_state, "Whether Spotify is connected, whether all work is paused, how many routines are on."),
+    Tool(Look.prepare_shuffle, "Prepare a shuffle of one playlist now. It starts nothing: the page shows it with a "
+         "button for the person.", playlist=_text("A number such as playlist_1, or this_playlist"),
+         method={"type": ["string", "null"], "enum": [*METHODS, None],
+                 "description": "The shuffle the person named, or null for the playlist's usual one"}),
 )}
 DEFINITIONS = [tool.definition() for tool in TOOLS.values()]

@@ -277,6 +277,8 @@ RATE_LIMITS = {
     "api.playlist_setup_create_playlist": ("10/minute", _signed_in_queue_request, _address_key),
     "api.save_spotify_app": ("10/minute", None, _user_or_address_key),
     "api.chat_message": ("20/minute", None, _user_or_address_key),
+    "api.chat_confirm": ("20/minute", None, _user_or_address_key),
+    "api.chat_cancel": ("20/minute", None, _user_or_address_key),
 }
 
 

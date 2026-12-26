@@ -201,6 +201,14 @@ def _preview(storage, context, digest, *, lock=False):
     return row
 
 
+def has_receipt(context, ref):
+    """Whether a preview has its receipt, after waiting for a decision under way. The caller ends the transaction.
+
+    The receipt is stored together with the change, so without one nothing has started.
+    """
+    return _preview(db.session, context, _digest(ref), lock=True).receipt is not None
+
+
 def _finish(storage, context, digest, receipt):
     # Lock only at admission, after provider reads. Race losers roll their staged work back.
     agent_grants.require_write(storage, context)

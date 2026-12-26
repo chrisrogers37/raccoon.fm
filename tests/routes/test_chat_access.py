@@ -43,8 +43,8 @@ def test_the_first_look_makes_one_grant_that_no_token_opens(person):
     first, second = look(workspace_id), look(workspace_id)
     (grant,) = rows()
     assert (first.grant_id, second.grant_id) == (grant.id, grant.id)
-    assert (grant.audience, grant.state, grant.write_enabled) == ("raccoon", "active", False)
-    assert first.scopes == agent_grants.SCOPES and first.write_enabled is False
+    assert (grant.audience, grant.state, grant.write_enabled) == ("raccoon", "active", True)
+    assert first.scopes == agent_grants.SCOPES and first.write_enabled is True
     assert db.session.scalar(select(AgentCredential.id)) is None
     assert agent_grants.lock_current_grant(db.session, second).id == grant.id
     assert client.get(ACCESS).json["last_used_at"] == grant.last_used_at.isoformat()

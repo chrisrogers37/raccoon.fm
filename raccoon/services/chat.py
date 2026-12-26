@@ -13,12 +13,21 @@ from flask import current_app
 from sqlalchemy.exc import SQLAlchemyError
 
 from raccoon.models.db import Workspace, db
-from raccoon.services import agent_grants, chat_model, chat_spend, chat_tools
+from raccoon.services import agent_grants, agent_writes, chat_model, chat_spend, chat_tools
+from raccoon.services.agent_grants import AgentAuthError
+from raccoon.services.agent_read import run_path
+from raccoon.services.owner.dispatch import execute
+from raccoon.services.workspace_control import read_control
 
 logger = logging.getLogger(__name__)
 
 MONTH_FULL = "I'm done talking for this month. Everything on the site still works."
 TOO_OLD = "That choice is too old by now. Ask me again and I'll look once more."
+# In place of the model's words, when it came up with something for the page and then gave no answer.
+CHOOSE, THIS_ONE = "Which one do you mean?", "Do you mean this playlist?"
+READY = "Here it is. Nothing happens before you press the button."
+STARTED = "It's on its way. Activity shows how it went."
+CANCELLED = "All right, I left everything as it was."
 # One question: how often the model may be called for it, and how long all of it may take.
 MAX_CALLS, TURN_SECONDS, LEAST_SECONDS = 6, 60, 5
 GUIDE = """\
@@ -26,9 +35,9 @@ You are the raccoon of raccoon.fm, a site where people look after their own Spot
 of the page. You are friendly, curious and brief, with a little dry humor, and you love sorting through things.
 
 What the site does:
-- Library: all playlists of the person. "Shuffle options" and "Shuffle now" on a playlist, and \
-"Restore previous saved version now" takes a shuffle back. "New finds" opens the songs that were collected and wait \
-to be added.
+- Library: all playlists of the person. "Playlist actions" on a playlist has "Shuffle options", "Shuffle now" and \
+"Restore previous saved version now", which takes a shuffle back. "New finds" opens the songs that were collected and \
+wait to be added.
 - Workshop: one playlist as a draft. Add tracks, move or remove them, "Shuffle options", "Track locks" (a song keeps \
 its place), "Snapshots" (an earlier order to go back to) and "Saved drafts". Nothing changes in Spotify before \
 "Save to Spotify".
@@ -44,11 +53,17 @@ The site plays no music. Its own short guide is at /guide.
 
 How you talk:
 - Answer in the language of the person, in one to four short sentences, as plain text without any markup.
-- You can't change anything from here yet. Never claim that you did. Say where on the site the person can do it, \
-step by step if they ask.
+- You never change anything yourself. Never claim that you did. Say where on the site the person can do it, step by \
+step if they ask.
 - If you don't know something about the site, say so. Don't invent pages, buttons or settings.
 - Stay with playlists and this site. For anything else, say kindly that this is not your bin.
 - Never ask for a password, a key or a code.
+- No greeting before the answer, and no apology unless something went wrong.
+How you sound, for the tone only, never for the facts:
+- "Not my bin, that one. I only dig through playlists."
+- "Better how? Fewer of the same artist in a row, or just a fresh order?"
+- "Found it. It's waiting there for your paw on the button."
+- "It tried at 7 and got turned away: Spotify wasn't connected. Reconnect in Settings and it's back in business."
 """
 CAN_LOOK = """
 What you can look up:
@@ -58,11 +73,34 @@ you answer a question about their account, and say only what you found.
 it and where it is on the site.
 - playlist_1, routine_1, run_1 and this_playlist are between you and the tools. Never write them to the person: say \
 "your Friday shuffle" or "that playlist".
-- Only the person's own playlists can be found, not the ones they follow. If one was not found by its name, say so \
-and ask how it is written. If the page shows several, ask which one, in one short sentence.
+- Only the person's own playlists can be found, not the ones they follow. Look for a name as they wrote it. People \
+type fast: if it isn't found, try once more with the spelling fixed, without words like my, the or playlist, or with \
+one word of it, and only then say so and ask how it is written.
+- If the page shows several playlists, ask which one. "error" ask_first means that it shows the one that was found, \
+because its name isn't what they wrote: ask whether it is that one. One short sentence. They have to tap it, so if \
+they type "yes", say that.
+- A latest run from before the time they mean is not that run. Then look at the routine's state, its next run and \
+what blocks it, and at account_state. Words like needs_attention in an answer are codes for you: say them in plain \
+words.
 - "error" in an answer: not_allowed means that looking things up is turned off in Settings, rate_limited that Spotify \
 wants a pause, unavailable that it didn't work right now. account_state then says whether Spotify is connected and \
-whether all work is paused."""
+whether all work is paused.
+What you can prepare:
+- Only what they asked for in so many words. If you can't tell what to change or which playlist, ask one short \
+question. With two wishes, do what you can and say what is still open.
+- A shuffle of one playlist, now, with prepare_shuffle. The page then shows what will happen, with a button. Say in \
+one short sentence that it is ready there. It has not started, and only the person's click on the button starts it.
+- If they answer "yes" or "do it" by typing, tell them to press the button. If the button is gone, prepare it again.
+- If they correct something about it, prepare it again the new way. That takes the old button away.
+- One change at a time (one_at_a_time). You can't prepare anything else yet, and no options of a shuffle.
+- A wish for later or again and again (tonight, every friday, at 7) is a routine, and you can't set one up yet. Say \
+so first, say how to make it on the Routines page, and ask before you prepare a shuffle for now.
+- You can't take a change back yet, and another shuffle doesn't do it. In the Library, "Restore previous saved \
+version now" is there if the site can do it. The Workshop has "Snapshots".
+- "error" there: playlist_busy means that something is still running on that playlist, workspace_paused that all work \
+is paused in Settings, check_playlist that something on that playlist needs a look first: they open it in the \
+Workshop, then "Playlist tools", then "Review playlist hold". cannot_shuffle means that it can't be prepared from \
+here. You don't know why, so don't guess. They can try it in the Library, which says what is in the way."""
 CANNOT_LOOK = """
 What you can't look up:
 - The person has turned off in Settings that you look into their account. You can still explain the site."""
@@ -183,7 +221,15 @@ def _look(workspace, said):
     if not agent_grants.raccoon_view(db.session, workspace.id)["allowed"]:
         return None
     here, workspace_id = said.here.playlist_id if said.here else None, workspace.id
-    return chat_tools.Look(lambda: access(db.session.get(Workspace, workspace_id)), said.time_zone, here)
+    wrote = [message.text for message in reversed(said.messages) if message.sender == "person" and message.text]
+    return chat_tools.Look(lambda: access(db.session.get(Workspace, workspace_id)), said.time_zone, here, wrote)
+
+
+def _answer(text, look=None, *, status="answered"):
+    return {
+        "status": status, "text": text,
+        "choices": look.choices if look else None, "review": look.review if look else None,
+    }
 
 
 def reply(setup, workspace, said, still_there):
@@ -192,7 +238,7 @@ def reply(setup, workspace, said, still_there):
     look = _look(workspace, said)
     items = _conversation(said, GUIDE + (CAN_LOOK if look else CANNOT_LOOK), look)
     if items is None:
-        return {"status": "answered", "text": TOO_OLD, "choices": None}
+        return _answer(TOO_OLD)
     tools = chat_tools.DEFINITIONS if look else ()
     try:
         for calls_left in reversed(range(MAX_CALLS)):
@@ -201,11 +247,56 @@ def reply(setup, workspace, said, still_there):
             body = chat_model.request_body(items, tools, may_call=calls_left > 0)
             answer = _ask(setup, workspace_id, body, end - monotonic())
             if not answer.calls:
-                return {"status": "answered", "text": answer.text, "choices": look.choices if look else None}
+                return _answer(answer.text, look)
             items += answer.output
             for call in answer.calls:
                 found = look.run(call["name"], call["arguments"], max(0, end - monotonic()))
                 items.append(chat_model.result(call, found))
-    except chat_spend.CapReached:
-        return {"status": "month_full", "text": MONTH_FULL, "choices": None}
-    raise chat_model.ModelUnavailable("the turn ran out of time or calls, or the browser has gone")
+        raise chat_model.ModelUnavailable("the turn ran out of time or calls, or the browser has gone")
+    except (chat_spend.CapReached, chat_model.ModelUnavailable) as error:
+        # What the page can show already is worth more than the words that were to go with it.
+        if look and look.review:
+            return _answer(READY, look)
+        if look and look.choices:
+            return _answer(CHOOSE if len(look.choices["options"]) > 1 else THIS_ONE, look)
+        if isinstance(error, chat_spend.CapReached):
+            return _answer(MONTH_FULL, status="month_full")
+        raise
+
+
+def decide(workspace, ref, start):
+    """Start or cancel a prepared change. The person's click calls this, and nothing else does.
+
+    A second click gets the first one's receipt. Raises ``AgentAuthError`` once the raccoon has been switched off.
+    """
+    grant = access(workspace)
+    db.session.commit()
+    if grant is None:
+        raise AgentAuthError("invalid")
+    if not start:
+        return execute(grant, agent_writes.CANCEL, {"preview_ref": ref})
+    try:
+        envelope = execute(grant, agent_writes.APPLY, {"preview_ref": ref, "confirmed": True})
+    except AgentAuthError:
+        # Switched off at this very moment. The change may have started just before.
+        return {"ok": False, "error": {"code": "unavailable"}}
+    if not envelope["ok"] and envelope["error"]["code"] == "unavailable" and not agent_writes.has_receipt(grant, ref):
+        # Certain, so the person need not go and look: it did not start.
+        envelope["error"]["code"] = _why_not(workspace)
+    db.session.rollback()
+    return envelope
+
+
+def _why_not(workspace):
+    from raccoon.routes import usable_connection
+
+    if read_control(db.session, workspace.id).state == "paused":
+        return "workspace_paused"
+    return "not_started" if usable_connection(workspace) else "not_connected"
+
+
+def outcome(receipt):
+    """What the page shows for a receipt."""
+    if receipt["status"] == "cancelled":
+        return {"status": "cancelled", "text": CANCELLED, "path": None}
+    return {"status": "started", "text": STARTED, "path": run_path(receipt["run_ref"])}
