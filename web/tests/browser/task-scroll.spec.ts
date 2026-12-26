@@ -11,9 +11,10 @@ test("opt-in panel position survives close/reopen and stays separate for another
       ? page.evaluate(() => window.scrollY)
       : body.evaluate((el) => el.scrollTop);
   if (narrow)
-    await page.evaluate(() =>
-      window.scrollTo({ top: 440, behavior: "instant" }),
-    );
+    await page.evaluate(() => {
+      window.scrollTo({ top: 440, behavior: "instant" });
+      window.dispatchEvent(new Event("scroll"));
+    });
   else
     await body.evaluate((el) => {
       el.scrollTop = 440;

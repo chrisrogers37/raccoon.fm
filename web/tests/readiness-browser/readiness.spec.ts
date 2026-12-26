@@ -29,6 +29,8 @@ async function endpoints(page: Page, signed: boolean) {
     const request = route.request(), url = new URL(request.url());
     if (url.pathname === "/api/session")
       return route.fulfill({ json: signed ? signedIn : signedOut });
+    if (url.pathname === "/api/waitlist")
+      return route.fulfill({ json: { open: false } });
     const path = url.pathname + url.search;
     for (const handle of handlers) {
       const response = await handle(path, request.method(), {

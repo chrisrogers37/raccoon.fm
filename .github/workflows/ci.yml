@@ -68,7 +68,7 @@ jobs:
 
   # The settings page's browser suite, in a job of its own: against the
   # production build with mocked responses and against the fixture build.
-  # Keep its screens and exercise responsive owner flows with the same browser.
+  # Keep its screens and exercise restoration with the same browser.
   settings-screens:
     name: Settings screens
     runs-on: ubuntu-latest
@@ -85,21 +85,11 @@ jobs:
       - name: Install web dependencies
         run: npm ci --prefix web
 
-      - name: Install headless Chromium
-        working-directory: web
-        run: npx playwright install --with-deps --only-shell chromium
-
       - name: Settings page browser suite
         working-directory: web
         run: |
           npm run test:settings-browser
           npm run test:settings-fixtures
-
-      - name: Routine activation, review expiry and recovery on mobile and desktop
-        working-directory: web
-        run: |
-          npm run test:routines-browser -- --grep "the first offer enrolls|an expired offscreen offer|weekday and operation filters|expired .*run review|unconfirmed run has"
-          npm run test:workshop-sources-browser -- --grep "expired Workshop run review|dismiss checked finds|direct archive return|refused archive return"
 
       - name: Restoration across workspaces and screen sizes
         working-directory: web
@@ -585,3 +575,62 @@ jobs:
             || echo "No large-collection journey ran." >> "$GITHUB_STEP_SUMMARY"
 
       - *harness-logs
+
+  # The React app's other browser suites, at phone and desktop size, each with
+  # mocked responses against the production build or against the fixture build.
+  # One after another, because every suite builds into the same dist/. All of
+  # them run even when one fails or takes longer than its 15 minutes, and the
+  # run's summary page lists each suite's result and time.
+  browser-suites:
+    name: Browser suites
+    runs-on: ubuntu-latest
+    steps:
+      - *checkout
+      - *node
+
+      - name: Install web dependencies
+        run: npm ci --prefix web
+
+      - name: Browser suites
+        timeout-minutes: 50
+        working-directory: web
+        run: |
+          failed=0
+          suite() {
+            local result=passed
+            SECONDS=0
+            timeout -k 30s 15m npm run "$@" || { result=failed; failed=1; echo "::error::$1 failed"; }
+            echo "| $1 | $result | $SECONDS s |" >> "$GITHUB_STEP_SUMMARY"
+          }
+          printf '| Suite | Result | Time |\n|---|---|---|\n' >> "$GITHUB_STEP_SUMMARY"
+          suite test:browser -- --output test-results/foundation
+          suite test:public-browser
+          suite test:readiness-browser
+          suite test:admissions-browser
+          suite test:source-lifecycle-browser
+          suite test:inbox-browser
+          suite test:activity-browser
+          suite test:activity-fixtures -- --output test-results/activity-fixtures
+          suite test:library-browser
+          suite test:library-fixtures -- --output test-results/library-fixtures
+          suite test:routines-browser
+          suite test:routines-fixtures -- --output test-results/routines-fixtures
+          suite test:workshop-browser
+          suite test:workshop-fixtures -- --output test-results/workshop-fixtures
+          suite test:workshop-checkpoints
+          suite test:workshop-tools-browser
+          suite test:workshop-tools-fixtures
+          suite test:workshop-sources-browser
+          suite test:workshop-sources-fixtures
+          exit "$failed"
+
+      - name: Results of failed tests
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7, v7.0.2
+        with:
+          name: browser-suites
+          path: |
+            web/test-results/
+            !web/test-results/inbox-site/
+          if-no-files-found: ignore
+          retention-days: 7

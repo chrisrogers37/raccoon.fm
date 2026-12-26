@@ -14,11 +14,10 @@ export default defineConfig({
   use: {
     baseURL: "http://127.0.0.1:4194",
     browserName: "chromium",
-    launchOptions: { chromiumSandbox: !process.env.GITHUB_ACTIONS },
+    launchOptions: { chromiumSandbox: true, ...(process.env.GITHUB_ACTIONS ? { channel: "chrome" } : {}) },
     colorScheme: "dark",
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
-    video: "on",
   },
   projects: [
     { name: "tools-360", use: { viewport: { width: 360, height: 800 } } },

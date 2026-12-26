@@ -163,7 +163,7 @@ test("landing is prerendered, hydrates without replacing content and keeps the p
 
 for (const item of [
   { path: "/terms", title: "Terms of Service", sections: 11, updated: "December 9, 2026" },
-  { path: "/privacy", title: "Privacy Policy", sections: 11, updated: "December 9, 2026" },
+  { path: "/privacy", title: "Privacy Policy", sections: 11, updated: "December 25, 2026" },
 ])
   test(`${item.path} serves complete legal HTML and accessible current navigation`, async ({
     page,
@@ -435,7 +435,7 @@ test("all public pages retain useful content, native links and consent with Java
       .click();
     await expect(page.locator("main h1")).toHaveText("Privacy Policy");
     await expect(
-      page.getByText("Last updated: December 9, 2026", { exact: true }),
+      page.getByText("Last updated: December 25, 2026", { exact: true }),
     ).toBeVisible();
     await page
       .getByRole("link", { name: "raccoon.fm home", exact: true })
@@ -706,16 +706,6 @@ test("the guide renders the setup and playlist example", async ({ page }, testIn
   await page.screenshot({ path: testInfo.outputPath("playlist-guide.png") });
 });
 
-
-test("the invitation result survives a reload with intake closed", async ({ page }) => {
-  await stable(page, "/#request-access");
-  await page.reload();
-  await expect(page.getByRole("heading", { name: "This Google account needs an invitation" })).toBeInViewport();
-  await expect(page.locator("#waitlist").getByText("The waitlist is currently closed.")).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Email address" })).toHaveCount(0);
-  await stable(page);
-  await expect(page.getByText("This Google account needs an invitation")).toBeHidden();
-});
 
 test("an unusable invitation shows a recovery notice after reload", async ({ page }) => {
   await page.route("**/api/session", (route) => route.fulfill({

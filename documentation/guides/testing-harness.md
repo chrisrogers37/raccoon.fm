@@ -689,8 +689,9 @@ even when the journey failed.
 ## CI
 
 `.github/workflows/ci.yml` runs on every pull request and on every push to
-`main`. Besides the `Frontend and Railway config` job, it has the backend jobs,
-the harness job and the large-collection job below.
+`main`. Besides the `Frontend and Railway config` job, it has the React app's
+browser jobs (`Settings screens` and `Browser suites`), the backend jobs, the
+harness job and the large-collection job below.
 
 ### Skips fail CI
 
