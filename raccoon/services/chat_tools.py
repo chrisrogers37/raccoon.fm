@@ -18,6 +18,7 @@ from raccoon.services import agent_playlist_match as match
 from raccoon.services import agent_playlist_targets as targets
 from raccoon.services.agent_grants import AgentAuthError
 from raccoon.services.agent_read import ToolError
+from raccoon.services.owner import undo
 from raccoon.services.owner.dispatch import execute
 from raccoon.services.page_context_service import playlist_row
 from raccoon.services.playlist_preference_service import PlaylistPreferenceService
@@ -34,6 +35,7 @@ SEVERAL = (
     "The page shows up to ten of them now, instead of any it showed before, and the person picks one there. "
     "A longer part of the name finds fewer."
 )
+PREPARED = {"prepared": "The page shows it now, with a button. Nothing starts before the person clicks on it."}
 # What the model may hear when a change can't be prepared. Any other reason could be about the songs.
 REASONS = {"playlist_busy", "workspace_paused", "check_playlist", "not_found", "invalid_input", "rate_limited",
            "unavailable"}
@@ -266,13 +268,33 @@ class Look:
         how = {"algorithm_name": chosen, "algorithm_params": options} if chosen else {}
         plan = self._plan("preview_playlist_shuffle", {**self._sealed(playlist_id), **how}, "cannot_shuffle")
         shown = self._shown(playlist_id)
+        title = f"Shuffle {shown['name']}"
+        return self._prepared(plan, shown, title, _shuffle_lines(plan), confirm=title)
+
+    def prepare_take_back(self, playlist):
+        if self.review is not None:
+            return {"error": "one_at_a_time"}
+        playlist_id = undo.last_changed(self.grant) if playlist is None else self._playlist_id(playlist)
+        if playlist_id is None:
+            return {"error": "cannot_take_back"}
+        given = {**self._sealed(playlist_id), "expected_revision": undo.current_revision(self.grant, playlist_id)}
+        plan = self._plan("preview_playlist_undo", given, "cannot_take_back")
+        shown = self._shown(playlist_id)
+        return self._prepared(plan, shown, f"Take back the shuffle of {shown['name']}", [
+            f"The same {_songs(plan['track_count'])}, in the order from before the shuffle",
+            "Spotify will set Date Added to today for all of them, and the old dates can't be brought back"
+            if plan["resets_add_dates"] else "Date Added stays the same",
+            *(["This can take a few minutes"] if plan.get("takes_minutes") else []),
+            "If the playlist changes before you press the button, nothing happens",
+        ], confirm="Put the old order back")
+
+    def _prepared(self, plan, shown, title, lines, confirm):
         self.choices = None
         self.review = {
-            "ref": plan["preview_ref"], "expires_at": plan["expires_at"], "title": f"Shuffle {shown['name']}",
-            "playlist": shown,
-            "lines": _shuffle_lines(plan), "wrote": [], "confirm": f"Shuffle {shown['name']}", "path": None,
+            "ref": plan["preview_ref"], "expires_at": plan["expires_at"], "title": title, "playlist": shown,
+            "lines": lines, "wrote": [], "confirm": confirm, "path": None,
         }
-        return {"prepared": "The page shows it now, with a button. Only the person's click on it starts the shuffle."}
+        return PREPARED
 
 
 def _plain(text):
@@ -371,5 +393,9 @@ TOOLS = {tool.name: tool for tool in (
          "button for the person.", playlist=_text("A number such as playlist_1, or this_playlist"),
          method={"type": ["string", "null"], "enum": [*METHODS, None],
                  "description": "The shuffle the person named, or null for the playlist's usual one"}),
+    Tool(Look.prepare_take_back, "Prepare to take back the last shuffle that the person started with your button. It "
+         "starts nothing: the page shows it with a button for the person.",
+         playlist={"type": ["string", "null"],
+                   "description": "A number such as playlist_1, or this_playlist, or null for the last one"}),
 )}
 DEFINITIONS = [tool.definition() for tool in TOOLS.values()]

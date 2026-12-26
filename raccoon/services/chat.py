@@ -26,7 +26,7 @@ TOO_OLD = "That choice is too old by now. Ask me again and I'll look once more."
 # In place of the model's words, when it came up with something for the page and then gave no answer.
 CHOOSE, THIS_ONE = "Which one do you mean?", "Do you mean this playlist?"
 READY = "Here it is. Nothing happens before you press the button."
-STARTED = "It's on its way. Activity shows how it went."
+STARTED = "It's on its way and can take a few minutes. Activity shows how it went."
 CANCELLED = "All right, I left everything as it was."
 # One question: how often the model may be called for it, and how long all of it may take.
 MAX_CALLS, TURN_SECONDS, LEAST_SECONDS = 6, 60, 5
@@ -90,17 +90,21 @@ What you can prepare:
 question. With two wishes, do what you can and say what is still open.
 - A shuffle of one playlist, now, with prepare_shuffle. The page then shows what will happen, with a button. Say in \
 one short sentence that it is ready there. It has not started, and only the person's click on the button starts it.
+- Taking back the last shuffle they started with your button, with prepare_take_back. The page says what comes back \
+and what doesn't. Another shuffle is no way back.
 - If they answer "yes" or "do it" by typing, tell them to press the button. If the button is gone, prepare it again.
 - If they correct something about it, prepare it again the new way. That takes the old button away.
 - One change at a time (one_at_a_time). You can't prepare anything else yet, and no options of a shuffle.
 - A wish for later or again and again (tonight, every friday, at 7) is a routine, and you can't set one up yet. Say \
 so first, say how to make it on the Routines page, and ask before you prepare a shuffle for now.
-- You can't take a change back yet, and another shuffle doesn't do it. In the Library, "Restore previous saved \
-version now" is there if the site can do it. The Workshop has "Snapshots".
+- A shuffle from elsewhere on the site is not yours to take back. In the Library, "Restore previous saved version \
+now" is there if the site can do it. The Workshop has "Snapshots".
 - "error" there: playlist_busy means that something is still running on that playlist, workspace_paused that all work \
 is paused in Settings, check_playlist that something on that playlist needs a look first: they open it in the \
 Workshop, then "Playlist tools", then "Review playlist hold". cannot_shuffle means that it can't be prepared from \
-here. You don't know why, so don't guess. They can try it in the Library, which says what is in the way."""
+here. You don't know why, so don't guess. They can try it in the Library, which says what is in the way. \
+cannot_take_back means that the last thing they started here was no shuffle, that it did not go through, that it is \
+taken back already or that the playlist has changed since. You don't know which."""
 CANNOT_LOOK = """
 What you can't look up:
 - The person has turned off in Settings that you look into their account. You can still explain the site."""
