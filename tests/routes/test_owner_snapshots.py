@@ -213,7 +213,7 @@ def test_collaborative_restore_worker_rechecks_library_before_any_effect(db_app,
                 patch.setattr(DurableJournal, "_ack", crash_after_first)
                 with pytest.raises(Crash):
                     runner.run_once(job_id)
-            assert len(world.writes) == 1 and target["track_uris"] == desired[:100]
+            assert len(world.writes) == 1 and target["track_uris"] == desired[-100:]
             expire(job_id)
         if withdrawn == "before_worker":
             def forbid_orders(*args, fields=None, **kwargs):
@@ -231,7 +231,7 @@ def test_collaborative_restore_worker_rechecks_library_before_any_effect(db_app,
             visible.clear()  # The playlist still has readable collaborative metadata.
         assert runner.run_once(job_id)
         if withdrawn == "between_batches":
-            assert len(world.writes) == 1 and target["track_uris"] == desired[:100]
+            assert len(world.writes) == 1 and target["track_uris"] == desired[-100:]
             assert repository.get(job_id).state == "needs_attention"
         elif withdrawn in ("before_worker", "after_prepare"):
             assert not world.writes and target["track_uris"] == CURRENT

@@ -113,6 +113,33 @@ def _enqueue(routine, *, legacy=False, method=None, observed=None, scheduled=Fal
     )
 
 
+@pytest.mark.parametrize("jitter", [1, 5])
+def test_a_long_playlist_keeps_its_order_when_every_request_gets_its_own_date(routine, monkeypatch, jitter):
+    """Spotify may date the tracks of each request separately, and the next run sorts by those dates."""
+    playlist, dispatch = routine.world.playlists["target"], routine.world.dispatch
+    newest_first = [uri(index) for index in range(250)]
+    dates = {track: f"2025-01-01T00:{(249 - rank) // 60:02d}:{(249 - rank) % 60:02d}Z"
+             for rank, track in enumerate(newest_first)}
+    playlist.update(track_uris=newest_first[::-1], track_added_at=[dates[track] for track in newest_first[::-1]])
+
+    def send(method, path, body):
+        response = dispatch(method, path, body)
+        dates.update(dict.fromkeys(body["uris"], f"2026-01-01T00:00:{len(routine.world.writes):02d}Z"))
+        playlist["track_added_at"] = [dates[track] for track in playlist["track_uris"]]
+        return response
+
+    monkeypatch.setattr(routine.world, "dispatch", send)
+    for _ in range(3):
+        row, _command = routine.enqueue("shuffle", origin="scheduler", params={"jitter": jitter},
+                                        algorithm="NewestFirstShuffle")
+        assert routine.run(row).state == "succeeded"
+        # The jitter mixes tracks only within windows of its own size.
+        for start in range(0, 250, jitter):
+            window = slice(start, start + jitter)
+            assert set(playlist["track_uris"][window]) == set(newest_first[window]), start
+    assert len(routine.world.writes) == (3 if jitter == 1 else 9)
+
+
 @pytest.mark.parametrize("scheduled", [False, True])
 @pytest.mark.parametrize("interrupted", [None, 1, 2])
 def test_approved_replacement_survives_lost_response_without_replanning_or_duplicate_batch(

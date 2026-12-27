@@ -63,8 +63,11 @@ wake without an idle database polling loop.
 The Spotify mutation observer freezes a complete replacement, insertion,
 removal, details change, or creation before dispatch. Track orders retain
 duplicate occurrences. Replacement plans include the initial PUT, every
-100-item append, and the empty-playlist PUT. Each actual HTTP attempt has a
-persisted intent; confirmed batches retain Spotify's snapshot ID and progress.
+100-item insertion, and the empty-playlist PUT. They write a playlist from its
+end: the last 100 tracks first, then each earlier 100 in front of them. So no
+track gets an earlier Date Added than one below it, even if Spotify dates each
+request separately. Each actual HTTP attempt has a persisted intent; confirmed
+batches retain Spotify's snapshot ID and progress.
 
 Recovery reads every affected resource before resuming any write. Complete,
 uncached, authorized reads compare ordered contents, metadata, and snapshots
@@ -84,7 +87,7 @@ When a step wrote to several playlists, compensation rewrites them one after the
 other. A track that an earlier rewrite takes out of the playlist it moved to is
 first added to the one it came from. So every track the run read in them is in at
 least one of them after every write of the rollback, as long as each has up to
-100 tracks. A longer one lacks its later rows until its last append.
+100 tracks. A longer one lacks its earlier rows until its last insertion.
 
 Spotify replacement does not provide a universal compare-and-swap operation.
 Fresh reads detect observed external changes, but an independent editor can

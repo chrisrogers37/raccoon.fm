@@ -210,8 +210,9 @@ def test_large_unique_draft_warns_then_replaces_one_order_in_two_batches(
             return transport(method, url, **kwargs)
         assert url.endswith("/playlists/playlist/items")
         world.requests.append((method, kwargs["json"]))
-        world.uris.extend(kwargs["json"]["uris"])
-        world.stamps.extend(["REPLACED"] * len(kwargs["json"]["uris"]))
+        position = kwargs["json"].get("position", len(world.uris))
+        world.uris[position:position] = kwargs["json"]["uris"]
+        world.stamps[position:position] = ["REPLACED"] * len(kwargs["json"]["uris"])
         world.revision += 1
         response = Response()
         response.status_code = 201
@@ -255,7 +256,7 @@ def test_large_unique_draft_warns_then_replaces_one_order_in_two_batches(
     assert not world.requests
     assert _dispatch(agent, JobExecution.query.one().id).state == "succeeded"
     assert world.uris == desired
-    assert world.requests == [("PUT", {"uris": desired[:100]}), ("POST", {"uris": desired[100:]})]
+    assert world.requests == [("PUT", {"uris": desired[1:]}), ("POST", {"uris": desired[:1], "position": 0})]
 
 
 @pytest.mark.parametrize("late", [False, True])

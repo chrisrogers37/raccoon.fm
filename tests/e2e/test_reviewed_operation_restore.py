@@ -25,7 +25,7 @@ def interrupted_save(alice, fake):
         },
     )
     assert parent["state"] == "needs_attention", parent
-    assert fake.uris(TARGET) == desired[:100]
+    assert fake.uris(TARGET) == desired[-100:]
     assert parent["recovery"]["available"] is True, parent["recovery"]
     return parent, baseline
 

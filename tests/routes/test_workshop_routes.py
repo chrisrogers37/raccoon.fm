@@ -428,7 +428,7 @@ class TestWorkshopCommit:
         assert body["total_batches"] == 2
         assert "saved_track_uris" not in body
         assert provider.playlists["playlist123"] == before
-        assert provider.writes == [("update", "playlist123", desired[:100]), ("add", "playlist123", desired[100:]),
+        assert provider.writes == [("update", "playlist123", desired[1:]), ("add", "playlist123", desired[:1]),
                                    ("update", "playlist123", before)]
         assert scoped_history(auth_client, "playlist123") is None
 

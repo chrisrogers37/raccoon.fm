@@ -168,7 +168,8 @@ def queued(db_app):
             world.uris = list(kwargs["json"]["uris"])
         else:
             assert method == "POST"
-            world.uris.extend(kwargs["json"]["uris"])
+            position = kwargs["json"].get("position", len(world.uris))
+            world.uris[position:position] = kwargs["json"]["uris"]
         world.revision += 1
         world.after_apply()
         response._content = json.dumps({"snapshot_id": str(world.revision)}).encode()

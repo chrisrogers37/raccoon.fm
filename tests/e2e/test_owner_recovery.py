@@ -96,7 +96,7 @@ def test_restore(alice, fake, owner, surface, record_property):
         preview = owner("operation restore", **args)
         resource, = preview["resources"]
         assert resource["current_count"] == 100 and resource["desired_count"] == len(before)
-        assert fake.uris(LONG) == before[::-1][:100]
+        assert fake.uris(LONG) == before[::-1][-100:]
         owner.execute(alice, preview)
         status = owner("operation get", exit_code=7, **args)
         assert status["attention_resolution"] == "restored" and not status["restore_candidate"]

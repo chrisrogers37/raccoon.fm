@@ -1,6 +1,7 @@
 """Phase 03 proof through a real queue, worker, and local Fake Spotify."""
 
 from collections import Counter
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -11,11 +12,16 @@ from sqlalchemy.orm import Session
 from harness.fake_spotify import spotify_id
 from raccoon.models.db import JobExecution, RoutineStarterVisit, Schedule, SpotifyGrantErasure, TrackLock, db
 from raccoon.services.account_closure import maintain_page
+from raccoon.services.operations import planner
 from raccoon.services.operations.commands.registry import COMMAND_HANDLERS
 from raccoon.services.operations.journal import DurableJournal
 from raccoon.services.operations.repository import OperationRepository
 from raccoon.services.operations.runtime import OperationRuntime
-from raccoon.services.operations.starter_proof import durable_starter_readback, durable_starter_rollback
+from raccoon.services.operations.starter_proof import (
+    durable_starter_readback,
+    durable_starter_rollback,
+    starter_readback_candidate,
+)
 from raccoon.services.routine_slot_evidence import classify
 from raccoon.services.routine_starter_report import starter_cohort_report
 from raccoon.services.schedule_fire_outcomes import process_scheduled_fire
@@ -25,6 +31,7 @@ from raccoon.services.workspace_control import withdraw_workspace
 from raccoon.shuffle_algorithms import basic
 from raccoon.spotify.exceptions import SpotifyWriteRejectedError
 from raccoon.worker import OperationWorker
+from tests.services.operations.test_crash_recovery import requests_from_the_front
 from tests.services.operations.test_read_deferral_budget import make_due
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
 from tests.services.operations.test_worker_journal_integration import ProcessStopped
@@ -323,6 +330,40 @@ def test_restart_never_replays_acknowledged_or_inferred_batch(started, monkeypat
         assert_nonverified_consumers(started, row, outcome="uncertain", card_state="uncertain")
 
 
+def test_a_run_recorded_from_the_front_finishes_as_recorded_and_is_verified(started, monkeypatch):
+    record = DurableJournal.after_http
+
+    def stop_after_first(observer, ticket, response):
+        record(observer, ticket, response)
+        raise ProcessStopped()
+
+    operation_id = started.accept()
+    with monkeypatch.context() as patch:
+        patch.setattr(planner, "replacement_requests", requests_from_the_front)
+        patch.setattr(DurableJournal, "after_http", stop_after_first)
+        with pytest.raises(ProcessStopped):
+            started.build().run_once(operation_id)
+    assert started.playlist.uris == started.after[:100]
+    make_due(started, operation_id)
+    assert started.build().run_once(operation_id)
+    assert started.playlist.uris == started.after and started.writes() == [PUT, APPEND]
+    changed = sum(left != right for left, right in zip(started.before, started.after))
+    row = assert_outcome(started, operation_id, "verified", count=changed)
+    assert starter_readback_candidate(row, row.journal) == (started.playlist.id, changed)
+
+    def tampered(change):
+        journal = deepcopy(row.journal)
+        change(journal["plans"][0]["batches"])
+        return starter_readback_candidate(row, journal)
+
+    assert tampered(lambda batches: batches.pop()) is None
+    assert tampered(lambda batches: batches.reverse()) is None
+    assert tampered(lambda batches: batches[1]["body"]["uris"].reverse()) is None
+    assert tampered(lambda batches: batches[1].update(path="/playlists/other/items")) is None
+    assert tampered(lambda batches: batches[0].update(after_hash=batches[1]["after_hash"])) is None
+    assert tampered(lambda batches: batches[1].pop("body")) is None
+
+
 @pytest.mark.parametrize("case", ["matching_foreign", "previous_snapshot", "partial", "persistent_partial"])
 def test_terminal_readback_requires_exact_final_acknowledged_snapshot(started, monkeypatch, case):
     verify = DurableJournal.verify_terminal
@@ -332,7 +373,7 @@ def test_terminal_readback_requires_exact_final_acknowledged_snapshot(started, m
     def observe(runtime, target):
         value = read(runtime, target)
         if corrupt_read and case in {"partial", "persistent_partial"}:
-            value["track_uris"] = value["track_uris"][:100]
+            value["track_uris"] = value["track_uris"][-100:]
         if corrupt_read and case == "previous_snapshot":
             value["snapshot_id"] = runtime.journal.doc["plans"][0]["batches"][0]["snapshot_id"]
         return value
@@ -426,7 +467,7 @@ def test_partial_write_and_confirmed_rollback_cannot_qualify(started, monkeypatc
         original = DurableJournal.compensate
 
         def external_edit_before_compensation(journal):
-            assert started.playlist.uris == started.after[:100]
+            assert started.playlist.uris == started.after[-100:]
             started.store.replace(started.playlist, started.playlist.uris, "alice")
             return original(journal)
 
@@ -444,7 +485,7 @@ def test_partial_write_and_confirmed_rollback_cannot_qualify(started, monkeypatc
     else:
         row = assert_outcome(started, operation_id, "uncertain")
         assert row.state == "needs_attention"
-        assert started.playlist.uris == started.after[:100]
+        assert started.playlist.uris == started.after[-100:]
         if case == "externally_edited":
             assert started.writes() == [PUT]
             assert_nonverified_consumers(started, row, outcome="uncertain", card_state="uncertain")

@@ -7,7 +7,7 @@ from sqlalchemy.exc import NoResultFound
 
 from raccoon.services.operations.commands.routine_facts import plan_key
 from raccoon.services.operations.journal import OperationDeferred
-from raccoon.services.operations.planner import content, plan
+from raccoon.services.operations.planner import content, replay, state_hash
 from raccoon.services.workspace_control import lock_claim_control
 
 STARTER_TERMINAL_STEP = "starter.terminal.v1"
@@ -32,6 +32,23 @@ def starter_grant_current(storage, operation):
     if control is None:
         raise OperationDeferred(datetime.now(timezone.utc) + timedelta(seconds=1))
     return not control.blocks_spotify and control.generation == operation.control_generation
+
+
+def _leads_to(expected, baseline, batches, path):
+    """Whether the recorded requests of a replacement take a playlist from `baseline` to `expected`.
+
+    They are replayed as recorded, not planned again: a run keeps the requests it was recorded with.
+    """
+    try:
+        states = [baseline, *replay(baseline, batches)]
+        hashes = [state_hash(state) for state in states]
+        return states[-1] == expected and all(
+            (item["method"], item["path"], item["before_hash"], item["after_hash"])
+            == ("POST" if index else "PUT", path, hashes[index], hashes[index + 1])
+            for index, item in enumerate(batches)
+        )
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 def starter_readback_candidate(operation, document):
@@ -103,12 +120,11 @@ def starter_readback_candidate(operation, document):
         or replacement.get("desired") != expected
     ):
         return None
-    planned_state, expected_batches = plan("replace", target, baseline, uris=ordered)
     batches = replacement.get("batches", [])
-    if planned_state != expected or len(batches) != len(expected_batches):
+    if not _leads_to(expected, baseline, batches, f"/playlists/{target}/items"):
         return None
     known_snapshots = {snapshot}
-    for recorded, expected_batch in zip(batches, expected_batches):
+    for recorded in batches:
         snapshot = recorded.get("snapshot_id")
         if (
             recorded.get("state") != "acknowledged"
@@ -119,16 +135,6 @@ def starter_readback_candidate(operation, document):
             or not isinstance(snapshot, str)
             or not snapshot
             or snapshot in known_snapshots
-            or any(
-                recorded.get(key) != expected_batch[key]
-                for key in (
-                    "method",
-                    "path",
-                    "body",
-                    "before_hash",
-                    "after_hash",
-                )
-            )
         ):
             return None
         known_snapshots.add(snapshot)

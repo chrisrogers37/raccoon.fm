@@ -75,7 +75,8 @@ class Provider:
             if method == "PUT":
                 self.tracks = list(json["uris"])
             else:
-                self.tracks.extend(json["uris"])
+                position = json.get("position", len(self.tracks))
+                self.tracks[position:position] = json["uris"]
             self.snapshot += 1
             body = {"snapshot_id": str(self.snapshot)}
         response._content = json_module.dumps(body).encode()
@@ -150,7 +151,7 @@ def test_read_failure_after_first_ack_defers_same_operation_then_completes(envir
     deferred = repository.get(row.id)
     assert deferred.state == "running"
     assert deferred.completed_at is None
-    assert provider.tracks == desired[:100]
+    assert provider.tracks == desired[-100:]
     assert len(provider.writes) == 1
     assert deferred.journal["read_retry"]["next_attempt_at"]
     if failure == 429:
@@ -188,7 +189,7 @@ def test_compensation_read_transient_yields_and_later_restores_exact_baseline(en
     deferred = repository.get(row.id)
     assert deferred.state == "compensating"
     assert deferred.completed_at is None
-    assert provider.tracks == desired[:100]
+    assert provider.tracks == desired[-100:]
     assert len(provider.writes) == 1
     due(row.id)
     assert runner.run_once(row.id) is True
@@ -389,4 +390,4 @@ def test_snapshot_guard_checks_metadata_from_same_get_before_another_track_batch
     assert run(provider, list(reversed(before))).run_once(row.id) is True
     assert repository.get(row.id).state == "needs_attention"
     assert len(provider.writes) == 1
-    assert provider.tracks == list(reversed(before))[:100]
+    assert provider.tracks == list(reversed(before))[-100:]

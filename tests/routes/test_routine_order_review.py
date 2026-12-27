@@ -42,9 +42,9 @@ def _simulate_replacement(agent, monkeypatch, *, reject_append=False):
             return request(method, url, **kwargs)
         assert url.endswith("/playlists/playlist/items")
         body = kwargs["json"]
-        assert set(body) == {"uris"} and 0 < len(body["uris"]) <= 100
+        assert set(body) <= {"uris", "position"} and 0 < len(body["uris"]) <= 100
         index = len(world.requests)
-        assert method == ("POST" if index % 2 else "PUT")
+        assert (method, body.get("position")) == (("POST", 0) if index % 2 else ("PUT", None))
         world.requests.append((method, body))
         if reject_append and index == 1:
             response = Response()
@@ -54,8 +54,8 @@ def _simulate_replacement(agent, monkeypatch, *, reject_append=False):
         if method == "PUT":
             world.uris.clear()
             world.stamps.clear()
-        world.uris.extend(body["uris"])
-        world.stamps.extend(["2026-02-01T00:00:00Z"] * len(body["uris"]))
+        world.uris[:0] = body["uris"]
+        world.stamps[:0] = ["2026-02-01T00:00:00Z"] * len(body["uris"])
         world.revision += 1
         response = Response()
         response.status_code = 200 if method == "PUT" else 201
