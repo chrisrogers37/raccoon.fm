@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import update
 
 from raccoon.models.db import JobExecution
+from raccoon.services.operations import planner
 from raccoon.services.operations.journal import DurableJournal
 from raccoon.services.operations.planner import advance
 from raccoon.spotify.api import SpotifyAPI
@@ -165,6 +166,41 @@ def test_every_crash_boundary_finishes_the_frozen_plan_without_duplicate_writes(
         else:
             assert outcome["state"] == "succeeded", (kind, size, cut)
             assert world.playlists["target"]["track_uris"] == frozen, (kind, size, cut)
+
+
+def requests_from_the_front(playlist_id, uris):
+    """A replacement as a journal can also have it: the first 100 rows, then each later 100 behind them."""
+    path = f"/playlists/{playlist_id}/items"
+    return [("POST" if start else "PUT", path, {"uris": uris[start:start + 100]}) for start in range(0, len(uris), 100)]
+
+
+@pytest.mark.parametrize("finish", ["resume", "compensate"])
+def test_a_replacement_recorded_from_the_front_ends_the_same_after_every_crash(monkeypatch, finish):
+    baseline = [uri(index % 13) for index in range(250)]
+    original = World(baseline)
+    with monkeypatch.context() as patch:
+        patch.setattr(planner, "replacement_requests", requests_from_the_front)
+        _, desired = prepare(original, "replace", 250)
+    original.trace = []
+    probe = deepcopy(original)
+    assert probe.journal().resume()["state"] == "succeeded"
+    assert probe.writes == requests_from_the_front("target", desired)
+    for cut in range(1, len(probe.trace) + 1):
+        world = deepcopy(original)
+        world.cut = cut
+        with pytest.raises(Crash):
+            world.journal().resume()
+        world.cut = None
+        left = deepcopy(world.playlists["target"])
+        outcome = getattr(world.journal(), finish)()
+        if outcome["state"] == "needs_attention":
+            assert world.playlists["target"] == left, cut
+        elif finish == "resume":
+            assert (outcome["state"], world.writes) == ("succeeded", probe.writes), cut
+            assert world.playlists["target"]["track_uris"] == desired, cut
+        else:
+            assert outcome["state"] == "rolled_back", cut
+            assert world.playlists["target"]["track_uris"] == baseline, cut
 
 
 @pytest.mark.parametrize("other", ["aaa-other", "zzz-other"])

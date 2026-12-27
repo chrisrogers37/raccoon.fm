@@ -536,7 +536,7 @@ commit. Covered:
 | Raid: link a staging playlist, watch Bob's Finds, raid, keep two, dismiss one | the private `[Raids]` playlist, the staged and remaining tracks, a target with the kept ones, and a second raid, for as many as the source has, that takes exactly the tracks not yet seen |
 | A scheduled shuffle (hourly cron with its next slot due during the test) | the worker’s in-memory scheduler enqueues a durable routine operation and the worker reorders the playlist (up to two minutes); the test then deletes the schedule through the app |
 | A scheduled shuffle run while Spotify rate-limits its first write | the client waits out `Retry-After`, the playlist is reordered, and the run succeeds |
-| A scheduled shuffle whose second write batch Spotify refuses for quota | the run fails as `failed_rolled_back` and the playlist is exactly as it was, not cut to the first 100 tracks |
+| A scheduled shuffle whose second write batch Spotify refuses for quota | the run fails as `failed_rolled_back` and the playlist is exactly as it was, not cut to the last 100 tracks |
 
 **Every test starts from the seed.** Before and after each one, failed or
 not, the fixture empties the app's tables (all but `alembic_version`, so a raid

@@ -516,14 +516,15 @@ def test_a_batch_answered_503_is_unverified_and_never_replayed(
         api.update_playlist_tracks(playlist.id, reversed_uris)
     assert (raised.value.completed_batches, raised.value.total_batches) == (completed_batches, 3)
     assert isinstance(raised.value.cause, SpotifyWriteUnverifiedError)
-    assert raised.value.completed_uris == reversed_uris[:completed_batches * 100]
-    assert raised.value.remaining_uris == reversed_uris[completed_batches * 100:]
-    assert playlist.uris == (reversed_uris[:100] if completed_batches else original_uris)
+    unsent = len(reversed_uris) - completed_batches * 100
+    assert raised.value.completed_uris == reversed_uris[unsent:]
+    assert raised.value.remaining_uris == reversed_uris[:unsent]
+    assert playlist.uris == (reversed_uris[-100:] if completed_batches else original_uris)
     assert backoffs == [] and fired(server) == [1]
 
 
 def test_a_batch_refused_for_quota_is_a_partial_write(server, api, store, backoffs):
-    """What a job's rollback restores: the first 100 written, the rest not."""
+    """What a job's rollback restores: the last 100 written, the rest not."""
     playlist = store.playlists[pid("alice-long-haul")]
     reversed_uris = list(reversed(playlist.uris))
     arm(server, operation="POST /playlists/{playlist_id}/items", kind="quota", playlist_id=playlist.id)
@@ -531,7 +532,7 @@ def test_a_batch_refused_for_quota_is_a_partial_write(server, api, store, backof
         api.update_playlist_tracks(playlist.id, reversed_uris)
     assert (raised.value.completed_batches, raised.value.total_batches) == (1, 3)
     assert isinstance(raised.value.cause, SpotifyQuotaExceededError)
-    assert playlist.uris == reversed_uris[:100]
+    assert playlist.uris == reversed_uris[-100:]
     assert backoffs == []
 
 

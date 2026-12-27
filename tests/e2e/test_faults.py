@@ -117,7 +117,7 @@ def test_a_scheduled_shuffle_rides_out_a_rate_limit(alice, fake):
 
 
 def test_a_scheduled_shuffle_refused_partway_is_rolled_back(alice, fake):
-    """Spotify takes the first 100 tracks, then refuses the next batch for
+    """Spotify takes the last 100 tracks, then refuses the next batch for
     quota. The job must put the playlist back as it was, not leave it at 100."""
     before = fake.uris(LONG_HAUL)
     schedule_id = _daily_shuffle(alice)
@@ -150,11 +150,11 @@ def test_a_late_write_requires_review_without_guessing_a_restore(alice, fake):
     assert effect["status"] == "unknown"
     assert effect["affected_count"] is None
     assert "current_track_uris" not in effect
-    expected_prefix = effect["desired_track_uris"][:100]
+    expected_end = effect["desired_track_uris"][-100:]
     deadline = time.monotonic() + 15
-    while fake.uris(LONG_HAUL) != expected_prefix and time.monotonic() < deadline:
+    while fake.uris(LONG_HAUL) != expected_end and time.monotonic() < deadline:
         time.sleep(.05)
-    assert fake.uris(LONG_HAUL) == expected_prefix
+    assert fake.uris(LONG_HAUL) == expected_end
     assert fake.uris(LONG_HAUL) != before
     assert _last_run(alice, schedule_id)["status"] == "failed"
     HarnessConfig.assert_safe()

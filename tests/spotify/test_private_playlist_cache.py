@@ -88,7 +88,8 @@ class PrivatePlaylistFixture:
                 self.name = payload["name"]
             body = {"snapshot_id": "changed"}
         elif method == "POST":
-            self.uris.extend(kwargs["json"]["uris"])
+            position = kwargs["json"].get("position", len(self.uris))
+            self.uris[position:position] = kwargs["json"]["uris"]
             body = {"snapshot_id": "changed"}
         elif method == "DELETE":
             removed = {item["uri"] for item in kwargs["json"]["items"]}

@@ -11,7 +11,7 @@ import json
 from copy import deepcopy
 
 from raccoon.services.occurrence_moves import plan_ranges
-from raccoon.spotify.api import MAX_PLAYLIST_TRACKS, TOO_MANY_TRACKS
+from raccoon.spotify.api import MAX_PLAYLIST_TRACKS, TOO_MANY_TRACKS, replacement_requests
 
 BATCH_SIZE = 100
 DETAIL_FIELDS = frozenset(("name", "public", "description"))
@@ -158,8 +158,8 @@ def plan(kind, resource, before, *, uris=(), position=None, details=None, source
     if kind == "replace":
         if current["track_uris"] == values:
             return current, batches
-        for start in range(0, max(1, len(values)), BATCH_SIZE):
-            append("PUT" if start == 0 else "POST", path, {"uris": values[start:start + BATCH_SIZE]})
+        for request in replacement_requests(resource, values):
+            append(*request)
     elif kind in ("add", "remove"):
         if kind == "add" and position is not None and (
             type(position) is not int or not 0 <= position <= len(current["track_uris"])

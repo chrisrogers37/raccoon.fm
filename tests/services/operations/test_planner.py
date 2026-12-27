@@ -48,9 +48,21 @@ def test_each_batch_records_its_body_and_the_hashes_of_the_states_around_it():
     desired = [uri(index) for index in range(250)]
     _, batches = plan("replace", "target", {"track_uris": [uri(999)], "metadata": METADATA}, uris=desired)
     assert [(item["method"], item["body"], item["before_hash"], item["after_hash"]) for item in batches] == [
-        ("PUT", {"uris": desired[:100]}, digest([uri(999)]), digest(desired[:100])),
-        ("POST", {"uris": desired[100:200]}, digest(desired[:100]), digest(desired[:200])),
-        ("POST", {"uris": desired[200:]}, digest(desired[:200]), digest(desired)),
+        ("PUT", {"uris": desired[150:]}, digest([uri(999)]), digest(desired[150:])),
+        ("POST", {"uris": desired[50:150], "position": 0}, digest(desired[150:]), digest(desired[50:])),
+        ("POST", {"uris": desired[:50], "position": 0}, digest(desired[50:]), digest(desired)),
+    ]
+
+
+@pytest.mark.parametrize("repeated", [False, True])
+@pytest.mark.parametrize("size,requests", [(0, 1), (1, 1), (100, 1), (101, 2), (200, 2), (201, 3), (555, 6)])
+def test_a_replacement_is_written_from_the_end(size, requests, repeated):
+    desired = [uri(index % 7 if repeated else index) for index in range(size)]
+    baseline = {"track_uris": [uri(999)], "metadata": METADATA}
+    _, batches = plan("replace", "target", baseline, uris=desired)
+    # After each request the playlist has its last rows: up to 100 for each request sent.
+    assert [state["track_uris"] for state in replay(baseline, batches)] == [
+        desired[max(0, size - 100 * sent):] for sent in range(1, requests + 1)
     ]
 
 

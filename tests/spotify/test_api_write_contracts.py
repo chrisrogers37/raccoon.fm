@@ -18,6 +18,7 @@ import pytest
 import requests
 from sqlalchemy.exc import OperationalError
 
+from raccoon.services.operations.planner import plan
 from raccoon.spotify.api import SpotifyAPI
 from raccoon.spotify.auth import SpotifyAuthManager, TokenInfo
 from raccoon.spotify.cache import SpotifyCache
@@ -85,9 +86,11 @@ class TestUpdatePlaylistTracksSuccess:
 
             api = SpotifyAPI(token_info, auth_manager)
             assert api.update_playlist_tracks("p1", uris) is True
-            assert mock_http.put.call_count == 1
-            # Two POSTs for the remaining 150 tracks.
-            assert mock_http.post.call_count == 2
+            # The journal freezes a replacement as these same requests.
+            _, frozen = plan("replace", "p1", {"track_uris": [], "metadata": {}}, uris=uris)
+            assert [(name.upper(), *args, kwargs["json"]) for name, args, kwargs in mock_http.mock_calls] == [
+                (item["method"], item["path"], item["body"]) for item in frozen
+            ]
 
 
 class TestUpdatePlaylistTracksPutFailure:
@@ -136,8 +139,8 @@ class TestUpdatePlaylistTracksPostFailure:
             exc = exc_info.value
             assert exc.completed_batches == 1
             assert exc.total_batches == 3
-            assert exc.completed_uris == uris[:100]
-            assert exc.remaining_uris == uris[100:]
+            assert exc.completed_uris == uris[150:]
+            assert exc.remaining_uris == uris[:150]
 
     def test_last_post_failure_raises_partial_batch(
         self, token_info, auth_manager
@@ -159,8 +162,8 @@ class TestUpdatePlaylistTracksPostFailure:
             exc = exc_info.value
             assert exc.completed_batches == 2
             assert exc.total_batches == 3
-            assert exc.completed_uris == uris[:200]
-            assert exc.remaining_uris == uris[200:]
+            assert exc.completed_uris == uris[50:]
+            assert exc.remaining_uris == uris[:50]
 
 
 class TestUpdatePlaylistTracksCacheInvalidationOnFailure:
@@ -354,8 +357,12 @@ class TestBatchDispatchBusy:
             partial = raised.value
             assert partial.cause is failure
             assert partial.completed_batches == refused_batch and partial.total_batches == 3
-            prefix = refused_batch * 100
-            assert partial.completed_uris == uris[:prefix] and partial.remaining_uris == uris[prefix:]
+            confirmed = refused_batch * 100
+            if method == "update_playlist_tracks":  # A replacement is written from the end.
+                unsent = len(uris) - confirmed
+                assert partial.completed_uris == uris[unsent:] and partial.remaining_uris == uris[:unsent]
+            else:
+                assert partial.completed_uris == uris[:confirmed] and partial.remaining_uris == uris[confirmed:]
             cache.invalidate_playlist.assert_called_once_with("p1")
 
     @pytest.mark.parametrize("method, http_method", [
