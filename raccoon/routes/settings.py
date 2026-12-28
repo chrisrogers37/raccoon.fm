@@ -111,7 +111,6 @@ def _settings_body():
     bool_fields = [
         "notifications_enabled",
         "auto_snapshot_enabled",
-        "dashboard_show_recent_activity",
     ]
     truthy_strings = ("true", "on", "1", "yes")
     for field in bool_fields:

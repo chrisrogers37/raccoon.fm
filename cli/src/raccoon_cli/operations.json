@@ -5732,9 +5732,6 @@
         "auto_snapshot_enabled": {
           "type": "boolean"
         },
-        "dashboard_show_recent_activity": {
-          "type": "boolean"
-        },
         "default_algorithm": {
           "anyOf": [
             {

@@ -163,7 +163,6 @@ function assertContext(value: unknown): asserts value is SettingsContext {
     !["light", "dark", "system"].includes(String(s.theme)) ||
     typeof s.notifications_enabled !== "boolean" ||
     typeof s.auto_snapshot_enabled !== "boolean" ||
-    typeof s.dashboard_show_recent_activity !== "boolean" ||
     !Number.isSafeInteger(s.max_snapshots_per_playlist) ||
     Number(s.max_snapshots_per_playlist) < 1 ||
     Number(s.max_snapshots_per_playlist) > maxSnapshotLimit ||

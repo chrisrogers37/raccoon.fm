@@ -74,7 +74,8 @@
           "$ref": "#/definitions/SnapshotLimit"
         },
         "dashboard_show_recent_activity": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "Unused. The server still sends it for pages loaded before an update."
         },
         "extra": {
           "$ref": "#/definitions/JsonRecord"
@@ -108,7 +109,6 @@
         "notifications_enabled",
         "auto_snapshot_enabled",
         "max_snapshots_per_playlist",
-        "dashboard_show_recent_activity",
         "extra",
         "created_at",
         "updated_at"

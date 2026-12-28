@@ -28,14 +28,12 @@ class TestUserSettingsUpdateRequestValid:
             notifications_enabled=True,
             auto_snapshot_enabled=True,
             max_snapshots_per_playlist=10,
-            dashboard_show_recent_activity=False,
         )
         assert req.default_algorithm == "BasicShuffle"
         assert req.theme == "dark"
         assert req.notifications_enabled is True
         assert req.auto_snapshot_enabled is True
         assert req.max_snapshots_per_playlist == 10
-        assert req.dashboard_show_recent_activity is False
 
     def test_partial_update_algorithm_only(self):
         """Should accept partial update with just algorithm."""
@@ -69,7 +67,6 @@ class TestUserSettingsUpdateRequestValid:
         assert req.notifications_enabled is None
         assert req.auto_snapshot_enabled is None
         assert req.max_snapshots_per_playlist is None
-        assert req.dashboard_show_recent_activity is None
 
     def test_all_valid_algorithms(self):
         """Should accept every registered algorithm name."""

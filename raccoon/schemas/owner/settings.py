@@ -48,7 +48,6 @@ class SettingsPatch(PublicModel):
     )
     auto_snapshot_enabled: bool = None
     max_snapshots_per_playlist: SnapshotLimit = None
-    dashboard_show_recent_activity: bool = None
 
     @field_validator("default_algorithm")
     @classmethod
@@ -72,7 +71,6 @@ class SettingsView(PublicModel):
     algorithm_options: list[Algorithm]
     auto_snapshot_enabled: bool
     max_snapshots_per_playlist: SnapshotLimit
-    dashboard_show_recent_activity: bool
 
 
 class EmailGet(PublicModel):

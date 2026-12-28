@@ -158,7 +158,6 @@ class UserSettingsService:
             "notifications_enabled",
             "auto_snapshot_enabled",
             "max_snapshots_per_playlist",
-            "dashboard_show_recent_activity",
             "extra",
         }
 

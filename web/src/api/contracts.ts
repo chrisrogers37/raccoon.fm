@@ -183,7 +183,8 @@ export interface UserSettings {
   notifications_enabled: boolean;
   auto_snapshot_enabled: boolean;
   max_snapshots_per_playlist: SnapshotLimit;
-  dashboard_show_recent_activity: boolean;
+  /** Unused. The server still sends it for pages loaded before an update. */
+  dashboard_show_recent_activity?: boolean;
   extra: JsonRecord;
   created_at: Timestamp | null;
   updated_at: Timestamp | null;
@@ -205,7 +206,6 @@ export interface SettingsUpdateRequest {
   notifications_enabled?: boolean;
   auto_snapshot_enabled?: boolean;
   max_snapshots_per_playlist?: SnapshotLimit;
-  dashboard_show_recent_activity?: boolean;
   extra?: JsonRecord;
 }
 
