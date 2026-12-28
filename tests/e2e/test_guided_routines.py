@@ -98,9 +98,7 @@ def _save_setup(page):
     with page.expect_response(APP + path) as response:
         page.get_by_role("button", name="Save playlist settings", exact=True).click()
     assert response.value.status == 200, response.value.text()
-    expect(page.locator("#main-content").get_by_text(
-        "Playlist settings saved. These settings apply to existing routines on their next run.", exact=True
-    )).to_be_visible()
+    expect(page.locator("#main-content").get_by_text("Playlist settings saved.", exact=True)).to_be_visible()
     return response.value.json()
 
 

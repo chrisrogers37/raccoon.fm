@@ -808,8 +808,8 @@ test("each change says before it is saved what it does to linked routines", asyn
   await expect(own).toBeVisible();
   await panel(page).getByRole("checkbox", { name: "Add collected tracks automatically" }).click();
   await expect(panel(page).getByText(
-    "If you switch it on: 3 linked routines use this too. They go on by themselves, unless something else was changed " +
-      "while adding was off.", { exact: true })).toBeVisible();
+    "If you switch it on: 3 linked routines use this too. They go on by themselves if nothing else was changed. " +
+      "Otherwise they may also need “Let them go on” in Routines.", { exact: true })).toBeVisible();
   await close(page);
   await open(page, "Archive");
   await panel(page).getByRole("button", { name: "Archive setup", exact: true }).click();

@@ -9,9 +9,11 @@ from raccoon.services.raid_sync_service import RaidSyncService
 from raccoon.services.routine_graph_runtime import advance_graphs
 from raccoon.services.scheduled_admission import admit_scheduled, build_cadence
 from tests.paths import api_path
-from tests.playlist_setup_fixtures import TARGET, add_link, add_pair, add_source
+from tests.playlist_setup_fixtures import TARGET, SetupSpotify, add_link, add_pair, add_source
 from tests.routes.test_linked_routine_deletion import RUNNING
 from tests.routes.test_linked_routine_deletion import page as page  # noqa: F401
+from tests.routes.test_owner_assets import _get, _ref, _review
+from tests.routes.test_playlist_setup_routes import put_settings, reviewed_body
 from tests.services.operations.test_routine_graph_runtime import done
 from tests.services.test_routine_graph_activation import saved
 from tests.services.test_routine_graph_closing import next_run, upcoming
@@ -58,12 +60,25 @@ def watch(page):  # noqa: F811
     db.session.expire_all()
 
 
+def set_up(page, *changes, says="They go on with the change."):  # noqa: F811
+    """Review and save changes on the playlist setup page, whose review says what the linked routines do."""
+    api = SetupSpotify(owner="owner-a")
+    reviewed, body = reviewed_body(page.client, api, list(changes))
+    assert says is None or f"3 linked routines use this too. {says}" in reviewed["notes"]
+    reply = put_settings(page.client, api, body)
+    db.session.expire_all()
+    return reply
+
+
 CHANGES = {
     "watch": lambda page: watch(page),
     "unwatch one of two": lambda page: unwatch(page, "src2"),
     "tracks from a source": lambda page: put(page, "raid-source-count", source_id=source("src1").id, raid_count=9),
     "tracks added per run": lambda page: put(page, "raid-link", drip_count=7),
     "unpair the archive": lambda page: remove(page, "pair"),
+    "several on the setup page": lambda page: set_up(
+        page, {"op": "remove_source", "source_id": source("src2").id}, {"op": "set_drip", "drip_count": 7},
+        {"op": "replace_archive", "playlist_id": "arc2"}),
 }
 
 
@@ -75,6 +90,156 @@ def test_linked_routines_go_on_with_a_change(chain, change):
     assert next_run() == chain.ids and RoutineGraphRun.query.count() == before + 1
     # Nothing about the links themselves changed, and nothing asks for a repair.
     assert all(row["graph"]["reason"] is None for row in chain.rows().values())
+
+
+def test_a_source_added_on_the_setup_page_is_collected_in_the_next_run(chain):
+    assert set_up(chain, {"op": "add_playlist_source", "playlist_id": "ext2"}).status_code == 200
+    assert next_run() == chain.ids
+    collected = JobExecution.query.filter_by(schedule_id=chain.ids[0]).one().payload["command"]["config"]["sources"]
+    assert [one["source_playlist_id"] for one in collected] == ["src1", "src2", "ext2"]
+
+
+ON_AGAIN = ("They go on by themselves if nothing else was changed. Otherwise they may also need “Let them go on” in "
+            "Routines.")
+
+
+def test_adding_switched_off_and_on_again_on_the_setup_page_stops_and_starts_linked_routines(chain):
+    assert set_up(chain, {"op": "set_drip", "drip_enabled": False},
+                  says="They stop, and go on by themselves when adding is on again.").status_code == 200
+    assert next_run() != chain.ids
+    assert set_up(chain, {"op": "set_drip", "drip_enabled": True}, says=ON_AGAIN).status_code == 200
+    assert next_run() == chain.ids
+
+
+OFF, ON = ({"op": "set_drip", "drip_enabled": enabled} for enabled in (False, True))
+
+
+def tracks(count, switch=None):
+    return {"op": "set_drip", "drip_count": count, **(switch or {})}
+
+
+@pytest.mark.parametrize("saves,press", [
+    ([tracks(7, OFF), tracks(3, ON)], False),
+    ([OFF, tracks(7), tracks(3), ON], False),
+    ([tracks(7, OFF), ON], True),
+    ([OFF, {"op": "unpair_archive"}, {"op": "pair_archive", "playlist_id": "arc1"}, ON], True),
+], ids=["put back in one save", "put back while adding is off", "another number", "the same archive as a new pair"])
+def test_adding_on_again_starts_linked_routines_unless_a_setting_differs(chain, saves, press):
+    # The higher ID keeps SQLite from giving the archive's own out again. PostgreSQL never does.
+    add_pair(chain.workspace, target="another")
+    for change in saves[:-1]:
+        assert set_up(chain, change, says=None).status_code == 200
+        assert isinstance(next_run(), str)  # why nothing starts
+    assert set_up(chain, saves[-1], says=None).status_code == 200
+    if press:
+        assert next_run() == "member_modified"
+        assert chain.repair(chain.rows()[chain.ids[0]]).status_code == 200
+    assert next_run() == chain.ids
+
+
+ADD_A_SOURCE = {"op": "add_playlist_source", "playlist_id": "ext2"}
+UNLINK = {"op": "unlink_collection"}
+LINK_ANOTHER = {"op": "link_collection", "playlist_id": "col2"}
+ALL = ("raid", "drip", "shuffle")
+
+
+def fewer(name="src1"):
+    return {"op": "set_source_count", "source_id": source(name).id, "raid_count": 2}
+
+
+def no_source():
+    return [{"op": "remove_source", "source_id": source(name).id} for name in ("src1", "src2")]
+
+
+def edit(page):  # noqa: F811
+    page.row(1).target_playlist_name = "Renamed"
+    db.session.commit()
+
+
+def for_an_agent(page, change):  # noqa: F811
+    """The same change as an agent sends it, with references in place of IDs."""
+    change = dict(change)
+    if "source_id" in change:
+        ids = [row.id for row in UpstreamSource.query.order_by(UpstreamSource.id)]
+        change["source_ref"] = _get(page.send)["sources"][ids.index(change.pop("source_id"))]["source_ref"]
+    if "raid_count" in change:
+        change["count"] = change.pop("raid_count")
+    if change["op"] == "add_playlist_source":
+        change["url"] = f"https://open.spotify.com/playlist/{change.pop('playlist_id')}"
+    elif "playlist_id" in change:
+        change["asset_ref"] = _ref(page.send, {"col2": "Collection Two"}[change.pop("playlist_id")])
+    return change
+
+
+def both_reviews(page, changes):  # noqa: F811
+    """What the setup page and an agent's preview say about the same changes, and the page's save."""
+    agent = _review(page.send, _get(page.send), *(for_an_agent(page, change) for change in changes))
+    api = SetupSpotify(owner="owner-a")
+    reviewed, body = reviewed_body(page.client, api, changes)
+    return reviewed, agent, lambda: put_settings(page.client, api, body)
+
+
+# The routines, what happened before, and the changes after which they don't simply go on.
+NOT_SIMPLY_ON = {
+    "adding off": (("drip", "shuffle"), [], lambda: [OFF]),
+    "adding off and a new source": (ALL, [], lambda: [OFF, ADD_A_SOURCE]),
+    "no source left, one routine is combined": (("raid_and_shuffle", "shuffle"), [], no_source),
+    "no source left and adding off": (ALL, [], lambda: [*no_source(), OFF]),
+    "the collection unlinked": (ALL, [], lambda: [UNLINK]),
+    "a collection linked again": (ALL, [lambda page: set_up(page, UNLINK, says=None)], lambda: [LINK_ANOTHER, ON]),
+    "a new source while adding is off": (
+        ("drip", "shuffle"), [lambda page: set_up(page, OFF, says=None)], lambda: [ADD_A_SOURCE]),
+    "adding on after another change": (
+        ALL, [lambda page: set_up(page, OFF, says=None), lambda page: set_up(page, fewer(), says=None)], lambda: [ON]),
+    "one edited by hand": (ALL, [edit], lambda: [
+        fewer(), {"op": "unpair_archive"}, {"op": "set_drip", "drip_count": 9}]),
+}
+
+
+@pytest.mark.parametrize("case", NOT_SIMPLY_ON)
+def test_only_the_sentence_speaks_for_linked_routines_that_do_not_simply_go_on(chain, case):
+    kinds, before, changes = NOT_SIMPLY_ON[case]
+    if kinds != ALL:
+        chain.build(kinds)
+    for step in before:
+        step(chain)
+    page_says, agent_says, save = both_reviews(chain, changes())
+    said, = (note for note in page_says["notes"] if "linked routines use this too" in note)
+    assert page_says["notes"] == [said] and page_says["unaffected_routines"] == []
+    assert {row["id"]: row["effects"] for row in page_says["affected_routines"]} == dict.fromkeys(
+        chain.ids, ["is linked, see the note about linked routines"])
+    assert said in agent_says["consequences"] and set(agent_says["consequences"]) - {said} <= {
+        "Unused source links are removed from collecting routines. Existing playlist tracks remain."}
+    assert [[effect["type"] for effect in row["effects"]] for row in agent_says["affected_routines"]] == [
+        ["linked_see_consequences"]] * len(chain.ids)
+    assert agent_says["stranded_routines"] == []
+    assert save().status_code == 200
+    assert isinstance(next_run(), str)  # why nothing starts
+
+
+def test_other_routines_beside_linked_ones_that_stop_keep_their_own_lines(chain):
+    adds, collects = saved(chain.workspace, TARGET, "drip"), saved(chain.workspace, TARGET, "raid_and_shuffle")
+    page_says, agent_says, _ = both_reviews(chain, [*no_source(), UNLINK])
+    assert [note.split(" stay")[0].split(" skip")[0] for note in page_says["notes"][:2]] == [
+        f"Collect and shuffle (#{collects.id})", f"Saved runs of Add collected tracks (#{adds.id})"]
+    assert agent_says["consequences"][:2] == [
+        "Other routines without sources retain their timers, and their other steps can still run.",
+        "Other saved runs skip adding tracks until a collection is linked."]
+    assert len(agent_says["stranded_routines"]) == 1
+
+
+def test_a_change_without_effect_says_nothing_about_routines_that_have_stopped(chain):
+    edit(chain)
+    page_says, agent_says, _ = both_reviews(chain, [{**fewer(), "raid_count": 5}])
+    assert page_says["notes"] == ["No existing routines are affected. This does not schedule anything."]
+    assert agent_says["affected_routines"] == []
+
+
+def test_the_older_lines_stay_when_linked_routines_simply_go_on(chain):
+    page_says, agent_says, _ = both_reviews(chain, [fewer()])
+    assert [row["effects"] for row in page_says["affected_routines"]] == [["will collect 2 per run from src1"]]
+    assert [[effect["type"] for effect in row["effects"]] for row in agent_says["affected_routines"]] == [
+        ["collect_source_limit_changed"]]
 
 
 def test_a_routine_changed_by_hand_before_is_not_approved_along_with_the_change(chain):
@@ -160,7 +325,7 @@ def test_a_paused_routine_is_kept_approved_too(chain):
 
 USE = "3 linked routines use this too. "
 GO_ON, STOPPED = USE + "They go on with the change.", (
-    USE + "They have stopped already, and this change doesn’t start them again.")
+    USE + "They have stopped already. After this change they may still need “Let them go on” in Routines.")
 
 
 def notes(page):  # noqa: F811
@@ -179,10 +344,11 @@ def test_each_kind_of_change_says_what_it_does_to_linked_routines(chain):
                       "“Let them go on” in Routines.",
     }
     adding(chain, False)
-    also = USE + "They are stopped while adding is off. After this change they also need “Let them go on” in Routines."
+    also = USE + (
+        "They are stopped while adding is off. After this change they may also need “Let them go on” in Routines.")
     assert notes(chain) == {
         "settings": also, "unwatch": also, "count": also, "off": also, "stop": STOPPED,
-        "on": USE + "They go on by themselves, unless something else was changed while adding was off.",
+        "on": USE + ON_AGAIN,
     }
     adding(chain, True)
     chain.row(2).target_playlist_name = "Renamed"

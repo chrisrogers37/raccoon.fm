@@ -76,13 +76,17 @@ _RUNNING = {
     ON: _GO_ON,
     STOP: _stop(_ADDING),
 }
-_STOPPED = "They have stopped already, and this change doesn’t start them again."
+_SIMPLY_ON = {_GO_ON, _RUNNING[COUNT]}
+# A change can put a setting back as the approvals have it, and then they need nothing more. A playlist that is taken
+# out and put in again is a new row, which no approval names.
+_STOPPED = "They have stopped already. After this change they may still need “Let them go on” in Routines."
 _ADDING_OFF = {
-    ON: "They go on by themselves, unless something else was changed while adding was off.",
+    ON: ("They go on by themselves if nothing else was changed. Otherwise they may also need “Let them go on” in "
+         "Routines."),
     STOP: _STOPPED,
 }
 _ADDING_OFF_CHANGED = (
-    "They are stopped while adding is off. After this change they also need “Let them go on” in Routines.")
+    "They are stopped while adding is off. After this change they may also need “Let them go on” in Routines.")
 
 
 def _sentences(storage, graph, adding, no_source):
@@ -104,8 +108,22 @@ def _sentences(storage, graph, adding, no_source):
         does = {kind: _ADDING_OFF.get(kind, _ADDING_OFF_CHANGED) for kind in KINDS}
     else:
         does = dict.fromkeys(KINDS, _STOPPED)
-    count = len(graph.plan["nodes"])
-    return {kind: f"{count} linked routines use this too. {does[kind]}" for kind in KINDS}
+    return does
+
+
+def _changes(storage, workspace_id, target_id, no_source):
+    """``(graph, {kind: sentence})`` for the linked routines on this playlist, unless they only shuffle."""
+    graphs = [graph for graph in linked_on(storage, workspace_id, target_id)
+              if any(step["action"] != "shuffle" for node in graph.plan["nodes"] for step in node["steps"])]
+    if not graphs:
+        return []
+    adding = storage.scalar(select(RaidPlaylistLink.drip_enabled).where(
+        RaidPlaylistLink.workspace_id == workspace_id, RaidPlaylistLink.target_playlist_id == target_id))
+    return [(graph, _sentences(storage, graph, adding, no_source)) for graph in graphs]
+
+
+def _note(found, kind):
+    return " ".join(f"{len(graph.plan['nodes'])} linked routines use this too. {does[kind]}" for graph, does in found)
 
 
 def linked_notes(storage, workspace_id, target_id, *, no_source=False):
@@ -113,11 +131,17 @@ def linked_notes(storage, workspace_id, target_id, *, no_source=False):
 
     ``no_source`` is a change that takes the last source as well.
     """
-    graphs = [graph for graph in linked_on(storage, workspace_id, target_id)
-              if any(step["action"] != "shuffle" for node in graph.plan["nodes"] for step in node["steps"])]
-    if not graphs:
-        return None
-    adding = storage.scalar(select(RaidPlaylistLink.drip_enabled).where(
-        RaidPlaylistLink.workspace_id == workspace_id, RaidPlaylistLink.target_playlist_id == target_id))
-    found = [_sentences(storage, graph, adding, no_source) for graph in graphs]
-    return {kind: " ".join(one[kind] for one in found) for kind in KINDS}
+    found = _changes(storage, workspace_id, target_id, no_source)
+    return {kind: _note(found, kind) for kind in KINDS} if found else None
+
+
+def linked_change(storage, workspace_id, target_id, kind, *, no_source=False):
+    """``(note, IDs)``: what one kind of change does in words, and the linked routines that don't simply go on after it.
+
+    Only the note may speak for those: a line about their runs would be false. ``kind`` is None for a change that no
+    approval covers. It has no note, and the IDs are those that have stopped already.
+    """
+    found = _changes(storage, workspace_id, target_id, no_source)
+    stopped = [graph.id for graph, does in found if does[kind or SETTINGS] not in _SIMPLY_ON]
+    ids = storage.scalars(select(RoutineGraphMember.schedule_id).where(RoutineGraphMember.graph_id.in_(stopped)))
+    return _note(found, kind) if kind and found else None, frozenset(ids)

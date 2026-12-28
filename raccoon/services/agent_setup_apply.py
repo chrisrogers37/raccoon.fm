@@ -35,6 +35,7 @@ from raccoon.services.routine_policy import (
     check_routine_write,
 )
 from raccoon.services.schedule_utils import DEFINITION_COLUMNS, serialize_timing
+from raccoon.services.scheduler_service import LinkedRunUnderWay
 from raccoon.services.track_lock_service import TrackLockService
 from raccoon.services.workshop_commit_service import WorkshopCommitService
 
@@ -108,6 +109,8 @@ class _Observation:
     setup_review: setup._Review | None = None
     affected_ids: tuple[int, ...] = ()
     affected_routines: tuple[dict, ...] = ()
+    linked_note: str | None = None
+    stopped: frozenset[int] = frozenset()
     definition: dict | None = None
     graph_digest: str | None = None
     evidence: ReadEvidence | None = None
@@ -163,13 +166,17 @@ def _safe_timing(routine):
     return safe
 
 
-def _routine_impacts(review, changes):
+def _routine_impacts(review, changes, linked_note, stopped):
     adding_on = bool((review.work["collection"] or {}).get("drip_enabled"))
     ids, details = [], []
     for ordinal, routine in enumerate(review.before["routines"], 1):
         effects = {}
         for index, change in changes:
-            for effect in _effect_types(routine, change, adding_on=adding_on):
+            if routine["id"] in stopped:  # only the sentence speaks for it
+                types = ["linked_see_consequences"] if linked_note else []
+            else:
+                types = _effect_types(routine, change, adding_on=adding_on)
+            for effect in types:
                 effects.setdefault(effect, []).append(index + 1)
         if effects:
             if len(details) == MAX_PER_WORKSPACE:
@@ -183,6 +190,23 @@ def _routine_impacts(review, changes):
                 "effects": [{"type": effect, "change_indexes": indexes} for effect, indexes in effects.items()],
             })
     return tuple(ids), tuple(details)
+
+
+def still_true(observation, *steps):
+    """Whether a general line about saved runs, or about those with one of ``steps``, is still true of any routine.
+
+    It is false for linked routines that don't simply go on. Only the linked sentence speaks for those.
+    """
+    return not observation.stopped or any(
+        row["id"] not in observation.stopped and (not steps or set(steps) & set(setup._steps(row)))
+        for row in observation.setup_review.before["routines"])
+
+
+def for_other_runs(observation, line, *steps):
+    """Such a line in a list, about the other routines if some have stopped, or an empty list if it is true of none."""
+    if not still_true(observation, *steps):
+        return []
+    return [f"Other {line[0].lower()}{line[1:]}" if observation.stopped else line]
 
 
 def _date_notices(routine):
@@ -245,12 +269,13 @@ def _observe(api, workspace, owner, state, pins, plan):
     review = setup._Review(review_api, workspace, target_id, target_name, state).run(ordered)
     if review.errors:
         raise ToolError("setup_prerequisites")
-    ids, details = _routine_impacts(review, ordered)
+    linked_note, stopped = setup.linked_change(review)
+    ids, details = _routine_impacts(review, ordered, linked_note, stopped)
     if plan.get("watch") and not plan["auto_schedule"]:
         # Saved sources are read by every Collect run. A plain watch does not edit legacy routine IDs.
         for before, after in zip(review.before["routines"], review.work["routines"], strict=True):
             after["source_playlist_ids"] = before["source_playlist_ids"]
-    facts = [setup._revision_sections(review.work), list(zip(ids, details, strict=True))]
+    facts = [setup._revision_sections(review.work), list(zip(ids, details, strict=True)), linked_note]
     definition = None
     if plan.get("watch_timing"):
         from raccoon.services.routine_activation_service import DefinitionError, _normalize
@@ -270,6 +295,7 @@ def _observe(api, workspace, owner, state, pins, plan):
         facts.append(definition)
     return _Observation(
         fingerprint(facts), setup_review=review, affected_ids=ids, affected_routines=details, definition=definition,
+        linked_note=linked_note, stopped=stopped,
     )
 
 
@@ -331,8 +357,9 @@ def _safe_summary(playlist_ref, proposal, observation, *, create_another):
         "affected_routine_ordinals": [row["ordinal"] for row in observation.affected_routines],
         "affected_routines": list(observation.affected_routines),
         "consequences": [
-            "Confirmation saves playlist settings. Saved routines may use the new settings on future runs.",
-            "Existing routine graphs on this playlist may require review after a setup change.",
+            " ".join(["Confirmation saves playlist settings.", *for_other_runs(
+                observation, "Saved routines may use the new settings on future runs.")]),
+            *([observation.linked_note] if observation.linked_note else []),
         ],
     })
     return public
@@ -411,6 +438,8 @@ def _stage_setup(state, observation):
     review = observation.setup_review
     try:
         setup._apply(state, review)
+    except LinkedRunUnderWay as error:
+        raise ToolError("playlist_busy", retryable=True, next_action=str(error)) from None
     except RoutinePolicyError:
         raise ToolError("setup_prerequisites") from None
     ActivityLogService.log(

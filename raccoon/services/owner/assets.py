@@ -3,10 +3,7 @@
 import secrets
 
 from pydantic import ValidationError
-from sqlalchemy import select
 
-from raccoon.models.db import db
-from raccoon.models.routine_graph import RoutineGraphMember
 from raccoon.schemas.owner.assets import Archive, Collection, SetupGet, SetupSave, SetupView, Source, SourceWatch
 from raccoon.schemas.playlist_setup_requests import SetupImpactRequest, is_playlist_id
 from raccoon.services import agent_playlist_targets as targets
@@ -154,7 +151,7 @@ def _public(context, request, observation, resolved):
     stranded = [{
         "routine_ref": make_ref("routine", context.workspace_id, row["id"]),
         "enabled": bool(row["is_enabled"]), "other_steps": [step for step in setup._steps(row) if step != "raid"],
-    } for row in setup._stranded(review)]
+    } for row in setup._stranded(review, observation.stopped)]
     sources = {row["id"]: (index, row) for index, row in enumerate(review.before["sources"], 1)}
     legacy = setup._routine_only_sources(review.before)
     legacy_ordinals = {row["playlist_id"]: i for i, row in enumerate(legacy, len(sources) + 1)}
@@ -172,15 +169,19 @@ def _public(context, request, observation, resolved):
     ops = {change["op"] for change in changes}
     notes = []
     if stranded:
-        notes.append("Routines without sources retain their timers. Other steps in a combined routine can still run.")
+        notes += writer.for_other_runs(
+            observation, "Routines without sources retain their timers, and their other steps can still run.", "raid")
     if "unlink_collection" in ops:
-        notes.append("Saved runs skip adding tracks until a collection is linked.")
-    if "unpair_archive" in ops:
+        notes += writer.for_other_runs(
+            observation, "Saved runs skip adding tracks until a collection is linked.", "drip")
+    if "unpair_archive" in ops and writer.still_true(observation, "raid", "rotate"):
         notes.append("Rotation loses its archive. Collect no longer filters discoveries against that archive.")
     if ops & {"set_auto_archive", "pair_archive", "replace_archive"}:
         notes.append(setup.AUTO_ARCHIVE_NOTE)
     if ops & {"remove_source", "remove_routine_source"}:
         notes.append("Unused source links are removed from collecting routines. Existing playlist tracks remain.")
+    if observation.linked_note:
+        notes.append(observation.linked_note)
     return {
         "action": "setup.save", "playlist_ref": request.playlist_ref, "revision": request.expected_revision,
         "changes": changes, "before": _settings(review.before), "after": _settings(review.work),
@@ -235,13 +236,8 @@ def prepare(context, tool, args):
             request = request.model_copy(update={"changes": []})
             changes = []
     observation = writer._guarded(context, workspace, owner, binding, state, [], plan)
-    current = writer._check_local(context, plan, writer._pin_revision([]))
+    writer._check_local(context, plan, writer._pin_revision([]))
     review = observation.setup_review
-    if (current.schedules and setup._graph_setup_inputs(review.before) != setup._graph_setup_inputs(review.work)
-            and db.session.scalar(select(RoutineGraphMember.schedule_id).where(
-                RoutineGraphMember.schedule_id.in_([row.id for row in current.schedules]),
-            ).limit(1)) is not None):
-        raise ToolError("routine_graph_linked")
     public = _public(context, request, observation, changes)
     if watch:
         public.update(
@@ -256,7 +252,8 @@ def prepare(context, tool, args):
                 raise ToolError("setup_prerequisites") from None
             public.update(job_type=saved["job_type"], desired_enabled=True)
         elif watch.auto_schedule:
-            public["consequences"].append("Existing Collect routines keep their timing and enabled state.")
+            public["consequences"] += writer.for_other_runs(
+                observation, "Existing Collect routines keep their timing and enabled state.", "raid")
     if (observation.definition is None
             and setup._revision_sections(review.before) == setup._revision_sections(review.work)):
         return None, {**public, "status": "no_changes", "changes": [], "affected_routines": [], "consequences": []}

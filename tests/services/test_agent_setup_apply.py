@@ -26,6 +26,7 @@ from raccoon.spotify.dispatch_guard import check_spotify_under_lock
 from tests.playlist_setup_fixtures import SetupSpotify, add_link, add_routine, add_source
 from tests.routes.test_spotify_app import postgres_app as postgres_app
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
+from tests.services.test_routine_graph_activation import accept, graph_args, saved
 from tests.workspaces import saved_workspace
 
 TARGET = "target"
@@ -290,6 +291,24 @@ def test_source_collection_and_automatic_add_stage_together(agent):
     db.session.rollback()
     assert RaidPlaylistLink.query.count() == UpstreamSource.query.count() == ActivityLog.query.count() == 0
     assert agent.api.writes == []
+
+
+def test_only_the_sentence_speaks_for_linked_routines_that_stop(agent):
+    add_link(agent.ws, enabled=True)
+    rows = [saved(agent.ws, TARGET, "drip", params={"drip_count": 3}), saved(agent.ws, TARGET)]
+    accept(agent.ws, graph_args((1, [], [{"action": "add", "count": 3}]), (2, [1], None)),
+           {node: row.id for node, row in enumerate(rows, 1)})
+    db.session.commit()
+    args = {"playlist_ref": agent.resolve(TARGET), "changes": [{"op": "set_automatic_add", "enabled": False}]}
+    said = "2 linked routines use this too. They stop, and go on by themselves when adding is on again."
+    _, shown = preview(agent.context(), args)
+    assert shown["consequences"] == ["Confirmation saves playlist settings.", said]
+    assert [row["effects"] for row in shown["affected_routines"]] == [
+        [{"type": "linked_see_consequences", "change_indexes": [1]}]] * 2
+    saved(agent.ws, TARGET)
+    _, shown = preview(agent.context(), args)
+    assert shown["consequences"] == [
+        "Confirmation saves playlist settings. Other saved routines may use the new settings on future runs.", said]
 
 
 def test_setup_preview_shows_typed_effects_on_the_affected_saved_routines(agent):

@@ -76,7 +76,7 @@ export function createWorkshopSourcesFixtures(scenario: string) {
   const linkedChanges = (adding: boolean): RaidStatus["linked_routines"] => {
     const use = "3 linked routines use this too.",
       goOn = `${use} They go on with the change.`,
-      after = `${use} They are stopped while adding is off. After this change they also need “Let them go on” in Routines.`;
+      after = `${use} They are stopped while adding is off. After this change they may also need “Let them go on” in Routines.`;
     return adding
       ? {
         settings: goOn, unwatch: goOn, count: `${use} They keep their own number of tracks per run.`,
@@ -85,8 +85,8 @@ export function createWorkshopSourcesFixtures(scenario: string) {
       }
       : {
         settings: after, unwatch: after, count: after, off: after,
-        on: `${use} They go on by themselves, unless something else was changed while adding was off.`,
-        stop: `${use} They have stopped already, and this change doesn’t start them again.`,
+        on: `${use} They go on by themselves if nothing else was changed. Otherwise they may also need “Let them go on” in Routines.`,
+        stop: `${use} They have stopped already. After this change they may still need “Let them go on” in Routines.`,
       };
   };
   if (scenario === "workshop-sources-linked") link.drip_enabled = true;

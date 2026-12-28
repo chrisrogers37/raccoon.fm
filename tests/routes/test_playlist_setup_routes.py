@@ -1,5 +1,6 @@
 """Playlist setup routes: auth, envelopes, conflicts, creation outcomes and the page's return link."""
 
+from datetime import datetime, timezone
 from unittest.mock import patch
 
 import pytest
@@ -14,10 +15,12 @@ from raccoon.models.db import (
     UpstreamSource,
     db,
 )
+from raccoon.models.routine_graph import RoutineGraphRun
 from raccoon.routes import json_reply
 from raccoon.services import playlist_setup_service as setup
 from raccoon.services.playlist_lock import playlist_lock
-from raccoon.services.routine_graph_activation import validate_members
+from raccoon.services.routine_graph_activation import GraphError, validate_members
+from raccoon.services.routine_graph_closing import unchanged
 from raccoon.spotify.exceptions import (
     SpotifyAPIError,
     SpotifyAppRejected,
@@ -326,34 +329,38 @@ def test_review_then_save_applies_the_reviewed_changes_and_nothing_else(auth_cli
     assert_never_scheduled(scheduler_spies)
 
 
-def test_playlist_setup_rolls_back_source_addition_that_would_edit_a_graph_member(auth_client, api, workspace):
+LINKED = "2 linked routines use this too. "
+
+
+def test_playlist_setup_adds_a_source_without_editing_a_linked_routine(auth_client, api, workspace):
     anchor = saved(workspace, "arc1")
-    collector = saved(workspace, TARGET, "raid")
-    source = add_source(workspace, "ext1")
-    accept(workspace, graph_args((1, [], None), (2, [1], [{"action": "collect"}])),
-           {1: anchor.id, 2: collector.id})
+    collector, alone = saved(workspace, TARGET, "raid"), saved(workspace, TARGET, "raid")
+    add_source(workspace, "ext1")
+    graph = accept(workspace, graph_args((1, [], None), (2, [1], [{"action": "collect"}])),
+                   {1: anchor.id, 2: collector.id})
     db.session.commit()
     reviewed, body = reviewed_body(auth_client, api, [{"op": "add_playlist_source", "playlist_id": "ext2"}])
-    assert [row["id"] for row in reviewed["affected_routines"]] == [collector.id]
-
-    response = put_settings(auth_client, api, body)
-    assert response.status_code == 409
-    assert response.json["error_code"] == "routine_graph_member"
-    assert db.session.scalars(db.select(UpstreamSource.id)).all() == [source.id]
-    assert not collector.source_playlist_ids
-    assert ActivityLog.query.count() == 0
+    assert [row["id"] for row in reviewed["affected_routines"]] == [collector.id, alone.id]
+    assert f"{LINKED}They go on with the change." in reviewed["notes"]
+    assert put_settings(auth_client, api, body).status_code == 200
+    # Its own list is part of the routine, which only changes together with its links.
+    assert not collector.source_playlist_ids and alone.source_playlist_ids == ["ext2"]
+    assert set(validate_members(db.session, graph)) == {1, 2}
 
 
-@pytest.mark.parametrize("op,fields,blocked", [
-    ("set_drip", {"drip_count": 4}, True),
-    ("set_drip", {"drip_enabled": False}, True),
-    ("set_source_count", {"raid_count": 2}, True),
-    ("add_search_source", {"search_query": "more finds"}, True),
-    ("replace_archive", {"playlist_id": "arc2"}, True),
-    ("set_drip", {"drip_count": 3}, False),
-    ("set_auto_archive", {"value": False}, False),
+@pytest.mark.parametrize("op,fields,note", [
+    ("set_drip", {"drip_count": 4}, "They keep their own number of tracks per run."),
+    ("set_drip", {"drip_enabled": False}, "They stop, and go on by themselves when adding is on again."),
+    ("set_drip", {"drip_enabled": False, "drip_count": 4},
+     "They stop. To start them again, switch adding on for a linked collection and choose “Let them go on” in "
+     "Routines."),
+    ("set_source_count", {"raid_count": 2}, "They go on with the change."),
+    ("add_search_source", {"search_query": "more finds"}, "They go on with the change."),
+    ("replace_archive", {"playlist_id": "arc2"}, "They go on with the change."),
+    ("set_drip", {"drip_count": 3}, None),
+    ("set_auto_archive", {"value": False}, None),
 ])
-def test_playlist_setup_preserves_approved_graph_configuration(auth_client, api, workspace, op, fields, blocked):
+def test_playlist_setup_takes_linked_routines_along(auth_client, api, workspace, op, fields, note):
     add_link(workspace, enabled=True)
     add_pair(workspace)
     source = add_source(workspace, "ext1")
@@ -362,24 +369,78 @@ def test_playlist_setup_preserves_approved_graph_configuration(auth_client, api,
     graph = accept(workspace, graph_args((1, [], None), (2, [1], [{"action": "add", "count": 3}])),
                    {1: anchor.id, 2: child.id})
     db.session.commit()
-    initial = get_context(auth_client, api)["state_digest"]
     change = {"op": op, **fields}
     if op == "set_source_count":
         change["source_id"] = source.id
-    _, body = reviewed_body(auth_client, api, [change])
+    reviewed, body = reviewed_body(auth_client, api, [change])
+    assert [said for said in reviewed["notes"] if said.startswith(LINKED)] == ([LINKED + note] if note else [])
 
     response = put_settings(auth_client, api, body)
 
-    if blocked:
-        assert response.status_code == 409, response.json
-        assert response.json["error_code"] == "routine_graph_member"
-        assert get_context(auth_client, api)["state_digest"] == initial
-        assert ActivityLog.query.count() == 0
+    assert response.status_code == 200, response.json
+    if op == "set_auto_archive":
+        assert not PlaylistPair.query.one().auto_archive_on_remove
+    if fields.get("drip_enabled") is False:
+        with pytest.raises(GraphError):
+            validate_members(db.session, graph)
     else:
-        assert response.status_code == 200, response.json
-        if op == "set_auto_archive":
-            assert not PlaylistPair.query.one().auto_archive_on_remove
-    assert set(validate_members(db.session, graph)) == {1, 2}
+        assert set(validate_members(db.session, graph)) == {1, 2}
+
+
+@pytest.mark.parametrize("more,needs", [
+    ([], "add a source"),
+    ([{"op": "set_drip", "drip_enabled": False}], "add a source, switch adding on for a linked collection"),
+])
+def test_playlist_setup_says_what_linked_routines_need_without_a_source(auth_client, api, workspace, more, needs):
+    add_link(workspace, enabled=True)
+    source = add_source(workspace, "ext1")
+    collect, add = saved(workspace, TARGET, "raid"), saved(workspace, TARGET, "drip", params={"drip_count": 3})
+    graph = accept(workspace, graph_args((1, [], [{"action": "collect"}]), (2, [1], [{"action": "add", "count": 3}])),
+                   {1: collect.id, 2: add.id})
+    db.session.commit()
+    reviewed, body = reviewed_body(auth_client, api, [{"op": "remove_source", "source_id": source.id}, *more])
+    assert (f"{LINKED}They stop. To start them again, {needs} and choose “Let them go on” in Routines."
+            in reviewed["notes"])
+    assert put_settings(auth_client, api, body).status_code == 200
+    with pytest.raises(GraphError):
+        validate_members(db.session, graph)
+
+
+def test_playlist_setup_does_not_approve_a_linked_routine_somebody_edited(auth_client, api, workspace):
+    source = add_source(workspace, "ext1")
+    collect, shuffle = saved(workspace, TARGET, "raid"), saved(workspace, TARGET)
+    graph = accept(workspace, graph_args((1, [], [{"action": "collect"}]), (2, [1], None)),
+                   {1: collect.id, 2: shuffle.id})
+    shuffle.target_playlist_name = "Renamed"
+    db.session.commit()
+    reviewed, body = reviewed_body(
+        auth_client, api, [{"op": "set_source_count", "source_id": source.id, "raid_count": 2}])
+    assert (f"{LINKED}They have stopped already. After this change they may still need “Let them go on” in Routines."
+            in reviewed["notes"])
+    assert put_settings(auth_client, api, body).status_code == 200
+    # The other one took the change along. This one still needs the owner's look.
+    assert unchanged(db.session, graph) == {1}
+    with pytest.raises(GraphError, match="member_modified"):
+        validate_members(db.session, graph)
+
+
+def test_playlist_setup_does_not_stop_linked_routines_during_their_run(auth_client, api, workspace):
+    link = add_link(workspace, enabled=True)
+    anchor = saved(workspace, "mine1")
+    child = saved(workspace, TARGET, "drip", params={"drip_count": 3})
+    graph = accept(workspace, graph_args((1, [], None), (2, [1], [{"action": "add", "count": 3}])),
+                   {1: anchor.id, 2: child.id})
+    run = RoutineGraphRun(graph_id=graph.id, scheduled_for=datetime.now(timezone.utc), state="running")
+    db.session.add(run)
+    db.session.commit()
+    _, body = reviewed_body(auth_client, api, [{"op": "set_drip", "drip_enabled": False}])
+    refused = put_settings(auth_client, api, body)
+    assert (refused.status_code, refused.json["error_code"]) == (409, "linked_run_under_way")
+    db.session.expire_all()
+    assert link.drip_enabled and ActivityLog.query.count() == 0
+    run.state = "succeeded"
+    db.session.commit()
+    assert put_settings(auth_client, api, body).status_code == 200
 
 
 def test_a_stale_save_answers_configuration_changed_with_its_changed_sections(auth_client, api, workspace):
