@@ -325,14 +325,17 @@ const linkedAfterUnwatch = {
   unusable: "stay stopped, because one of them can't run the way it is set up now.",
   no_source: "stop, because one of them collects too and has no source left.",
 };
-export function unwatchMessage(source: UpstreamSource, routine: RaidStatus["last_source_routine"]) {
+export function unwatchMessage(
+  source: UpstreamSource, routine: RaidStatus["last_source_routine"], linked: RaidStatus["linked_routines"] = null,
+) {
   const name = source.source_name ?? source.search_query ?? source.source_playlist_id;
-  return `Unwatch ${name} (#${source.id}). ${
-    routine
-      ? `This is the last source. The routine “${labels[routine.job_type]}” (#${routine.id}) will be deleted with it. ${
-        routine.others ? `The routines linked with it ${linkedAfterUnwatch[routine.others]} ` : ""}Existing inbox tracks remain.`
-      : "Shared routines may change; existing inbox tracks remain."
-  }`;
+  const deleted = routine &&
+    `This is the last source. The routine “${labels[routine.job_type]}” (#${routine.id}) will be deleted with it.`;
+  // The linked routines go on without the deleted one, or without only this source.
+  const others = routine?.others ? `The routines linked with it ${linkedAfterUnwatch[routine.others]}` : linked?.unwatch;
+  if (!deleted && !others)
+    return `Unwatch ${name} (#${source.id}). Shared routines may change; existing inbox tracks remain.`;
+  return [`Unwatch ${name} (#${source.id}).`, deleted, others, "Existing inbox tracks remain."].filter(Boolean).join(" ");
 }
 
 export function pendingTrack(track: PendingTrack): WorkshopTrack & { ambiguousPrimary?: true } {

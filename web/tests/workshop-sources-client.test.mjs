@@ -72,7 +72,7 @@ test("raid status carries both count ranges and checks each count against them",
   }
 });
 test("raid status names the routine that goes with the last source, and does without the field", async () => {
-  let routine = { id: 4, job_type: "raid_and_shuffle" };
+  let routine = { id: 4, job_type: "raid_and_shuffle" }, linked;
   const client = createSourcesClient(
     createApiClient({
       transport: async () =>
@@ -80,13 +80,22 @@ test("raid status names the routine that goes with the last source, and does wit
           success: true,
           raid_status: {
             sources: [], raid_link: null, source_count: 0, max_sources: 10,
-            raid_count_range: [1, 100], drip_count_range: [1, 50], last_source_routine: routine,
+            raid_count_range: [1, 100], drip_count_range: [1, 50], last_source_routine: routine, linked_routines: linked,
           },
         }),
     }),
     "target",
   );
   assert.deepEqual((await client.status()).last_source_routine, { id: 4, job_type: "raid_and_shuffle" });
+  assert.equal((await client.status()).linked_routines, null);
+  const sentences = { settings: "a", unwatch: "b", count: "c", off: "d", on: "e", stop: "f" };
+  linked = sentences;
+  assert.deepEqual((await client.status()).linked_routines, sentences);
+  for (const malformed of [{}, { ...sentences, off: "" }, { ...sentences, stop: null }, "3 linked routines"]) {
+    linked = malformed;
+    await assert.rejects(client.status(), /status is incomplete/u);
+  }
+  linked = null;
   for (const absent of [null, undefined]) {
     routine = absent;
     assert.equal((await client.status()).last_source_routine, null);

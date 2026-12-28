@@ -4,7 +4,6 @@ from pydantic import ValidationError
 from sqlalchemy import select
 
 from raccoon.models.db import PlaylistPair, RaidPlaylistLink, Workspace
-from raccoon.models.routine_graph import RoutineGraphMember
 from raccoon.services.playlist_setup_service import ALREADY, DESCRIPTIONS, configuration_revision, read_state
 
 from .asset_schemas import AssetCommand
@@ -42,19 +41,13 @@ def _changed():
     return AssetCaptureRejected("association_changed", "The linked playlist changed. Review its settings again.")
 
 
-def reviewed_asset_state(storage, workspace_id, playlist_id, purpose, kind, revision):
-    """Fence the exact setup visible at confirmation. Creating an unlinked asset does not change graph inputs."""
+def reviewed_asset_state(storage, workspace_id, playlist_id, purpose, revision):
+    """Fence the exact setup visible at confirmation."""
     state = read_state(workspace_id, playlist_id, storage=storage)
     if revision is not None and configuration_revision(state) != revision:
         raise _changed()
     if (state.link if purpose == "collection" else state.pair) is not None:
         raise AssetCaptureRejected("already_linked", ALREADY[purpose][1])
-    if kind != "setup_playlist_create" and state.schedules and storage.scalar(
-        select(RoutineGraphMember.schedule_id).where(
-            RoutineGraphMember.schedule_id.in_([row.id for row in state.schedules])
-        ).limit(1)
-    ) is not None:
-        raise AssetCaptureRejected("routine_graph_linked", "Review dependent routines before changing this link.")
     return state
 
 
@@ -82,7 +75,7 @@ def capture_asset(
         if purpose not in {"archive", "collection"}:
             raise AssetCaptureRejected("invalid_request", "Choose an archive or collection.", 400)
         if reviewed_revision is not None:
-            reviewed_asset_state(storage, workspace_id, playlist_id, purpose, kind, reviewed_revision)
+            reviewed_asset_state(storage, workspace_id, playlist_id, purpose, reviewed_revision)
         binding, row = _association(storage, workspace_id, playlist_id, purpose)
         if binding is not None and reviewed_revision is not None:
             raise _changed()
@@ -134,8 +127,8 @@ def recapture_asset(storage, workspace_id, command, *, lock=False):
     with storage.no_autoflush:
         _owner(storage, workspace_id)
         if command.reviewed_revision is not None:
-            reviewed_asset_state(storage, workspace_id, command.playlist_id, command.purpose,
-                                 command.kind, command.reviewed_revision)
+            reviewed_asset_state(
+                storage, workspace_id, command.playlist_id, command.purpose, command.reviewed_revision)
         current, _row = _association(storage, workspace_id, command.playlist_id, command.purpose, lock=lock)
         expected = command.existing_binding.model_dump(mode="json") if command.existing_binding else None
         if current != expected:

@@ -176,6 +176,8 @@ def raid_link_update(
             "Raid link updated.",
             raid_link=link.to_dict(),
         )
+    except LinkedRunUnderWay as error:
+        return json_reply(linked_run_error(error))
     except RaidLinkNotFoundError:
         return json_error(
             "No raid link found", 404
@@ -222,6 +224,8 @@ def raid_link_delete(
         )
 
         return json_success("Raid link removed.")
+    except LinkedRunUnderWay as error:
+        return json_reply(linked_run_error(error))
     except RaidLinkNotFoundError:
         return json_error(
             "No raid link found", 404
@@ -277,6 +281,8 @@ def raid_source_count_update(
             "Source raid count updated.",
             source=source.to_dict(),
         )
+    except LinkedRunUnderWay as error:
+        return json_reply(linked_run_error(error))
     except UpstreamSourceNotFoundError:
         return json_error("Source not found", 404)
     except PlaylistBusyError:
@@ -407,6 +413,8 @@ def raid_add_url(playlist_id, api=None, workspace=None):
             schedule=result["schedule"],
             track_count=track_count,
         )
+    except LinkedRunUnderWay as error:
+        return json_reply(linked_run_error(error))
     except (UpstreamSourceLimitError, RaidSyncError) as e:
         return json_error(str(e), 400)
     except RoutinePolicyError as error:

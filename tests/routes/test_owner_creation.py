@@ -13,12 +13,14 @@ from raccoon.models.db import JobExecution, PlaylistPair, RaidPlaylistLink, Sche
 from raccoon.services import agent_grants, agent_writes
 from raccoon.services.agent_read import parse_ref
 from raccoon.services.owner import creation
+from raccoon.services.routine_graph_activation import validate_members
 from tests.playlist_setup_fixtures import SetupSpotify, add_source
 from tests.routes.test_agent_oauth import ORIGIN
 from tests.routes.test_mcp_playlist_targets import provider
 from tests.routes.test_mcp_read_tools import call
 from tests.routes.test_owner_routines import Terminal, cli_for
 from tests.services.operations.test_asset_commands import asset_operation as asset_operation
+from tests.services.test_routine_graph_activation import accept, graph_args, saved
 from tests.workspaces import session_values
 
 
@@ -159,6 +161,22 @@ def test_link_existing_does_not_create_or_reset_privacy(assets, tool):
     assert result["effect"] == "target_verified" and result["privacy_confirmed"] is None
     assert result["outcome"] == "existing" and result["linked"]
     assert assets.send(tool, **args)["error"]["code"] == "review_changed"
+
+
+@pytest.mark.parametrize("tool", ["preview_collection_link", "preview_archive_link"])
+def test_linked_routines_go_on_with_a_new_collection_or_archive(assets, tool):
+    add_source(assets.workspace, "src1", target="target")
+    collect, shuffle = saved(assets.workspace, "target", "raid"), saved(assets.workspace, "target")
+    graph = accept(assets.workspace, graph_args((1, [], [{"action": "collect"}]), (2, [1], None)),
+                   {1: collect.id, 2: shuffle.id})
+    db.session.commit()
+    args = {**_args(assets, tool), "expected_revision": assets.ok("get_setup", playlist_ref=assets.target)["revision"]}
+    preview = assets.ok(tool, **args)
+    assert preview["linked_note"] == "2 linked routines use this too. They go on with the change."
+    row = assets.run(assets.ok("apply_preview", **_decision(preview)))
+    db.session.expire_all()
+    assert row.state == "succeeded" and RaidPlaylistLink.query.count() + PlaylistPair.query.count() == 1
+    assert set(validate_members(db.session, graph)) == {1, 2}
 
 
 @pytest.mark.parametrize("point", ["preview", "apply", "worker"])

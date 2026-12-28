@@ -9,6 +9,7 @@ import logging
 from raccoon.models.db import RaidPlaylistLink, db
 from raccoon.services.base import commit_or_stage
 from raccoon.services.playlist_lock import locked_commit_target
+from raccoon.services.routine_graph_following import approvals_follow
 
 logger = logging.getLogger(__name__)
 
@@ -105,9 +106,10 @@ class RaidLinkService:
                 "No raid link found for this playlist"
             )
 
-        for key, value in kwargs.items():
-            if hasattr(link, key) and value is not None:
-                setattr(link, key, value)
+        with approvals_follow(db.session, workspace_id, target_playlist_id, commit=commit):
+            for key, value in kwargs.items():
+                if hasattr(link, key) and value is not None:
+                    setattr(link, key, value)
 
         commit_or_stage(
             commit,
@@ -132,7 +134,8 @@ class RaidLinkService:
             raise RaidLinkNotFoundError(
                 "No raid link found for this playlist"
             )
-        db.session.delete(link)
+        with approvals_follow(db.session, workspace_id, target_playlist_id, commit=commit):
+            db.session.delete(link)
         commit_or_stage(
             commit,
             f"delete raid link for "

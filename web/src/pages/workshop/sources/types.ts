@@ -63,6 +63,8 @@ export interface ArchivePair {
   archive_playlist_name: string | null;
   auto_archive_on_remove: boolean;
 }
+export const LINKED_CHANGES = ["settings", "unwatch", "count", "off", "on", "stop"] as const;
+export type LinkedChange = (typeof LINKED_CHANGES)[number];
 export interface RaidStatus {
   sources: UpstreamSource[];
   raid_link: RaidLink | null;
@@ -73,6 +75,8 @@ export interface RaidStatus {
     // What becomes of the routines linked with it. Null without any.
     others?: "continue" | "changed" | "unusable" | "no_source" | null;
   } | null;
+  // What each kind of change does to linked routines, in the server's words. Null without any.
+  linked_routines: Record<LinkedChange, string> | null;
   source_count: number;
   max_sources: number;
   raid_count_range: CountRange;

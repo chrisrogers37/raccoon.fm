@@ -16,6 +16,7 @@ from raccoon.services.playlist_lock import (
     playlist_lock,
 )
 from raccoon.services.routine_graph_closing import unchanged
+from raccoon.services.routine_graph_following import SETTINGS, approvals_follow, linked_notes
 from raccoon.services.routine_graph_registration import linked_graph, linked_schedules, others_after
 from raccoon.services.workspace_control import lock_control
 
@@ -82,15 +83,16 @@ class RaidSyncService:
 
         with _source_schedule_mutation(target_playlist_id, edits_schedule=auto_schedule):
             # 1. Register source (idempotent)
-            source = UpstreamSourceService.add_source(
-                workspace_id=workspace_id,
-                target_playlist_id=target_playlist_id,
-                source_playlist_id=source_playlist_id,
-                source_type=source_type,
-                source_url=source_url,
-                source_name=source_playlist_name,
-                commit=False,
-            )
+            with approvals_follow(db.session, workspace_id, target_playlist_id):
+                source = UpstreamSourceService.add_source(
+                    workspace_id=workspace_id,
+                    target_playlist_id=target_playlist_id,
+                    source_playlist_id=source_playlist_id,
+                    source_type=source_type,
+                    source_url=source_url,
+                    source_name=source_playlist_name,
+                    commit=False,
+                )
 
             # 2. Optionally create/update raid schedule
             schedule = None
@@ -184,9 +186,10 @@ class RaidSyncService:
             renew = unchanged(db.session, graph) if graph else ()
 
             # Delete the upstream source
-            UpstreamSourceService.delete_source(
-                source_id, workspace_id, target_playlist_id, commit=False
-            )
+            with approvals_follow(db.session, workspace_id, target_playlist_id):
+                UpstreamSourceService.delete_source(
+                    source_id, workspace_id, target_playlist_id, commit=False
+                )
 
             if workspace is None:
                 workspace = db.session.get(Workspace, workspace_id)
@@ -240,6 +243,7 @@ class RaidSyncService:
                 "sources": [],
                 "schedule": None,
                 "last_source_routine": None,
+                "linked_routines": None,
                 "raid_link": None,
                 "drip_schedule": None,
                 "source_count": 0,
@@ -279,6 +283,8 @@ class RaidSyncService:
                  "others": RaidSyncService._others_without_source(last_source_routine)}
                 if last_source_routine else None
             ),
+            # What each kind of change here does to linked routines, in words.
+            "linked_routines": RaidSyncService._linked_changes(workspace.id, target_playlist_id, sources),
             "raid_link": (
                 raid_link.to_dict()
                 if raid_link else None
@@ -304,6 +310,13 @@ class RaidSyncService:
                 schedule.last_status if schedule else None
             ),
         }
+
+    @staticmethod
+    def _linked_changes(workspace_id, target_playlist_id, sources):
+        notes = linked_notes(db.session, workspace_id, target_playlist_id)
+        last = len(sources) == 1
+        return notes and {**notes, "unwatch": linked_notes(
+            db.session, workspace_id, target_playlist_id, no_source=last)[SETTINGS]}
 
     @staticmethod
     def _others_without_source(schedule):

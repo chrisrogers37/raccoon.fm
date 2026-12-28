@@ -12,14 +12,24 @@ from sqlalchemy.engine import Engine
 from raccoon.models import RoutineGraph, RoutineGraphMember, RoutineGraphRun, Schedule, db
 from raccoon.models.db import JobExecution
 from raccoon.models.workspace_control import WorkspaceControl
-from raccoon.services import routine_graph_activation, routine_graph_closing, routine_graph_runtime, scheduler_service
+from raccoon.services import (
+    raid_link_service,
+    routine_graph_activation,
+    routine_graph_closing,
+    routine_graph_runtime,
+    scheduler_service,
+)
 from raccoon.services.operations.repository import OperationRepository
+from raccoon.services.raid_link_service import RaidLinkService
+from raccoon.services.raid_sync_service import RaidSyncService
 from raccoon.services.routine_graph_activation import GraphError, _member, validate_members
 from raccoon.services.routine_graph_closing import close_over, run_under_way
 from raccoon.services.routine_graph_runtime import advance_graphs, check_timer
 from raccoon.services.routine_policy import check_routine_definition_edit
 from raccoon.services.scheduled_admission import admit_scheduled, build_cadence
 from raccoon.services.scheduler_service import LinkedRunUnderWay, SchedulerService
+from raccoon.services.upstream_source_service import UpstreamSourceService
+from tests.playlist_setup_fixtures import add_link
 from tests.postgres_server import postgres_url as postgres_url  # noqa: F401
 from tests.routes.live_review_helpers import reviewed_delete
 from tests.routes.test_spotify_app import postgres_app as postgres_app  # noqa: F401
@@ -70,10 +80,10 @@ def upcoming():
     return today if today > now else today + timedelta(days=1)
 
 
-def next_run(repository=None):
+def next_run(repository=None, *, day=0):
     """The routines that really run at the next set time, in order, or why the first one is refused."""
     db.session.rollback()
-    repository, due = repository or OperationRepository(), upcoming()
+    repository, due = repository or OperationRepository(), upcoming() + timedelta(days=day)
     graph = RoutineGraph.query.order_by(RoutineGraph.id.desc()).first()
     anchor = db.session.get(Schedule, graph.anchor_id)
     if anchor is None:
@@ -308,3 +318,69 @@ def test_postgres_deleting_all_while_the_next_one_is_released_ends_the_run(linke
     db.session.expire_all()
     run, = RoutineGraphRun.query.join(RoutineGraph).filter(RoutineGraph.workspace_id == workspace_id)
     assert run.state == "blocked"
+
+
+@pytest.mark.integration
+def test_postgres_a_change_of_a_source_waits_for_a_start_that_has_read_its_approval(linked, monkeypatch):
+    app, repository, build = linked
+    due, target = upcoming(), "mixchange"
+    workspace_id, bindings, _ = build("change")
+    source_id = RaidSyncService.watch_playlist(
+        workspace_id, target, "Mix", "src1", auto_schedule=False)["source"]["id"]
+    cadence = build_cadence(db.session.get(Schedule, bindings[1])).fingerprint
+    db.session.commit()
+
+    def start():
+        return admit_scheduled(repository, bindings[1], cadence, due)
+
+    def change():
+        return UpstreamSourceService.update_raid_count(workspace_id, target, source_id, 9).raid_count
+
+    # The start has read its approval here, and not yet the settings that belong to it.
+    started, count = in_order(app, monkeypatch, (routine_graph_activation, "capture_schedule"), start, change)
+    assert (started.state, count) == ("admitted", 9)
+    db.session.expire_all()
+    run, = RoutineGraphRun.query.join(RoutineGraph).filter(RoutineGraph.workspace_id == workspace_id)
+    assert run.state == "running"
+    assert set(validate_members(db.session, db.session.get(RoutineGraph, run.graph_id))) == {1, 2, 3}
+    db.session.commit()
+    done(repository, started.operation_id)
+    assert advance_graphs(repository) == 1 and job_for(bindings, 2, due)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("start_first", [True, False])
+def test_postgres_a_start_and_switching_adding_off_at_once_open_no_run_that_cannot_go_on(
+    linked, monkeypatch, start_first,
+):
+    app, repository, _ = linked
+    due, target = upcoming(), "mixadding"
+    workspace = new_workspace(spotify_id="adding")
+    db.session.add(workspace)
+    db.session.commit()
+    add_link(workspace, "collected", enabled=True, target=target)
+    rows = [saved(workspace, target), saved(workspace, target, "drip", params={"drip_count": 3})]
+    graph = accept(workspace, graph_args((1, [], None), (2, [1], [{"action": "add", "count": 3}])),
+                   {node: row.id for node, row in enumerate(rows, 1)})
+    workspace_id, graph_id, first = workspace.id, graph.id, rows[0].id
+    cadence = build_cadence(rows[0]).fingerprint
+    db.session.commit()
+
+    def start():
+        return admit_scheduled(repository, first, cadence, due)
+
+    def switch_off():
+        try:
+            RaidLinkService.update_link(workspace_id, target, drip_enabled=False)
+        except LinkedRunUnderWay:
+            return "refused"
+        return "off"
+
+    if start_first:
+        started, adding = in_order(app, monkeypatch, (routine_graph_activation, "capture_schedule"), start, switch_off)
+    else:
+        # The change has looked for a run here and found none.
+        adding, started = in_order(app, monkeypatch, (raid_link_service, "commit_or_stage"), switch_off, start)
+    assert (started.state, adding) == (("admitted", "refused") if start_first else ("skipped", "off"))
+    db.session.expire_all()
+    assert RoutineGraphRun.query.filter_by(graph_id=graph_id, state="running").count() == start_first

@@ -65,6 +65,7 @@ export function SourceSetupPanel(context: WorkshopToolContext) {
     rowReturn = useRowReturn(),
     status = state.status.value,
     link = status?.raid_link,
+    linked = status?.linked_routines,
     old = state.pendingSource,
     newId = link?.raid_playlist_id ?? null,
     changed = state.stagedPending.length > 0 && (old?.id ?? null) !== newId;
@@ -76,7 +77,7 @@ export function SourceSetupPanel(context: WorkshopToolContext) {
     if (
       await confirm.confirm({
         title: "Unlink the raid playlist?",
-        message: `${link.raid_playlist_name ?? link.raid_playlist_id} and its tracks remain on Spotify. Collected tracks stop going into it.`,
+        message: `${link.raid_playlist_name ?? link.raid_playlist_id} and its tracks remain on Spotify. Collected tracks stop going into it.${linked ? ` ${linked.stop}` : ""}`,
         confirmLabel: "Unlink raid playlist",
         danger: true,
       })
@@ -105,6 +106,7 @@ export function SourceSetupPanel(context: WorkshopToolContext) {
         Watch source playlists for Collect. Shared source settings save
         separately from your draft and can affect multiple routines.
       </p>
+      {linked && <p>{linked.settings}</p>}
       <Button
         variant="secondary"
         busy={state.status.phase === "loading"}
@@ -309,7 +311,7 @@ export function SourceSetupPanel(context: WorkshopToolContext) {
                 if (
                   await confirm.confirm({
                     title: "Unwatch this source?",
-                    message: unwatchMessage(source, status.last_source_routine),
+                    message: unwatchMessage(source, status.last_source_routine, linked),
                     confirmLabel: "Unwatch source",
                     danger: true,
                   })

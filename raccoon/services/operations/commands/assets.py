@@ -13,6 +13,7 @@ from raccoon.services.operations.runtime import OperationResult, VerifiedStepErr
 from raccoon.services.playlist_lock import playlist_configuration_lock
 from raccoon.services.playlist_service import PlaylistAccessError, PlaylistError, PlaylistNotFoundError
 from raccoon.services.playlist_setup_service import TARGET_NOT_EDITABLE, TARGET_NOT_FOUND
+from raccoon.services.routine_graph_following import approvals_follow
 from raccoon.spotify.exceptions import (
     SpotifyAppUnavailable,
     SpotifyAuthError,
@@ -185,7 +186,8 @@ class AssetHandler:
 
             def commit(storage, applied):
                 try:
-                    return commit_asset(storage, runtime.workspace.id, runtime.operation.id, command, applied)
+                    with approvals_follow(storage, runtime.workspace.id, command.playlist_id):
+                        return commit_asset(storage, runtime.workspace.id, runtime.operation.id, command, applied)
                 except Exception as error:
                     _control(error)
                     raise AssetCommitError("The verified asset association could not be committed") from error
