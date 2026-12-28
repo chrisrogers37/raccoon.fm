@@ -22,6 +22,7 @@ from raccoon.schemas.routine_requests import (
     RoutineStateRequest,
 )
 from raccoon.services.agent_read import ToolError
+from raccoon.services.agent_setup_apply import RoutineLimit
 from raccoon.services.owner import graph_authoring
 from raccoon.services.routine_activation_service import RoutineActivationService
 from raccoon.services.routine_starter_eligibility import starter_available, starter_grant
@@ -163,6 +164,8 @@ def _graph_response(api, workspace, playlist_id, action, body):
         return json_reply(({"success": True, **result}, 200))
     except ToolError as problem:
         db.session.rollback()
+        if isinstance(problem, RoutineLimit):
+            return json_error_response(problem.next_action, 409, error_code=problem.limit)
         status = 400 if problem.code == "invalid_input" else 503 if problem.retryable else 409
         return json_error_response("Review this sequence again.", status, error_code=problem.code)
 

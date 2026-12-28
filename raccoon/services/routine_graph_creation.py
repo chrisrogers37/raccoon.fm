@@ -26,7 +26,7 @@ from raccoon.services.routine_graph_activation import (
     _plan_nodes,
     _value,
 )
-from raccoon.services.routine_policy import RoutinePolicyError, check_routine_write, check_timing
+from raccoon.services.routine_policy import RoutinePolicyError, check_capacity, check_routine_write, check_timing
 from raccoon.services.schedule_utils import DEFINITION_COLUMNS
 from raccoon.spotify.exceptions import (
     SpotifyForbiddenError,
@@ -136,6 +136,10 @@ def review_new(storage, workspace_id, api, plan, new):
     workspace = storage.get(Workspace, workspace_id)
     if workspace is None:
         raise GraphError("workspace_unavailable")
+    try:
+        check_capacity(storage, workspace_id, [selection.target_id for selection in new.values()])
+    except RoutinePolicyError as error:
+        raise GraphError(error.code, str(error)) from None
     nodes = _plan_nodes(plan)
     entries, private, targets, groups = [], {}, {}, Counter()
     for node_id in sorted(new):
@@ -186,7 +190,7 @@ def stage_new(storage, workspace_id, private):
                 definition["schedule_value"],
             )
         except RoutinePolicyError as error:
-            raise GraphError(error.code) from None
+            raise GraphError(error.code, str(error)) from None
         schedule = Schedule(workspace_id=workspace_id)
         for name in DEFINITION_COLUMNS:
             setattr(schedule, name, definition.get(name))

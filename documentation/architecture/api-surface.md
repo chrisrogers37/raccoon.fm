@@ -71,6 +71,12 @@ raid auto-watch creation, source-list edits during watch or unwatch, and setup
 saves that edit a routine's source list. A refused write also rolls back any
 staged source changes.
 
+The review of linked routines counts all new ones together. At a limit it returns
+the same code as `blocked_reason`, its sentence as `blocked_message` and no approval.
+An activation that reaches a limit after the review returns HTTP 409 with that code.
+Agents and the CLI get `setup_prerequisites` with the sentence as `next_action`, at
+the review and at the confirmation.
+
 ### Shared setup
 
 Shared sources, collection and archive settings use `GET .../setup/context`,

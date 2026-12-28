@@ -10,6 +10,7 @@ import pytest
 from raccoon.models.agent_preview import AgentPreview
 from raccoon.models.db import JobExecution, Schedule, UpstreamSource, Workspace, db
 from raccoon.models.routine_graph import RoutineGraph
+from raccoon.services import routine_policy
 from tests.playlist_setup_fixtures import TARGET, SetupSpotify, add_link, add_source
 from tests.routes.test_agent_confirmed_changes import set_write
 from tests.routes.test_agent_oauth import ORIGIN
@@ -71,6 +72,50 @@ def test_web_review_is_scoped_replayable_and_does_not_run(author, worker):
     graph.accepted_at -= timedelta(days=8)
     db.session.commit()
     assert client.post(BASE + "receipt", json=lookup).json["status"] == "unresolved"
+
+
+LIMITS = [
+    ("MAX_PER_WORKSPACE", "routine_user_limit", "You can save up to 2 routines. Delete a routine to free a slot."),
+    ("MAX_PER_TARGET", "routine_target_limit", "This playlist can have up to 2 routines across all users."),
+]
+
+
+@pytest.mark.parametrize("limit, code, sentence", LIMITS)
+def test_the_web_editor_names_a_reached_limit_at_the_review_and_at_the_activation(
+    author, worker, monkeypatch, limit, code, sentence,
+):
+    client, workspace, _, _ = author
+    add_source(workspace, "src1")
+    add_link(workspace, enabled=True)
+    proposal = {"routine": GRAPH}
+    approval = client.post(BASE + "review", json=proposal).json["approval"]
+    monkeypatch.setattr(routine_policy, limit, 2)
+    refused = client.post(BASE + "activate", json={"proposal": proposal, "approval": approval, "confirmed": True})
+    assert (refused.status_code, refused.json["error_code"], refused.json["message"]) == (409, code, sentence)
+    review = client.post(BASE + "review", json=proposal)
+    assert review.status_code == 200 and "approval" not in review.json and "preview" not in review.json
+    assert (review.json["blocked_reason"], review.json["blocked_message"]) == (code, sentence)
+    assert not Schedule.query.count() and not RoutineGraph.query.count()
+
+
+@pytest.mark.parametrize("graph", [True, False])
+@pytest.mark.parametrize("limit, code, sentence", LIMITS)
+def test_an_agent_reads_a_reached_limit_at_the_preview_and_at_the_confirmation(
+    author, db_app, monkeypatch, limit, code, sentence, graph,
+):
+    _, workspace, token, _ = author
+    add_source(workspace, "src1")
+    add_link(workspace, enabled=True)
+    simple = {"trigger": FRIDAY["trigger"], "steps": [{"action": "shuffle"}]}
+    proposal = {"playlist_ref": ref_of(db_app, token), "routine": GRAPH if graph else simple}
+    reviewed = call(db_app, token, "preview_playlist_setup", proposal)["data"]["preview_ref"]
+    monkeypatch.setattr(routine_policy, limit, 2 if graph else 0)
+    sentence = sentence if graph else sentence.replace("up to 2", "up to 0")
+    for tool, args in (("apply_preview", {"preview_ref": reviewed, "confirmed": True}),
+                       ("preview_playlist_setup", proposal)):
+        error = call(db_app, token, tool, args)["error"]
+        assert (error["code"], error["next_action"]) == ("setup_prerequisites", sentence), tool
+    assert not Schedule.query.count()
 
 
 @pytest.mark.parametrize("draft, command, tool, field", [

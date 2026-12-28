@@ -31,6 +31,7 @@ from raccoon.services.routine_graph_creation import ReadEvidence, TransientGraph
 from raccoon.services.routine_policy import (
     MAX_PER_WORKSPACE,
     NEWEST_FIRST_NOTICE,
+    ROUTINE_LIMITS,
     RoutinePolicyError,
     check_routine_write,
 )
@@ -42,6 +43,14 @@ from raccoon.services.workshop_commit_service import WorkshopCommitService
 _CHANGES = TypeAdapter(list[SetupChange])
 _ADDITIONS = ("add_playlist_source", "add_search_source")
 _STALE = {"not_found", "invalid_input", "setup_prerequisites", "existing_routine", "review_changed"}
+
+
+class RoutineLimit(ToolError):
+    """A limit of routines is reached. A new review can't change that, so it is named and never "review_changed"."""
+
+    def __init__(self, limit, sentence):
+        super().__init__("setup_prerequisites", next_action=sentence)
+        self.limit = limit
 
 
 def _grant_binding(context):
@@ -96,6 +105,8 @@ def _bindings(plan):
 def _graph_failure(error):
     if isinstance(error, TransientGraphError):
         return ToolError("unavailable", retryable=True)
+    if error.code in ROUTINE_LIMITS:
+        return RoutineLimit(error.code, error.sentence)
     if error.code in {"unsupported_node", "overlapping_targets", "invalid_graph"}:
         return ToolError("unsupported_change")
     if error.code in {"workspace_unavailable", "connection_unavailable"}:
@@ -308,7 +319,7 @@ def _guarded(context, workspace, owner, binding, state, pins, plan, *, stale=Fal
     except agent_grants.AgentAuthError as error:
         raise ToolError("scope_denied" if error.kind == "scope" else "not_found") from None
     except ToolError as error:
-        if stale and error.code in _STALE:
+        if stale and error.code in _STALE and not isinstance(error, RoutineLimit):
             raise ToolError("review_changed") from None
         raise
 
@@ -460,7 +471,9 @@ def _stage_standalone(context, definition, *, workspace, request_key, reviewed_d
             context.workspace_id, definition["target_playlist_id"], definition["schedule_type"],
             definition["schedule_value"],
         )
-    except RoutinePolicyError:
+    except RoutinePolicyError as error:
+        if error.code in ROUTINE_LIMITS:
+            raise RoutineLimit(error.code, str(error)) from None
         raise ToolError("setup_prerequisites") from None
     schedule = Schedule(
         workspace_id=context.workspace_id, is_enabled=True,
