@@ -365,6 +365,20 @@ export function createWorkshopToolsFixtures(
         return error("The active locks could not be loaded.");
       return json({ success: true, locks });
     }
+    if (url.pathname.endsWith("/locks/batch") && method === "POST") {
+      const { tracks, snapshot_id } = body();
+      const selected = tracks as Pick<TrackLock, "position" | "track_uri" | "added_at">[];
+      if (selected.some(row => locks.some(l => l.position === row.position)))
+        return error("A selected track is already locked.", "track_lock_conflict", 409);
+      const created = selected.map(row => ({
+        ...row, id: ++lockId, spotify_playlist_id: "target", lock_tier: "standard" as const,
+        created_at: new Date().toISOString(),
+        expires_at: new Date(Date.now() + 30 * 86400000).toISOString(),
+        ...(typeof snapshot_id === "string" ? { occurrence_snapshot_id: snapshot_id } : {}),
+      }));
+      locks.push(...created);
+      return json({ success: true, locks: created });
+    }
     if (url.pathname.endsWith("/locks/toggle") && method === "POST") {
       lockWrite++;
       if (scenario === "workshop-tools-lock-rate" && lockWrite === 1)

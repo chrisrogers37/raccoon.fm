@@ -185,6 +185,21 @@ export function createToolsClient(api: ApiClient, target: string) {
         return fail("The track locks response is incomplete.");
       return v.locks.map((l) => lock(l, target));
     },
+    lockSelection: async (tracks: readonly { track_uri: string; position: number; added_at: string | null }[],
+      snapshotId: string | undefined) => {
+      const v = await completed(`${base}/locks/batch`, {
+        method: "POST", json: { tracks, snapshot_id: snapshotId },
+      });
+      if (!Array.isArray(v.locks) || v.locks.length !== tracks.length)
+        return fail("The selected locks could not be confirmed.");
+      return v.locks.map((value, i) => {
+        const row = tracks[i]!;
+        const created = lock(value, target, row.track_uri);
+        if (created.position !== row.position || created.lock_tier !== "standard")
+          return fail("The returned lock does not match the reviewed position.");
+        return created;
+      });
+    },
     toggleLock: async (
       uri: string,
       position: number,

@@ -294,6 +294,46 @@ class TrackLockService:
 
     @staticmethod
     @locked_commit_target("playlist_id")
+    def create_standard_locks(workspace_id: int, playlist_id: str, rows: ObservedPinRows, positions: Sequence[int]):
+        """Create only. A second request must never cycle tiers or relocate a sibling lock."""
+        now = datetime.now(timezone.utc)
+        pins = []
+        for position in positions:
+            uri, date = rows.keys[position]
+            pins.append(TrackLock(
+                workspace_id=workspace_id, spotify_playlist_id=playlist_id,
+                track_uri=uri, position=position, lock_tier=LockTier.STANDARD,
+                created_at=now, expires_at=now + timedelta(days=STANDARD_EXPIRY_DAYS),
+                occurrence_added_at=date,
+                occurrence_snapshot_id=None if rows.dated_position(uri, date) == position else rows.snapshot_id,
+            ))
+
+        saved = TrackLock.query.filter_by(workspace_id=workspace_id, spotify_playlist_id=playlist_id).all()
+        active = [lock for lock in saved if lock.is_active]
+        selected = {(pin.track_uri, pin.position) for pin in pins}
+        if any((lock.track_uri, lock.position) in selected for lock in active):
+            raise TrackLockConflict("A selected position is already locked. Refresh locks and try again.")
+
+        # A dated pin can follow a copy away from its saved slot. Also refuse
+        # to change how a legacy pin resolves by introducing the first dated pin.
+        before = rows.resolve_locks(active)
+        after = rows.resolve_locks(active + pins)
+        if len(after) != len(active) + len(pins) or not before.items() <= after.items():
+            raise TrackLockConflict("Check existing locks in Workshop before locking these tracks.")
+
+        expired = [lock for lock in saved if (lock.track_uri, lock.position) in selected]
+        if expired:
+            for lock in expired:
+                db.session.delete(lock)
+            db.session.flush()
+        db.session.add_all(pins)
+        db.session.flush()
+        result = [pin.to_dict() for pin in pins]
+        safe_commit("lock selected tracks", TrackLockError)
+        return result
+
+    @staticmethod
+    @locked_commit_target("playlist_id")
     def toggle_lock(
         workspace_id: int,
         playlist_id: str,

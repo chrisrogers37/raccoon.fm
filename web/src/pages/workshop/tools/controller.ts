@@ -536,6 +536,61 @@ export function createToolsController(
       if (ticket === previewTicket) update("algorithm", { busy: false });
     }
   }
+  function reviewLocks() {
+    const view = core.getSnapshot(), selection = view.selection;
+    if (!selection?.keys.length || !core.canSelectTracks() || !core.permission("locks").allowed ||
+        state.locks.phase !== "ready" || state.locks.busy || state.locks.unknown || waiting("locks"))
+      throw Error("Refresh track locks before locking the selection.");
+    const resolution = lockResolution();
+    const slots = new Map(view.baseline.map((row, i) => [row.key, i]));
+    const tracks = selection.keys.map(key => {
+      const position = slots.get(key);
+      if (position === undefined) throw Error("Save newly added tracks before locking them.");
+      if (resolution.byKey[key] || resolution.overlappingRows[key] || state.locks.conflict)
+        throw Error("Review the existing locks before locking this selection.");
+      if (!view.baselineSnapshotId && requiresPinSnapshot(view.baseline, key))
+        throw Error(pinSnapshotRequiredMessage);
+      const row = view.baseline[position]!;
+      return { position, track_uri: row.uri, added_at: row.track.added_at ?? null };
+    });
+    const generation = lockReadGeneration;
+    return {
+      positionFor: (key: string) => slots.get(key)!,
+      async confirm() {
+        const current = core.getSnapshot();
+        if (generation !== lockReadGeneration || current.selection !== selection ||
+            current.baseline !== view.baseline || current.baselineSnapshotId !== view.baselineSnapshotId ||
+            current.revision !== view.revision || current.lockRevision !== view.lockRevision ||
+            !core.canSelectTracks() || !core.permission("locks").allowed || state.locks.busy ||
+            state.locks.unknown || state.locks.phase !== "ready" || waiting("locks"))
+          throw Error("The draft or locks changed. Review the selection again.");
+        lockClaim();
+        update("locks", { busy: true, error: "", message: "" });
+        try {
+          const created = await client.lockSelection(tracks, view.baselineSnapshotId);
+          if (!canRead() || generation !== lockReadGeneration) return;
+          pinnedBaseline = view.baseline;
+          created.forEach((lock, i) => pinnedRows.set(lock.id, selection.keys[i]!));
+          confirmedLocks = [...state.locks.items, ...created];
+          refreshAfterToggle = true;
+          installLocks();
+        } catch (e) {
+          if (generation !== lockReadGeneration) return;
+          if (e instanceof ConflictError && e.error.error_code === "stale_pin_baseline")
+            core.invalidateBaselineSnapshot(view.baseline);
+          error("locks", e);
+          if (isOutcomeUnknown(e)) {
+            update("locks", { unknown: true, phase: "error" });
+            throw Error("The locks may have changed. Refresh locks to check before trying again.");
+          }
+          release();
+          throw e;
+        } finally {
+          if (generation === lockReadGeneration && !lockPending) update("locks", { busy: false });
+        }
+      },
+    };
+  }
   async function toggleLock(key: string) {
     if (
       state.locks.busy ||
@@ -994,6 +1049,7 @@ export function createToolsController(
     forgetShuffle,
     preview,
     toggleLock,
+    reviewLocks,
     unlockAll: () => removeLocks("all"),
     removeLock: (lockId: number) => removeLocks({ lockId }),
     setQuery,

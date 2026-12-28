@@ -162,6 +162,14 @@ export interface RemovalChoice {
   readonly eligible: boolean;
   readonly detail: string;
 }
+export interface GroupRemovalChoice {
+  readonly archiveName: string;
+  readonly automatic: boolean;
+  readonly archiveKeys: readonly string[];
+  readonly released: readonly number[];
+  readonly canceledReturns: number;
+}
+export type GroupRemovalPrompt = (choice: GroupRemovalChoice) => Promise<RemovalAnswer>;
 export type RemovalAnswer = "archive" | "remove" | null;
 export type RemovalPrompt = (choice: RemovalChoice) => Promise<RemovalAnswer>;
 

@@ -531,6 +531,7 @@ export function TrackList({
             copies={copies}
             clear={clearGroup}
             focusCheck={focusCheck}
+            focusRow={focus}
             reveal={(key) => key && rowFor(key)?.scrollIntoView({ block: "center", behavior: "instant" })}
             returnToFind={jumped ? () => focusControl(input.current) : undefined}
             focus={focusControl}

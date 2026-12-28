@@ -7,6 +7,7 @@ import type {
   RefusedSource,
   ManualDraftMutation,
   RemovalPrompt,
+  GroupRemovalPrompt,
   InboxEdit,
   PreparedInbox,
   SourceStep,
@@ -66,6 +67,10 @@ export interface SourceCoordinator {
   retainedWork?(): readonly SourceRetainedWork[];
   listRefused?(saves: readonly RefusedSource[]): void;
   manualDraftMutation?(event: ManualDraftMutation): void;
+  requestGroupRemoval?(
+    ask: GroupRemovalPrompt,
+    apply: (stage: PreparedInbox, archiveCount: number) => boolean,
+  ): Promise<boolean>;
   requestRemoval?(
     key: string,
     ask: RemovalPrompt,

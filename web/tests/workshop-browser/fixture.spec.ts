@@ -107,3 +107,33 @@ test("dated copies in the composition fixture remain distinguishable in Compare"
   await expect(comparison).toContainText("No differences in song order or added dates since this draft started.");
   await expect(comparison).not.toContainText("Spotify cannot distinguish identical copies.");
 });
+
+test("group removal can be undone before locking only the reviewed copies", async ({ page }) => {
+  await page.goto("/workshop/target?scenario=workshop-section");
+  const rows = page.locator("[data-occurrence]");
+  const check = (position: number) => rows.nth(position - 1).getByRole("checkbox");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const order = () => rows.evaluateAll(list => list.map(el => el.getAttribute("data-occurrence")));
+  await expect(rows).toHaveCount(555);
+  const original = await order();
+  await button("Select tracks").click();
+  await check(24).check();
+  await check(25).check();
+  await button("Remove…").click();
+  await expect(button("Cancel")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(check(24)).toBeChecked();
+  await button("Remove…").click();
+  await button("Remove from draft").click();
+  await expect(rows).toHaveCount(553);
+  expect(await order()).toEqual(original.filter((_, i) => i !== 23 && i !== 24));
+  await button("Undo removal").click();
+  await expect(check(25)).toBeChecked();
+  await button("Lock…").click();
+  await expect(button("Cancel")).toBeFocused();
+  await button("Lock for 30 days now").click();
+  await expect(check(24)).toBeDisabled();
+  await expect(check(25)).toBeDisabled();
+  await expect(check(5)).toBeEnabled();
+  expect(await order()).toEqual(original);
+});

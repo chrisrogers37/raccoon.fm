@@ -22,6 +22,7 @@ from raccoon.routes import (
     validate_json,
 )
 from raccoon.schemas.track_lock_requests import (
+    TrackLockBatchRequest,
     TrackLockBulkUnlockRequest,
     TrackLockToggleRequest,
 )
@@ -75,6 +76,58 @@ def get_track_locks(
         return json_error(
             "Failed to load track locks", 500
         )
+
+
+@api_bp.route("/workshop/<playlist_id>/locks/batch", methods=["POST"])
+@require_auth_and_db(parse_body=partial(validate_json, TrackLockBatchRequest))
+def lock_selected_tracks(playlist_id, api=None, workspace=None, body=None):
+    """Create standard locks for the whole reviewed selection or none of it."""
+    reader = WorkshopCommitService(api)
+    owner = workspace.spotify_connection.spotify_id
+    workspace_id = workspace.id
+
+    def read_rows():
+        fresh = reader.read_complete(playlist_id, owner)
+        if body.snapshot_id is not None and body.snapshot_id != fresh.snapshot_id:
+            raise StalePinBaseline
+        rows = ObservedPinRows(fresh.tracks, fresh.snapshot_id)
+        for track in body.tracks:
+            date = occurrence_date_from_spotify(track.added_at)
+            if (track.added_at is not None and date is None) or (
+                track.position >= len(rows.keys) or rows.keys[track.position] != (track.track_uri, date)
+            ):
+                raise StalePinBaseline
+            if body.snapshot_id is None and rows.dated_position(track.track_uri, date) != track.position:
+                raise StalePinBaseline
+        return rows
+
+    try:
+        locks = mutate_pins(
+            playlist_id,
+            lambda observe: TrackLockService.create_standard_locks(
+                workspace_id, playlist_id, observe(), [track.position for track in body.tracks],
+            ),
+            check_access=lambda: reader.check_access(playlist_id, owner),
+            read_tracks=read_rows,
+        )
+    except PlaylistBusyError:
+        return json_reply(busy_error())
+    except (StalePinBaseline, IncompletePlaylistRead, UnsupportedPlaylistItems):
+        error = StalePinBaseline()
+        return json_reply((error_payload(str(error), 409, error_code=error.error_code), 409))
+    except TrackLockConflict as error:
+        return json_error(str(error), 409)
+    except TrackLockError:
+        return json_error("Failed to lock selected tracks", 500)
+
+    log_activity(
+        workspace_id=workspace_id,
+        activity_type=ActivityType.TRACK_LOCK,
+        description=f"Locked {len(locks)} tracks in playlist",
+        playlist_id=playlist_id,
+        metadata={"count": len(locks), "lock_tier": "standard"},
+    )
+    return json_success("Selected tracks locked", locks=locks)
 
 
 @api_bp.route(

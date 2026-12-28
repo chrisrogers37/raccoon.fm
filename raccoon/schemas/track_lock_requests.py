@@ -7,6 +7,7 @@ from typing import List, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
+from raccoon.schemas.requests import ADDED_AT_RE, TRACK_URI_RE, WorkshopBaselineSnapshot
 from raccoon.spotify.api import MAX_PLAYLIST_TRACKS
 
 
@@ -48,6 +49,26 @@ class TrackLockToggleRequest(BaseModel):
                 f"Invalid track URI format: {v}"
             )
         return v
+
+
+class TrackLockSelection(BaseModel, extra="forbid"):
+    """One occurrence selected in the saved playlist, never a tier change."""
+
+    track_uri: str = Field(pattern=TRACK_URI_RE.pattern)
+    position: int = Field(strict=True, ge=0, lt=MAX_PLAYLIST_TRACKS)
+    added_at: str | None = Field(pattern=ADDED_AT_RE.pattern)
+
+
+class TrackLockBatchRequest(BaseModel, extra="forbid"):
+    snapshot_id: WorkshopBaselineSnapshot | None = None
+    tracks: list[TrackLockSelection] = Field(min_length=1, max_length=MAX_PLAYLIST_TRACKS)
+
+    @field_validator("tracks")
+    @classmethod
+    def distinct_positions(cls, tracks):
+        if len({track.position for track in tracks}) != len(tracks):
+            raise ValueError("Select each playlist position only once.")
+        return tracks
 
 
 class TrackLockBulkUnlockRequest(BaseModel):
