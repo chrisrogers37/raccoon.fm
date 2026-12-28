@@ -173,6 +173,16 @@ test("a Collect that could not read every source names them under its step", asy
   const step = run.locator(".sh-result-step", { hasText: "Collect — Partly completed" });
   await expect(step.getByText("Not every source could be read: Morning Radio, Indie Finds.", { exact: true })).toBeVisible();
 });
+test("a run that stored no snapshot says so under its step", async ({ page }) => {
+  const context = structuredClone(initial);
+  const reason = "You can store up to 200 snapshots. Delete an existing one to save another.";
+  Object.assign(context.executions[1]!.result_detail!.steps![0]!, { missing_snapshot: reason });
+  await setup(page, context);
+  const run = page.locator("#run-2");
+  await run.locator("summary").click();
+  await expect(run.locator(".sh-result-step").first()
+    .getByText(`No snapshot of the previous order was stored. ${reason}`, { exact: true })).toBeVisible();
+});
 test("unknown/restored/archive and in-progress detail retain their precise semantics", async ({
   page,
 }) => {

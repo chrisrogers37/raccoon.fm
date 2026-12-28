@@ -5,6 +5,7 @@ import {
   bookkeepingStatus,
   countLines,
   factStatus,
+  missingSnapshot,
   playlistHref,
   recordStatus,
   restoreStatus,
@@ -36,6 +37,9 @@ export function ExecutionDetails({
             )}
             {step.unread_sources && (
               <p className="sh-result-record-warning">{unreadSources(step.unread_sources)}</p>
+            )}
+            {step.missing_snapshot !== undefined && (
+              <p className="sh-result-record-warning">{missingSnapshot(step.missing_snapshot)}</p>
             )}
             {step.resources.length > 0 && (
               <ul className="sh-result-resources">

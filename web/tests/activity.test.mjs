@@ -17,6 +17,7 @@ import {
   eventTypes,
   filterRuns,
   filterEvents,
+  missingSnapshot,
   unreadSources,
   countLines,
 } from "../src/pages/activity/model.ts";
@@ -94,6 +95,19 @@ test("a Collect names the sources it could not read, and Activity accepts only a
     assert.deepEqual(parseActivityContext(withNames(names)), withNames(names));
   for (const names of ["Morning Radio", null, [7], Array(13).fill("Morning Radio")])
     assert.throws(() => parseActivityContext(withNames(names)), ProtocolError);
+});
+test("a step says that its snapshot was not stored, and Activity accepts only a bounded reason", () => {
+  assert.equal(missingSnapshot(""), "No snapshot of the previous order was stored.");
+  assert.equal(missingSnapshot("Storage is full."), "No snapshot of the previous order was stored. Storage is full.");
+  const withReason = (missing_snapshot) => {
+    const context = structuredClone(base);
+    context.executions[0].result_detail.steps[0].missing_snapshot = missing_snapshot;
+    return context;
+  };
+  for (const reason of ["", "x".repeat(256)])
+    assert.deepEqual(parseActivityContext(withReason(reason)), withReason(reason));
+  for (const reason of [null, 7, ["text"], "x".repeat(257)])
+    assert.throws(() => parseActivityContext(withReason(reason)), ProtocolError);
 });
 test("Activity renders only observed counts, including honest zeros; failed and pending steps suppress counts", () => {
   const counts = {

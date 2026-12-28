@@ -68,9 +68,10 @@ class OperationBookkeeping:
             propagate_control(error)
             logger.warning("Optional operation bookkeeping was unavailable", exc_info=True)
             receipt = deepcopy(fallback)
-            if isinstance(error, StorageLimitReached) and isinstance(receipt, dict):
+            if isinstance(error, StorageLimitReached):
                 # Written for the account's owner. Any other error stays in the log.
-                receipt["reason"] = str(error)
+                for item in filter(None, receipt if isinstance(receipt, list) else [receipt]):
+                    item["reason"] = str(error)
             return receipt
 
     def snapshot(self, playlist_id, playlist_name, track_uris, snapshot_type, trigger_description=None, *, auto=False):

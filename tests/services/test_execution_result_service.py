@@ -2,6 +2,8 @@
 
 from copy import deepcopy
 
+import pytest
+
 from raccoon.services.execution_result_service import (
     build_execution_detail,
     build_live_execution_detail,
@@ -140,6 +142,15 @@ def test_unread_sources_are_a_bounded_list_of_names_beside_the_bookkeeping(caplo
     # A run frozen before the names were kept still says that a source could not be read.
     assert _unread({"source_playlist_id": None})["unread_sources"] == []
     assert not caplog.records
+
+
+@pytest.mark.parametrize(("stored", "shown"), [
+    ("Storage is full.", "Storage is full."), ("", ""), ("x" * 500, "x" * 256), (None, None), (["text"], None),
+])
+def test_the_reason_of_a_missing_snapshot_is_bounded_text(stored, shown):
+    detail = build_execution_detail(operation="raid", execution_id=7, outcome="complete",
+                                    steps=[{"step": "raid", "status": "complete", "missing_snapshot": stored}])
+    assert serialize_execution_detail(detail)["steps"][0].get("missing_snapshot") == shown
 
 
 def test_stored_names_that_are_not_a_list_of_text_are_left_out():

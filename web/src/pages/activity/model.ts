@@ -253,6 +253,9 @@ export function countLines(step: ExecutionStep): string[] {
 export function unreadSources(names: string[]): string {
   return `Not every source could be read${names.length ? `: ${names.join(", ")}` : ""}.`;
 }
+export function missingSnapshot(reason: string): string {
+  return `No snapshot of the previous order was stored.${reason ? ` ${reason}` : ""}`;
+}
 export function dateText(value: string | null, timeZone?: string): string {
   if (!value || Number.isNaN(Date.parse(value))) return "Time unavailable";
   try {
@@ -341,6 +344,8 @@ function detail(v: unknown): boolean {
       choice(step.status, stepStatus) &&
       (step.unread_sources === undefined ||
         (Array.isArray(step.unread_sources) && step.unread_sources.length <= 12 && step.unread_sources.every(text))) &&
+      (step.missing_snapshot === undefined ||
+        (typeof step.missing_snapshot === "string" && step.missing_snapshot.length <= 256)) &&
       counts(step.counts) &&
       Array.isArray(step.resources) &&
       step.resources.length <= 12 &&

@@ -15,7 +15,10 @@ from raccoon.models.db import (
     WorkspaceSettings,
     db,
 )
+from raccoon.services.execution_result_service import serialize_execution_detail
+from raccoon.services.operations.bookkeeping import OperationBookkeeping
 from raccoon.services.workshop_commit_service import WorkshopCommitService
+from raccoon.spotify.exceptions import SpotifyForbiddenError
 from tests.mutable_spotify import MutableSpotify, uri
 from tests.queued_operations import post_and_run
 from tests.routes.test_routine_policy import sign_in
@@ -24,6 +27,8 @@ from tests.services.operations.test_routine_commands import routine as routine
 from tests.workspaces import new_workspace
 
 SNAPSHOTS, SESSIONS, PLAYLISTS = 200, 50, 50
+FULL = f"You can store up to {SNAPSHOTS} snapshots. Delete an existing one to save another."
+REFUSED = {"status": "failed", "error_code": "snapshot_failed", "reason": FULL}
 
 
 def seed(workspace_id, model, playlists):
@@ -214,13 +219,45 @@ def test_crash_after_collect_and_refused_drip_snapshots_never_repeats_provider_a
         with pytest.raises(Crash):
             routine.run(row)
     assert len(routine.world.writes) == 1
-    assert receipts and all(item == {"status": "failed", "error_code": "snapshot_failed"} for item in receipts)
+    assert receipts and all(item == REFUSED for item in receipts)
     collect = routine.world.writes[0]
     assert collect[:2] == ("POST", "/playlists/collection/items")
     expire_lease(routine.repository, row.id)
     assert routine.run(row).state == "succeeded"
     assert len(routine.world.writes) == 3 and routine.world.writes.count(collect) == 1
     assert PlaylistSnapshot.query.count() == SNAPSHOTS
+
+
+@pytest.mark.parametrize(("error", "reason"), [(None, None), (RuntimeError("private detail"), "")])
+def test_a_run_names_a_missing_snapshot_and_keeps_an_unexpected_error_private(routine, monkeypatch, error, reason):
+    if error is not None:
+        def refuse(*args, **kwargs):
+            raise error
+
+        monkeypatch.setattr(OperationBookkeeping, "auto_snapshots", refuse)
+    row, _ = routine.enqueue("raid", direct=True)
+    done = routine.run(row)
+    assert done.state == "succeeded"
+    collect, = serialize_execution_detail(done.result_json)["steps"]
+    assert collect.get("missing_snapshot") == reason
+    assert "private detail" not in str([done.journal, done.result_json])
+
+
+def test_a_step_that_was_taken_back_does_not_name_its_missing_snapshot(routine, monkeypatch):
+    seed(routine.workspace.id, PlaylistSnapshot, [f"p{i // 10}" for i in range(SNAPSHOTS)])
+    row, _ = routine.enqueue("rotate", origin="scheduler", params={"target_size": 3, "rotation_count": 1})
+    dispatch, refusals = routine.world.dispatch, [SpotifyForbiddenError("Refused")]
+
+    def refuse_the_last_write(method, path, body):
+        if len(routine.world.writes) == 3 and refusals:
+            raise refusals.pop()
+        return dispatch(method, path, body)
+
+    monkeypatch.setattr(routine.world, "dispatch", refuse_the_last_write)
+    done = routine.run(row)
+    assert done.journal["runtime"]["local_steps"]["routine.rotate.snapshots.v1"] == [REFUSED]
+    swap, = serialize_execution_detail(done.result_json)["steps"]
+    assert (done.state, swap["status"]) == ("rolled_back", "restored") and "missing_snapshot" not in swap
 
 
 @pytest.mark.parametrize("initial_rotation", [False, True])
@@ -238,7 +275,9 @@ def test_multi_destination_snapshot_refusal_preserves_every_original_row(routine
     done = routine.run(row)
     assert done.state == "succeeded"
     receipts = done.journal["runtime"]["local_steps"]["routine.raid.snapshots.v1"]
-    assert receipts == [{"status": "failed", "error_code": "snapshot_failed"}] * 2
+    assert receipts == [REFUSED] * 2
+    collect, = serialize_execution_detail(done.result_json)["steps"]
+    assert (collect["status"], collect["missing_snapshot"]) == ("complete", FULL)
     assert {row.id for row in PlaylistSnapshot.query.all()} == before
     assert len(routine.world.writes) == 1
 

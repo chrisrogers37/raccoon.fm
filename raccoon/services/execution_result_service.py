@@ -65,6 +65,7 @@ VERSION = 1
 MAX_STEPS = 4
 MAX_FACTS = 12
 MAX_ID = 128
+MAX_REASON = 256
 OPERATIONS = frozenset(JobType)
 STEPS = frozenset({"raid", "shuffle", "rotate", "drip"})
 STATUSES = frozenset({"complete", "partial", "unknown", "failed", "restored", "not_started", "pending"})
@@ -177,6 +178,8 @@ def _step(item):
         result["counts"] = cleaned
     if isinstance(item.get("unread_sources"), list):
         result["unread_sources"] = _names(item["unread_sources"])
+    if isinstance(item.get("missing_snapshot"), str):
+        result["missing_snapshot"] = item["missing_snapshot"][:MAX_REASON]
     raw_resources = item.get("resources", [])
     raw_bookkeeping = item.get("bookkeeping", [])
     if not isinstance(raw_resources, list) or not isinstance(raw_bookkeeping, list):
@@ -316,6 +319,7 @@ def build_live_execution_detail(operation, execution_id, target_id, *, execution
         steps.append({
             "step": name, "status": source_step.get("status", "unknown"),
             "unread_sources": None if unread is None else [source.get("name") for source in unread],
+            "missing_snapshot": source_step.get("missing_snapshot"),
             "counts": counts, "resources": facts, "bookkeeping": books,
         })
     if not steps:
