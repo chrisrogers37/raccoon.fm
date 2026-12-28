@@ -552,6 +552,9 @@ test("unsafe nested details never become inferred verified facts", () => {
   const unread = (unread_sources) => ({ ...detail, steps: [{ ...detail.steps[0], resources: [], unread_sources }] });
   assert.ok(safeAvailableDetail(unread(["Morning Radio"]), 4));
   assert.equal(safeAvailableDetail(unread("Morning Radio"), 4), null);
+  const unsaved = (missing_snapshot) => ({ ...detail, steps: [{ ...detail.steps[0], resources: [], missing_snapshot }] });
+  assert.ok(safeAvailableDetail(unsaved(""), 4));
+  assert.equal(safeAvailableDetail(unsaved(7), 4), null);
 });
 test("a repeated accepted run intent returns its original ID", async () => {
   const fixture = createRoutinesFixtures("routines-happy");

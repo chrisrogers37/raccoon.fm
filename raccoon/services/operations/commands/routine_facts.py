@@ -229,6 +229,8 @@ def build_result(runtime, command, state, *, error_code=None, message=None, http
         )
         if accepted_step and child_result.get("success") is False:
             step_status = "partial"
+        snapshots = private.get("local_steps", {}).get(f"routine.{name}.snapshots.v1") or ()
+        refused = next((item for item in snapshots if item and item.get("status") == "failed"), None)
         if accepted_step:
             scope = document.get("plans", [])[accepted_step["start"] : accepted_step["end"]]
         elif active:
@@ -369,6 +371,9 @@ def build_result(runtime, command, state, *, error_code=None, message=None, http
                 "started_at": started if step_started else None,
                 "tracks_added": counts.get(name, 0),
                 "tracks_total": target_total,
+                # Only a step that may have changed a playlist needed its snapshot.
+                **({"missing_snapshot": refused.get("reason", "")}
+                   if refused and step_status in {"complete", "partial", "unknown"} else {}),
             }
         )
     if (

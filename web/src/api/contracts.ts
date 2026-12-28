@@ -249,6 +249,11 @@ export interface ExecutionStep {
    * @maxItems 12
    */
   unread_sources?: string[];
+  /**
+   * The step stored no snapshot of the previous order. The reason, or empty when none can be told.
+   * @maxLength 256
+   */
+  missing_snapshot?: string;
   /** @maxItems 12 */
   resources: ExecutionResourceFact[];
   /** @maxItems 12 */
