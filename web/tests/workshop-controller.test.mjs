@@ -1291,6 +1291,29 @@ async function longDraft() {
   return harness((path) => path === "/api/workshop/target" ? json(playlist) : null);
 }
 
+test("placement checks the proposed copies before Apply without changing an earlier edit", async () => {
+  const { c, calls } = await harness((path) => path === "/api/workshop/target"
+    ? json({ ...context(), tracks: [track(1), track(2), track(1), track(3)], snapshot_id: "copies" })
+    : null);
+  const original = c.getSnapshot().working;
+  c.moveOccurrence(original[3].key, 2);
+  c.beginSelection(original[2].key);
+  const before = c.getSnapshot();
+  const reads = calls.length;
+  const crossing = c.previewMove(1);
+  assert.equal(crossing.preflight.error, "indistinguishable_occurrences");
+  assert.equal(c.previewMove(2).preflight.mode, "move");
+  assert.equal(c.getSnapshot(), before);
+  assert.equal(calls.length, reads);
+  assert.equal(c.moveSelection(crossing), true);
+  const review = await c.prepareReview();
+  assert.deepEqual(review.preflight, crossing.preflight);
+  assert.equal(await c.submitReviewed(review.id), false);
+  assert.equal(c.undoOrder(), true);
+  assert.deepEqual(c.getSnapshot().working, before.working);
+  assert.equal(calls.length, reads);
+});
+
 test("one group edit preserves copy identity, selection and source projection through history", async () => {
   const { c, calls } = await longDraft();
   const before = c.getSnapshot().working;

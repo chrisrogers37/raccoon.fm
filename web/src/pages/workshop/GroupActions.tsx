@@ -234,6 +234,18 @@ function Placement({ controller: c, count, applied, cancel }: {
               {!!preview.shiftedHolds && (
                 <p>{preview.shiftedHolds} held {preview.shiftedHolds === 1 ? "song changes" : "songs change"} position.</p>
               )}
+              {"error" in preview.preflight ? (
+                <p>
+                  <strong>This order can’t be saved.</strong>{" "}
+                  {preview.preflight.error === "indistinguishable_occurrences"
+                    ? "Spotify can’t tell these copies apart. Try a position that keeps them in their original order."
+                    : preview.preflight.error === "positional_save_too_large"
+                      ? "Too many Spotify requests. Try moving fewer tracks or cancel to keep your draft."
+                      : preview.preflight.message}
+                </p>
+              ) : preview.preflight.mode === "replace" ? (
+                <p>Saving this order will replace the playlist and reset added dates for all {preview.rows.length} tracks.</p>
+              ) : null}
             </>}
       </div>
     </form>
