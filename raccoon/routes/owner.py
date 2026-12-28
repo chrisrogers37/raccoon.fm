@@ -1,5 +1,6 @@
 """Owner transport. A bearer can never fall back to a browser session or vice versa."""
 
+import logging
 from dataclasses import dataclass
 
 from flask import jsonify, make_response, request
@@ -14,6 +15,8 @@ from raccoon.routes.proof_scope import read_history
 from raccoon.services import agent_grants, agent_read
 from raccoon.services.owner.bindings import BINDINGS
 from raccoon.services.owner.dispatch import execute
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -94,7 +97,8 @@ def cli_operation(name):
         response = make_response(_cli_call(name))
     except agent_grants.AgentAuthError:
         return _refuse("authentication_required")
-    except SQLAlchemyError:
+    except SQLAlchemyError as error:
+        logger.warning("Owner command failed (%s)", type(error).__name__)
         return _refuse("unavailable")
     if response.status_code in (401, 403, 429, 503) and "v" not in (response.get_json(silent=True) or {}):
         failure = _refuse({401: "authentication_required", 403: "scope_denied",
@@ -124,7 +128,8 @@ def browser_read(name):
         return read_history(workspace.id, read)
     except agent_read.ToolError as error:
         return _response(agent_read.error_envelope(error))
-    except SQLAlchemyError:
+    except SQLAlchemyError as error:
+        logger.warning("Owner read failed (%s)", type(error).__name__)
         return _refuse("unavailable")
 
 

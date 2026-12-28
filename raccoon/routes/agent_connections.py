@@ -63,7 +63,8 @@ def agent_connections():
         return error
     try:
         return jsonify(agent_grants.overview(db.session, workspace.id))
-    except SQLAlchemyError:
+    except SQLAlchemyError as error:
+        current_app.logger.warning("Agent connections read failed (%s)", type(error).__name__)
         return json_error("Agent connections are unavailable. Try again.", 503)
 
 
@@ -75,7 +76,8 @@ def cli_sessions():
         return error
     try:
         return jsonify(success=True, grants=agent_grants.cli_sessions(db.session, workspace.id))
-    except SQLAlchemyError:
+    except SQLAlchemyError as error:
+        current_app.logger.warning("CLI sessions read failed (%s)", type(error).__name__)
         return json_error("CLI sessions are unavailable. Try again.", 503)
 
 
@@ -92,7 +94,8 @@ def agent_connection_history():
         return jsonify(agent_grants.history(db.session, workspace.id, limit=limit, before=before))
     except (ValueError, AgentInputInvalid):
         return json_error("Check the history limit and cursor.", 400)
-    except SQLAlchemyError:
+    except SQLAlchemyError as error:
+        current_app.logger.warning("Agent history read failed (%s)", type(error).__name__)
         return json_error("Agent history is unavailable. Try again.", 503)
 
 

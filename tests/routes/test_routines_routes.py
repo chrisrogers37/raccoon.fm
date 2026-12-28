@@ -217,7 +217,7 @@ def test_target_errors_match_setup(auth_client, api, target, status, code):
     (SpotifyReadTransientError, 503, "prerequisites_unavailable", "spotify_unavailable"),
 ])
 def test_routine_playlist_reads_classify_failures_before_changing_state(
-    auth_client, workspace, api, phase, playlist_id, failure, status, code, incident,
+    auth_client, workspace, api, raccoon_logs, phase, playlist_id, failure, status, code, incident,
 ):
     add_pair(workspace)
     params = {"target_size": 100}
@@ -245,6 +245,8 @@ def test_routine_playlist_reads_classify_failures_before_changing_state(
 
     assert ("get_playlist_summary", playlist_id) in api.calls
     assert (response.status_code, response.json["error_code"]) == (status, code)
+    line = f"Routine playlist check failed ({failure.__name__})"
+    assert raccoon_logs.messages.count(line) == int(code == "prerequisites_unavailable")
     assert list(db.session.scalars(db.select(BlockingIncidentAlert.incident_code))) == ([incident] if incident else [])
     assert RoutineActivationReceipt.query.count() == ActivityLog.query.count() == 0
     assert Schedule.query.filter_by(is_enabled=True).count() == 0

@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import pytest
 from flask import current_app
+from sqlalchemy.exc import IntegrityError
 
 from raccoon.models.db import RoutineActivationReceipt, Schedule, Workspace, db
 from raccoon.schemas.playlist_setup_requests import DRIP_COUNT_RANGE
@@ -402,17 +403,36 @@ def test_stale_edit_and_final_merged_validation(world):
     assert status == 422 and bad["field_errors"][0]["path"] == "definition.algorithm_name"
 
 
-def test_receipt_and_schedule_rollback_together(world):
+@pytest.mark.parametrize("error", [RuntimeError("private"), IntegrityError("private", {}, Exception("private"))])
+def test_receipt_and_schedule_rollback_together(world, raccoon_logs, error):
     workspace, api, _ = world
     request = _request("rollback")
     review = _review(workspace, api, request)
     with patch(
         "raccoon.services.routine_activation_service.ActivityLogService.log",
-        side_effect=RuntimeError("failed"),
+        side_effect=error,
     ):
         failed, status = _activate(workspace, api, request, review)
     assert status == 503 and failed["error_code"] == "activation_failed"
     assert Schedule.query.count() == RoutineActivationReceipt.query.count() == 0
+    assert raccoon_logs.messages.count(f"Routine save failed ({type(error).__name__})") == 1
+    assert "private" not in raccoon_logs.text
+
+
+def test_a_pause_that_could_not_be_saved_leaves_the_routine_on_and_one_line(world, raccoon_logs):
+    workspace, api, _ = world
+    request = _request("pause")
+    accepted, _ = _activate(workspace, api, request, _review(workspace, api, request))
+    schedule = db.session.get(Schedule, accepted["schedule_id"])
+    with patch("raccoon.services.routine_activation_service.ActivityLogService.log",
+               side_effect=RuntimeError("private")):
+        failed, status = RoutineActivationService.set_state(api, workspace, schedule.id, {
+            "desired_enabled": False, "expected_revision": schedule_revision(schedule),
+        })
+    assert status == 503 and failed["error_code"] == "state_failed"
+    assert schedule.is_enabled is True
+    assert raccoon_logs.messages.count("Routine state save failed (RuntimeError)") == 1
+    assert "private" not in raccoon_logs.text
 
 
 def test_cross_user_exact_id_is_not_accepted(world):

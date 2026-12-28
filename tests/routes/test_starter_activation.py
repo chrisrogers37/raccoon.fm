@@ -160,6 +160,20 @@ def test_owned_and_viable_playlist_required(auth_client, starter, target, tracks
     assert Schedule.query.count() == 0
 
 
+@pytest.mark.parametrize("phase", ["review", "activate"])
+def test_a_playlist_that_is_not_read_completely_saves_nothing_and_leaves_one_line(
+    auth_client, starter, raccoon_logs, phase,
+):
+    read = starter.get_playlist_items_raw
+    with patch("raccoon.routes.require_auth", return_value=starter):
+        request = _review(auth_client) if phase == "activate" else _draft()
+        starter.get_playlist_items_raw = lambda *args, **options: {**read(*args, **options), "offset": 1}
+        response = auth_client.post(api_path(f"{BASE}/{phase}"), json=request)
+    assert (response.status_code, response.json["error_code"]) == (503, "starter_playlist_unavailable")
+    assert raccoon_logs.messages.count("Routine playlist check failed (IncompletePlaylistRead)") == 1
+    assert Schedule.query.count() == 0
+
+
 def test_direct_review_respects_scheduler_pause(auth_client, db_app, starter):
     db_app.config["SCHEDULER_ENABLED"] = False
     with patch("raccoon.routes.require_auth", return_value=starter):

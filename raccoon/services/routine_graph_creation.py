@@ -6,6 +6,7 @@ dependency revision, the private selection, the existing candidates and the crea
 it is stable and holds no generated ID. Staging reuses the activation write helpers but never commits.
 """
 
+import logging
 from collections import Counter
 from copy import deepcopy
 
@@ -35,6 +36,7 @@ from raccoon.spotify.exceptions import (
     spotify_failure_of,
 )
 
+logger = logging.getLogger(__name__)
 SELECTION_PURPOSE = "shuffify.routine.graph.new-selection.v1"
 REVIEW_KEY = "graph-review"  # only labels the discarded per-node review; never stored
 _REFUSALS = {
@@ -87,8 +89,11 @@ class ReadEvidence:
 
 def _failed_read(error, code):
     """A permanent refusal for true absence or denial, otherwise a retryable one. Never keeps the cause."""
-    permanent = isinstance(error, _PERMANENT) or spotify_failure_of(error) is not None
-    return GraphError(code) if permanent else TransientGraphError(code)
+    if isinstance(error, _PERMANENT) or spotify_failure_of(error) is not None:
+        return GraphError(code)
+    if not isinstance(error, GraphError):  # a review that changed since is no failure
+        logger.warning("Linked routine review failed (%s)", type(error).__name__)
+    return TransientGraphError(code)
 
 
 def _reviewed(workspace, api, selection, wanted):

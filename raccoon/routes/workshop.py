@@ -260,7 +260,8 @@ def workshop_request_status(playlist_id):
 
         with Session(db.engine) as storage:
             return jsonify(lookup_request_status(storage, workspace, playlist_id, key, digest))
-    except (SQLAlchemyError, SpotifyRefreshUnavailable):
+    except (SQLAlchemyError, SpotifyRefreshUnavailable) as error:
+        logger.warning("Workshop save lookup failed (%s)", type(error).__name__)
         return jsonify(unresolved), 503
 
 
