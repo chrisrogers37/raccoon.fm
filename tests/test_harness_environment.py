@@ -103,7 +103,7 @@ def harness_environment(tmp_path, bash, launcher):
             textwrap.dedent("""
                 source "$1"
                 capture="$4"
-                env() { printf '%s\\0' env "$@" > "$capture"; }
+                env() { printf '%s\\0' env "$@" > "$capture"; echo "$*" >> "$capture.all"; }
                 stop_proc() { :; }
                 launch_proc() { "${HARNESS_CMD[@]}"; }
                 case "$2" in
@@ -177,6 +177,15 @@ def test_harness_excludes_dotenv_and_shell_variables(tmp_path, bash, launcher, l
         "running": SENTINELS,
     }
     assert run_probe(checkout, environment, entrypoint) == {"imported": empty, "running": empty}
+
+
+def test_the_full_setup_runs_the_checks_that_ci_runs(tmp_path, bash):
+    harness_environment(tmp_path, bash, "checks")
+    ran = [line.split("/bin/python ", 1)[1] for line in (tmp_path / "command.args.all").read_text().splitlines()]
+    assert ran == [
+        "-m scripts.check_owner_contract", "-m pytest cli/tests -q -p no:cacheprovider",
+        "-m pytest tests/ -m not integration -q -p no:cacheprovider",
+    ]
 
 
 def test_harness_api_and_worker_share_local_private_control(tmp_path, bash):

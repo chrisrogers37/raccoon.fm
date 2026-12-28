@@ -664,12 +664,16 @@ run_checks() {
   "$(dirname "${py}")/ruff" check .
   log "migration chain integrity"
   "${py}" scripts/check-migration-chain.py
-  log "pytest tests/ -m \"not integration\""
   # CI's backend job values plus disabled Flask dotenv loading. Exported
-  # SENTRY_DSN or DATABASE_URL values must not reach the suite.
+  # SENTRY_DSN or DATABASE_URL values must not reach the checks below.
   clean_env "${py}"
-  "${CLEAN_ENV[@]}" APP_CONFIG=testing SECRET_KEY=ci-test-secret-key \
-    "${py}" -m pytest tests/ -m "not integration" -q -p no:cacheprovider
+  CLEAN_ENV+=(APP_CONFIG=testing SECRET_KEY=ci-test-secret-key)
+  log "owner command contracts"
+  "${CLEAN_ENV[@]}" "${py}" -m scripts.check_owner_contract
+  log "pytest cli/tests"
+  "${CLEAN_ENV[@]}" "${py}" -m pytest cli/tests -q -p no:cacheprovider
+  log "pytest tests/ -m \"not integration\""
+  "${CLEAN_ENV[@]}" "${py}" -m pytest tests/ -m "not integration" -q -p no:cacheprovider
 }
 
 # ---------------------------------------------------------------------------
