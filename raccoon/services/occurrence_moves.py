@@ -52,7 +52,9 @@ def positional_save_requests(sources: Sequence[int], *, read_page_size: int, obs
     Preparation and service readback each scan once, and so does the journal
     before each move. It uses paired scans for freezing, opening and closing
     dispatch, accepting the step, and final worker verification before
-    publication. Each scan is bracketed by two metadata reads,
+    publication. Budget for independent pairs even when a fresh Workshop
+    move can share consecutive scans before its first write. That keeps
+    recovery and admission limits stable. Each scan is bracketed by two metadata reads,
     and each pair includes a final metadata check. Further changes to page
     lengths, retries, and the pair after a look that does not show the
     expected rows remain subject to the worker's existing deadlines.

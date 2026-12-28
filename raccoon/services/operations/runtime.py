@@ -67,6 +67,7 @@ class OperationRuntime:
         self._api_factory = api_factory
         self._api = None
         self._journal = None
+        self._move_read = None
         self._lease_lost = lease_lost
         self._history = None
         self._history_loaded = False
@@ -450,10 +451,16 @@ class OperationRuntime:
         return {"snapshot_id": snapshot, "track_count": playlist_item_count(metadata, default=None),
                 "metadata": {name: metadata.get(name) for name in ("name", "public", "description")}}
 
+    def start_move_checks(self, playlist_id, before):
+        """Use the current attempt's preparation scan to start the pre-write checks."""
+        self._move_read = (playlist_id, before["snapshot_id"], tuple(before["track_uris"]),
+                           [track.get("added_at") for track in before["tracks"]])
+
     def read_once(self, playlist_id):
         """Authorize one complete uncached read. None means that the playlist changed while it was being read."""
         from raccoon.services.workshop_commit_service import PlaylistChangedDuringRead, WorkshopCommitService
 
+        self._move_read = None  # Entering the per-batch checks ends pre-write sharing.
         reader = WorkshopCommitService(self.api)
         try:
             return reader.read_complete(playlist_id, self.workspace.spotify_connection.spotify_id).journal_observation()
@@ -461,7 +468,11 @@ class OperationRuntime:
             return None
 
     def read_resource(self, playlist_id):
-        """Authorize two complete uncached reads with a stable snapshot and occurrence order.
+        """Verify a pair of complete uncached reads with a stable snapshot and occurrence order.
+
+        For a newly prepared Workshop move only, consecutive pairs overlap:
+        prepare + freeze, then freeze + open dispatch. Each stage still scans
+        all pages and rechecks access. Never carry a read past a failed pair.
 
         Right after a write Spotify's reads can briefly disagree with each other. That
         disagreement between the paired reads is a transient read failure, retried
@@ -472,18 +483,24 @@ class OperationRuntime:
 
         reader = WorkshopCommitService(self.api)
         account = self.workspace.spotify_connection.spotify_id
+        previous, self._move_read = self._move_read, None
+        sharing = previous is not None and previous[0] == playlist_id
         try:
-            first = reader.read_complete(playlist_id, account)
+            if not sharing:
+                first = reader.read_complete(playlist_id, account)
+                previous = (playlist_id, first.snapshot_id, first.track_uris, first.track_added_at)
             self.read_lag.between_halves(playlist_id)
             second = reader.read_complete(playlist_id, account)
         except PlaylistChangedDuringRead as error:
             raise SpotifyPlaylistReadUnsettled("The playlist changed while it was being read") from error
-        if (first.snapshot_id != second.snapshot_id or first.track_uris != second.track_uris
-                or first.track_added_at != second.track_added_at):
+        current = (playlist_id, second.snapshot_id, second.track_uris, second.track_added_at)
+        if previous != current:
             raise SpotifyPlaylistReadUnsettled("The playlist changed while it was being read")
         metadata = self.api.get_playlist(playlist_id, skip_cache=True)
         if metadata.get("snapshot_id") != second.snapshot_id:
             raise SpotifyPlaylistReadUnsettled("The playlist changed while it was being read")
+        if sharing:
+            self._move_read = current
         return {
             "track_uris": list(second.track_uris), "snapshot_id": second.snapshot_id,
             "track_added_at": second.track_added_at,
@@ -500,6 +517,7 @@ class OperationRuntime:
 
     def dispatch(self, method, path, body):
         """Send a journaled batch through the authenticated transport."""
+        self._move_read = None  # Even a lost response must be reconciled with two new scans.
         self.ensure_lease()
         with before_spotify_send():
             api = self.api
