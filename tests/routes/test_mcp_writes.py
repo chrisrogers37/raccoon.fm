@@ -13,6 +13,7 @@ from raccoon.models.db import JobExecution, Schedule, UpstreamSource, Workspace,
 from raccoon.services import agent_grants, agent_playlist_targets, agent_writes
 from raccoon.services.agent_read import parse_ref
 from raccoon.services.operations.commands.registry import COMMAND_HANDLERS
+from raccoon.services.routine_graph_activation import validate_members
 from raccoon.worker import OperationWorker
 from tests.playlist_setup_fixtures import TARGET, SetupSpotify, add_link
 from tests.routes.test_agent_confirmed_changes import set_write
@@ -25,6 +26,7 @@ from tests.services.test_agent_reorder import PLAYLIST, STAMPS, X
 from tests.services.test_agent_reorder import agent as agent
 from tests.services.test_agent_reorder import queued as queued
 from tests.services.test_routine_graph_activation import accept, graph_args, saved
+from tests.services.test_routine_graph_closing import next_run
 
 
 @pytest.fixture(autouse=True)
@@ -244,7 +246,7 @@ def test_save_setup_and_dependent_routine_on_same_playlist(db_app, worker):
 
 
 @pytest.mark.parametrize("linked", [False, True])
-def test_confirmed_setup_changes_drip_count_only_without_a_graph(db_app, linked):
+def test_confirmed_setup_changes_drip_count_and_linked_routines_go_on(db_app, linked):
     db_app.config["PUBLIC_ORIGIN"] = ORIGIN
     client, workspace_id, token, grant_ref = connected(db_app)
     set_write(client, grant_ref, True)
@@ -253,8 +255,8 @@ def test_confirmed_setup_changes_drip_count_only_without_a_graph(db_app, linked)
     child = saved(workspace, TARGET, "drip", params={"drip_count": 3})
     if linked:
         anchor = saved(workspace, "mine1")
-        accept(workspace, graph_args((1, [], None), (2, [1], [{"action": "add", "count": 3}])),
-               {1: anchor.id, 2: child.id})
+        graph = accept(workspace, graph_args((1, [], None), (2, [1], [{"action": "add", "count": 3}])),
+                       {1: anchor.id, 2: child.id})
         db.session.commit()
 
     with provider(SetupSpotify(owner="owner-a")):
@@ -263,17 +265,20 @@ def test_confirmed_setup_changes_drip_count_only_without_a_graph(db_app, linked)
             "changes": [{"op": "set_automatic_add", "enabled": True, "count": 4}],
         })
         assert preview["ok"], preview
+        assert [line for line in preview["data"]["consequences"] if "linked" in line] == [
+            "2 linked routines use this too. They keep their own number of tracks per run."] * linked
         result = call(db_app, token, "apply_preview", {
             "preview_ref": preview["data"]["preview_ref"], "confirmed": True,
         })
 
+    assert result["ok"] and result["data"]["status"] == "applied", result
     db.session.refresh(link)
+    assert link.drip_count == 4
     if linked:
-        assert not result["ok"] and result["error"]["code"] == "setup_prerequisites", result
-        assert link.drip_count == 3
-    else:
-        assert result["ok"] and result["data"]["status"] == "applied", result
-        assert link.drip_count == 4
+        assert set(validate_members(db.session, graph)) == {1, 2}
+        assert next_run() == [anchor.id, child.id]
+        run = JobExecution.query.filter_by(schedule_id=child.id).one()
+        assert run.payload["command"]["definition"]["algorithm_params"] == {"drip_count": 3}
 
 
 def test_withdrawal_between_reorder_read_and_storage_cannot_recreate_preview(agent, monkeypatch):
