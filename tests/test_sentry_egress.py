@@ -107,7 +107,6 @@ def _sink_config(server):
         SENTRY_DSN = f"http://aaaabbbbccccdddd@127.0.0.1:{port}/1"
         SENTRY_ENVIRONMENT = "test"
         SENTRY_TRACES_SAMPLE_RATE = 0.0
-        SENTRY_PROFILES_SAMPLE_RATE = 0.0
         SENTRY_RELEASE = ""
         # Production's API always holds this, and _init_sentry registers it
         # for exact-match free-text redaction. Declaring it here keeps the
@@ -642,7 +641,6 @@ class _RecordedConfig:
     SENTRY_DSN = "http://aaaabbbbccccdddd@127.0.0.1:9/1"
     SENTRY_ENVIRONMENT = "test"
     SENTRY_TRACES_SAMPLE_RATE = 0.0
-    SENTRY_PROFILES_SAMPLE_RATE = 0.0
     SENTRY_RELEASE = ""
 
 

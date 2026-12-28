@@ -993,7 +993,6 @@ def _init_sentry(config_class):
         dsn=dsn,
         environment=getattr(config_class, "SENTRY_ENVIRONMENT", "production"),
         traces_sample_rate=getattr(config_class, "SENTRY_TRACES_SAMPLE_RATE", 0.0),
-        profiles_sample_rate=getattr(config_class, "SENTRY_PROFILES_SAMPLE_RATE", 0.0),
         send_default_pii=False,
         # OAuth codes, token dicts, and credentials live in the frame locals
         # of the token-exchange and refresh paths, which log at ERROR with
