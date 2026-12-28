@@ -1,6 +1,7 @@
 """Collect partials and pending receipts share a durable accepted step, including lost replies."""
 
 from copy import deepcopy
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from urllib.parse import urlsplit
@@ -13,7 +14,7 @@ from raccoon.services.operations.executors.collect_storage import apply_raid_loc
 from raccoon.services.operations.executors.raid import RaidConfig, RaidSource, execute_raid, prepare_raid
 from raccoon.services.operations.repository import OperationRepository
 from raccoon.services.operations.runtime import OperationRuntime, VerifiedStepError
-from raccoon.services.source_resolver.base import ResolveResult
+from raccoon.services.source_resolver.base import ResolveResult, song_details
 from raccoon.services.source_resolver.public_scraper_pathway import ScrapeOutcome
 from raccoon.spotify.api import SpotifyAPI
 from raccoon.spotify.auth import TokenInfo
@@ -91,6 +92,95 @@ def test_partial_healthy_contribution_is_accepted_with_exact_pending_ids(accepte
     document = repository.get(operation_id).journal
     assert document['boundaries']['accepted'][0]['result']['receipt']['staged_ids'] == ids
     assert document['runtime']['local_steps']['accept.raid']['result']['success'] is False
+
+
+def nameless_run(accepted_runtime, monkeypatch):
+    """A Collect whose source names a new song and one that waits in the Inbox without a name."""
+    repository, operation_id, world, build, config, _source_calls = accepted_runtime
+    db.session.add(PendingRaidTrack(workspace_id=config.workspace_id, target_playlist_id='target', track_uri=uri(5),
+                                    track_name='Unknown', track_artists=''))
+    db.session.commit()
+    songs = song_details([{'uri': uri(n), 'name': f'Song {n}', 'artists': [{'name': 'Artist'}]} for n in (2, 5, 7)])
+    monkeypatch.setattr('raccoon.services.operations.executors.raid.SourceResolver', lambda **kwargs: SimpleNamespace(
+        resolve=lambda source, api: ResolveResult([uri(2), uri(5)], 'fixture', True, details=songs),
+    ))
+    return repository, operation_id, world, build, replace(config, pending_track_uris=(uri(5),))
+
+
+def names():
+    db.session.expire_all()
+    return {row.track_uri: row.track_name for row in PendingRaidTrack.query.all()}
+
+
+def test_a_waiting_song_without_a_name_gets_it_from_the_source_that_is_read_anyway(accepted_runtime, monkeypatch):
+    repository, operation_id, world, build, config = nameless_run(accepted_runtime, monkeypatch)
+    runtime = build()
+    with runtime.journal.observe():
+        result = collect(runtime, config)
+    assert names() == {uri(2): 'Song 2', uri(5): 'Song 5'}
+    assert result['receipt']['waiting_songs']['status'] == 'complete'
+    # The journal has the two songs of this run, not every song of the source, and the waiting one is not added again.
+    prepared = repository.get(operation_id).journal['runtime']['prepared']['raid.v1']['local_actions']
+    assert [song['uri'] for song in prepared['pending_stage']['tracks'] + prepared['waiting_songs']] == [uri(2), uri(5)]
+    assert world.playlists['collection']['track_uris'] == [uri(2)]
+
+
+def test_one_run_names_a_limited_number_of_waiting_songs(accepted_runtime, monkeypatch):
+    _repository, _operation_id, _world, build, config = nameless_run(accepted_runtime, monkeypatch)
+    db.session.add(PendingRaidTrack(workspace_id=config.workspace_id, target_playlist_id='target', track_uri=uri(7),
+                                    track_name='Unknown', track_artists=''))
+    db.session.commit()
+    monkeypatch.setattr('raccoon.services.operations.executors.raid.MAX_WAITING_NAMED', 1)
+    runtime = build()
+    with runtime.journal.observe():
+        collect(runtime, replace(config, pending_track_uris=(uri(5), uri(7))))
+    assert names() == {uri(2): 'Song 2', uri(5): 'Song 5', uri(7): 'Unknown'}
+
+
+def test_a_failure_to_name_waiting_songs_changes_nothing_else(accepted_runtime, monkeypatch):
+    _repository, _operation_id, _world, build, config = nameless_run(accepted_runtime, monkeypatch)
+
+    def unavailable(*args, **kwargs):
+        raise ValueError('unavailable')
+
+    monkeypatch.setattr('raccoon.services.operations.executors.collect_storage.name_waiting_rows', unavailable)
+    runtime = build()
+    with runtime.journal.observe():
+        result = collect(runtime, config)
+    assert result['receipt']['waiting_songs'] == {'status': 'failed', 'error_code': 'waiting_songs_failed'}
+    assert names() == {uri(2): 'Song 2', uri(5): 'Unknown'}
+
+
+def test_a_run_prepared_by_an_older_version_is_finished_from_its_journal(accepted_runtime, monkeypatch):
+    from raccoon.services.operations.executors import collect_common
+
+    repository, operation_id, world, build, config = nameless_run(accepted_runtime, monkeypatch)
+    verify = collect_common.verify_resources
+
+    def lost(*args, **kwargs):
+        verify(*args, **kwargs)
+        raise Crash()
+
+    monkeypatch.setattr(collect_common, 'verify_resources', lost)
+    runtime = build()
+    with runtime.journal.observe(), pytest.raises(Crash):
+        collect(runtime, config)
+    monkeypatch.setattr(collect_common, 'verify_resources', verify)
+    # An older version stored a song beyond its 50 lookups by its address only, and nothing about waiting songs.
+    journal = deepcopy(repository.get(operation_id).journal)
+    actions = journal['runtime']['prepared']['raid.v1']['local_actions']
+    del actions['waiting_songs']
+    actions['pending_stage']['tracks'] = [{'uri': uri(2), 'source_playlist_id': 'upstream', 'source_name': None}]
+    with repository.engine.begin() as connection:
+        connection.execute(update(JobExecution).where(JobExecution.id == operation_id).values(
+            journal=journal, lease_expires_at=datetime.now(timezone.utc) - timedelta(seconds=1),
+        ))
+    recovered = build()
+    with recovered.journal.observe():
+        assert recovered.journal.resume()['state'] == 'succeeded'
+        result = collect(recovered, config)
+    assert 'waiting_songs' not in result['receipt'] and len(world.writes) == 1
+    assert names() == {uri(2): 'Unknown', uri(5): 'Unknown'}
 
 
 def test_optional_activity_failure_under_real_observer_cannot_rollback_required_staging(

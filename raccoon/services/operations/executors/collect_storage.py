@@ -3,7 +3,7 @@
 from dataclasses import asdict, is_dataclass
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from raccoon.enums import PendingRaidStatus
 from raccoon.models.db import PendingRaidTrack, ScrapedPlaylistCache, UpstreamSource
@@ -28,6 +28,33 @@ def capture_pending_rows(storage, workspace_id, target_id):
             PendingRaidTrack.status == PendingRaidStatus.PENDING,
         ).order_by(PendingRaidTrack.id).execution_options(populate_existing=True))
         return tuple(PendingRow(row.id, row.track_uri, row.status) for row in rows)
+
+
+def _nameless(workspace_id, target_id):
+    """Waiting rows stored without a name. A song that is really called Unknown has an artist."""
+    row = PendingRaidTrack
+    return (row.workspace_id == workspace_id, row.target_playlist_id == target_id,
+            row.status == PendingRaidStatus.PENDING, row.track_name == 'Unknown',
+            func.coalesce(row.track_artists, '') == '')
+
+
+def read_nameless_uris(storage, workspace_id, target_id):
+    with storage.no_autoflush:
+        return set(storage.scalars(select(PendingRaidTrack.track_uri).where(*_nameless(workspace_id, target_id))))
+
+
+def name_waiting_rows(storage, workspace_id, target_id, songs):
+    """Give waiting rows the names that Collect has read since. A row that is being written right now is left out."""
+    found = {song['uri']: song for song in songs}
+    rows = storage.scalars(select(PendingRaidTrack).where(
+        *_nameless(workspace_id, target_id), PendingRaidTrack.track_uri.in_(found),
+    ).order_by(PendingRaidTrack.id).with_for_update(skip_locked=True).execution_options(populate_existing=True)).all()
+    for row in rows:
+        for column, value in _song_columns(found[row.track_uri]).items():
+            setattr(row, column, value)
+    if rows:
+        storage.flush()
+    return [row.id for row in rows]
 
 
 def _song_columns(track):
@@ -177,6 +204,12 @@ def apply_raid_local(storage, workspace_id, target_id, actions, *, routine_origi
                'source_tracking': {'status': 'complete' if tracking else 'not_required',
                                    'source_ids': [fact['source_id'] for fact in tracking]},
                'scraper_cache': [], 'activities': []}
+    # A run that was prepared before these were read has none.
+    if songs := actions.get('waiting_songs'):
+        def name():
+            return {'status': 'complete', 'ids': name_waiting_rows(storage, workspace_id, target_id, songs)}
+
+        receipt['waiting_songs'] = _optional(storage, name, 'waiting_songs_failed')
     for update in actions.get('scraper_cache', []):
         def cache(update=update):
             apply_scraper_cache(storage, [update])

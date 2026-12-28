@@ -23,6 +23,8 @@ from .collect_common import apply, validate
 logger = logging.getLogger(__name__)
 
 MAX_METADATA_LOOKUPS = 50
+# Waiting songs that one run names, so that its journal stays small. The next run names more.
+MAX_WAITING_NAMED = 200
 
 
 @dataclass(frozen=True)
@@ -120,6 +122,21 @@ def _resolver(runtime, sources):
     return resolver, scraper
 
 
+def _nameless(runtime, config):
+    """The songs that wait in the Inbox without a name. Not part of the configuration, which a resumed run compares."""
+    repository = getattr(runtime, 'repository', None)
+    if repository is None:
+        return set()
+    from .collect_storage import read_nameless_uris
+
+    try:
+        with Session(repository.engine) as storage:
+            return read_nameless_uris(storage, config.workspace_id, config.target_playlist_id)
+    except Exception as error:
+        propagate_control(error)
+        return set()
+
+
 def _metadata(runtime, values, provenance, details):
     """The rows to stage. Spotify is asked only for songs that no source of the run has named, one request each."""
     missing = [value for value in values if value not in details]
@@ -161,6 +178,7 @@ def _prepare(runtime, config):
                 exclusions.update(before[resource]['track_uris'])
     resolver, scraper = _resolver(runtime, sources)
     seen, failed, details = set(), [], {}
+    nameless, waiting = _nameless(runtime, config) if sources else set(), {}
     for source in sources:
         runtime.check_pending_control()
         try:
@@ -171,6 +189,7 @@ def _prepare(runtime, config):
         runtime.check_pending_control()
         resolution = resolution or ResolveResult([], 'unavailable', False)
         details.update(resolution.details)  # Also for a song that an earlier source without names has chosen.
+        waiting.update((value, resolution.details[value]) for value in sorted(nameless & resolution.details.keys()))
         candidates = [value for value in resolution.track_uris if isinstance(value, str) and value not in exclusions]
         chosen = candidates if len(candidates) <= source.raid_count else random.sample(candidates, source.raid_count)
         status = 'success' if resolution.success else 'partial' if resolution.partial else 'failed'
@@ -213,7 +232,8 @@ def _prepare(runtime, config):
             'choices': {'selected_uris': selected, 'source_resolutions': resolved}, 'result': result,
             'local_actions': {'pending_stage': {'target_playlist_id': target,
                                                  'tracks': _metadata(runtime, selected, provenance, details)},
-                              'source_tracking': tracking, 'activities': activities, 'scraper_cache': scraper.updates}}
+                              'source_tracking': tracking, 'activities': activities, 'scraper_cache': scraper.updates,
+                              **({'waiting_songs': list(waiting.values())[:MAX_WAITING_NAMED]} if waiting else {})}}
 
 
 def prepare_raid(runtime, config, *, prepare_key):
