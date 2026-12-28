@@ -3,10 +3,11 @@
 from datetime import timedelta
 
 import pytest
+from sqlalchemy import select
 
 from raccoon.models.activity_email import ActivityEmailPreference as Preference
 from raccoon.models.activity_email import ActivityEmailRecipient as Recipient
-from raccoon.models.db import AccountClosure, WorkspaceSettings, db
+from raccoon.models.db import AccountClosure, BlockingIncidentAlert, WorkspaceSettings, db
 from raccoon.services import account_closure as closure
 from raccoon.services import activity_email as consent
 from raccoon.services.user_service import UserService
@@ -182,6 +183,9 @@ def test_uncertain_verification_preserves_pause(auth_client, db_app, sink, monke
     assert auth_client.get(PATH).json["pending"] == "pending@example.test"
     assert choose(auth_client, ws.id, "cancel").json["pending"] is None
     assert len(sink) == 1 and "pending@example.test" not in raccoon_logs.text
+    assert [record.getMessage() for record in raccoon_logs.records if "not confirmed" in record.getMessage()] == [
+        "Verification email was not confirmed as sent (TimeoutError, provider status unknown)"]
+    assert list(db.session.scalars(select(BlockingIncidentAlert.incident_code))) == ["email_unavailable"]
 
 
 def test_csrf_and_signed_out_owners_cannot_change_settings(auth_client, db_app, sink, monkeypatch):

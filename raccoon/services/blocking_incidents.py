@@ -32,6 +32,7 @@ class BlockingIncident(str, Enum):
     SERVER_FAILURE = "server_failure"
     SIGN_IN_UNAVAILABLE = "sign_in_unavailable"
     WAITLIST_UNAVAILABLE = "waitlist_unavailable"
+    EMAIL_UNAVAILABLE = "email_unavailable"
     SPOTIFY_UNAVAILABLE = "spotify_unavailable"
     OPERATION_UNAVAILABLE = "operation_unavailable"
     OPERATION_OUTCOME_UNKNOWN = "operation_outcome_unknown"
