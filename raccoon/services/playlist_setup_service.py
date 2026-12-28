@@ -23,9 +23,10 @@ from raccoon.enums import JOB_STEPS, ActivityType
 from raccoon.models.db import PlaylistPair, RaidPlaylistLink, Schedule, UpstreamSource, db
 from raccoon.models.routine_graph import RoutineGraphMember
 from raccoon.schemas.playlist_setup_requests import DRIP_COUNT_RANGE, RAID_COUNT_RANGE, is_playlist_id
+from raccoon.services import routine_graph_following as following
 from raccoon.services import signed_digest
 from raccoon.services.activity_log_service import ActivityLogService
-from raccoon.services.api_response import busy_error
+from raccoon.services.api_response import busy_error, linked_run_error
 from raccoon.services.base import ensure_private, safe_commit
 from raccoon.services.blocking_incidents import BlockingIncident, report_blocking_incident
 from raccoon.services.live_review_bindings import fingerprint
@@ -46,10 +47,10 @@ from raccoon.services.playlist_service import (
     PlaylistService,
 )
 from raccoon.services.raid_link_service import RaidLinkService
-from raccoon.services.routine_policy import GRAPH_EDIT_MESSAGE, RoutinePolicyError, check_routine_write
+from raccoon.services.routine_policy import RoutinePolicyError, check_routine_write
 from raccoon.services.schedule_utils import and_list, operation_label, timing_text
+from raccoon.services.scheduler_service import LinkedRunUnderWay
 from raccoon.services.upstream_source_service import MAX_SOURCES_PER_TARGET, UpstreamSourceService
-from raccoon.services.workspace_control import lock_control
 from raccoon.spotify.api import playlist_item_count
 from raccoon.spotify.exceptions import (
     SpotifyAuthError,
@@ -135,6 +136,7 @@ PLAYLIST_NOT_FOUND = "Playlist not found"
 SAME_AS_TARGET = "This is the playlist being set up"
 DISTINCT = "The collection and archive must be different playlists"
 NO_ROUTINES = "No existing routines are affected. This does not schedule anything."
+LINKED_EFFECT = "is linked, see the note about linked routines"
 AUTO_ARCHIVE_NOTE = (
     "Auto-archive applies to tracks removed in Workshop, by an agent or from the command line. No routine uses it."
 )
@@ -681,9 +683,16 @@ class _Review:
                 routine["source_playlist_ids"] = [i for i in ids if i != playlist_id]
 
     def _append(self, playlist_id):
-        for routine in self._raid_routines():
+        """Add the ID to every raid-family routine, but not to a linked one: that would edit the routine.
+
+        Its runs read the saved source all the same.
+        """
+        routines = self._raid_routines()
+        linked = set(db.session.scalars(db.select(RoutineGraphMember.schedule_id).where(
+            RoutineGraphMember.schedule_id.in_([routine["id"] for routine in routines]))))
+        for routine in routines:
             ids = _ids(routine)
-            if playlist_id not in ids:
+            if playlist_id not in ids and routine["id"] not in linked:
                 routine["source_playlist_ids"] = ids + [playlist_id]
 
     def _candidate(self, playlist_id):
@@ -920,12 +929,12 @@ def _effects(routine, change, entry, effects, reasons, *, adding_on):
                 effects.append(f"will add {change.drip_count} per run when adding is on")
 
 
-def _stranded(review):
-    """Raid-family routines that can collect from a source now and could not after the changes."""
+def _stranded(review, stopped):
+    """Raid-family routines that can collect from a source now and could not after the changes, but not ``stopped``."""
     before = {routine["id"]: routine for routine in review.before["routines"]}
     return [
         routine for routine in review.work["routines"]
-        if _reads(routine, "sources")
+        if _reads(routine, "sources") and routine["id"] not in stopped
         and (review.before["sources"] or _ids(before[routine["id"]]))
         and not (review.work["sources"] or _ids(routine))
     ]
@@ -947,11 +956,15 @@ def _impact(review, changes):
     """(affected routines, unaffected routines, notes). Every routine is considered; each appears at most once."""
     entries = {entry["index"]: entry for entry in review.entries}
     adding_on = bool((review.work["collection"] or {}).get("drip_enabled"))
+    linked, stopped = linked_change(review)
     affected, unaffected = [], []
     for routine in review.before["routines"]:
         effects, reasons = [], []
-        for index, change in changes:
-            _effects(routine, change, entries[index], effects, reasons, adding_on=adding_on)
+        if routine["id"] not in stopped:
+            for index, change in changes:
+                _effects(routine, change, entries[index], effects, reasons, adding_on=adding_on)
+        elif linked:
+            effects.append(LINKED_EFFECT)
         if effects:
             affected.append({
                 "id": routine["id"],
@@ -969,17 +982,20 @@ def _impact(review, changes):
     ops = {change.op for _, change in changes}
     notes = []
     if ops & {"remove_source", "remove_routine_source"}:
-        stranded = _stranded(review)
+        stranded = _stranded(review, stopped)
         if stranded:
             notes.append(_stranded_note(stranded))
     if "unlink_collection" in ops:
-        drips = [routine for routine in review.before["routines"] if "drip" in _steps(routine)]
+        drips = [routine for routine in review.before["routines"]
+                 if "drip" in _steps(routine) and routine["id"] not in stopped]
         if drips:
             notes.append(f"Saved runs of {_labels(drips)} skip adding tracks until a collection is linked.")
     if "set_auto_archive" in ops:
         notes.append(AUTO_ARCHIVE_NOTE)
     if not affected:
         notes.append(NO_ROUTINES)
+    if linked:
+        notes.append(linked)
     return affected, unaffected, notes
 
 
@@ -1027,29 +1043,34 @@ class _Saved:
     affected_ids: list
 
 
-def _graph_setup_inputs(config):
-    """The shared setup fields captured for every approved graph member on this target."""
-    sections = _revision_sections(config)
-    archive = config["archive"]
-    archive_identity = (archive["id"], archive["playlist_id"]) if archive is not None else None
-    return sections["sources"], sections["collection"], archive_identity
+def linked_change(review):
+    """What the reviewed changes do to linked routines on the playlist, as ``routine_graph_following`` says it.
+
+    Their approvals cover the sources, the collection and the archive, but not whether removed tracks are archived.
+    """
+    def parts(config):
+        collection, archive = config["collection"] or {}, config["archive"] or {}
+        shared = (_revision_sections(config)["sources"], collection.get("id"), collection.get("playlist_id"),
+                  archive.get("id"), archive.get("playlist_id"))
+        return shared, bool(collection.get("drip_enabled")), collection.get("drip_count")
+
+    (shared, adding, count), (new_shared, new_adding, new_count) = parts(review.before), parts(review.work)
+    alone = shared == new_shared and count == new_count
+    if adding and not new_adding:
+        kind = following.OFF if alone else following.STOP
+    elif alone:
+        kind = following.ON if new_adding != adding else None
+    else:
+        kind = following.COUNT if shared == new_shared and new_adding == adding else following.SETTINGS
+    return following.linked_change(
+        db.session, review.workspace.id, review.target_id, kind, no_source=not review.work["sources"])
 
 
 def _apply(state, review):
     """Run the reviewed writes in order, then sync the routines' source lists; the caller commits once."""
-    if state.schedules and _graph_setup_inputs(review.before) != _graph_setup_inputs(review.work):
-        # Graph approval takes the same workspace lock. Check membership before staging any writes.
-        lock_control(db.session, state.workspace_id)
-        member = db.session.scalar(
-            db.select(RoutineGraphMember.schedule_id)
-            .join(Schedule, Schedule.id == RoutineGraphMember.schedule_id)
-            .where(Schedule.workspace_id == state.workspace_id, Schedule.target_playlist_id == state.target_id)
-            .limit(1)
-        )
-        if member is not None:
-            raise RoutinePolicyError("routine_graph_member", 409, GRAPH_EDIT_MESSAGE)
-    for write in review.writes:
-        write()
+    with following.approvals_follow(db.session, state.workspace_id, state.target_id):
+        for write in review.writes:
+            write()
     lists = {routine["id"]: routine["source_playlist_ids"] for routine in review.work["routines"]}
     for schedule in state.schedules:
         wanted = lists[schedule.id]
@@ -1127,6 +1148,8 @@ def _save_locked(api, workspace, target_id, request):
             commit=False,
         )
         safe_commit(f"save playlist setup for {target_id} (workspace {workspace.id})", PlaylistSetupError)
+    except LinkedRunUnderWay as error:
+        return linked_run_error(error)
     except RoutinePolicyError as error:
         db.session.rollback()
         return refusal(error.code, error.status, str(error))

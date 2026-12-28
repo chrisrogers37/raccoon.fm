@@ -1,14 +1,18 @@
 """Existing source, collection and archive settings share the web change simulator."""
 
 import json
+from datetime import datetime, timezone
 
 import pytest
 
 from raccoon.models.agent_preview import AgentPreview
 from raccoon.models.db import JobExecution, PlaylistPair, RaidPlaylistLink, Schedule, UpstreamSource, Workspace, db
+from raccoon.models.routine_graph import RoutineGraphRun
 from raccoon.services import agent_writes
 from raccoon.services.agent_read import ToolError, make_ref
 from raccoon.services.playlist_setup_service import configuration_revision, read_state
+from raccoon.services.routine_graph_activation import validate_members
+from raccoon.services.routine_graph_closing import unchanged
 from tests.playlist_setup_fixtures import TARGET, SetupSpotify, add_link, add_pair, add_source
 from tests.routes.test_agent_confirmed_changes import set_write
 from tests.routes.test_mcp_playlist_targets import connected, provider
@@ -200,21 +204,75 @@ def test_noop_stale_duplicate_and_rollback(owner, monkeypatch):
     assert not link.drip_enabled and link.drip_count == 7 and not api.writes
 
 
-def test_graph_changes_rejected_but_workshop_only_setting_is_allowed(owner):
+STOPPED = ("2 linked routines use this too. They have stopped already. After this change they may still need "
+           "“Let them go on” in Routines.")
+
+
+def _add_and_shuffle(workspace):
+    return saved(workspace, TARGET, "drip", params={"drip_count": 3}), saved(workspace, TARGET)
+
+
+def _linked(workspace, routines=None):
+    """An add routine and a shuffle after it, on the playlist and linked."""
+    first, second = routines or _add_and_shuffle(workspace)
+    graph = accept(workspace, graph_args((1, [], [{"action": "add", "count": 3}]), (2, [1], None)),
+                   {1: first.id, 2: second.id})
+    db.session.commit()
+    return graph
+
+
+def test_linked_routines_go_on_with_an_agents_change_and_its_preview_says_so(owner):
     workspace, _, send = owner
     add_pair(workspace)
-    first = saved(workspace, TARGET)
-    second = saved(workspace, "mine1")
-    view = _get(send)
-    preview = _review(send, view, {"op": "unpair_archive"})
-    accept(workspace, graph_args((1, [], None), (2, [1], None)), {1: first.id, 2: second.id})
-    db.session.commit()
-    assert _apply(send, preview)["error"]["code"] in ("setup_prerequisites", "review_changed")
-    assert _save(send, view, {"op": "unpair_archive"})["error"]["code"] == "routine_graph_linked"
-    review = _review(send, view, {"op": "set_auto_archive", "auto_archive_on_remove": False})
-    assert not review["affected_routines"]
+    add_link(workspace, enabled=True)
+    graph = _linked(workspace)
+    review = _review(send, _get(send), {"op": "set_auto_archive", "auto_archive_on_remove": False})
+    assert not review["affected_routines"] and "linked" not in json.dumps(review["consequences"])
     assert _apply(send, review)["ok"]
-    assert PlaylistPair.query.one().auto_archive_on_remove is False
+    review = _review(send, _get(send), {"op": "unpair_archive"})
+    assert "2 linked routines use this too. They go on with the change." in review["consequences"]
+    assert _apply(send, review)["ok"] and PlaylistPair.query.count() == 0
+    assert set(validate_members(db.session, graph)) == {1, 2}
+
+
+def test_an_agents_change_does_not_approve_a_linked_routine_somebody_edited(owner):
+    workspace, _, send = owner
+    add_pair(workspace)
+    add_link(workspace, enabled=True)
+    graph = _linked(workspace)
+    Schedule.query.filter_by(algorithm_name="BasicShuffle").one().target_playlist_name = "Renamed"
+    db.session.commit()
+    review = _review(send, _get(send), {"op": "unpair_archive"})
+    assert STOPPED in review["consequences"]
+    assert _apply(send, review)["ok"] and PlaylistPair.query.count() == 0
+    assert unchanged(db.session, graph) == {1}
+
+
+def test_an_agents_preview_from_before_the_routines_were_linked_is_refused(owner):
+    workspace, _, send = owner
+    add_pair(workspace)
+    add_link(workspace, enabled=True)
+    routines = _add_and_shuffle(workspace)
+    review = _review(send, _get(send), {"op": "unpair_archive"})
+    assert "linked" not in json.dumps(review["consequences"])
+    _linked(workspace, routines)
+    assert _apply(send, review)["error"]["code"] == "review_changed" and PlaylistPair.query.count() == 1
+
+
+def test_an_agent_does_not_stop_linked_routines_during_their_run(owner):
+    workspace, _, send = owner
+    link = add_link(workspace, enabled=True)
+    graph = _linked(workspace)
+    run = RoutineGraphRun(graph_id=graph.id, scheduled_for=datetime.now(timezone.utc), state="running")
+    db.session.add(run)
+    db.session.commit()
+    review = _review(send, _get(send), {"op": "set_drip", "drip_enabled": False})
+    assert ("2 linked routines use this too. They stop, and go on by themselves when adding is on again."
+            in review["consequences"])
+    refused = _apply(send, review)["error"]
+    assert (refused["code"], refused["retryable"]) == ("playlist_busy", True)
+    db.session.expire_all()
+    assert link.drip_enabled and set(validate_members(db.session, graph)) == {1, 2}
 
 
 def test_changed_ownership_and_unusable_link_never_mint_reusable_asset_reference(owner):
@@ -300,6 +358,39 @@ def test_watch_schedules_only_after_atomic_confirmation(owner, timing, monkeypat
     result = send("get_activation_receipt", {"preview_ref": review["preview_ref"]})
     assert result["data"]["status"] == "accepted_current"
     assert not JobExecution.query.count() and not api.writes
+
+
+@pytest.mark.parametrize("options", [None, {}, {"auto_schedule": True}], ids=["setup", "watch", "watch-and-collect"])
+def test_linked_routines_go_on_with_a_playlist_an_agent_adds_as_a_source(owner, options):
+    workspace, _, send = owner
+    add_source(workspace, "ext2")
+    collect, shuffle = saved(workspace, TARGET, "raid"), saved(workspace, TARGET)
+    graph = accept(workspace, graph_args((1, [], [{"action": "collect"}]), (2, [1], None)),
+                   {1: collect.id, 2: shuffle.id})
+    db.session.commit()
+    if options is None:
+        review = _review(send, _get(send),
+                         {"op": "add_playlist_source", "url": "https://open.spotify.com/playlist/ext1"})
+    else:
+        review = _watch(owner, **options)["data"]
+    assert "2 linked routines use this too. They go on with the change." in review["consequences"]
+    assert _apply(send, review)["ok"] and UpstreamSource.query.count() == 2
+    assert set(validate_members(db.session, graph)) == {1, 2} and Schedule.query.count() == 2
+
+
+def test_a_watched_source_says_nothing_about_the_timing_of_linked_routines_that_have_stopped(owner):
+    workspace, _, _ = owner
+    add_source(workspace, "ext2")
+    collect, shuffle = saved(workspace, TARGET, "raid"), saved(workspace, TARGET)
+    accept(workspace, graph_args((1, [], [{"action": "collect"}]), (2, [1], None)), {1: collect.id, 2: shuffle.id})
+    db.session.commit()
+    timing = "xisting Collect routines keep their timing and enabled state."
+    assert f"E{timing}" in _watch(owner, auto_schedule=True)["data"]["consequences"]
+    shuffle.target_playlist_name = "Renamed"
+    db.session.commit()
+    assert _watch(owner, auto_schedule=True)["data"]["consequences"] == [STOPPED]
+    saved(workspace, TARGET, "raid")
+    assert f"Other e{timing}" in _watch(owner, auto_schedule=True)["data"]["consequences"]
 
 
 def test_watch_never_overwrites_existing_timer_or_loosens_input(owner):

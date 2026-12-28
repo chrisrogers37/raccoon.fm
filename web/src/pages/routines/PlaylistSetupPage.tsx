@@ -343,9 +343,7 @@ export function PlaylistSetupPage() {
       setChanges([]);
       setReview(null);
       setAck(false);
-      setMessage(
-        "Playlist settings saved. These settings apply to existing routines on their next run.",
-      );
+      setMessage("Playlist settings saved.");
       if (reply.context) setContext(parseSetup(reply.context));
       else setMessage("Settings saved. Reload to confirm their current state.");
     } catch (problem) {
