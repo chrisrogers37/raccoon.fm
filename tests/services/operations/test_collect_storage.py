@@ -43,6 +43,29 @@ def test_captures_exclude_all_historical_statuses_but_only_freeze_pending_promot
         assert rows[0].status == 'pending'
 
 
+def test_a_stored_song_fits_its_columns(owner):
+    with Session(db.engine) as storage:
+        row_id, = helpers().stage_pending(storage, owner, 'target', [{
+            'uri': uri(1), 'name': 'n' * 900, 'artists': ['a' * 300] * 5, 'album_name': 'b' * 900,
+            'album_image_url': 'https://i.example/' + 'c' * 1100, 'duration_ms': 5,
+        }])
+        row = storage.get(PendingRaidTrack, row_id)
+        assert [len(row.track_name), len(row.track_artists), len(row.track_album)] == [500, 1000, 500]
+        # A cut address leads nowhere, so a too long one is left out. The list of artists has no limit.
+        assert row.track_image_url == '' and row.track_artist_names == ['a' * 300] * 5
+
+
+def test_a_stored_song_leaves_out_characters_that_the_database_refuses(owner):
+    with Session(db.engine) as storage:
+        row_id, = helpers().stage_pending(storage, owner, 'target', [{
+            'uri': uri(1), 'name': 'Night\0 \ud83dDrive \U0001f99d', 'artists': ['A\ud83d', 'B\0'],
+            'album_name': '\0Al\ud83dbum', 'album_image_url': 'https://i.example/\0',
+        }])
+        row = storage.get(PendingRaidTrack, row_id)
+        assert (row.track_name, row.track_artists, row.track_album) == ('Night Drive \U0001f99d', 'A, B', 'Album')
+        assert row.track_artist_names == ['A', 'B'] and row.track_image_url == ''
+
+
 def test_stage_returns_new_exact_ids_without_commit_or_reintroducing_historical_rows(owner):
     store = helpers()
     db.session.add(pending(owner, uri(1), PendingRaidStatus.DISMISSED))

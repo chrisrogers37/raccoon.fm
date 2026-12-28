@@ -69,6 +69,29 @@ class TestResolve:
         assert len(result.track_uris) == 5
         assert result.track_uris[0] == "spotify:track:track0"
 
+    def test_keeps_what_the_playlist_said_of_each_song(self, pathway, mock_source, mock_api):
+        result = pathway.resolve(mock_source, api=mock_api)
+        assert [result.details[uri]["name"] for uri in result.track_uris] == [f"Track {i}" for i in range(5)]
+
+    @pytest.mark.parametrize("track", [
+        {"uri": "spotify:local:a:b:c:1"}, {"uri": "spotify:track:gone", "name": ""},
+        {"uri": "spotify:track:odd", "name": None, "artists": None, "album": None}, {"name": "No address"},
+    ])
+    def test_a_song_without_a_name_has_no_details_and_no_error(self, pathway, mock_source, mock_api, track):
+        mock_api.get_playlist_tracks.return_value = [track, {"uri": "spotify:track:ok", "name": "Named"}]
+        result = pathway.resolve(mock_source, api=mock_api)
+        assert result.success and list(result.details) == ["spotify:track:ok"]
+
+    def test_a_field_of_an_unexpected_shape_is_left_out(self, pathway, mock_source, mock_api):
+        mock_api.get_playlist_tracks.return_value = [{
+            "uri": "spotify:track:odd", "name": "Odd", "artists": [None, {"name": None}, {"name": "One"}],
+            "album": {"name": 7, "images": [None]}, "duration_ms": "long",
+        }]
+        assert pathway.resolve(mock_source, api=mock_api).details == {"spotify:track:odd": {
+            "uri": "spotify:track:odd", "name": "Odd", "artists": ["One"], "album_name": "",
+            "album_image_url": "", "duration_ms": None,
+        }}
+
     def test_empty_response_returns_failure(
         self, pathway, mock_source, mock_api
     ):

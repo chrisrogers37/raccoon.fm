@@ -6,7 +6,7 @@ from raccoon.services.operations.control import propagate_control
 from raccoon.spotify.deadline import SpotifyDeadlineError, check_deadline, remaining_seconds
 from raccoon.spotify.exceptions import SpotifyRateLimitError
 
-from .base import ResolveResult
+from .base import ResolveResult, song_details
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +55,7 @@ class SearchPathway:
 
         all_uris = []
         seen = set()
+        details = {}
 
         try:
             for page in range(MAX_PAGES):
@@ -69,6 +70,7 @@ class SearchPathway:
                 if not tracks:
                     break
 
+                details.update(song_details(tracks))
                 for t in tracks:
                     uri = t.get("uri")
                     if uri and uri not in seen:
@@ -88,6 +90,7 @@ class SearchPathway:
                     success=False,
                     partial=True,
                     error_message=str(e),
+                    details=details,
                 )
             return ResolveResult(
                 track_uris=[],
@@ -102,4 +105,5 @@ class SearchPathway:
             pathway_name=self.name,
             success=True,
             partial=True,
+            details=details,
         )

@@ -61,6 +61,12 @@ class TestResolve:
         assert result.pathway_name == "search"
         assert len(result.track_uris) == PAGE_SIZE
 
+    def test_keeps_what_the_search_said_of_each_song(self, pathway, mock_source, mock_api):
+        result = pathway.resolve(mock_source, api=mock_api)
+        assert {uri: song["name"] for uri, song in result.details.items()} == {
+            f"spotify:track:s{i}": f"Track {i}" for i in range(PAGE_SIZE)
+        }
+
     def test_paginates_two_pages(self, pathway, mock_source, mock_api):
         page1 = [
             {"uri": f"spotify:track:a{i}", "name": f"T{i}"}

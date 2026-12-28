@@ -11,7 +11,7 @@ from raccoon.spotify.exceptions import (
     SpotifyTokenExpiredError,
 )
 
-from .base import ResolveResult
+from .base import ResolveResult, song_details
 
 logger = logging.getLogger(__name__)
 
@@ -120,4 +120,5 @@ class DirectAPIPathway:
             track_uris=uris,
             pathway_name=self.name,
             success=True,
+            details=song_details(tracks),
         )

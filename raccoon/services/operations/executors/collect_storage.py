@@ -9,6 +9,7 @@ from raccoon.enums import PendingRaidStatus
 from raccoon.models.db import PendingRaidTrack, ScrapedPlaylistCache, UpstreamSource
 from raccoon.services.operations.control import propagate_control
 from raccoon.services.pending_raid_service import PendingRaidSelectionError
+from raccoon.services.source_resolver.base import storable
 
 from .drip import PendingRow
 
@@ -29,6 +30,24 @@ def capture_pending_rows(storage, workspace_id, target_id):
         return tuple(PendingRow(row.id, row.track_uri, row.status) for row in rows)
 
 
+def _song_columns(track):
+    """What a row shows of its song, cut to the columns' lengths. A run saved earlier can still have a raw name."""
+    def fits(column, value):
+        return storable(value)[:getattr(PendingRaidTrack, column).type.length] if isinstance(value, str) else value
+
+    artists = track.get('artists', [])
+    artists = [storable(name) for name in artists] if isinstance(artists, list) else artists
+    image = track.get('album_image_url', '')
+    return {
+        'track_name': fits('track_name', track.get('name', 'Unknown')),
+        'track_artists': fits('track_artists', ', '.join(artists) if isinstance(artists, list) else artists),
+        'track_artist_names': artists if isinstance(artists, list) else None,
+        'track_album': fits('track_album', track.get('album_name', '')),
+        'track_image_url': image if fits('track_image_url', image) == image else '',
+        'track_duration_ms': track.get('duration_ms'),
+    }
+
+
 def stage_pending(storage, workspace_id, target_id, tracks):
     """Deduplicate across all statuses and return identities from this same transaction."""
     values = {track['uri'] for track in tracks if track.get('uri')}
@@ -43,15 +62,10 @@ def stage_pending(storage, workspace_id, target_id, tracks):
         value = track.get('uri')
         if not value or value in existing:
             continue
-        artists = track.get('artists', [])
         row = PendingRaidTrack(
-            workspace_id=workspace_id, target_playlist_id=target_id, track_uri=value,
-            track_name=track.get('name', 'Unknown'),
-            track_artists=', '.join(artists) if isinstance(artists, list) else artists,
-            track_artist_names=artists if isinstance(artists, list) else None,
-            track_album=track.get('album_name', ''), track_image_url=track.get('album_image_url', ''),
-            track_duration_ms=track.get('duration_ms'), source_playlist_id=track.get('source_playlist_id'),
-            source_name=track.get('source_name'), status=PendingRaidStatus.PENDING,
+            workspace_id=workspace_id, target_playlist_id=target_id, track_uri=value, **_song_columns(track),
+            source_playlist_id=track.get('source_playlist_id'), source_name=track.get('source_name'),
+            status=PendingRaidStatus.PENDING,
         )
         storage.add(row)
         created.append(row)
