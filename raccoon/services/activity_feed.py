@@ -45,6 +45,13 @@ FEED_TYPES = {
     "routine_busy": "Repeated busy playlist",
     "connection_paused": "Routine connection paused",
 }
+# Nothing records these, so they are not offered. An entry from an earlier version keeps its name, and a filter
+# or an email choice that still names one is accepted.
+UNRECORDED_TYPES = {
+    ActivityType.UPSTREAM_SOURCE_ADD, ActivityType.UPSTREAM_SOURCE_DELETE, ActivityType.SNAPSHOT_CREATE,
+    ActivityType.SNAPSHOT_DELETE, ActivityType.SETTINGS_CHANGE,
+}
+OFFERED_TYPES = {kind: label for kind, label in FEED_TYPES.items() if kind not in UNRECORDED_TYPES}
 # A choice for email only: no event has this type, so Activity does not filter by it.
 PROBLEM_MAIL = "routine_problem"
 EMAIL_CHOICES = {PROBLEM_MAIL: "Only when something goes wrong", **FEED_TYPES}
@@ -95,7 +102,7 @@ def access_snapshot(storage, workspace_id):
 
 
 def type_options():
-    return [{"value": kind, "label": label} for kind, label in sorted(FEED_TYPES.items(), key=lambda item: item[1])]
+    return [{"value": kind, "label": label} for kind, label in sorted(OFFERED_TYPES.items(), key=lambda item: item[1])]
 
 
 ORIGINS = ("manual", "scheduler")

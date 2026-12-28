@@ -13,7 +13,7 @@ from tests.routes.test_agent_confirmed_changes import set_write
 from tests.routes.test_agent_connections import create, sign_in
 from tests.routes.test_agent_oauth import oauth_app as oauth_app
 from tests.routes.test_cli_oauth import issue
-from tests.routes.test_mcp_read_tools import call
+from tests.routes.test_mcp_read_tools import call, rpc
 from tests.workspaces import make_workspace
 
 
@@ -48,6 +48,18 @@ def test_activity_views_never_emit_provider_content_or_credential_details(oauth_
     assert cli.json["data"] == item
     stats = call(oauth_app, token, "get_activity_summary")["data"]
     assert stats == {**owner.get("/api/activity/feed").json["stats"], "history_visible": True}
+
+
+def test_an_agent_is_offered_the_recorded_types_and_a_saved_filter_still_answers(oauth_app):
+    owner, _, _ = sign_in(oauth_app)
+    _, token = create(owner)
+    tools = {tool["name"]: tool for tool in rpc(oauth_app, token, "tools/list").json["result"]["tools"]}
+    offered = set(tools["list_activity"]["inputSchema"]["properties"]["type"]["enum"])
+    assert offered == {kind["value"] for kind in owner.get("/api/activity/feed").json["types"]}
+    assert {"shuffle", "snapshot_restore"} <= offered and not {"snapshot_create", "settings_change"} & offered
+    saved = call(oauth_app, token, "list_activity", {"type": "snapshot_create"})["data"]
+    assert saved["items"] == [] and saved["next_cursor"] is None
+    assert call(oauth_app, token, "list_activity", {"type": "made_up"})["error"]["code"] == "invalid_input"
 
 
 @pytest.mark.parametrize("code", ["busy", "unrecognized"])

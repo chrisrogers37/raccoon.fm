@@ -1,19 +1,21 @@
 """Activity inputs and the limited facts safe to display outside the owner's browser."""
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import ConfigDict, model_validator
+from pydantic import ConfigDict, WithJsonSchema, model_validator
 
 from raccoon.schemas.owner.routines import Cursor, Limit, PublicModel, Ref, Revision, RunState, ScheduledSkip
-from raccoon.services.activity_feed import FEED_TYPES
+from raccoon.services.activity_feed import FEED_TYPES, OFFERED_TYPES
 
 Kind = Literal[*FEED_TYPES]
+# The published choices are the recorded types. A saved filter that names another one still gets an answer.
+KindFilter = Annotated[Kind, WithJsonSchema({"enum": list(OFFERED_TYPES), "type": "string"})]
 Attention = Literal["open", "reviewed", "resolved"]
 Origin = Literal["manual", "scheduler", "unknown"]
 
 
 class ActivityList(PublicModel):
-    type: Kind = None
+    type: KindFilter = None
     state: Attention = None
     origin: Origin = None
     cursor: Cursor = None

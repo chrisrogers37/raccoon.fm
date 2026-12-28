@@ -134,6 +134,19 @@ def test_receipt_failure_rolls_back_preferences_and_allows_reconciliation(db_app
     assert WorkspaceSettings.query.filter_by(workspace_id=workspace).one().max_snapshots_per_playlist == 50
 
 
+def test_an_agent_reads_and_changes_email_choices_beside_a_saved_one_that_nothing_records(db_app):
+    db_app.config["EMAIL_TRANSPORT"] = [].append
+    owner, workspace, token = connect(db_app)
+    assert choose(owner, workspace, "preference", type="settings_change", enabled=True).status_code == 200
+    before = call(db_app, token, "get_activity_email")["data"]
+    assert before["delivery"] == "off"
+    assert "settings_change" not in {option["value"] for option in before["types"]}
+    change = {"enabled": False, "expected_revision": before["revision"]}
+    assert call(db_app, token, "preview_activity_email", {**change, "type": "settings_change"})[
+        "error"]["code"] == "invalid_input"
+    assert call(db_app, token, "preview_activity_email", {**change, "type": PARTIAL})["data"]["status"] == "no_changes"
+
+
 @pytest.mark.parametrize("fixture", ["db_app", pytest.param("postgres_app", marks=pytest.mark.integration)])
 def test_activity_preference_is_prospective_and_web_changes_invalidate_confirmation(request, fixture):
     app = request.getfixturevalue(fixture)
