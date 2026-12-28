@@ -248,8 +248,8 @@ def prepare(context, tool, args):
             saved = observation.definition
             try:
                 check_routine_write(workspace.id, target, saved["schedule_type"], saved["schedule_value"])
-            except RoutinePolicyError:
-                raise ToolError("setup_prerequisites") from None
+            except RoutinePolicyError as error:
+                raise ToolError("setup_prerequisites", next_action=str(error)) from None
             public.update(job_type=saved["job_type"], desired_enabled=True)
         elif watch.auto_schedule:
             public["consequences"] += writer.for_other_runs(

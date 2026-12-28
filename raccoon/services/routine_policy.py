@@ -1,5 +1,6 @@
 """Policy for saved routine definitions. Writers hold the destination configuration lock."""
 
+from collections import Counter
 from copy import copy
 from datetime import datetime, timedelta, timezone
 
@@ -21,6 +22,7 @@ NEWEST_FIRST_NOTICE = (
 
 MAX_PER_WORKSPACE = 20
 MAX_PER_TARGET = 6
+ROUTINE_LIMITS = frozenset({"routine_user_limit", "routine_target_limit"})
 MIN_CRON_INTERVAL = timedelta(hours=1)
 # Ten years. 29 February is at most eight years away.
 MAX_CRON_WAIT = timedelta(days=3653)
@@ -119,18 +121,22 @@ def check_timing(schedule_type, value):
         check_next_date(trigger, datetime.now(timezone.utc))
 
 
-def _check_capacity(workspace_id, target, existing_id):
+def check_capacity(storage, workspace_id, targets, *, existing_id=None):
+    """Refuse routines for these playlists, counted together, that would pass a limit. Reads only."""
     others = select(Schedule.id)
     if existing_id is not None:
         others = others.where(Schedule.id != existing_id)
-    workspace_slots = others.where(Schedule.workspace_id == workspace_id).offset(MAX_PER_WORKSPACE - 1).limit(1)
-    if db.session.scalar(workspace_slots) is not None:
+
+    def passes(saved, limit, added):
+        return added > limit or storage.scalar(saved.offset(limit - added).limit(1)) is not None
+
+    if passes(others.where(Schedule.workspace_id == workspace_id), MAX_PER_WORKSPACE, len(targets)):
         raise RoutinePolicyError("routine_user_limit", 409,
                                  f"You can save up to {MAX_PER_WORKSPACE} routines. Delete a routine to free a slot.")
-    target_slots = others.where(Schedule.target_playlist_id == target).offset(MAX_PER_TARGET - 1).limit(1)
-    if db.session.scalar(target_slots) is not None:
-        raise RoutinePolicyError("routine_target_limit", 409,
-                                 f"This playlist can have up to {MAX_PER_TARGET} routines across all users.")
+    for target, added in Counter(targets).items():
+        if passes(others.where(Schedule.target_playlist_id == target), MAX_PER_TARGET, added):
+            raise RoutinePolicyError("routine_target_limit", 409,
+                                     f"This playlist can have up to {MAX_PER_TARGET} routines across all users.")
 
 
 def check_routine_write(workspace_id, target, schedule_type, value, *, existing_id=None, definition_edit=False):
@@ -146,7 +152,7 @@ def check_routine_write(workspace_id, target, schedule_type, value, *, existing_
             raise RoutinePolicyError("spotify_not_connected", 409, "Reload the current Spotify connection.") from error
         if definition_edit and existing_id is not None:
             check_routine_definition_edit(db.session, workspace_id, existing_id)
-        _check_capacity(workspace_id, target, existing_id)
+        check_capacity(db.session, workspace_id, [target], existing_id=existing_id)
         return lock_broken_grant(db.session, workspace_id, control)
     except RoutinePolicyError:
         db.session.rollback()

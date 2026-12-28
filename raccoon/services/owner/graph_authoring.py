@@ -25,6 +25,7 @@ from raccoon.services.playlist_lock import lock_configuration_targets
 from raccoon.services.playlist_setup_service import read_state
 from raccoon.services.routine_activation_service import RECEIPT_RETENTION
 from raccoon.services.routine_graph_activation import GraphError, accept_reviewed_graph
+from raccoon.services.routine_policy import ROUTINE_LIMITS
 from raccoon.services.track_lock_service import TrackLockService
 from raccoon.services.worker_control import WorkerControlClient, review_worker_ready
 
@@ -110,6 +111,8 @@ def compare(api, workspace, scope, target, args):
     except ToolError as error:
         if error.code not in ("unsupported_change", "setup_prerequisites", "existing_routine", "pin_unresolved"):
             raise
+        if isinstance(error, agent_setup_apply.RoutineLimit):
+            return {**result, "blocked_reason": error.limit, "blocked_message": error.next_action}
         return {**result, "blocked_reason": error.code}
     review = {"nonce": secrets.token_urlsafe(24), "revision": plan["revision"], "digest": observed.digest}
     signature = signed_digest.issue(_PURPOSE, {**_binding(workspace, scope, target, args), **review})
@@ -174,7 +177,9 @@ def decide(api, workspace, scope, target, body, *, inspect_only):
                 request_key=key, approved_digest=observed.graph_digest,
                 now=agent_grants.utcnow(), api=observed.evidence,
             )
-        except GraphError:
+        except GraphError as error:
+            if error.code in ROUTINE_LIMITS:
+                raise agent_setup_apply.RoutineLimit(error.code, error.sentence) from None
             raise ToolError("review_changed") from None
         result = _receipt(graph)
         db.session.commit()

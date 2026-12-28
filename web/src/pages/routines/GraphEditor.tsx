@@ -46,6 +46,9 @@ function steps(node: Part): JsonRecord[] {
   return actions;
 }
 
+// The refusals that name a limit. Another review leads to the same answer.
+const routineLimits = ["routine_user_limit", "routine_target_limit"];
+
 type Step = { action: string; method?: string; count?: number };
 type Draft = {
   nodes?: { id: number; depends_on: number[]; steps: Step[] }[];
@@ -60,6 +63,7 @@ type Review = {
   preview?: { consequences: string[] };
   approval?: JsonRecord;
   blocked_reason?: string;
+  blocked_message?: string;
 };
 type Receipt = { status: "activated" | "unresolved"; routines?: number; graph_ref?: string; accepted_at?: string };
 
@@ -118,7 +122,10 @@ function DraftSummary({ review, name }: { review: Review; name: string | undefin
         <p>This combination can be drafted only. Separate the steps into linked routines.</p>
       )}
       {review.blocked_reason && (
-        <p>Activation is unavailable. Check existing routines, pins and playlist setup.</p>
+        <p>
+          Activation is unavailable.{" "}
+          {review.blocked_message ?? "Check existing routines, pins and playlist setup."}
+        </p>
       )}
       {preview?.consequences.map((line) => (
         <p key={line}>{line}</p>
@@ -291,7 +298,11 @@ export function GraphEditor({
       if (error instanceof ApiRequestError && error.error.error_code === "session_changed") recheck();
       if (!unknown && error instanceof ApiRequestError && error.status < 500) {
         invalidate();
-        setMessage("This review is no longer valid. Review the current sequence before activating.");
+        setMessage(
+          routineLimits.includes(error.error.error_code)
+            ? `Activation is unavailable. ${error.message}`
+            : "This review is no longer valid. Review the current sequence before activating.",
+        );
       } else {
         setUnknown(true);
         setMessage("Activation is unconfirmed. Check the receipt before trying the same approval again.");

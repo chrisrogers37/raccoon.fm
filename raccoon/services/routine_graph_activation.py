@@ -40,10 +40,11 @@ _CAPTURE_ERRORS = (CaptureNotFound, CaptureRejected, InvalidSettings, ReviewChan
 
 
 class GraphError(ValueError):
-    """A refusal with a short, safe code; never carries provider or user data."""
+    """A refusal with a short, safe code and, for a limit, its sentence; never carries provider or user data."""
 
-    def __init__(self, code):
+    def __init__(self, code, sentence=None):
         self.code = code
+        self.sentence = sentence
         super().__init__(code)
 
 

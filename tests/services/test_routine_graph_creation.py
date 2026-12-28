@@ -193,6 +193,24 @@ def test_drip_needs_enabled_collection_through_real_review(ws, api):
     assert review_graph(db.session, ws.id, args, bindings, api=api)["new_nodes"][0]["job_type"] == "drip"
 
 
+@pytest.mark.parametrize(("limit", "size", "code", "sentence"), [
+    ("MAX_PER_WORKSPACE", 4, "routine_user_limit", "You can save up to 4 routines. Delete a routine to free a slot."),
+    ("MAX_PER_TARGET", 3, "routine_target_limit", "This playlist can have up to 3 routines across all users."),
+])
+def test_a_review_counts_all_new_routines_together_and_names_the_limit(ws, api, limit, size, code, sentence):
+    for target in ("target", "target", "other"):
+        saved(ws, target)
+    args = graph_args((1, [], None), (2, [1], [{"action": "collect"}]))
+    add_source(ws, "src1", target="target")
+    bindings = {node: NewRoutine("target", create_another=True) for node in (1, 2)}
+    with patch(f"raccoon.services.routine_policy.{limit}", size):
+        with pytest.raises(GraphError) as caught:
+            review_graph(db.session, ws.id, args, bindings, api=api)
+    assert (caught.value.code, caught.value.sentence) == (code, sentence)
+    with patch(f"raccoon.services.routine_policy.{limit}", size + 1):  # room for both, and for no third one
+        assert len(review_graph(db.session, ws.id, args, bindings, api=api)["new_nodes"]) == 2
+
+
 def test_policy_failure_rolls_back_without_graph_or_rows(ws, api):
     args = graph_args((1, [], None), (2, [1], None))
     bindings = {1: NewRoutine("target"), 2: NewRoutine("mine1")}

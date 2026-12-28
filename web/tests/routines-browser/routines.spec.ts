@@ -1722,6 +1722,40 @@ test("draft, approve and recover the same sequence without starting a run", asyn
   expect(await editor.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
 });
 
+test("a reached limit is named at the activation and at the next review", async ({ page }) => {
+  await setup(page);
+  const editor = page.locator(".sh-graph-editor");
+  const limit = "You can save up to 20 routines. Delete a routine to free a slot.";
+  const current = { saved_source_count: 1, linked_collection: "owned", automatic_add: true, active_pin_count: 0 };
+  let reached = false;
+  await page.route("**/api/playlist/target1/routines/graph/**", route => {
+    const body = route.request().postDataJSON();
+    if (route.request().url().endsWith("/activate")) {
+      reached = true;
+      return route.fulfill({ status: 409, json: { success: false, category: "error",
+        error_code: "routine_user_limit", message: limit } });
+    }
+    return route.fulfill({ json: { success: true,
+      comparison: { current, proposed: current, missing: [], saved_routines: [],
+        routine: { ...body.routine, execution: { support: "supported" } } },
+      ...(reached ? { blocked_reason: "routine_user_limit", blocked_message: limit } : {
+        approval: { nonce: "n".repeat(32), digest: "a".repeat(64), revision: "b".repeat(64) },
+        preview: { consequences: ["Confirmation enables the sequence."] },
+      }) } });
+  });
+  await editor.locator("summary").click();
+  await editor.getByLabel("Sequence playlist").selectOption("target1");
+  await editor.getByText("Add linked routine").click();
+  await editor.getByText("Review draft").click();
+  await editor.getByText("Activate reviewed sequence").click();
+  await expect(editor).toContainText("Activation is unavailable. " + limit);
+  await expect(editor.getByText("Activate reviewed sequence")).toHaveCount(0);
+  await editor.getByText("Review draft").click();
+  await expect(editor.locator(".sh-run-preview")).toContainText("Activation is unavailable. " + limit);
+  await expect(editor.getByText("Activate reviewed sequence")).toHaveCount(0);
+  expect(await editor.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
+});
+
 test("setup comparison can propose sources and explicit false without a save", async ({ page }) => {
   await setup(page);
   const editor = page.locator(".sh-graph-editor");
