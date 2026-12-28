@@ -89,7 +89,7 @@ def test_settings_and_email(owner, alice, surface, record_property):
     assert "NewestFirstShuffle" in before["algorithm_options"] and "extra" not in before
     assert sorted(before["algorithm_options"]) == sorted(item["class_name"] for item in web["algorithms"])
     public = {"default_algorithm", "default_algorithm_params", "theme", "notifications_enabled",
-              "auto_snapshot_enabled", "max_snapshots_per_playlist", "dashboard_show_recent_activity"}
+              "auto_snapshot_enabled", "max_snapshots_per_playlist"}
     assert all(before[k] == web["settings"][k] for k in public)
     record_property("owner.C07", "verified_result")
     changes = {"auto_snapshot_enabled": False, "max_snapshots_per_playlist": 12, "theme": "light"}

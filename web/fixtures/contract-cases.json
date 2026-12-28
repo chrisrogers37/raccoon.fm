@@ -405,7 +405,6 @@
         "notifications_enabled": false,
         "auto_snapshot_enabled": "true",
         "max_snapshots_per_playlist": 10,
-        "dashboard_show_recent_activity": true,
         "extra": {
           "compact": false
         },
@@ -456,7 +455,6 @@
         "notifications_enabled": false,
         "auto_snapshot_enabled": true,
         "max_snapshots_per_playlist": 10,
-        "dashboard_show_recent_activity": true,
         "extra": {
           "compact": false
         },
@@ -508,7 +506,6 @@
         "notifications_enabled": false,
         "auto_snapshot_enabled": true,
         "max_snapshots_per_playlist": 10,
-        "dashboard_show_recent_activity": true,
         "extra": {
           "compact": false
         },
@@ -543,7 +540,6 @@
       "notifications_enabled": true,
       "auto_snapshot_enabled": false,
       "max_snapshots_per_playlist": 51,
-      "dashboard_show_recent_activity": false,
       "extra": {}
     }
   },
@@ -558,7 +554,6 @@
       "notifications_enabled": true,
       "auto_snapshot_enabled": false,
       "max_snapshots_per_playlist": 1.5,
-      "dashboard_show_recent_activity": false,
       "extra": {}
     }
   },

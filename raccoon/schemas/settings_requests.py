@@ -30,9 +30,6 @@ class UserSettingsUpdateRequest(BaseModel):
     max_snapshots_per_playlist: Optional[int] = Field(
         default=None, ge=1, le=50
     )
-    dashboard_show_recent_activity: Optional[bool] = Field(
-        default=None
-    )
 
     @field_validator("default_algorithm")
     @classmethod

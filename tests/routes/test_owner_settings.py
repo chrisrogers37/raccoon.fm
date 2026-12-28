@@ -87,7 +87,7 @@ def test_review_preserves_omissions_and_receipt_for_cli_and_mcp(request, fixture
     after = device_call(app, cli, "/settings/get", {})["data"]
     assert after["revision"] == result["revision"] and not after["auto_snapshot_enabled"]
     assert after["default_algorithm"] is None and after["max_snapshots_per_playlist"] == 12
-    assert after["dashboard_show_recent_activity"] is True
+    assert "dashboard_show_recent_activity" not in after
     with app.app_context():
         row = WorkspaceSettings.query.filter_by(workspace_id=workspace).one()
         assert row.extra == {"internal": "never-visible"} and row.theme == "light"
@@ -105,7 +105,7 @@ def test_minimal_read_never_creates_a_row_and_invalid_settings_never_create_a_re
     assert values["max_snapshots_per_playlist"] == 10
     for invalid in ({}, {"max_snapshots_per_playlist": 0}, {"max_snapshots_per_playlist": 51},
                     {"max_snapshots_per_playlist": True}, {"max_snapshots_per_playlist": "12"},
-                    {"auto_snapshot_enabled": "false"}, {"dashboard_show_recent_activity": None},
+                    {"auto_snapshot_enabled": "false"}, {"dashboard_show_recent_activity": True},
                     {"extra": {}}, {"default_algorithm": "MadeUpShuffle"}, {"workspace_id": workspace}):
         result = call(db_app, token, "preview_settings", {"expected_revision": values["revision"], **invalid})
         assert result["error"]["code"] == "invalid_input"
@@ -132,6 +132,19 @@ def test_receipt_failure_rolls_back_preferences_and_allows_reconciliation(db_app
     assert not WorkspaceSettings.query.filter_by(workspace_id=workspace).count()
     assert call(db_app, token, "apply_preview", approval)["data"]["status"] == "applied"
     assert WorkspaceSettings.query.filter_by(workspace_id=workspace).one().max_snapshots_per_playlist == 50
+
+
+def test_an_agent_reads_and_changes_email_choices_beside_a_saved_one_that_nothing_records(db_app):
+    db_app.config["EMAIL_TRANSPORT"] = [].append
+    owner, workspace, token = connect(db_app)
+    assert choose(owner, workspace, "preference", type="settings_change", enabled=True).status_code == 200
+    before = call(db_app, token, "get_activity_email")["data"]
+    assert before["delivery"] == "off"
+    assert "settings_change" not in {option["value"] for option in before["types"]}
+    change = {"enabled": False, "expected_revision": before["revision"]}
+    assert call(db_app, token, "preview_activity_email", {**change, "type": "settings_change"})[
+        "error"]["code"] == "invalid_input"
+    assert call(db_app, token, "preview_activity_email", {**change, "type": PARTIAL})["data"]["status"] == "no_changes"
 
 
 @pytest.mark.parametrize("fixture", ["db_app", pytest.param("postgres_app", marks=pytest.mark.integration)])

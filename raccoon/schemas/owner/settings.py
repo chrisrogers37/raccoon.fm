@@ -7,13 +7,13 @@ from pydantic import Field, create_model, field_validator, model_validator
 from raccoon.schemas.owner.routines import PublicModel, Revision
 from raccoon.schemas.requests import ShuffleRequest
 from raccoon.schemas.settings_requests import UserSettingsUpdateRequest
-from raccoon.services.activity_feed import EMAIL_CHOICES
+from raccoon.services.activity_feed import OFFERED_TYPES, PROBLEM_MAIL
 from raccoon.services.user_settings_service import MAX_SNAPSHOTS_LIMIT, MIN_SNAPSHOTS_LIMIT
 from raccoon.shuffle_algorithms.registry import ShuffleRegistry
 
 SnapshotLimit = Annotated[int, Field(ge=MIN_SNAPSHOTS_LIMIT, le=MAX_SNAPSHOTS_LIMIT)]
 Algorithm = Literal[*ShuffleRegistry.get_available_algorithms()]
-ActivityKind = Literal[*EMAIL_CHOICES]
+ActivityKind = Literal[PROBLEM_MAIL, *OFFERED_TYPES]
 
 
 # Keep the web request's field types and bounds. Only algorithm-declared parameters are public.
@@ -48,7 +48,6 @@ class SettingsPatch(PublicModel):
     )
     auto_snapshot_enabled: bool = None
     max_snapshots_per_playlist: SnapshotLimit = None
-    dashboard_show_recent_activity: bool = None
 
     @field_validator("default_algorithm")
     @classmethod
@@ -72,7 +71,6 @@ class SettingsView(PublicModel):
     algorithm_options: list[Algorithm]
     auto_snapshot_enabled: bool
     max_snapshots_per_playlist: SnapshotLimit
-    dashboard_show_recent_activity: bool
 
 
 class EmailGet(PublicModel):

@@ -49,6 +49,17 @@ def sink(db_app, monkeypatch):
     return messages
 
 
+def test_a_saved_email_choice_that_nothing_records_is_no_longer_listed(auth_client, db_app):
+    workspace_id = workspace_of("user123").id
+    before = {kind["value"] for kind in auth_client.get(PATH).json["types"]}
+    assert "snapshot_restore" in before and "snapshot_create" not in before
+    for enabled in (True, False, True):  # a page loaded earlier can still switch it
+        reply = choose(auth_client, workspace_id, "preference", type="snapshot_create", enabled=enabled)
+        assert reply.status_code == 200
+        assert {kind["value"] for kind in reply.json["types"]} == before
+        assert not any(kind["enabled"] for kind in reply.json["types"])
+
+
 def test_legacy_preference_and_other_types_do_not_enroll(auth_client, db_app):
     workspace = workspace_of("user123")
     workspace_id, subject = workspace.id, workspace.user.google_sub

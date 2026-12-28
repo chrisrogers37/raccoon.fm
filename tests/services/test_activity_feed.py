@@ -47,6 +47,22 @@ def entry(owner, **kwargs):
     return lookup_entry(db.session, owner.id, show_spotify=True, **kwargs)
 
 
+UNRECORDED = ["settings_change", "snapshot_create", "snapshot_delete", "upstream_source_add", "upstream_source_delete"]
+
+
+def test_a_type_that_nothing_records_is_not_offered_and_a_saved_filter_still_answers(owner):
+    activity(owner, "upstream_source_add", description="Added a source.")
+    offered = {kind["value"] for kind in page(owner)["types"]}
+    assert offered == set(FEED_TYPES) - set(UNRECORDED)
+    assert {kind: len(page(owner, activity_type=kind)["entries"]) for kind in UNRECORDED} == {
+        "settings_change": 0, "snapshot_create": 0, "snapshot_delete": 0, "upstream_source_add": 1,
+        "upstream_source_delete": 0}
+    kept, = page(owner)["entries"]
+    assert (kept["title"], kept["description"]) == ("Upstream source add", "Added a source.")
+    with pytest.raises(ValueError, match="Invalid activity type"):
+        page(owner, activity_type="made_up")
+
+
 def test_feed_paging_survives_identical_times_and_insert_between_pages(owner):
     moment = datetime.now(timezone.utc)
     for _ in range(3):

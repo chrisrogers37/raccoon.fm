@@ -488,6 +488,10 @@ def _schedule_payload(schedule, registration=None, link=None, anchor_registratio
             registration = get_schedule_registration(schedule, include_starter_timing=True)
         else:
             registration = get_schedule_registration(schedule)
+        if link is not None and link["role"] == "linked":
+            # It has no timer of its own: its state is that of the first routine in its chain, as in the list.
+            anchor = db.session.get(Schedule, link["anchor_id"])
+            anchor_registration = anchor and get_schedule_registration(anchor)
     graph = None
     if link is not None:
         registration, graph = apply_graph(registration, link, anchor_registration)

@@ -30,9 +30,6 @@
         "max_snapshots_per_playlist": {
           "$ref": "#/definitions/SnapshotLimit"
         },
-        "dashboard_show_recent_activity": {
-          "type": "boolean"
-        },
         "extra": {
           "$ref": "#/definitions/JsonRecord"
         }

@@ -229,7 +229,7 @@ class WorkspaceSettings(db.Model):
     auto_snapshot_enabled = db.Column(db.Boolean, nullable=False, default=True)
     max_snapshots_per_playlist = db.Column(db.Integer, nullable=False, default=DEFAULT_SNAPSHOTS_LIMIT)
 
-    # Dashboard preferences
+    # Unused. The Settings answer still carries it, because a page loaded before an update may require it.
     dashboard_show_recent_activity = db.Column(db.Boolean, nullable=False, default=True)
 
     # Extensible JSON field for future preferences

@@ -59,7 +59,6 @@ def _settings(workspace_id, *, row=None):
         "algorithm_options": algorithms,
         "auto_snapshot_enabled": saved("auto_snapshot_enabled"),
         "max_snapshots_per_playlist": saved("max_snapshots_per_playlist"),
-        "dashboard_show_recent_activity": saved("dashboard_show_recent_activity"),
     }
     revision = fingerprint({
         "workspace": workspace_id, "connection": list(connection), "generation": control.generation,

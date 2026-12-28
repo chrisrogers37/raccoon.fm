@@ -232,13 +232,9 @@ class TestUpdate:
             workspace.id,
             notifications_enabled=True,
             auto_snapshot_enabled=False,
-            dashboard_show_recent_activity=False,
         )
         assert settings.notifications_enabled is True
         assert settings.auto_snapshot_enabled is False
-        assert (
-            settings.dashboard_show_recent_activity is False
-        )
 
     def test_update_extra_json_field(
         self, app_ctx, workspace

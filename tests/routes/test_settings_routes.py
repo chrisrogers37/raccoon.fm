@@ -237,7 +237,9 @@ class TestDedicatedSettings:
         assert response.json["success"] is True
         settings = WorkspaceSettings.query.filter_by(workspace_id=workspace_id).one()
         assert (settings.theme, settings.notifications_enabled) == (theme, notifications)
-        assert settings.auto_snapshot_enabled is settings.dashboard_show_recent_activity is checked
+        assert settings.auto_snapshot_enabled is checked
+        # An earlier page may still send this one. The saved value stays, and the save is accepted.
+        assert settings.dashboard_show_recent_activity is not checked
         assert settings.default_algorithm is None and settings.max_snapshots_per_playlist == 17
 
     @patch("raccoon.routes.require_auth", return_value=MagicMock(spec=SpotifyAPI))
