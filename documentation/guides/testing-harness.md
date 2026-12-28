@@ -45,9 +45,10 @@ code that is running now.
    revision as it is, then applies migrations with `flask db upgrade`. Both
    run with `RACCOON_MIGRATION_STEP` set for those processes only.
 5. Unless `--quick`: runs `ruff check .` and `scripts/check-migration-chain.py`,
-   and runs `pytest tests/ -m "not integration"` under `env -i` with
+   and runs `scripts.check_owner_contract`, `pytest cli/tests` and
+   `pytest tests/ -m "not integration"` under `env -i` with
    the values of CI's backend jobs and `FLASK_SKIP_DOTENV=1`, so other shell exports
-   and Flask dotenv auto-loading cannot add settings to the suite. A test whose
+   and Flask dotenv auto-loading cannot add settings to them. A test whose
    precondition is missing here (`node` on `PATH`, say) skips and the run still
    passes; CI fails on such a skip (see [Skips fail CI](#skips-fail-ci)).
 6. Starts the fake Spotify on `http://127.0.0.1:8900`, the fake Google on

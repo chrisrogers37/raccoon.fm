@@ -92,7 +92,7 @@ _SETUP_TEXT = {
 _ACTION_OF = {
     "shuffle": "reorder", "workshop_commit": "reorder",
     "raid_now": "collect", "raid_and_drip": "collect", "workshop_finalize_raids": "collect",
-    "drip_now": "add", "workshop_archive_append": "add", "pair_create": "add", "raid_link_create": "add",
+    "drip_now": "add", "workshop_archive_append": "add",
     "operation_restore": "restore", "snapshot_restore": "restore", "undo": "restore",
     "workshop_finalize_restore": "restore",
 }

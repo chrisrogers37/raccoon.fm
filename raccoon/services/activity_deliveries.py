@@ -25,7 +25,14 @@ from raccoon.services.activity_email_message import render_activity_message
 from raccoon.services.activity_feed import PROBLEM_MAIL, lookup_entry
 from raccoon.services.activity_mail_fence import mail_lock_busy, try_mail_submission
 from raccoon.services.base import begin_sqlite_write
-from raccoon.services.email_delivery import EmailAcceptance, PermanentEmailRefusal, TransientEmailRefusal
+from raccoon.services.blocking_incidents import BlockingIncident, report_blocking_incident
+from raccoon.services.email_delivery import (
+    EmailAcceptance,
+    EmailTransportError,
+    PermanentEmailRefusal,
+    TransientEmailRefusal,
+    log_unconfirmed_email,
+)
 from raccoon.services.execution_result_service import GRAPH_SKIP_REASONS
 from raccoon.services.live_review_bindings import fingerprint
 from raccoon.services.routine_graph_runtime import stops_others
@@ -345,15 +352,17 @@ def _deliver(claim):
         # Only the independent mail fence spans provider I/O.
         try:
             receipt = transport(msg)
-        except TransientEmailRefusal:
-            state = "refused" if attempt >= MAX_ATTEMPTS else "retryable"
-        except PermanentEmailRefusal:
-            state = "refused"
-        except Exception:
-            return "unknown"
-        else:
             if not isinstance(receipt, EmailAcceptance):
-                return "unknown"
+                raise EmailTransportError("The transport returned no receipt")
+        except Exception as error:
+            if isinstance(error, TransientEmailRefusal) and attempt < MAX_ATTEMPTS:
+                state = "retryable"
+            else:
+                log_unconfirmed_email("Activity", error)
+                if not isinstance(error, (TransientEmailRefusal, PermanentEmailRefusal)):
+                    return "unknown"
+                state = "refused"
+        else:
             state = "accepted"
 
     # A change or erasure can win the race after the provider responds. Never
@@ -376,8 +385,9 @@ def _deliver(claim):
                 row.accepted_at = utcnow()
                 row.provider, row.provider_receipt = receipt.provider, receipt.receipt_id
         return state
-    except Exception:
+    except Exception as error:
         # Failed receipt commit after provider contact. Keep the durable fence.
+        log_unconfirmed_email("Activity", error)
         return "unknown"
 
 
@@ -403,4 +413,6 @@ def drain_activity_deliveries(*, limit=5):
             continue  # This preparation's reservation expires without an attempt.
         if result is not None:
             counts[result] += 1
+    if counts["unknown"] or counts["refused"]:
+        report_blocking_incident(BlockingIncident.EMAIL_UNAVAILABLE)
     return counts

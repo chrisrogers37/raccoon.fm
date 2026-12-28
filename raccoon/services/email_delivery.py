@@ -22,7 +22,11 @@ class EmailMessage:
 
 
 class EmailTransportError(Exception):
-    """Email transport configuration is unusable."""
+    """Email transport configuration is unusable. ``status`` is the provider's answer, if there was one."""
+
+    def __init__(self, *args, status=None):
+        super().__init__(*args)
+        self.status = status
 
 
 class TransientEmailRefusal(EmailTransportError):
@@ -57,9 +61,9 @@ def _resend_transport(config, sender):
         if response.status_code == 429:
             refusal = response.json()
             if isinstance(refusal, dict) and refusal.get("name") == "rate_limit_exceeded":
-                raise TransientEmailRefusal("Resend rate limit rejected this submission")
+                raise TransientEmailRefusal("Resend rate limit rejected this submission", status=429)
         if response.status_code != 200:
-            raise EmailTransportError(f"Resend returned HTTP {response.status_code}")
+            raise EmailTransportError(f"Resend returned HTTP {response.status_code}", status=response.status_code)
         receipt = response.json()
         receipt_id = receipt.get("id") if isinstance(receipt, dict) else None
         if not isinstance(receipt_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", receipt_id):
@@ -69,11 +73,20 @@ def _resend_transport(config, sender):
     return deliver
 
 
+def log_unconfirmed_email(kind, error):
+    """Warn that an email may not have gone out. The error's text can carry an address, so only its type is named."""
+    status = getattr(error, "status", None) or getattr(error, "smtp_code", None)
+    current_app.logger.warning(
+        "%s email was not confirmed as sent (%s, provider status %s)",
+        kind, type(error).__name__, status if isinstance(status, int) else "unknown",
+    )
+
+
 def _raise_smtp_refusal(code):
     if 400 <= code < 500:
-        raise TransientEmailRefusal("SMTP temporarily refused the submission") from None
+        raise TransientEmailRefusal("SMTP temporarily refused the submission", status=code) from None
     if 500 <= code < 600:
-        raise PermanentEmailRefusal("SMTP permanently refused the submission") from None
+        raise PermanentEmailRefusal("SMTP permanently refused the submission", status=code) from None
 
 
 def get_email_transport(config=None):

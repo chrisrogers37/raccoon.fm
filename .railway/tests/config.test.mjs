@@ -141,7 +141,6 @@ test("config plans leave alone the optional variables the app reads and the file
       "SCHEDULER_THREAD_POOL_SIZE",
       "SENTRY_DSN",
       "SENTRY_ENVIRONMENT",
-      "SENTRY_PROFILES_SAMPLE_RATE",
       "SENTRY_TRACES_SAMPLE_RATE",
       "SESSION_COOKIE_NAME",
       "SOURCE_RESOLVER_TIMEOUT",

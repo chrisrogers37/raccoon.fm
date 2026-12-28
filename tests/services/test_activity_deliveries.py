@@ -1,5 +1,6 @@
 """Committed feed evidence, dispatch fences and reception uncertainty for owner mail."""
 
+import smtplib
 from datetime import timedelta
 
 import pytest
@@ -10,12 +11,17 @@ from raccoon.enums import BrokenReason
 from raccoon.models.activity_email import ActivityEmailDelivery as Delivery
 from raccoon.models.activity_feed import WorkspaceFeedEvent as Event
 from raccoon.models.activity_feed import project_source
-from raccoon.models.db import ActivityLog, JobExecution, Workspace, db
+from raccoon.models.db import ActivityLog, BlockingIncidentAlert, JobExecution, Workspace, db
 from raccoon.models.routine_graph import RoutineGraph
 from raccoon.services import activity_deliveries as delivery
 from raccoon.services import activity_email as consent
 from raccoon.services.connection_incidents import record_break
-from raccoon.services.email_delivery import EmailAcceptance, PermanentEmailRefusal, TransientEmailRefusal
+from raccoon.services.email_delivery import (
+    EmailAcceptance,
+    EmailTransportError,
+    PermanentEmailRefusal,
+    TransientEmailRefusal,
+)
 from raccoon.services.execution_result_service import SCHEDULE_SKIP_REASONS
 from raccoon.services.workspace_control import cancel_queued, withdraw_workspace
 from tests.routes.test_spotify_app import postgres_app as postgres_app
@@ -182,6 +188,55 @@ def test_definitive_transient_refusals_have_a_budget_and_stable_request(enabled,
     assert row.state == "refused" and row.attempts == 3
     assert enabled.messages == [enabled.messages[0]] * 3
     assert JobExecution.query.count() == 0
+
+
+def unconfirmed(logs):
+    """The warnings about unsent email, and the incidents the operator is told about."""
+    warnings = [record.getMessage() for record in logs.records if record.levelname == "WARNING"
+                and "email was not confirmed" in record.getMessage()]
+    return warnings, list(db.session.scalars(select(BlockingIncidentAlert.incident_code)))
+
+
+@pytest.mark.parametrize(("reply", "state", "reason"), [
+    (EmailTransportError("Refused owner@example.test", status=401), "unknown",
+     "EmailTransportError, provider status 401"),
+    (PermanentEmailRefusal("Refused owner@example.test", status=550), "refused",
+     "PermanentEmailRefusal, provider status 550"),
+    (smtplib.SMTPAuthenticationError(535, b"owner@example.test"), "unknown",
+     "SMTPAuthenticationError, provider status 535"),
+    (TimeoutError("owner@example.test"), "unknown", "TimeoutError, provider status unknown"),
+    (None, "unknown", "EmailTransportError, provider status unknown"),
+])
+def test_an_unconfirmed_email_leaves_one_warning_and_one_incident(enabled, raccoon_logs, reply, state, reason):
+    owner = make_workspace()
+    enroll(owner)
+    record(owner.id)
+    delivery.reconcile_activity_email()
+    enabled.reply = reply
+    assert delivery.drain_activity_deliveries()[state] == 1
+    assert not any(delivery.drain_activity_deliveries().values())  # no second attempt
+    assert unconfirmed(raccoon_logs) == (
+        [f"Activity email was not confirmed as sent ({reason})"], ["email_unavailable"])
+    assert "owner@example.test" not in raccoon_logs.text
+
+
+def test_a_refusal_is_reported_only_once_its_attempts_are_used_up(enabled, monkeypatch, raccoon_logs):
+    owner = make_workspace()
+    enroll(owner)
+    record(owner.id)
+    delivery.reconcile_activity_email()
+    now = delivery.utcnow()
+    monkeypatch.setattr(delivery, "utcnow", lambda: now)
+    enabled.reply = TransientEmailRefusal("temporary", status=429)
+    for reported in (0, 0, 1):
+        delivery.drain_activity_deliveries()
+        assert [len(found) for found in unconfirmed(raccoon_logs)] == [reported, reported]
+        now += timedelta(minutes=3)
+    enabled.reply = EmailAcceptance("smtp")
+    record(owner.id, at=now)
+    delivery.reconcile_activity_email()
+    assert delivery.drain_activity_deliveries()["accepted"] == 1
+    assert [len(found) for found in unconfirmed(raccoon_logs)] == [1, 1]
 
 
 @pytest.mark.parametrize("failure", ["no_receipt", "exception", "claim_crash", "receipt_commit"])

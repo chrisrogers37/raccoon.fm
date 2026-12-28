@@ -25,7 +25,6 @@ class _FakeConfig:
     SENTRY_DSN = ""
     SENTRY_ENVIRONMENT = "production"
     SENTRY_TRACES_SAMPLE_RATE = 0.0
-    SENTRY_PROFILES_SAMPLE_RATE = 0.0
     SENTRY_RELEASE = ""
 
 
@@ -63,7 +62,6 @@ class TestInitSentry:
             SENTRY_DSN = "https://abc@o0.ingest.sentry.io/0"
             SENTRY_ENVIRONMENT = "staging"
             SENTRY_TRACES_SAMPLE_RATE = 0.1
-            SENTRY_PROFILES_SAMPLE_RATE = 0.05
             SENTRY_RELEASE = "deadbeef"
 
         with patch("sentry_sdk.init") as mock_init:
@@ -73,7 +71,6 @@ class TestInitSentry:
             assert kwargs["dsn"] == Cfg.SENTRY_DSN
             assert kwargs["environment"] == "staging"
             assert kwargs["traces_sample_rate"] == 0.1
-            assert kwargs["profiles_sample_rate"] == 0.05
             assert kwargs["release"] == "deadbeef"
             assert kwargs["send_default_pii"] is False
             # Frame locals carry OAuth codes and token dicts on the token

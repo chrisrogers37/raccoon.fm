@@ -17,7 +17,13 @@ from raccoon.models.db import User, Workspace, db
 from raccoon.services import account_closure
 from raccoon.services.activity_feed import EMAIL_CHOICES, PROBLEM_MAIL, type_options
 from raccoon.services.activity_mail_fence import cancel_deliveries, mail_lock_busy, try_mail_submission
-from raccoon.services.email_delivery import EmailMessage, EmailTransportError, get_email_transport
+from raccoon.services.blocking_incidents import BlockingIncident, report_blocking_incident
+from raccoon.services.email_delivery import (
+    EmailMessage,
+    EmailTransportError,
+    get_email_transport,
+    log_unconfirmed_email,
+)
 from raccoon.services.waitlist import normalize_email
 
 CHALLENGE_TTL = timedelta(minutes=30)
@@ -199,8 +205,9 @@ def _submit_verification(workspace_id, user_id, version):
             recipient.challenge_digest = _digest(token)
         try:
             transport(message)
-        except Exception:
+        except Exception as error:
             # Acceptance is unknown. Never resubmit a token for the same request.
+            log_unconfirmed_email("Verification", error)
             return "unknown"
         return "sent"
 
@@ -225,6 +232,8 @@ def drain_verification_emails(limit=5):
             continue
         if outcome is not None:
             counts[outcome] += 1
+    if counts["unknown"]:
+        report_blocking_incident(BlockingIncident.EMAIL_UNAVAILABLE)
     return counts
 
 

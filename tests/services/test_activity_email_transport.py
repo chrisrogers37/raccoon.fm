@@ -65,8 +65,10 @@ def test_smtp_reply_and_actual_loopback_acceptance(tmp_path, monkeypatch, mode, 
         sink.behavior = mode
         deliver = email_delivery.get_email_transport(sink.config)
         if error:
-            with pytest.raises(error):
+            with pytest.raises(error) as raised:
                 deliver(message())
+            if issubclass(error, EmailTransportError):
+                assert raised.value.status == (451 if mode == "refuse" else 550)
         else:
             assert deliver(message()) == EmailAcceptance("smtp")
         assert sink.submissions == int(mode != "refuse_recipient_permanently")
@@ -91,9 +93,11 @@ def test_only_a_documented_resend_refusal_is_retryable(monkeypatch, status, rece
     if outcome == "accepted":
         assert sender(message()) == EmailAcceptance("resend", "ack-1")
     elif outcome == "refused":
-        with pytest.raises(TransientEmailRefusal):
+        with pytest.raises(TransientEmailRefusal) as refused:
             sender(message())
+        assert refused.value.status == 429
     else:
         with pytest.raises(EmailTransportError) as failed:
             sender(message())
         assert not isinstance(failed.value, TransientEmailRefusal)
+        assert failed.value.status == (None if status == 200 else status)
