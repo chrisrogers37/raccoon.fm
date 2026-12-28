@@ -651,6 +651,15 @@ def test_a_standalone_activity_log_shuffle_joins_the_connected_feed_without_an_i
     assert not any(sentinel in json.dumps(items) for sentinel in SENTINELS)
 
 
+def test_linking_a_playlist_is_not_listed_as_adding_songs(mcp_app):
+    _, a, token = owner_token(mcp_app)
+    kinds = {"pair_create": "other", "raid_link_create": "other", "drip_now": "add", "workshop_archive_append": "add"}
+    with mcp_app.app_context():
+        for minutes, kind in enumerate(reversed(kinds)):
+            add_run(a, minutes=minutes, kind=kind)
+    assert [item["action"] for item in feed(mcp_app, token)["items"]] == list(kinds.values())
+
+
 def test_newer_session_logs_do_not_displace_recent_operations(mcp_app):
     _, a, token = owner_token(mcp_app)
     with mcp_app.app_context():
