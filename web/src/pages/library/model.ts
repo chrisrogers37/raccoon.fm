@@ -358,17 +358,24 @@ export function greeting(value: LibraryGreeting): {
   /** The detail is about something that Activity shows. */
   activity: boolean;
   onboarding: boolean;
+  /** Routines that need a look, and where to look. */
+  problem: { text: string; to: string } | null;
 } {
   const name = value.display_name ? `, ${value.display_name}` : "";
+  const [first, ...others] = value.problem_routine_ids ?? [];
+  const problem = first === undefined ? null : others.length === 0
+    ? { text: "One of your routines didn’t run as planned.", to: `/routines?routine_id=${first}&view=history` }
+    : { text: `${others.length + 1} of your routines didn’t run as planned.`, to: "/routines" };
   return value.is_returning_user
     ? {
         welcome: `Welcome back${name}!`,
         detail:
           value.activity_since_last_login_count > 0
             ? `${value.activity_since_last_login_count} thing${value.activity_since_last_login_count === 1 ? "" : "s"} happened since your last visit.`
-            : "Everything is up to date.",
+            : problem ? "" : "Everything is up to date.",
         activity: value.activity_since_last_login_count > 0,
         onboarding: false,
+        problem,
       }
     : {
         welcome: `Welcome to raccoon.fm${name}!`,
@@ -376,5 +383,6 @@ export function greeting(value: LibraryGreeting): {
           "Open a playlist to arrange its tracks, or use its Playlist actions for a quick shuffle.",
         activity: false,
         onboarding: true,
+        problem,
       };
 }

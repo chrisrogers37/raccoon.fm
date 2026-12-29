@@ -214,6 +214,7 @@ test("greeting preserves first visit, returning singular/plural and unnamed acco
     detail: "1 thing happened since your last visit.",
     activity: true,
     onboarding: false,
+    problem: null,
   });
   const quiet = greeting({ ...base, activity_since_last_login_count: 0 });
   assert.equal(quiet.detail, "Everything is up to date.");
@@ -222,6 +223,21 @@ test("greeting preserves first visit, returning singular/plural and unnamed acco
     greeting({ ...base, display_name: null, is_returning_user: false }).welcome,
     "Welcome to raccoon.fm!",
   );
+});
+test("greeting says that a routine went wrong instead of up to date, and where to look", () => {
+  const seen = (ids, count = 0, returning = true) => {
+    const { detail, problem } = greeting({
+      is_new_user: !returning, is_returning_user: returning, display_name: "Alice",
+      activity_since_last_login_count: count, problem_routine_ids: ids,
+    });
+    return [problem?.text, problem?.to, detail];
+  };
+  const one = ["One of your routines didn’t run as planned.", "/routines?routine_id=12&view=history"];
+  assert.deepEqual(seen([12]), [...one, ""]);
+  assert.deepEqual(seen([12], 3), [...one, "3 things happened since your last visit."]);
+  assert.deepEqual(seen([12, 15]), ["2 of your routines didn’t run as planned.", "/routines", ""]);
+  assert.deepEqual(seen([12], 0, false).slice(0, 2), one);
+  assert.deepEqual(seen([]), [undefined, undefined, "Everything is up to date."]);
 });
 
 test("Library scenario corpus satisfies the unchanged generated schema without defaults or coercion", async () => {

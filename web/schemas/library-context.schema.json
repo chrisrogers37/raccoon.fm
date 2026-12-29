@@ -296,6 +296,13 @@
         },
         "activity_since_last_login_count": {
           "$ref": "#/definitions/Count"
+        },
+        "problem_routine_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DatabaseId"
+          },
+          "description": "The switched-on routines whose newest scheduled run went wrong. Older responses omit them."
         }
       },
       "required": [
@@ -305,6 +312,10 @@
         "activity_since_last_login_count"
       ],
       "additionalProperties": false
+    },
+    "DatabaseId": {
+      "type": "integer",
+      "minimum": 1
     }
   }
 }

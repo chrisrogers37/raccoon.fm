@@ -21,6 +21,7 @@ import {
 } from "../../components/tasks/TaskPanel";
 import { useConfirm } from "../../components/tasks/ConfirmDialog";
 import { useNavigationBlocker } from "../../navigation/NavigationGuard";
+import { heldPlaylist } from "../activity/model";
 import { useClock } from "../library/hooks";
 import { editName } from "./core/draft-history";
 import { receiptNeedsAttention } from "./core/permissions";
@@ -38,7 +39,7 @@ import {
   type ReviewIntent,
 } from "./ReviewPanel";
 import { NamedDrafts } from "./NamedDrafts";
-import { HoldReviewLink, PlaylistHold } from "./PlaylistHold";
+import { HoldPage, HoldReviewLink, PlaylistHold } from "./PlaylistHold";
 import { PlaylistPicker } from "./PlaylistPicker";
 import { CheckpointPreference, CheckpointRecovery, type CheckpointSourceState } from "./CheckpointRecovery";
 import { useDraftDecision } from "./DraftDecision";
@@ -91,6 +92,8 @@ export function WorkshopHub() {
   if (pickerScope && hash.startsWith("#hold=")) {
     return <HoldReviewLink key={pickerScope + hash} ticket={hash.slice(6)} />;
   }
+  const held = heldPlaylist(hash);
+  if (pickerScope && held) return <HoldPage key={pickerScope + hash} target={held} />;
   return (
     <div className="sh-container sh-workshop-hub">
       <h1 className="sh-heading">Workshop</h1>

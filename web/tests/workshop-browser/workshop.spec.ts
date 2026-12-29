@@ -1553,7 +1553,7 @@ test("Compare distinguishes a later remote edit from an earlier local move", asy
   expect(calls.filter(call => call.method !== "GET")).toHaveLength(0);
 });
 
-test("private hold link selects one playlist and keeps its metadata inside Workshop", async ({ page }) => {
+for (const link of ["ticket", "playlist"]) test(`hold link with a ${link} selects one playlist and keeps its metadata inside Workshop`, async ({ page }) => {
   await start(page);
   const ticket = "t".repeat(60);
   const methods: string[] = [];
@@ -1573,7 +1573,7 @@ test("private hold link selects one playlist and keeps its metadata inside Works
       name: "Sunday draft", description: "Only in this Workshop", public: false,
     } } });
   });
-  await page.goto("/workshop#hold=" + ticket);
+  await page.goto(link === "ticket" ? "/workshop#hold=" + ticket : "/workshop#hold-playlist=target");
   await expect(page.getByRole("link", { name: "Open Workshop" })).toHaveAttribute("href", "/workshop/target");
   expect(methods).toEqual([]);
   await page.getByRole("button", { name: "Review playlist hold" }).click();

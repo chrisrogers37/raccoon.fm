@@ -6,7 +6,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import current_app
-from sqlalchemy import and_, case, null, or_, select, update
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
@@ -17,7 +17,6 @@ from raccoon.models.activity_email import ActivityEmailDelivery as Delivery
 from raccoon.models.activity_feed import RUN_LOG_TYPES, manual_collect_failure, manual_run_completed
 from raccoon.models.activity_feed import WorkspaceFeedEvent as Event
 from raccoon.models.db import JobExecution, Schedule, Workspace, db
-from raccoon.models.routine_graph import RoutineGraph
 from raccoon.models.routine_slot_fact import RoutineSlotFact as Slot
 from raccoon.services.account_closure import lock_account, utcnow
 from raccoon.services.activity_email import eligible_recipient, transport_for_owner
@@ -33,9 +32,9 @@ from raccoon.services.email_delivery import (
     TransientEmailRefusal,
     log_unconfirmed_email,
 )
-from raccoon.services.execution_result_service import GRAPH_SKIP_REASONS
 from raccoon.services.live_review_bindings import fingerprint
 from raccoon.services.routine_graph_runtime import stops_others
+from raccoon.services.routine_problems import NEVER_STARTED, PROBLEMS, RUN_KIND, routine_runs
 from raccoon.services.scheduler_service import EXECUTION_TIME
 from raccoon.services.workspace_control import lock_control
 
@@ -44,13 +43,6 @@ RESERVATION = timedelta(seconds=30)
 # These open once per episode, so each is news. The other types need a look at the routine's runs before.
 _PROBLEM_EPISODES = frozenset({"routine_unverified", "connection_paused"})
 _PROBLEM_TYPES = RUN_LOG_TYPES | {"routine_partial", "routine_unchanged_failure", "routine_busy"} | _PROBLEM_EPISODES
-# Why a scheduled run never started: what waits for somebody, and what usually passes by itself. A broken connection
-# has its own mail, and pausing or changing a routine records no skip, unless it stops others that are linked to it.
-_WAITING_SKIPS = ("invalid_schedule", "needs_attention")
-_PASSING_SKIPS = ("busy", "misfire", "fire_conflict", "outstanding_operation_limit")
-# How a queued run ends when its routine was paused or changed before the worker took it.
-_OWNER_STOPS = ("schedule_disabled", "configuration_changed", "review_changed")
-_NEVER_STARTED = and_(JobExecution.kind.is_(None), JobExecution.status == "skipped")
 
 
 def _owner_lock(storage, workspace_id):
@@ -115,28 +107,14 @@ def _is_news(storage, event, since):
     for that. A routine that did not start because of another one never is news: the other one is.
     Nothing from before ``since``, when the choice took effect, counts.
     """
-    code = JobExecution.result_json["schedule_skip_code"].as_string()
-    kind = case(
-        (and_(_NEVER_STARTED, code.in_(_PASSING_SKIPS)), "passing"),
-        (and_(_NEVER_STARTED, code.in_(_WAITING_SKIPS)), "lasting"),
-        (and_(_NEVER_STARTED, code.in_(tuple(GRAPH_SKIP_REASONS)), select(RoutineGraph.id).where(
-            RoutineGraph.workspace_id == JobExecution.workspace_id, RoutineGraph.anchor_id == JobExecution.schedule_id,
-        ).exists()), "stopped"),
-        # A closed Drip gate, a run canceled while queued, and one whose routine was paused or changed while queued.
-        (or_(JobExecution.status == "skipped", Slot.outcome == "admitted",
-             and_(Slot.reason.in_(_OWNER_STOPS), Schedule.definition_changed_at > EXECUTION_TIME)), null()),
-        (or_(Slot.outcome == "partial", JobExecution.status.in_(("failed", "failed_rolled_back"))), "lasting"),
-        (JobExecution.status == "success", "good"),
-    )
-    runs = select(
-        JobExecution.schedule_id, JobExecution.state, EXECUTION_TIME.label("at"),
+    kind = RUN_KIND
+    runs = routine_runs(
+        event.workspace_id, JobExecution.schedule_id, JobExecution.state, EXECUTION_TIME.label("at"),
         Schedule.definition_changed_at.label("changed"), kind.label("kind"), Slot.blocker,
         Schedule.target_playlist_id.label("playlist"),
-    ).select_from(JobExecution).outerjoin(Slot, Slot.id == JobExecution.id).outerjoin(
-        Schedule, Schedule.id == JobExecution.schedule_id,
-    ).where(JobExecution.workspace_id == event.workspace_id, or_(JobExecution.kind == "schedule_run", _NEVER_STARTED))
+    )
     run = storage.execute(runs.where(JobExecution.id == event.execution_id)).one_or_none()
-    if run is None or run.kind not in ("lasting", "passing", "stopped"):
+    if run is None or run.kind not in PROBLEMS:
         return False
     if run.schedule_id is None or run.state == "needs_attention":
         # A deleted routine leaves no run before this one. One that needs review waits until somebody looks.
@@ -207,7 +185,7 @@ def _message(storage, event, key):
                 Event.workspace_id == event.workspace_id, Event.execution_id == event.execution_id,
                 Event.source_kind == "routine_incident", Event.transition.in_(("repeat", "held", "opened")),
             ).exists(),
-            select(JobExecution.id).where(JobExecution.id == event.execution_id, _NEVER_STARTED).exists(),
+            select(JobExecution.id).where(JobExecution.id == event.execution_id, NEVER_STARTED).exists(),
         )))
     else:
         return None

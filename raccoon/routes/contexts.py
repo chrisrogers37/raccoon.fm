@@ -54,6 +54,7 @@ from raccoon.services.page_context_service import (
 from raccoon.services.playlist_preference_service import PlaylistPreferenceService
 from raccoon.services.playlist_service import PlaylistAccessError, PlaylistNotFoundError
 from raccoon.services.routine_activation_service import ROUTINE_STATES, routine_days, schedule_payloads
+from raccoon.services.routine_problems import problem_routines
 from raccoon.services.routine_starter_eligibility import (
     STARTER_SURFACES,
     record_starter_visit,
@@ -252,7 +253,8 @@ def library_context(api=None, workspace=None):
         shuffle_defaults=UserSettingsService.get_default_shuffle_settings(workspace.id),
         greeting={"is_new_user": bool(session.get("is_new_user")),
                   "is_returning_user": previous_login is not None, "display_name": workspace.user.display_name,
-                  "activity_since_last_login_count": news},
+                  "activity_since_last_login_count": news,
+                  "problem_routine_ids": problem_routines(db.session, workspace.id)},
     )
 
 

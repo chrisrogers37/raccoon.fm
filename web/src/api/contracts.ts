@@ -295,6 +295,8 @@ export interface JobExecution {
 }
 export interface RoutineHistoryEntry extends JobExecution {
   operation_available?: boolean;
+  /** The playlist that this run waits for while a change on it needs a decision. */
+  held_playlist_id?: string;
   triggered_by?: TriggeredBy;
 }
 export interface ActivityExecution extends JobExecution {
@@ -398,6 +400,8 @@ export interface LibraryGreeting {
   is_returning_user: boolean;
   display_name: string | null;
   activity_since_last_login_count: Count;
+  /** The switched-on routines whose newest scheduled run went wrong. Older responses omit them. */
+  problem_routine_ids?: DatabaseId[];
 }
 export interface RoutineDefinition {
   advanced_cron?: true;

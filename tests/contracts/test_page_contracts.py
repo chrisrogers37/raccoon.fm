@@ -19,6 +19,7 @@ from raccoon.spotify.api import SpotifyAPI
 from tests.mutable_spotify import uri
 from tests.paths import api_path
 from tests.routes.test_core_routes import set_flow
+from tests.services.test_routine_incidents import MON, accepted, finish, skip
 from tests.workspaces import workspace_of
 
 WEB = Path(__file__).resolve().parents[2] / "web"
@@ -242,6 +243,35 @@ def test_populated_activity_and_routines_preserve_full_contract(auth_client, db_
     assert activity["executions"][0]["result_detail"]["steps"][0]["counts"] == {"tracks_reordered": 2}
     check_response(auth_client.get(api_path("/routines")), "routines-context")
     check_response(auth_client.get(api_path("/library")), "library-context")
+
+
+def test_the_library_names_a_held_routine_until_its_history_has_led_to_the_decision(auth_client, db_app, page_reads):
+    with db_app.app_context():
+        routine = Schedule(workspace_id=workspace_of("user123").id, job_type="shuffle", target_playlist_id="first",
+                           target_playlist_name="Morning Mix", algorithm_name="BasicShuffle",
+                           schedule_type="interval", schedule_value="daily", created_at=MON - timedelta(days=1))
+        db.session.add(routine)
+        db.session.flush()
+        routine.definition_changed_at = routine.created_at
+        finish(db.session, accepted(db.session, routine, 0), "unverified").targets = ["first"]
+        skip(db.session, routine, 1, "needs_attention", metadata={"triggered_by": "scheduler"})
+        db.session.commit()
+        routine_id = routine.id
+
+    def named():
+        library = check_response(auth_client.get(api_path("/library")), "library-context")
+        return library["greeting"]["problem_routine_ids"]
+
+    def newest_run():
+        return auth_client.get(api_path(f"/schedules/{routine_id}/history")).json["history"][0]
+
+    assert named() == [routine_id]
+    held = newest_run()
+    assert held["scheduled_skip"]["reason"] == "An earlier operation on this playlist needs review."
+    decision = api_path(f"/playlist/{held['held_playlist_id']}/operation-review")
+    review = auth_client.get(decision).json["review"]
+    assert auth_client.post(decision, json={"review": review}).status_code == 200
+    assert named() == [] and "held_playlist_id" not in newest_run()
 
 
 def test_stored_routine_parameters_remain_lossless_in_read_contexts(auth_client, db_app, page_reads):

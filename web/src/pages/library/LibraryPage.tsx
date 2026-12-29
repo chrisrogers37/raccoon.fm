@@ -225,6 +225,7 @@ export function LibraryPage({
             {welcome && (
               <p className="sh-library-intro sh-text-muted">
                 <span className="sh-library-greeting">{welcome.welcome}</span>{" "}
+                {welcome.problem && <><Link className="sh-library-link" to={welcome.problem.to}>{welcome.problem.text}</Link>{" "}</>}
                 {welcome.activity
                   ? <Link className="sh-library-link" to="/activity">{welcome.detail}</Link>
                   : <span>{welcome.detail}</span>}{" "}
