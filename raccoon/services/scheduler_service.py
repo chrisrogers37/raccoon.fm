@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import and_, func, or_, select
+from sqlalchemy.orm import defer
 
 from raccoon.enums import ActivityType, ScheduleType
 from raccoon.models.activity_feed import WorkspaceFeedEvent, delete_feed_sources
@@ -495,6 +496,7 @@ class SchedulerService:
             JobExecution.query.filter_by(
                 schedule_id=schedule_id, workspace_id=workspace_id
             )
+            .options(defer(JobExecution.journal))
             .order_by(*EXECUTION_ORDER)
             .limit(limit)
             .all()
@@ -541,6 +543,7 @@ class SchedulerService:
         )
         rows = db.session.scalars(
             db.select(JobExecution)
+            .options(defer(JobExecution.journal))
             .join(ranked, ranked.c.execution_id == JobExecution.id)
             .where(ranked.c.position == 1)
         )
