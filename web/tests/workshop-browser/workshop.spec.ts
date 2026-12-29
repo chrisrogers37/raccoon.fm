@@ -1951,6 +1951,62 @@ test("Playlist overview separates ambiguous observations from a blocked swap", a
   expect(calls.filter(call => call.method !== "GET")).toEqual([]);
 });
 
+test("Playlist overview refuses a run move when an older lock refers to different copies", async ({ page }) => {
+  const calls = await start(page);
+  const newer = { ...workshopTrack(1, "2026-03-01T00:00:00Z"), artists: ["Other"] };
+  const older = { ...workshopTrack(1), artists: ["Other"] };
+  const tracks = [newer, workshopTrack(2), workshopTrack(3), workshopTrack(4),
+    { ...workshopTrack(5), artists: ["Unknown"] }, older];
+  const context = workshopContext();
+  await page.route("**/api/workshop/target", route => route.fulfill({ json: {
+    ...context, playlist: { ...context.playlist, total_tracks: tracks.length }, tracks,
+  } }));
+  await page.route("**/api/workshop/target/locks", route => route.fulfill({ json: {
+    success: true, locks: [{
+      id: 7, spotify_playlist_id: "target", track_uri: newer.uri,
+      position: 0, lock_tier: "super", created_at: "2026-02-01T00:00:00Z", expires_at: null,
+    }],
+  } }));
+  await page.reload();
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const panel = page.getByRole("region", { name: "Playlist overview" });
+  await button("Playlist tools").click();
+  await button("Playlist overview").click();
+  await button("Consecutive tracks · 1").click();
+  await button("Example Artist · Tracks 2–4").click();
+  await button("Preview move").click();
+  await expect(button("Apply to draft")).toHaveCount(0);
+  await expect(panel).toContainText("Check unresolved holds");
+  await button("Locks and copy identity · 1").click();
+  await button("First Light · Lock at #1").click();
+  await expect(panel).toContainText("Workshop holds #6");
+  await expect(panel).not.toContainText("Save blocked");
+  await expect(button("Show track #1 in draft")).toBeVisible();
+  await button("Next track").click();
+  await expect(button("Show track #6 in draft")).toBeVisible();
+  expect(calls.filter(call => call.method !== "GET")).toEqual([]);
+});
+
+test("Playlist overview keeps the same copies ignored through a manual reorder", async ({ page }) => {
+  await start(page);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("Playlist tools").click();
+  await button("Playlist overview").click();
+  await button("Repeated songs · 1").click();
+  await button("First Light · 2 copies · First at #1").click();
+  await button("Ignore suggestion").click();
+  await button("Show track #1 in draft").click();
+  await page.locator("[data-occurrence]").first().locator("[data-row-actions]").click();
+  await page.getByRole("spinbutton", { name: "Move to position" }).fill("3");
+  await button("Move").click();
+  await button("Back to overview").click();
+  await expect(button("Show track #3 in draft")).toBeFocused();
+  await expect(button("Show suggestion")).toBeVisible();
+  await expect(button("Preview removal")).toHaveCount(0);
+  await button("Show suggestion").click();
+  await expect(button("Preview removal")).toBeVisible();
+});
+
 test("Playlist overview forgets ignored suggestions and return keys on baseline replacement", async ({ page }) => {
   await start(page);
   const button = (name: string) => page.getByRole("button", { name, exact: true });

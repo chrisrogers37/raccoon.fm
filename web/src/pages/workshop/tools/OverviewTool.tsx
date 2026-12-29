@@ -46,8 +46,9 @@ export function OverviewTool({ controller, overview }: WorkshopToolContext) {
   const preflight = useMemo(() => controller.getCommitPreflight(),
     [controller, working, baseline, workshop.baselineSnapshotId, workshop.lockRevision]);
   const { checks, saved, ambiguous } = useMemo(
-    () => overviewChecks({ working, baseline }, state.locks.items, t.getLockResolution(), preflight),
-    [working, baseline, state.locks, t, preflight],
+    () => overviewChecks({ working, baseline }, state.locks.items, t.getLockResolution(), preflight,
+      controller.cleanupLocks().unmatched),
+    [working, baseline, state.locks, t, preflight, controller],
   );
   const review = controller.permission("review");
   const [view, setView] = useState(overview?.resume ?? initialView);
@@ -243,7 +244,7 @@ export function OverviewTool({ controller, overview }: WorkshopToolContext) {
                   const savedPosition = saved.get(row.key);
                   const added = expanded ? addedDay(track.added_at) : null;
                   const suggestion = id === "repeats" || id === "runs"
-                    ? JSON.stringify([id, ...Array.from({ length: group.count }, (_, i) => working[positionAt(i) - 1]!.key)])
+                    ? JSON.stringify([id, Array.from({ length: group.count }, (_, i) => working[positionAt(i) - 1]!.key).sort()])
                     : null;
                   const ignored = suggestion && overview?.ignored.has(suggestion);
                   const show = (key: string, afterEdit = false) => void overview?.showOccurrence(key, {

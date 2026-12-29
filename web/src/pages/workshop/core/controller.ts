@@ -559,6 +559,16 @@ export function createWorkshopController(
         !state.working.some((row) => row.key === key)) return;
     update({ selection: { ...state.selection, active: key } });
   }
+  // A legacy pin can follow a copy by date in the editor while the save
+  // check still binds its original slot. Cleanup needs both to agree.
+  function cleanupLocks() {
+    const unmatched = new Set(Object.keys(state.locks).filter(key => state.locks[key]));
+    let conflict = false;
+    for (const slot of lockedSlots()) {
+      if (slot === null || !unmatched.delete(state.baseline[slot]!.key)) conflict = true;
+    }
+    return { unmatched, conflict: conflict || unmatched.size > 0 };
+  }
   // Overview edits only the inspected occurrence. The editor's checks remain
   // part of the stale-preview guard and of Undo, never implicit edit targets.
   function cleanupRefusal(key: string) {
@@ -567,7 +577,7 @@ export function createWorkshopController(
     const row = state.working.find(item => item.key === key);
     if (!row) return "This copy is no longer in the draft.";
     if (state.locks[key]) return "This track is held in place.";
-    if (lockedSlots().includes(null)) return "Check unresolved holds in Track locks first.";
+    if (cleanupLocks().conflict) return "Check unresolved holds in Track locks first.";
     if (ambiguousGroups(uris(state.baseline), state.baseline.map(r => r.track.added_at)).has(row.uri))
       return "The saved copies have matching or missing added dates. Keep them in their original order.";
     return null;
@@ -2159,6 +2169,7 @@ export function createWorkshopController(
     getPreviewInput,
     applyPreview,
     getCommitPreflight,
+    cleanupLocks,
     setLocks,
     configurationChanged,
     prepareReview,

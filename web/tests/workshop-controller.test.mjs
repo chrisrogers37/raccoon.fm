@@ -1440,6 +1440,21 @@ test("an inspected move leaves checks alone and refuses a crossing or a blocked 
   assert.equal(ambiguous.c.canUndoOrder(), false);
 });
 
+test("cleanup requires the draft and save to agree on every held copy even at apply time", async () => {
+  const { c } = await harness();
+  const [first, middle, last] = c.getSnapshot().working;
+  let saved = 2;
+  c.setLocks({ [last.key]: true }, undefined, () => [saved]);
+  const preview = c.previewMove(1, middle.key);
+  assert.equal(preview.changed, true);
+  saved = 0;
+  assert.equal(c.moveSelection(preview), false);
+  assert.match(c.previewMove(1, middle.key).error, /unresolved holds/);
+  await assert.rejects(c.removeSelection(() => assert.fail(), undefined, first.key), /unresolved holds/);
+  assert.deepEqual(c.getSnapshot().working, [first, middle, last]);
+  assert.equal(c.canUndoOrder(), false);
+});
+
 test("group placement rejects stale checks, drafts, permissions, holds and source work without a partial edit", async () => {
   for (const change of [
     (c) => c.clearSelection(),

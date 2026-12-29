@@ -12,6 +12,7 @@ export function overviewChecks(
   locks: readonly TrackLock[],
   resolution: ReturnType<typeof resolveLocks>,
   preflight: CommitPreflight,
+  unmatched: ReadonlySet<string> = new Set(),
 ) {
   const saved = new Map(baseline.map((row, i) => [row.key, i + 1]));
   const slots = new Map(working.map((row, i) => [row.key, i + 1]));
@@ -41,15 +42,17 @@ export function overviewChecks(
     const current = key && slots.get(key);
     const original = (key && saved.get(key)) || lock.position + 1;
     const replacement = "error" in preflight && preflight.error === "pin_unresolved";
-    if (current && current === original && !replacement) continue;
+    const disputed = key && unmatched.has(key);
+    if (current && current === original && !replacement && !disputed) continue;
     const candidates = copies.get(lock.track_uri) ?? [];
     const row = current ? working[current - 1] : baseline.find(item => item.uri === lock.track_uri);
     const conflict = resolution.conflicts[lock.id];
-    const positions = current ? [current] : conflict ? candidates : [];
+    const positions = disputed || conflict ? candidates : current ? [current] : [];
     checks.push({
       id: `lock-${lock.id}`, name: row?.track.name ?? lock.track_uri, positions, count: positions.length,
-      label: `Lock at #${original}`, preview: current ? `Held at #${current}` : "Check lock",
+      label: `Lock at #${disputed ? lock.position + 1 : original}`, preview: current ? `Held at #${current}` : "Check lock",
       reason: conflict ? `${conflict} Any matches shown are possible copies only.`
+        : disputed ? `Workshop holds #${current}, but the save check can’t confirm the same copy. Check Track locks before cleanup.`
         : current && replacement ? "Replacing the playlist would reset this lock."
         : current ? `This held track moved from saved #${original} to #${current} in the draft.`
         : `No draft row matches the held copy at saved #${original}. Check Track locks before saving.`,
