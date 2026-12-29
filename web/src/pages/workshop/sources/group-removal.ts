@@ -66,6 +66,9 @@ export function groupRemoval(draft: WorkshopState, state: SourceState) {
   const stagedRestore = state.stagedRestore.filter(row => !removedUris.has(row.uri));
   const kept = new Set(stagedPending.map(row => row.id));
   const released = state.stagedPending.filter(row => !kept.has(row.id)).map(row => row.id);
+  const noLongerAdded = state.stagedPending
+    .filter(row => kept.has(row.id) && row.draft_occurrence_key && keys.has(row.draft_occurrence_key))
+    .map(row => row.id);
   const pair = state.pair.value;
   return {
     choice: {
@@ -73,6 +76,7 @@ export function groupRemoval(draft: WorkshopState, state: SourceState) {
       automatic: pair?.auto_archive_on_remove ?? false,
       archiveKeys: [...archive.keys()],
       released,
+      noLongerAdded,
       canceledReturns: state.stagedRestore.length - stagedRestore.length,
     },
     stage(includeArchive: boolean) {

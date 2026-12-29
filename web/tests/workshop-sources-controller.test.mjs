@@ -2970,3 +2970,38 @@ test("a missing Inbox find cannot trap unrelated tracks in an irreversible group
   assert.deepEqual(t.getSnapshot().missingPending, [3]);
   assert.deepEqual(writes(), []);
 });
+
+test("group removal reviews lost Inbox additions and rechecks the finds before applying", async () => {
+  const h = await harness(path => {
+    if (path.endsWith("/pending-raids"))
+      return json({ success: true, tracks: [pending(7), pending(8)] });
+    if (path.includes("/source-context?"))
+      return json({ success: true, target: context().playlist, raid: null, archive: null });
+  });
+  await h.t.initialize();
+  assert.equal(await h.t.stagePending([8, 7]), true);
+  const original = h.c.getSnapshot().working.at(-1);
+  assert.equal(h.c.appendTracks([track(3)], { mode: "append", origin: "test" }), true);
+  const rows = h.c.getSnapshot().working;
+  const staging = h.t.snapshot();
+  h.c.beginSelection(original.key);
+  h.c.toggleTrack(rows[0].key);
+  await assert.rejects(h.c.removeSelection(async choice => {
+    assert.deepEqual(choice.released, []);
+    assert.deepEqual(choice.noLongerAdded, [7]);
+    await h.t.loadPending();
+    return "archive";
+  }), /Inbox changed/);
+  assert.deepEqual(h.c.getSnapshot().working, rows);
+  assert.deepEqual(h.t.snapshot(), staging);
+  assert.equal(await h.c.removeSelection(async choice => {
+    assert.deepEqual(choice.noLongerAdded, [7]);
+    return "archive";
+  }), true);
+  assert.deepEqual(h.t.getSnapshot().stagedPending, [
+    { id: 7, track_uri: uri(3) }, { id: 8, track_uri: uri(3) },
+  ]);
+  assert.equal(h.c.undoOrder(), true);
+  assert.deepEqual(h.c.getSnapshot().working, rows);
+  assert.deepEqual(h.t.snapshot(), staging);
+});

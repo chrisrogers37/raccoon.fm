@@ -811,7 +811,7 @@ export function createSourcesController(
         (!pair || archiveSource?.id !== pair.archive_playlist_id))
       throw Error("The linked Archive changed. Review the existing Archive staging before removing this song.");
 
-    async function recheck(releasesFinds: boolean) {
+    async function recheck(changesFinds: boolean) {
       // Recheck even an absent link. Another tab may have linked or replaced the Archive.
       await loadPair();
       const fresh = state.pair.value;
@@ -827,7 +827,7 @@ export function createSourcesController(
         throw Error("The linked Archive or its settings changed. Review the song again.");
       }
       assertCurrent(ticket + 1);
-      if (releasesFinds && (state.pending.phase !== inboxPhase ||
+      if (changesFinds && (state.pending.phase !== inboxPhase ||
           reading.get("pending") !== inboxTicket || confirmedPending !== inboxEvidence))
         throw Error("The Inbox changed while you reviewed the removal. Review the song again.");
     }
@@ -850,7 +850,7 @@ export function createSourcesController(
     if (answer === "archive" ? !count : answer !== "remove" || (count && plan.choice.automatic))
       throw Error("Review the Archive choice again.");
     guard.assertCurrent(guard.ticket);
-    await guard.recheck(plan.choice.released.length > 0);
+    await guard.recheck(plan.choice.released.length > 0 || plan.choice.noLongerAdded.length > 0);
     checkUndo();
     return apply(prepareStage(plan.stage(answer === "archive")), answer === "archive" ? count : 0);
   }

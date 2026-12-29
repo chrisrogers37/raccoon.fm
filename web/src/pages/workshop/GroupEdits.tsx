@@ -99,6 +99,9 @@ export function GroupEdits({ controller: c, copies, focusRow }: {
               {review.kind === "remove" && review.empty && <p>Saving will empty this playlist.</p>}
               {archived.size > 0 && <p>{choice.automatic ? "Add" : "You can also add"} {archived.size} to <strong>{choice.archiveName}</strong> on save.</p>}
               {!!choice.released.length && <p>Release staged Inbox links for finds #{choice.released.join(", #")}. This does not dismiss them.</p>}
+              {!!choice.noLongerAdded.length && <p>
+                Other copies remain. Inbox {choice.noLongerAdded.length === 1 ? "find" : "finds"} #{choice.noLongerAdded.join(", #")} will stay staged but no longer count as additions.
+              </p>}
               {!!choice.canceledReturns && <p>Cancel {choice.canceledReturns} staged Archive returns.</p>}
             </> : <p>Lock all listed saved positions for 30 days in raccoon.fm now. This clears draft Undo and Redo. Your draft order and Spotify stay unchanged.</p>}
             <ul className="sh-selected-list">

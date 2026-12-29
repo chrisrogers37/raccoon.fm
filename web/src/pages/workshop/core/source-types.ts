@@ -167,6 +167,7 @@ export interface GroupRemovalChoice {
   readonly automatic: boolean;
   readonly archiveKeys: readonly string[];
   readonly released: readonly number[];
+  readonly noLongerAdded: readonly number[];
   readonly canceledReturns: number;
 }
 export type GroupRemovalPrompt = (choice: GroupRemovalChoice) => Promise<RemovalAnswer>;
