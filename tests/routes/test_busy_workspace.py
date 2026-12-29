@@ -60,12 +60,16 @@ def test_dispatch_database_failure_is_not_reported_as_a_spotify_api_error(auth_c
     def profile(api=None, workspace=None):
         return api.get_current_user()
 
+    def at_the_lock(*args, **kwargs):
+        with authorize_spotify_wire():
+            raise AssertionError("The request was sent")
+
     failure = OperationalError(None, None, RuntimeError("database unavailable"))
     auth_client.application.add_url_rule("/api/guarded-profile", view_func=require_auth_and_db(profile))
 
     with patch("raccoon.services.workspace_control.require_current_grant", side_effect=failure), patch(
-        "raccoon.error_handlers.report_blocking_incident"
-    ) as incident:
+        "requests.Session.request", side_effect=at_the_lock,
+    ), patch("raccoon.error_handlers.report_blocking_incident") as incident:
         response = auth_client.get("/api/guarded-profile")
 
     assert response.status_code == 500

@@ -589,26 +589,45 @@ def test_worker_withdrawal_at_the_wire_boundary(setup_worker, monkeypatch, bound
         assert read_withdrawal_status(storage, accepted.workspace_id) == expected_status
 
 
-@pytest.mark.parametrize("attempts_before_denial", [0, 1], ids=["runtime-api", "http-preflight"])
+@pytest.mark.parametrize("attempts_before_denial", [0, 1], ids=["runtime-api", "at-the-lock"])
 def test_worker_restores_dispatch_when_preflight_is_denied(setup_worker, monkeypatch, attempts_before_denial):
+    from contextlib import contextmanager
+
     from sqlalchemy.orm import Session
 
-    from raccoon.services.workspace_control import withdraw_workspace
+    from raccoon.services.workspace_control import reserve_operation_dispatch, withdraw_workspace
+    from raccoon.spotify.dispatch_guard import authorize_spotify_wire
 
     repository, build, accept, _expire = setup_worker
     world = SpotifyWorld(["spotify:track:baseline"])
     accepted = accept()
-    check_dispatch = repository.check_dispatch
+    check_dispatch, send = repository.check_dispatch, world.send
 
-    def withdraw_at_preflight(lease, operation, *, storage=None):
+    def withdraw_after_dispatch():
         document = repository.get(accepted.id).journal or {}
         if any(batch["state"] == "dispatched" and batch["attempts"] == attempts_before_denial
                for step in document.get("plans", []) for batch in step["batches"]):
             with Session(repository.engine) as session, session.begin():
                 withdraw_workspace(session, accepted.workspace_id)
+
+    def withdraw_at_preflight(lease, operation, *, storage=None):
+        if storage is None:
+            withdraw_after_dispatch()
         return check_dispatch(lease, operation, storage=storage)
 
+    def send_through_the_wire(method, url, **kwargs):
+        with authorize_spotify_wire():
+            return send(method, url, **kwargs)
+
+    @contextmanager
+    def reserve(engine, workspace_id):
+        withdraw_after_dispatch()
+        with reserve_operation_dispatch(engine, workspace_id):
+            yield
+
     monkeypatch.setattr(repository, "check_dispatch", withdraw_at_preflight)
+    monkeypatch.setattr(world, "send", send_through_the_wire)
+    monkeypatch.setattr("raccoon.worker.reserve_operation_dispatch", reserve)
 
     def handler(runtime):
         return {"success": runtime.api.update_playlist_tracks(PLAYLIST, ["spotify:track:desired"])}
