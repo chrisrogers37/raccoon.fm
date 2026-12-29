@@ -23,6 +23,7 @@ import { validateSourceReview, continuationRequests } from "./source-review.ts";
 import type {
   ManualDraftMutation,
   RemovalPrompt,
+  GroupRemovalPrompt,
   InboxEdit,
   SourceTargetConfirmation,
 } from "./source-types.ts";
@@ -734,6 +735,35 @@ export function createWorkshopController(
       captureOrder(key);
     }
     return true;
+  }
+  async function removeSelection(ask: GroupRemovalPrompt, signal?: AbortSignal) {
+    const before = state, owner = source, selection = before.selection;
+    if (!selection?.keys.length || publishing || !canStep() || signal?.aborted) return false;
+    if (!owner?.requestGroupRemoval)
+      throw Error("Check Archive settings before removing selected tracks.");
+    const keys = new Set(selection.keys);
+    const rows = before.working.filter(row => !keys.has(row.key));
+    if (rows.length + keys.size !== before.working.length || selection.keys.some(key => before.locks[key]))
+      throw Error("The selection changed. Check the held tracks and select again.");
+    const preflight = commitPreflight(commitBody(rows), lockedSlots());
+    if ("error" in preflight) throw Error(preflight.message);
+    const slot = before.working.findIndex(row => keys.has(row.key));
+    return owner.requestGroupRemoval(ask, (stage, archiveCount) => {
+      if (signal?.aborted) return false;
+      if (publishing || !canStep() || owner !== source || state.selection !== selection ||
+          state.working !== before.working || !reviewMatches(state, before))
+        throw Error("The selection or draft changed. Review the tracks again.");
+      const label = `Removed ${trackCount(keys.size)}` +
+        (archiveCount ? ` and set ${archiveCount} to archive on save` : "");
+      publish("Inbox", () => recordStep("remove", label, () => {
+        changed(rows, undefined, null);
+        stage.install();
+        refreshStaging();
+        stage.notify();
+      }));
+      captureOrder((rows[slot] ?? rows.at(-1))?.key, archiveCount > 0);
+      return true;
+    });
   }
   async function requestRemoval(key: string, ask: RemovalPrompt, signal?: AbortSignal) {
     if (signal?.aborted) return false;
@@ -2086,6 +2116,7 @@ export function createWorkshopController(
     undoOrder: () => step("undo"),
     redoOrder: () => step("redo"),
     requestRemoval,
+    removeSelection,
     removeOccurrence: (key: string) => !source?.requestRemoval && remove(key),
     appendTracks: append,
     commitInbox,

@@ -1,3 +1,4 @@
+import { GroupEdits } from "./GroupEdits";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Button, Input } from "../../components/ui/controls";
 import { useAnnouncer } from "../../a11y/Announcer";
@@ -17,7 +18,7 @@ export const tabsBackOut = (event: KeyboardEvent<HTMLElement>) =>
   event.target === event.currentTarget.querySelector("button:enabled, input:enabled");
 
 export function GroupActions({
-  controller: c, selection, view, setView, copies, clear, focusCheck, reveal, returnToFind, focus,
+  controller: c, selection, view, setView, copies, clear, focusCheck, reveal, returnToFind, focus, focusRow,
 }: {
   controller: WorkshopController;
   selection: TrackSelection;
@@ -28,6 +29,7 @@ export function GroupActions({
   focusCheck: (key: string | null) => void;
   reveal: (key: string | null) => void;
   returnToFind: (() => void) | undefined;
+  focusRow: (key: string | null) => void;
   focus: (target?: HTMLElement | null) => void;
 }) {
   const state = c.getSnapshot();
@@ -160,6 +162,7 @@ export function GroupActions({
           <Button data-group-move disabled={!count || disabled} onClick={() => setView("place")}>
             Move
           </Button>
+          <GroupEdits controller={c} copies={copies} focusRow={focusRow} />
           <Button variant="secondary" aria-label="Clear selection" onClick={clear}>Clear</Button>
           {moved && (
             <>

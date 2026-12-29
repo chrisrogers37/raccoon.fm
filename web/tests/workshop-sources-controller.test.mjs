@@ -2886,3 +2886,122 @@ test("more than 200 checked finds are sent as reviewed batches of at most 200", 
   assert.deepEqual(posts().map((body) => body.track_ids.length), [200, 1]);
   assert.deepEqual(posts()[1].reviewed_selection.track_uris, [uri(301)]);
 });
+
+test("group removal stages exact copies in draft order as one undoable Archive edit", async () => {
+  const h = await harness();
+  await h.t.initialize();
+  const { working: rows } = h.c.getSnapshot();
+  h.c.beginSelection(rows[2].key);
+  h.c.toggleTrack(rows[1].key);
+  const before = h.c.getSnapshot();
+  assert.equal(await h.c.removeSelection(async () => null), false);
+  assert.equal(h.c.getSnapshot(), before);
+  assert.equal(await h.c.removeSelection(async choice => {
+    assert.deepEqual(choice.archiveKeys, [rows[1].key, rows[2].key]);
+    assert.equal(choice.automatic, true);
+    return "archive";
+  }), true);
+  assert.deepEqual(h.c.getSnapshot().working, [rows[0]]);
+  assert.equal(h.c.getSnapshot().selection, null);
+  assert.deepEqual(h.t.getSnapshot().archiveQueue, [uri(2), uri(1)]);
+  assert.equal(h.c.undoOrder(), true);
+  assert.deepEqual(h.c.getSnapshot().working, rows);
+  assert.deepEqual(h.c.getSnapshot().selection.keys, before.selection.keys);
+  assert.deepEqual(h.t.snapshot(), []);
+  assert.equal(h.c.redoOrder(), true);
+  assert.deepEqual(h.t.getSnapshot().archiveQueue, [uri(2), uri(1)]);
+  assert.ok(h.calls.every(({ init }) => init.method === "GET"));
+});
+
+test("group removal refuses changed checks, relinking and attempts to skip automatic Archive", async () => {
+  let linked = true;
+  const h = await harness(path => path.endsWith("/pair") && !linked ? unlinked() : null);
+  await h.t.initialize();
+  const { working: rows } = h.c.getSnapshot();
+  h.c.beginSelection(rows[0].key);
+  h.c.toggleTrack(rows[1].key);
+  await assert.rejects(h.c.removeSelection(async () => "remove"), /choice/);
+  await assert.rejects(h.c.removeSelection(async () => {
+    h.c.toggleTrack(rows[1].key);
+    return "archive";
+  }), /selection/);
+  await assert.rejects(h.c.removeSelection(async () => {
+    linked = false;
+    return "archive";
+  }), /Archive.*changed/);
+  assert.deepEqual(h.c.getSnapshot().working, rows);
+  assert.deepEqual(h.t.snapshot(), []);
+  assert.ok(h.calls.every(({ init }) => init.method === "GET"));
+});
+
+test("group removal releases Inbox links and restores them with the exact copies on Undo", async () => {
+  const h = await harness(path => path.endsWith("/pair")
+    ? json({ success: true, paired: true, pair: { ...pair, auto_archive_on_remove: false } })
+    : null);
+  await h.t.initialize();
+  assert.equal(await h.t.stagePending([7]), true);
+  const rows = h.c.getSnapshot().working;
+  const staging = h.t.snapshot();
+  h.c.beginSelection(rows.at(-1).key);
+  h.c.toggleTrack(rows[1].key);
+  assert.equal(await h.c.removeSelection(async choice => {
+    assert.equal(choice.automatic, false);
+    assert.deepEqual(choice.released, [7]);
+    assert.deepEqual(choice.archiveKeys, [rows[1].key]);
+    return "remove";
+  }), true);
+  assert.deepEqual(h.t.snapshot(), []);
+  assert.equal(h.c.undoOrder(), true);
+  assert.deepEqual(h.c.getSnapshot().working, rows);
+  assert.deepEqual(h.t.snapshot(), staging);
+  assert.ok(h.calls.every(({ init }) => init.method === "GET"));
+});
+
+test("a missing Inbox find cannot trap unrelated tracks in an irreversible group removal", async () => {
+  const { c, t, pick, live, writes } = await selectionHarness();
+  assert.equal(await t.confirmSelection(pick([3])), true);
+  live.rows = live.rows.filter(row => row.id !== 3);
+  await t.loadPending();
+  const rows = c.getSnapshot().working;
+  c.beginSelection(rows.at(-1).key);
+  c.toggleTrack(rows[0].key);
+  await assert.rejects(c.removeSelection(() => assert.fail("no confirmation")), /#3.*missing or changed/);
+  assert.equal(c.getSnapshot().working, rows);
+  assert.deepEqual(t.getSnapshot().missingPending, [3]);
+  assert.deepEqual(writes(), []);
+});
+
+test("group removal reviews lost Inbox additions and rechecks the finds before applying", async () => {
+  const h = await harness(path => {
+    if (path.endsWith("/pending-raids"))
+      return json({ success: true, tracks: [pending(7), pending(8)] });
+    if (path.includes("/source-context?"))
+      return json({ success: true, target: context().playlist, raid: null, archive: null });
+  });
+  await h.t.initialize();
+  assert.equal(await h.t.stagePending([8, 7]), true);
+  const original = h.c.getSnapshot().working.at(-1);
+  assert.equal(h.c.appendTracks([track(3)], { mode: "append", origin: "test" }), true);
+  const rows = h.c.getSnapshot().working;
+  const staging = h.t.snapshot();
+  h.c.beginSelection(original.key);
+  h.c.toggleTrack(rows[0].key);
+  await assert.rejects(h.c.removeSelection(async choice => {
+    assert.deepEqual(choice.released, []);
+    assert.deepEqual(choice.noLongerAdded, [7]);
+    await h.t.loadPending();
+    return "archive";
+  }), /Inbox changed/);
+  assert.deepEqual(h.c.getSnapshot().working, rows);
+  assert.deepEqual(h.t.snapshot(), staging);
+  assert.equal(await h.c.removeSelection(async choice => {
+    assert.deepEqual(choice.noLongerAdded, [7]);
+    return "archive";
+  }), true);
+  assert.deepEqual(h.t.getSnapshot().stagedPending, [
+    { id: 7, track_uri: uri(3) }, { id: 8, track_uri: uri(3) },
+  ]);
+  assert.equal(h.c.undoOrder(), true);
+  assert.deepEqual(h.c.getSnapshot().working, rows);
+  assert.deepEqual(h.t.snapshot(), staging);
+});

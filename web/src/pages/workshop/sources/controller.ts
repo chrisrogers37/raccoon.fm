@@ -23,6 +23,7 @@ import type {
   PreparedInbox,
   SourceStep,
   RemovalPrompt,
+  GroupRemovalPrompt,
   SourcePrepareInput,
   SourceContext,
   SourceTargetConfirmation,
@@ -32,6 +33,7 @@ import type {
 import { notifyInboxListeners } from "../core/draft-history.ts";
 import { reviewSourceRemoval } from "../core/source-review.ts";
 import { collection, inboxEdit, mismatches, pendingAfterRemoval, projection } from "./inbox-edit.ts";
+import { checkRemovalSource, groupRemoval } from "./group-removal.ts";
 import { reviewMatches } from "../core/review.ts";
 import { sameOrder } from "../core/occurrences.ts";
 
@@ -653,6 +655,28 @@ export function createSourcesController(
       notify: () => notifyInboxListeners(listeners),
     };
   }
+  type Restaging = Pick<SourceState, "stagedPending" | "stagedRestore">;
+  function checkRestaging(from: Restaging, to: Restaging) {
+    const current = new Map(from.stagedPending.map((find) => [find.id, find]));
+    const restoring = to.stagedPending.filter((find) => {
+      const match = current.get(find.id);
+      return !match || match.track_uri !== find.track_uri ||
+        match.draft_occurrence_key !== find.draft_occurrence_key;
+    });
+    const missing = confirmedPending ? mismatches(confirmedPending, restoring) : [];
+    if (missing.length)
+      return { refused: `Inbox ${missing.length === 1 ? "find" : "finds"} #${missing.join(", #")} ${missing.length === 1 ? "is" : "are"} missing or changed. Refresh the Inbox before trying again.` };
+    const held = heldPending();
+    if (restoring.some((find) => held.has(find.id)))
+      return { refused: "An Inbox action holds one of its finds." };
+    const kept = new Set(from.stagedRestore.map((track) => track.uri));
+    const restaged = to.stagedRestore.filter(({ uri }) => !kept.has(uri));
+    if (restaged.length && state.archive.phase !== "ready")
+      return { refused: "The Archive isn’t loaded. Refresh it before trying again." };
+    const archived = state.archive.value.tracks;
+    if (restaged.some(({ uri }) => archived.filter((track) => track.uri === uri).length !== 1))
+      return { refused: "The Archive changed. Review its songs before trying again." };
+  }
   /** Follow one draft edit through every kind of staging it can change. */
   function beginStep() {
     const capture = () => {
@@ -675,26 +699,7 @@ export function createSourcesController(
             return { refused: "A change to this playlist’s setup isn’t confirmed yet. Read the current settings before trying again." };
           if (!same(capture(), from))
             return { refused: "The staged Inbox or Archive songs changed since then." };
-          const current = new Map(from.stagedPending.map((find) => [find.id, find]));
-          const restoring = to.stagedPending.filter((find) => {
-            const match = current.get(find.id);
-            return !match || match.track_uri !== find.track_uri ||
-              match.draft_occurrence_key !== find.draft_occurrence_key;
-          });
-          const missing = confirmedPending ? mismatches(confirmedPending, restoring) : [];
-          if (missing.length)
-            return { refused: `Inbox ${missing.length === 1 ? "find" : "finds"} #${missing.join(", #")} ${missing.length === 1 ? "is" : "are"} missing or changed. Refresh the Inbox before trying again.` };
-          const held = heldPending();
-          if (restoring.some((find) => held.has(find.id)))
-            return { refused: "An Inbox action holds one of its finds." };
-          const kept = new Set(from.stagedRestore.map((track) => track.uri));
-          const restaged = to.stagedRestore.filter(({ uri }) => !kept.has(uri));
-          if (restaged.length && state.archive.phase !== "ready")
-            return { refused: "The Archive isn’t loaded. Refresh it before trying again." };
-          const archived = state.archive.value.tracks;
-          if (restaged.some(({ uri }) => archived.filter((track) => track.uri === uri).length !== 1))
-            return { refused: "The Archive changed. Review its songs before trying again." };
-          return prepareStage(to);
+          return checkRestaging(from, to) ?? prepareStage(to);
         },
       };
     };
@@ -780,20 +785,14 @@ export function createSourcesController(
         : "",
     });
   }
-  async function requestRemoval(
-    key: string,
-    ask: RemovalPrompt,
-    apply: (archive: boolean) => boolean,
-  ): Promise<boolean> {
+  function removalGuard() {
     const before = c.getSnapshot();
-    const row = before.working.find((occurrence) => occurrence.key === key);
-    if (!row) throw Error("This song is no longer in the draft. Review the draft again.");
     const pair = state.pair.value;
     const inboxPhase = state.pending.phase;
     const inboxTicket = reading.get("pending");
     const inboxEvidence = confirmedPending;
     const ticket = reading.get("pair") ?? 0;
-    const { stagedPending, stagedRestore, archiveQueue, archiveSource } = state;
+    const { stagedRestore, archiveQueue, archiveSource } = state;
     const assertCurrent = (expectedTicket: number) => {
       const current = c.getSnapshot();
       if (
@@ -804,7 +803,7 @@ export function createSourcesController(
         !c.permission("draft").allowed || reading.get("pair") !== expectedTicket ||
         current.revision !== before.revision || current.configRevision !== before.configRevision ||
         current.lockRevision !== before.lockRevision || current.sourceRevision !== before.sourceRevision ||
-        !current.working.includes(row)
+        current.working !== before.working
       ) throw Error("The draft or its sources changed. Review the song and try again.");
     };
     assertCurrent(ticket);
@@ -812,30 +811,66 @@ export function createSourcesController(
         (!pair || archiveSource?.id !== pair.archive_playlist_id))
       throw Error("The linked Archive changed. Review the existing Archive staging before removing this song.");
 
+    async function recheck(changesFinds: boolean) {
+      // Recheck even an absent link. Another tab may have linked or replaced the Archive.
+      await loadPair();
+      const fresh = state.pair.value;
+      const relinked = pair?.id !== fresh?.id || pair?.archive_playlist_id !== fresh?.archive_playlist_id;
+      if (
+        relinked ||
+        pair?.archive_playlist_name !== fresh?.archive_playlist_name ||
+        pair?.auto_archive_on_remove !== fresh?.auto_archive_on_remove
+      ) {
+        // A changed playlist ID can already have invalidated the review during read().
+        if (c.getSnapshot().configRevision === before.configRevision)
+          c.configurationChanged(relinked ? "sources" : "settings");
+        throw Error("The linked Archive or its settings changed. Review the song again.");
+      }
+      assertCurrent(ticket + 1);
+      if (changesFinds && (state.pending.phase !== inboxPhase ||
+          reading.get("pending") !== inboxTicket || confirmedPending !== inboxEvidence))
+        throw Error("The Inbox changed while you reviewed the removal. Review the song again.");
+    }
+    return { pair, ticket, inboxPhase, inboxEvidence, assertCurrent, recheck };
+  }
+  async function requestGroupRemoval(
+    ask: GroupRemovalPrompt,
+    apply: (stage: PreparedInbox, archiveCount: number) => boolean,
+  ) {
+    const guard = removalGuard();
+    const plan = groupRemoval(c.getSnapshot(), state);
+    const checkUndo = () => {
+      const refusal = checkRestaging(plan.stage(false), state);
+      if (refusal) throw Error(refusal.refused + " Resolve that staging separately before removing the group.");
+    };
+    checkUndo();
+    const answer = await ask(freeze(plan.choice));
+    if (answer === null) return false;
+    const count = plan.choice.archiveKeys.length;
+    if (answer === "archive" ? !count : answer !== "remove" || (count && plan.choice.automatic))
+      throw Error("Review the Archive choice again.");
+    guard.assertCurrent(guard.ticket);
+    await guard.recheck(plan.choice.released.length > 0 || plan.choice.noLongerAdded.length > 0);
+    checkUndo();
+    return apply(prepareStage(plan.stage(answer === "archive")), answer === "archive" ? count : 0);
+  }
+  async function requestRemoval(
+    key: string,
+    ask: RemovalPrompt,
+    apply: (archive: boolean) => boolean,
+  ): Promise<boolean> {
+    const before = c.getSnapshot();
+    const row = before.working.find((occurrence) => occurrence.key === key);
+    if (!row) throw Error("This song is no longer in the draft. Review the draft again.");
+    const { pair, ticket, inboxPhase, inboxEvidence, assertCurrent, recheck } = removalGuard();
+    const { stagedPending, stagedRestore, archiveQueue } = state;
     const copies = before.working.filter((copy) => copy.uri === row.uri);
     const baseline = before.baseline.filter((copy) => copy.uri === row.uri);
     const savedKeys = new Set(baseline.map((copy) => copy.key));
     const restore = stagedRestore.some((track) => track.uri === row.uri);
     const finds = stagedPending.filter((track) => track.track_uri === row.uri);
     const pending = finds.length;
-    const ambiguousSource =
-      "This song has an ambiguous staged source. Review its source staging before removing it.";
-    if (restore && (copies.length !== 1 || pending > 0))
-      throw Error(ambiguousSource);
-
-    const draftCopies = copies.filter((copy) => !savedKeys.has(copy.key));
-    if (pending && copies.length > 1 && draftCopies.length) {
-      // Repeated finds can share a song. Only the exact copy appended by
-      // stagePending gets addition credit, even if a different copy remains.
-      const added = finds.filter((find) => find.draft_occurrence_key !== undefined);
-      const addedKey = added[0]?.draft_occurrence_key;
-      if (
-        added.length !== 1 ||
-        !draftCopies.some((copy) => copy.key === addedKey) ||
-        new Set(copies.map((copy) => copy.key)).size !== copies.length
-      )
-        throw Error(ambiguousSource);
-    }
+    checkRemovalSource(copies, savedKeys, finds, restore);
 
     let archive = false;
     let releasesFinds = false;
@@ -881,24 +916,7 @@ export function createSourcesController(
       assertCurrent(ticket);
     }
 
-    // Recheck even an absent link. Another tab may have linked or replaced the Archive.
-    await loadPair();
-    const fresh = state.pair.value;
-    const relinked = pair?.id !== fresh?.id || pair?.archive_playlist_id !== fresh?.archive_playlist_id;
-    if (
-      relinked ||
-      pair?.archive_playlist_name !== fresh?.archive_playlist_name ||
-      pair?.auto_archive_on_remove !== fresh?.auto_archive_on_remove
-    ) {
-      // A changed playlist ID can already have invalidated the review during read().
-      if (c.getSnapshot().configRevision === before.configRevision)
-        c.configurationChanged(relinked ? "sources" : "settings");
-      throw Error("The linked Archive or its settings changed. Review the song again.");
-    }
-    assertCurrent(ticket + 1);
-    if (releasesFinds && (state.pending.phase !== inboxPhase ||
-        reading.get("pending") !== inboxTicket || confirmedPending !== inboxEvidence))
-      throw Error("The Inbox changed while you reviewed the removal. Review the song again.");
+    await recheck(releasesFinds);
     return apply(archive);
   }
   function manualDraftMutation(event: ManualDraftMutation) {
@@ -1755,6 +1773,7 @@ export function createSourcesController(
     retainedWork,
     listRefused,
     requestRemoval,
+    requestGroupRemoval,
     manualDraftMutation,
   };
   c.registerSourceCoordinator(coordinator);

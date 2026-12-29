@@ -1689,6 +1689,13 @@
     "endpoint": "api.remove_saved_lock"
   },
   {
+    "path": "/api/workshop/<playlist_id>/locks/batch",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "api.lock_selected_tracks"
+  },
+  {
     "path": "/api/workshop/<playlist_id>/locks/toggle",
     "methods": [
       "POST"

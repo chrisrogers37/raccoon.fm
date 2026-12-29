@@ -2133,3 +2133,57 @@ test("busy local change retains the exact known operation ID for inspection", as
   assert.equal(h.t.getSnapshot().locks.operationId, 42);
   assert.equal(h.t.getSnapshot().locks.unknown, false);
 });
+
+test("group lock requires the same selection and submits saved positions once", async () => {
+  let items = [];
+  const h = await harness((path, init) => {
+    if (path.endsWith("/locks")) return json({ success: true, locks: items });
+    if (path.endsWith("/locks/batch")) {
+      const body = JSON.parse(init.body);
+      assert.equal(body.snapshot_id, "initial-revision");
+      assert.deepEqual(body.tracks.map(t => [t.position, t.track_uri]), [[1, uri(2)], [0, uri(1)]]);
+      items = [lock(2), lock(1)];
+      return json({ success: true, locks: items });
+    }
+  });
+  await h.t.initialize();
+  const rows = h.c.getSnapshot().working;
+  h.c.moveOccurrence(rows[1].key, 1);
+  h.c.beginSelection(rows[0].key);
+  const stale = h.t.reviewLocks();
+  h.c.toggleTrack(rows[1].key);
+  await assert.rejects(stale.confirm(), /changed/);
+  const plan = h.t.reviewLocks();
+  assert.deepEqual(h.c.getSnapshot().working.slice(0, 2).map(row => plan.positionFor(row.key)), [1, 0]);
+  await plan.confirm();
+  await assert.rejects(plan.confirm(), /changed/);
+  assert.equal(h.calls.filter(x => x.init.method === "POST").length, 1);
+  assert.deepEqual(h.c.getSnapshot().working, [rows[1], rows[0], rows[2]]);
+  assert.equal(h.c.canUndoOrder(), false);
+});
+
+test("an incomplete lock receipt keeps the selection from being sent twice", async () => {
+  const h = await harness(path => path.endsWith("/locks/batch")
+    ? json({ success: true, locks: [lock(1)] }) : null);
+  await h.t.initialize();
+  const rows = h.c.getSnapshot().working;
+  h.c.beginSelection(rows[0].key);
+  h.c.toggleTrack(rows[1].key);
+  const plan = h.t.reviewLocks();
+  await assert.rejects(plan.confirm(), /Refresh locks/);
+  assert.equal(h.t.getSnapshot().locks.unknown, true);
+  await assert.rejects(plan.confirm());
+  assert.throws(() => h.t.reviewLocks());
+  assert.equal(h.calls.filter(x => x.init.method === "POST").length, 1);
+});
+
+test("lock review keeps saved positions attached to each checked copy across a shuffle", async () => {
+  const h = await harness();
+  await h.t.initialize();
+  const rows = h.c.getSnapshot().working;
+  h.c.beginSelection(rows[0].key);
+  h.c.toggleTrack(rows[1].key);
+  assert.equal(h.c.applyPreview(h.c.getPreviewInput(), [uri(2), uri(1), uri(1)], [1, 0, 2]), true);
+  const review = h.t.reviewLocks();
+  assert.deepEqual(h.c.getSnapshot().working.slice(0, 2).map(row => review.positionFor(row.key)), [1, 0]);
+});
