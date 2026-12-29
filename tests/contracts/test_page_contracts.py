@@ -257,5 +257,3 @@ def test_stored_routine_parameters_remain_lossless_in_read_contexts(auth_client,
     routines = check_response(auth_client.get(api_path("/routines")), "routines-context")
     assert routines["routines"][0]["schedule"]["algorithm_params"] == params
     assert routines["routines"][0]["definition"]["algorithm_params"] == params
-    library = check_response(auth_client.get(api_path("/library")), "library-context")
-    assert library["dashboard"]["active_schedules"][0]["algorithm_params"] == params

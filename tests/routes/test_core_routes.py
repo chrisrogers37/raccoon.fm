@@ -1131,9 +1131,9 @@ class TestLogoutRoute:
 
 
 class TestPreviousLogin:
-    """The dashboard's "welcome back" and "since your last visit" count from
+    """The Library's "welcome back" and "since your last visit" count from
     the login before this one, which the callback keeps in the session: by the
-    time the dashboard renders, the person's last_login_at is this login."""
+    time the Library renders, the person's last_login_at is this login."""
 
     def test_callback_keeps_the_login_before_this_one(self, db_app):
         def sign_in(client):
@@ -1155,20 +1155,18 @@ class TestPreviousLogin:
 def test_library_counts_from_the_login_before_this_one(auth_client, stored):
     from datetime import datetime
 
-    from raccoon.services.dashboard_service import DashboardService
-
-    workspace = workspace_of("user123")
-    dashboard = DashboardService.get_dashboard_data(workspace.id)
     with auth_client.session_transaction() as session:
         session["previous_login_at"] = stored
     with patch("raccoon.routes.require_auth", autospec=True, return_value=object()), patch(
         "raccoon.routes.contexts.PlaylistService", autospec=True
     ) as playlists, patch(
-        "raccoon.routes.contexts.DashboardService.get_dashboard_data", autospec=True, return_value=dashboard
-    ) as read_dashboard:
+        "raccoon.routes.contexts.DashboardService.count_activity_since", autospec=True, return_value=3
+    ) as count:
         playlists.return_value.get_user_playlists.return_value = []
-        assert auth_client.get("/api/library").status_code == 200
-    assert read_dashboard.call_args.kwargs["last_login_at"] == (datetime.fromisoformat(stored) if stored else None)
+        greeting = auth_client.get("/api/library").json["greeting"]
+    assert greeting["is_returning_user"] is bool(stored)
+    assert greeting["activity_since_last_login_count"] == (3 if stored else 0)
+    assert [call.args[1] for call in count.call_args_list] == ([datetime.fromisoformat(stored)] if stored else [])
 
 
 @pytest.mark.parametrize(

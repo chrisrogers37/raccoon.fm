@@ -15,7 +15,7 @@ from raccoon.routes import (
     get_db_workspace,
     json_error,
     json_success,
-    load_schedule_context,
+    load_upstream_sources,
     no_store,
     require_auth_and_db,
     require_session_and_db,
@@ -47,7 +47,6 @@ from raccoon.services.base import lock_not_available
 from raccoon.services.operations.history import HistoryStore, get_history_scope
 from raccoon.services.page_context_service import (
     activity_row,
-    dashboard_context,
     execution_row,
     playlist_row,
     recently_loaded,
@@ -235,9 +234,8 @@ def library_context(api=None, workspace=None):
     except PlaylistError:
         logger.warning("Could not load the library playlists", exc_info=True)
         return json_error("Could not load your library. Please try again.", 500)
-    dashboard = dashboard_context(
-        DashboardService.get_dashboard_data(workspace.id, last_login_at=_previous_login(workspace))
-    )
+    previous_login = _previous_login(workspace)
+    news = DashboardService.count_activity_since(workspace.id, previous_login) if previous_login else 0
     history = HistoryStore().session_for(
         workspace.id, get_history_scope(session), [row["id"] for row in favorites + visible + hidden],
         legacy=session.get("playlist_states"),
@@ -253,9 +251,8 @@ def library_context(api=None, workspace=None):
         algorithms=ShuffleService.list_algorithms(),
         shuffle_defaults=UserSettingsService.get_default_shuffle_settings(workspace.id),
         greeting={"is_new_user": bool(session.get("is_new_user")),
-                  "is_returning_user": dashboard["is_returning_user"], "display_name": workspace.user.display_name,
-                  "activity_since_last_login_count": dashboard["activity_since_last_login_count"]},
-        dashboard=dashboard,
+                  "is_returning_user": previous_login is not None, "display_name": workspace.user.display_name,
+                  "activity_since_last_login_count": news},
     )
 
 
@@ -417,7 +414,7 @@ def workshop_context(playlist_id, api=None, workspace=None):
     index = ids.index(playlist_id) if playlist_id in ids else None
     previous = ordered[index - 1] if index is not None and index > 0 else None
     following = ordered[index + 1] if index is not None and index < len(ordered) - 1 else None
-    sources, _pairs = load_schedule_context(workspace)
+    sources = load_upstream_sources(workspace)
     data = playlist.to_dict()
     tracks = data.pop("tracks")
     tracks, snapshot_id = _workshop_baseline(api, playlist_id, workspace.spotify_connection.spotify_id, tracks)

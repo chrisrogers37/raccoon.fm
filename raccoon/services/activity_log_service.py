@@ -8,13 +8,10 @@ The one exception is a staged log (``commit=False``), which is part of
 its caller's transaction and lets errors propagate.
 """
 
-import logging
 from typing import Any, Dict, List, Optional
 
 from raccoon.models.db import ActivityLog, db
 from raccoon.services.base import commit_or_stage
-
-logger = logging.getLogger(__name__)
 
 
 class ActivityLogError(Exception):
@@ -102,26 +99,17 @@ class ActivityLogService:
         Returns:
             List of ActivityLog instances, most recent first.
         """
-        try:
-            query = ActivityLog.query.filter_by(
-                workspace_id=workspace_id
+        query = ActivityLog.query.filter_by(
+            workspace_id=workspace_id
+        )
+        if activity_type:
+            query = query.filter_by(
+                activity_type=activity_type
             )
-            if activity_type:
-                query = query.filter_by(
-                    activity_type=activity_type
-                )
-            return (
-                query.order_by(
-                    ActivityLog.created_at.desc()
-                )
-                .limit(limit)
-                .all()
+        return (
+            query.order_by(
+                ActivityLog.created_at.desc()
             )
-        except Exception as e:
-            logger.warning(
-                "Failed to get recent activity "
-                "for workspace %s: %s",
-                workspace_id,
-                e,
-            )
-            return []
+            .limit(limit)
+            .all()
+        )

@@ -421,22 +421,12 @@ export interface Schedule extends RoutineDefinition {
   created_at: Timestamp | null;
   updated_at: Timestamp | null;
 }
-export interface Dashboard {
-  is_returning_user: boolean;
-  recent_activity: Activity[];
-  activity_since_last_login: Activity[];
-  activity_since_last_login_count: Count;
-  quick_stats: QuickStats;
-  active_schedules: Schedule[];
-  recent_job_executions: ActivityExecution[];
-}
 export interface LibraryContext extends SuccessEnvelope {
   /** Arrays retain preference order; the three section names are fixed. */
   sections: { favorites: LibraryRow[]; playlists: LibraryRow[]; hidden: LibraryRow[] };
   algorithms: Algorithm[];
   shuffle_defaults: ShuffleDefaults;
   greeting: LibraryGreeting;
-  dashboard: Dashboard;
 }
 
 export interface TimingBase {

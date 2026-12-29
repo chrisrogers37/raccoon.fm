@@ -158,9 +158,11 @@ def test_library_offers_only_automatic_snapshots_of_this_workspace(library_route
 
 
 @pytest.mark.parametrize("service", [
-    "DashboardService.get_dashboard_data", "UserSettingsService.get_default_shuffle_settings",
+    "DashboardService.count_activity_since", "UserSettingsService.get_default_shuffle_settings",
 ])
 def test_library_personalization_failure_is_bounded_json_and_keeps_session(library_route, service):
+    with library_route.client.session_transaction() as stored:
+        stored["previous_login_at"] = "2026-01-02T03:04:05+00:00"
     with patch("raccoon.routes.contexts." + service, autospec=True, side_effect=RuntimeError("private failure")):
         response = library_route.client.get("/api/library")
     assert response.status_code == 500

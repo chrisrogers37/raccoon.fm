@@ -109,64 +109,6 @@ def sample_activities(workspace, app_context):
     return activities
 
 
-class TestGetDashboardData:
-    """Tests for the main get_dashboard_data method."""
-
-    def test_returns_expected_keys(
-        self, workspace, app_context
-    ):
-        """Should return dict with all expected keys."""
-        data = DashboardService.get_dashboard_data(
-            workspace.id
-        )
-        assert "is_returning_user" in data
-        assert "recent_activity" in data
-        assert "activity_since_last_login" in data
-        assert "activity_since_last_login_count" in data
-        assert "quick_stats" in data
-        assert "active_schedules" in data
-        assert "recent_job_executions" in data
-
-    def test_new_user_not_returning(
-        self, workspace, app_context
-    ):
-        """Should mark as not returning when no last_login_at."""
-        data = DashboardService.get_dashboard_data(
-            workspace.id, last_login_at=None
-        )
-        assert data["is_returning_user"] is False
-        assert data["activity_since_last_login"] == []
-        assert data["activity_since_last_login_count"] == 0
-
-    def test_returning_user_flagged(
-        self, workspace, app_context
-    ):
-        """Should mark as returning when last_login_at given."""
-        last_login = datetime.now(
-            timezone.utc
-        ) - timedelta(hours=1)
-        data = DashboardService.get_dashboard_data(
-            workspace.id, last_login_at=last_login
-        )
-        assert data["is_returning_user"] is True
-
-    def test_activity_since_last_login_populated(
-        self,
-        workspace,
-        sample_activities,
-        app_context,
-    ):
-        """Should include activities since last login."""
-        last_login = datetime.now(
-            timezone.utc
-        ) - timedelta(hours=1)
-        data = DashboardService.get_dashboard_data(
-            workspace.id, last_login_at=last_login
-        )
-        assert data["activity_since_last_login_count"] > 0
-        assert len(data["activity_since_last_login"]) > 0
-
-
 class TestQuickStats:
     """Tests for quick stats calculation."""
 
@@ -204,158 +146,27 @@ class TestQuickStats:
         assert stats["total_shuffles"] == 2
 
 
-class TestActiveSchedules:
-    """Tests for active schedule retrieval."""
-
-    def test_empty_when_no_schedules(
-        self, workspace, app_context
-    ):
-        """Should return empty list with no schedules."""
-        result = DashboardService._get_active_schedules(
-            workspace.id
-        )
-        assert result == []
-
-    def test_returns_active_schedules(
-        self, workspace, sample_schedule, app_context
-    ):
-        """Should return active schedules as dicts."""
-        result = DashboardService._get_active_schedules(
-            workspace.id
-        )
-        assert len(result) == 1
-        assert result[0]["target_playlist_name"] == (
-            "Dashboard Test Playlist"
-        )
-
-    def test_excludes_disabled_schedules(
-        self, workspace, sample_schedule, app_context
-    ):
-        """Should not include disabled schedules."""
-        from raccoon.services.scheduler_service import (
-            SchedulerService,
-        )
-
-        SchedulerService.update_schedule(
-            sample_schedule.id, workspace.id, is_enabled=False
-        )
-        result = DashboardService._get_active_schedules(
-            workspace.id
-        )
-        assert len(result) == 0
-
-
-class TestRecentActivity:
-    """Tests for recent activity retrieval."""
-
-    def test_empty_when_no_activity(
-        self, workspace, app_context
-    ):
-        """Should return empty list with no activity."""
-        result = DashboardService._get_recent_activity(
-            workspace.id
-        )
-        assert isinstance(result, list)
-        assert len(result) == 0
-
-    def test_returns_activity_dicts(
-        self,
-        workspace,
-        sample_activities,
-        app_context,
-    ):
-        """Should return activity as dicts with expected keys."""
-        result = DashboardService._get_recent_activity(
-            workspace.id
-        )
-        assert len(result) == 3
-        assert "activity_type" in result[0]
-        assert "description" in result[0]
-        assert "created_at" in result[0]
-
-    def test_respects_limit(
-        self,
-        workspace,
-        sample_activities,
-        app_context,
-    ):
-        """Should respect the limit parameter."""
-        result = DashboardService._get_recent_activity(
-            workspace.id, limit=1
-        )
-        assert len(result) == 1
-
-    def test_ordered_by_created_at_desc(
-        self,
-        workspace,
-        sample_activities,
-        app_context,
-    ):
-        """Should return most recent activity first."""
-        result = DashboardService._get_recent_activity(
-            workspace.id
-        )
-        assert len(result) >= 2
-        # Most recent should be first
-        first_ts = result[0]["created_at"]
-        second_ts = result[1]["created_at"]
-        assert first_ts >= second_ts
-
-
 class TestActivitySince:
-    """Tests for activity-since-timestamp retrieval."""
+    """Tests for "N things happened since your last visit"."""
 
-    def test_filters_by_timestamp(
-        self,
-        workspace,
-        sample_activities,
-        app_context,
-    ):
-        """Should return activities after the timestamp."""
-        # All activities were just created, so a cutoff
-        # 1 hour ago should include them all
-        since = datetime.now(
-            timezone.utc
-        ) - timedelta(hours=1)
-        result = DashboardService._get_activity_since(
-            workspace.id, since
-        )
-        assert len(result) == 3
+    def test_counts_only_what_came_after_the_timestamp(self, workspace, sample_activities, app_context):
+        now = datetime.now(timezone.utc)
+        assert DashboardService.count_activity_since(workspace.id, now - timedelta(hours=1)) == 3
+        assert DashboardService.count_activity_since(workspace.id, now + timedelta(hours=1)) == 0
 
-    def test_leaves_out_the_users_own_log_ins_and_outs(
-        self,
-        workspace,
-        sample_activities,
-        app_context,
-    ):
-        """Logging in and out are recorded as activity, but they are no news
-        to the user, so "N things happened since your last visit" skips them."""
+    def test_stops_at_the_limit(self, workspace, sample_activities, app_context):
+        since = datetime.now(timezone.utc) - timedelta(hours=1)
+        assert DashboardService.count_activity_since(workspace.id, since, limit=2) == 2
+
+    def test_leaves_out_the_users_own_log_ins_and_outs(self, workspace, sample_activities, app_context):
+        """Logging in and out are recorded as activity, but they are no news to the user."""
         from raccoon.enums import ActivityType
         from raccoon.services.activity_log_service import ActivityLogService
 
         for kind in (ActivityType.LOGIN, ActivityType.LOGOUT):
             ActivityLogService.log(workspace_id=workspace.id, activity_type=kind, description=kind)
         since = datetime.now(timezone.utc) - timedelta(hours=1)
-        result = DashboardService._get_activity_since(workspace.id, since)
-        assert len(result) == 3
-        assert {a["activity_type"] for a in result}.isdisjoint(
-            {ActivityType.LOGIN, ActivityType.LOGOUT}
-        )
-
-    def test_future_cutoff_returns_empty(
-        self,
-        workspace,
-        sample_activities,
-        app_context,
-    ):
-        """Should return empty for a future cutoff."""
-        since = datetime.now(
-            timezone.utc
-        ) + timedelta(hours=1)
-        result = DashboardService._get_activity_since(
-            workspace.id, since
-        )
-        assert len(result) == 0
+        assert DashboardService.count_activity_since(workspace.id, since) == 3
 
 
 class TestRecentExecutions:
@@ -422,32 +233,3 @@ class TestRecentExecutions:
             )
         )
         assert len(result) == 2
-
-
-class TestEmptyStats:
-    """Tests for the _empty_stats helper."""
-
-    def test_all_values_zero(self):
-        """Should return dict with all zero values."""
-        stats = DashboardService._empty_stats()
-        assert all(v == 0 for v in stats.values())
-        assert "total_shuffles" in stats
-        assert "total_scheduled_runs" in stats
-        assert "total_snapshots" in stats
-        assert "active_schedule_count" in stats
-
-
-class TestGracefulDegradation:
-    """Tests that dashboard degrades gracefully on errors."""
-
-    def test_nonexistent_user_returns_defaults(
-        self, app_context
-    ):
-        """Should return valid data for nonexistent user."""
-        data = DashboardService.get_dashboard_data(
-            workspace_id=999999
-        )
-        assert isinstance(data, dict)
-        assert data["is_returning_user"] is False
-        assert data["recent_activity"] == []
-        assert data["quick_stats"]["total_shuffles"] == 0
