@@ -111,7 +111,7 @@ def test_no_migration_drift_or_new_write_encoding(repo):
         column = JobExecution.__table__.c.journal
         assert isinstance(column.type, sa.JSON)
         assert not MigrationContext.configure(connection).impl.compare_type(sa.Column("journal", sa.JSON()), column)
-    row = repo.enqueue(workspace_id=7, kind="shuffle", targets=["target"], payload={})
+    row = repo.enqueue(workspace_id=7, kind="shuffle", targets=["target"], payload={"history": {"scope": SCOPE}})
     lease = repo.claim(operation_id=row.id)
     ordinary = fixture_document(compact=False)
     repo.checkpoint(lease, ordinary)
@@ -121,7 +121,8 @@ def test_no_migration_drift_or_new_write_encoding(repo):
 
 
 def test_replay_and_sql_projections_across_documents(repo):
-    options = dict(workspace_id=7, kind="shuffle", request_key="one", targets=["target"], payload={"version": 1})
+    options = dict(workspace_id=7, kind="shuffle", request_key="one", targets=["target"],
+                   payload={"version": 1, "history": {"scope": SCOPE}})
     ordinary = fixture_document(compact=False)
     compact = fixture_document(compact=True)
     row = repo.enqueue(**options)

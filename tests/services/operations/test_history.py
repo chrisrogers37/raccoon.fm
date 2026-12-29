@@ -31,16 +31,17 @@ def entry(*states, index=None):
             "current_index": len(states) - 1 if index is None else index}
 
 
-def accepted(repository, *, target="playlist", key=None, workspace_id=1):
+def accepted(repository, scope, *, target="playlist", key=None, workspace_id=1):
     operation = repository.enqueue(
-        kind="shuffle", workspace_id=workspace_id, targets=[target], payload={}, request_key=key,
+        kind="shuffle", workspace_id=workspace_id, targets=[target], payload={"history": {"scope": scope}},
+        request_key=key,
     )
     return operation, repository.claim(operation_id=operation.id)
 
 
 def complete(stores, scope, *, legacy=None, after=("after",), state="succeeded", target="playlist", workspace_id=1):
     repository, history = stores
-    operation, lease = accepted(repository, target=target, workspace_id=workspace_id)
+    operation, lease = accepted(repository, scope, target=target, workspace_id=workspace_id)
     session = history.session_for(
         workspace_id, scope, [target], legacy={target: legacy} if legacy is not None else None,
     )
@@ -101,7 +102,7 @@ def test_mapping_preserves_state_service_undo_and_branch_semantics(stores, scope
 
 def test_running_checkpoint_is_not_visible_before_same_row_finishes(stores, scope):
     repository, history = stores
-    operation, lease = accepted(repository)
+    operation, lease = accepted(repository, scope)
     session = history.session_for(1, scope, ["playlist"])
     StateService.record_verified_change(session, "playlist", before_uris=["before"], after_uris=["after"])
     document = history.stage({"choices": {"kept": True}}, session, state="succeeded", confirmed=True)
@@ -153,7 +154,7 @@ def test_rollback_requires_confirmed_compensation_but_can_have_uncertain_forward
 def test_needs_attention_and_mismatched_completion_never_replace_confirmed_history(stores, scope):
     repository, history = stores
     old_id, old = complete(stores, scope)
-    operation, lease = accepted(repository)
+    operation, lease = accepted(repository, scope)
     session = history.session_for(1, scope, ["playlist"])
     StateService.record_verified_change(session, "playlist", before_uris=["after"], after_uris=["unsafe"])
     repository.checkpoint(lease, history.stage({}, session, state="succeeded", confirmed=True))
@@ -165,7 +166,7 @@ def test_needs_attention_and_mismatched_completion_never_replace_confirmed_histo
 def test_rolled_back_uses_frozen_before_history_instead_of_advanced_mapping(stores, scope):
     repository, history = stores
     old_id, old = complete(stores, scope)
-    operation, lease = accepted(repository)
+    operation, lease = accepted(repository, scope)
     session = history.session_for(1, scope, ["playlist"])
     StateService.record_verified_change(session, "playlist", before_uris=["after"], after_uris=["not-kept"])
     repository.checkpoint(lease, history.stage({}, session, state="rolled_back", confirmed=True))
@@ -177,7 +178,7 @@ def test_rolled_back_uses_frozen_before_history_instead_of_advanced_mapping(stor
 def test_explicit_clear_is_a_receipt_and_never_resurrects_stale_legacy(stores, scope):
     repository, history = stores
     complete(stores, scope)
-    operation, lease = accepted(repository)
+    operation, lease = accepted(repository, scope)
     session = history.session_for(1, scope, ["playlist"])
     session["playlist_states"].pop("playlist")
     repository.checkpoint(lease, history.stage({}, session, state="succeeded", confirmed=True))
@@ -206,7 +207,7 @@ def test_retention_protects_latest_receipt_for_each_scoped_playlist_including_cl
     second_id, _ = complete(stores, scope, after=("newer",))
     other_id, _ = complete(stores, scope, target="other")
     separate_id, _ = complete(stores, get_history_scope({}))
-    operation, lease = accepted(repository)
+    operation, lease = accepted(repository, scope)
     session = history.session_for(1, scope, ["playlist"])
     session["playlist_states"].clear()
     repository.checkpoint(lease, history.stage({}, session, state="succeeded", confirmed=True))
@@ -218,7 +219,7 @@ def test_retention_protects_latest_receipt_for_each_scoped_playlist_including_cl
 
 def test_ordered_duplicate_occurrences_and_empty_playlist_survive_round_trip(stores, scope):
     repository, history = stores
-    operation, lease = accepted(repository)
+    operation, lease = accepted(repository, scope)
     session = history.session_for(1, scope, ["playlist"])
     StateService.record_verified_change(session, "playlist", before_uris=["repeat", "other", "repeat"], after_uris=[])
     repository.checkpoint(lease, history.stage({}, session, state="succeeded", confirmed=True))
