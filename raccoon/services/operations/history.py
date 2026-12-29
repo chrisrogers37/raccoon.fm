@@ -187,7 +187,9 @@ class HistoryStore:
         if workspace_id is not None:
             query = query.where(JobExecution.workspace_id == workspace_id)
         if scope is not None:
-            query = query.where(receipt["scope"].as_string() == scope)
+            # The payload names the scope of any receipt that the operation may write (OperationRuntime.history).
+            # Asking it leaves every other journal closed: routine runs alone can hold megabytes of them.
+            query = query.where(JobExecution.payload["history"]["scope"].as_string() == scope)
         return query
 
     @classmethod
@@ -216,7 +218,8 @@ class HistoryStore:
             ).limit(1)
             later = session.execute(newer).first()
             confirmed = cls._receipt(later) if later is not None else None
-            if confirmed is None or playlist_id not in confirmed["entries"]:
+            if (confirmed is None or confirmed["scope"] != history["scope"]
+                    or playlist_id not in confirmed["entries"]):
                 return False
             successor = confirmed["entries"][playlist_id]
             if not isinstance(successor, dict) or "entry" not in successor:

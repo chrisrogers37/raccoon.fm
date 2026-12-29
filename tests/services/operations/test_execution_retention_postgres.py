@@ -29,7 +29,8 @@ def test_stale_pinned_revisions_and_restore_parents_survive_expiry(postgres_repo
         marker = {"state": "succeeded", "done": True}
         journal = {"version": 1, "runtime": {"terminal_finalization": marker}, **document}
         return JobExecution(workspace_id=7, kind="visibility", state="succeeded", status="success",
-                            completed_at=completed_at, journal=journal)
+                            completed_at=completed_at, journal=journal,
+                            payload={"history": {"scope": scope}} if "history" in document else None)
 
     def history(playlist):
         return {"history": {"version": 1, "confirmed": True, "state": "succeeded", "workspace_id": 7, "scope": scope,
@@ -83,11 +84,12 @@ def test_cleanup_preserves_a_captured_revision_before_admission_insert(postgres_
                            "scope": scope, "entries": {"target": entry}}}
     with Session(repo.engine) as storage, storage.begin():
         old = JobExecution(workspace_id=7, kind="shuffle", state="succeeded", status="success", journal=journal,
+                           payload={"history": {"scope": scope}},
                            completed_at=datetime.now(timezone.utc) - timedelta(days=91))
         storage.add(old)
         storage.flush()
         old_id = old.id
-    newer = repo.enqueue(kind="shuffle", workspace_id=7, targets=["target"], payload={})
+    newer = repo.enqueue(kind="shuffle", workspace_id=7, targets=["target"], payload={"history": {"scope": scope}})
     lease = repo.claim(operation_id=newer.id)
     repo.checkpoint(lease, journal)
 

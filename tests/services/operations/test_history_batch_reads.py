@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from sqlalchemy import event
+from sqlalchemy import event, text
 from sqlalchemy.orm import Session
 
 from raccoon.models.db import JobExecution, db
@@ -25,7 +25,8 @@ def test_library_history_batches_targets_and_selects_no_full_payload_or_journal(
     )):
         db.session.add(JobExecution(kind="shuffle", workspace_id=workspace_id, targets=list(entries), state="succeeded",
                                     status="success", completed_at=now + timedelta(seconds=offset),
-                                    payload={"private_large_command": ["private"] * 1000},
+                                    payload={"private_large_command": ["private"] * 1000,
+                                             "history": {"scope": scope}},
                                     journal={"private_large_baseline": ["private"] * 1000, "history": {
                                         "version": 1, "workspace_id": workspace_id,
                                         "scope": scope, "state": "succeeded",
@@ -57,6 +58,32 @@ def test_library_history_batches_targets_and_selects_no_full_payload_or_journal(
     assert mapping.revisions["p-0"] is None
 
 
+def test_the_history_of_a_scope_opens_no_other_journal(db_app):
+    """An account's runs pile up. Their journals hold whole playlists, and none of them can hold this receipt."""
+    workspace = new_workspace(spotify_id="history-own-journals")
+    db.session.add(workspace)
+    db.session.commit()
+    scope, now = get_history_scope({}), datetime.now(timezone.utc)
+    entry = {"states": [["a"], ["b"]], "current_index": 1}
+    rows = [JobExecution(kind=kind, workspace_id=workspace.id, targets=["target"], state="succeeded", status="success",
+                         completed_at=now + timedelta(minutes=minute), payload=payload, journal=journal)
+            for minute, (kind, payload, journal) in enumerate((
+                ("shuffle", {"history": {"scope": scope}}, {"history": {
+                    "version": 1, "workspace_id": workspace.id, "scope": scope, "state": "succeeded",
+                    "confirmed": True, "entries": {"target": {"entry": entry}}}}),
+                ("schedule_run", {"command": {}}, {}),
+                ("shuffle", {"history": {"scope": get_history_scope({})}}, {}),
+            ))]
+    db.session.add_all(rows)
+    db.session.commit()
+    own, *others = [row.id for row in rows]
+    # SQLite refuses to read a value out of this. The read passes only if it leaves these journals closed.
+    db.session.execute(text("UPDATE job_executions SET journal = '{' WHERE id != :own"), {"own": own})
+    db.session.commit()
+    mapping = HistoryStore().session_for(workspace.id, scope, ["target"])
+    assert (mapping.before["target"], mapping.revisions["target"], len(others)) == (entry, own, 2)
+
+
 @pytest.mark.integration
 def test_postgres_projects_scoped_receipts_without_decoding_full_journals(postgres_repository):
     add_owners(postgres_repository.engine, [1])
@@ -64,7 +91,8 @@ def test_postgres_projects_scoped_receipts_without_decoding_full_journals(postgr
     store, scope = HistoryStore(repository.engine), get_history_scope({})
     with Session(repository.engine) as session, session.begin():
         row = JobExecution(kind="shuffle", workspace_id=1, targets=["target"], state="succeeded", status="success",
-                           completed_at=datetime.now(timezone.utc), payload={"private": "command"}, journal={
+                           completed_at=datetime.now(timezone.utc),
+                           payload={"private": "command", "history": {"scope": scope}}, journal={
                                "private": "baseline", "history": {
                                    "version": 1, "workspace_id": 1, "scope": scope,
                                    "state": "succeeded", "confirmed": True,
