@@ -93,7 +93,7 @@ def get_activity(context, args):
 def get_activity_summary(context, args):
     parse(SummaryRequest, args)
     access = history_access.snapshot(context)
-    stats = DashboardService.get_quick_stats(access.id, strict=True) if access.history_visible else {}
+    stats = DashboardService.get_quick_stats(access.id) if access.history_visible else {}
     return history_access.checked(context, access, ActivitySummary(
         history_visible=access.history_visible,
         **{name: stats.get(name) for name in ActivitySummary.model_fields if name != "history_visible"},

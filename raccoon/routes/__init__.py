@@ -35,6 +35,7 @@ from raccoon.services import (
     AuthService,
     SpotifyAppBroken,
     SpotifyNotConnected,
+    UpstreamSourceService,
 )
 from raccoon.services.credential_refresher import refresh_unavailable
 from raccoon.services.live_operation_service import preflight_error_code
@@ -471,55 +472,12 @@ def log_activity(
         logger.warning("Activity logging failed: %s", e)
 
 
-def load_schedule_context(workspace):
-    """
-    Load upstream sources and playlist pairs for schedule forms.
-
-    Returns (upstream_sources_map, pairs_by_playlist) with graceful
-    fallback to empty dicts if DB queries fail.
-    """
-    from raccoon.services import (
-        PlaylistPairService,
-        UpstreamSourceService,
-    )
-
-    upstream_sources_map = {}
-    try:
-        sources = (
-            UpstreamSourceService
-            .list_all_sources_for_workspace(
-                workspace.id
-            )
-        )
-        for src in sources:
-            tid = src.target_playlist_id
-            if tid not in upstream_sources_map:
-                upstream_sources_map[tid] = []
-            upstream_sources_map[tid].append(
-                src.to_dict()
-            )
-    except Exception as e:
-        logger.warning(
-            "Could not load upstream sources: %s",
-            e,
-        )
-
-    pairs_by_playlist = {}
-    try:
-        pairs = PlaylistPairService.get_pairs_for_workspace(
-            workspace.id
-        )
-        pairs_by_playlist = {
-            p.production_playlist_id: p.to_dict()
-            for p in pairs
-        }
-    except Exception as e:
-        logger.warning(
-            "Could not load playlist pairs: %s",
-            e,
-        )
-
-    return upstream_sources_map, pairs_by_playlist
+def load_upstream_sources(workspace):
+    """The workspace's upstream sources, by the playlist each one feeds."""
+    sources = {}
+    for source in UpstreamSourceService.list_all_sources_for_workspace(workspace.id):
+        sources.setdefault(source.target_playlist_id, []).append(source.to_dict())
+    return sources
 
 
 # =============================================================================

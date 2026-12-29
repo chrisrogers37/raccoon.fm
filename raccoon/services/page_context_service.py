@@ -95,16 +95,6 @@ def add_starter_context(row, execution, captured):
     return row
 
 
-def dashboard_context(dashboard):
-    """Use the same activity and execution projections inside the library dashboard."""
-    return {
-        **dashboard,
-        "recent_activity": [activity_row(row) for row in dashboard["recent_activity"]],
-        "activity_since_last_login": [activity_row(row) for row in dashboard["activity_since_last_login"]],
-        "recent_job_executions": [execution_row(row) for row in dashboard["recent_job_executions"]],
-    }
-
-
 def recently_loaded(history):
     """Project the bounded external-playlist history stored by Workshop."""
     if not isinstance(history, list):
