@@ -25,12 +25,17 @@ def _prepare_commit(runtime, service, command):
                 "not_written", "Playlist pins changed after approval. Preview the reorder again.",
                 409, "review_changed", requires_refresh=True,
             ))}
-    return service.prepare_commit(
+    prepared = service.prepare_commit(
         command.playlist_id, runtime.workspace, command.baseline_track_uris, command.track_uris,
         sources=command.sources, positional=True, baseline_added_at=command.baseline_added_at,
         preserve_occurrences=command.preserve_dated_order or command.agent_reorder_pin_revision is not None,
         baseline_snapshot_id=command.baseline_snapshot_id, reviewed_mode=command.reviewed_mode,
     )
+    # Only this callback has actually read the playlist. A resumed preparation
+    # loaded from the journal cannot supply the first half of a fresh pair.
+    if prepared["mode"] == "move" and prepared["changed"]:
+        runtime.start_move_checks(command.playlist_id, prepared["before"])
+    return prepared
 
 
 def workshop_commit(runtime):

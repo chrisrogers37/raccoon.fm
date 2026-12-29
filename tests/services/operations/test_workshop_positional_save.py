@@ -304,7 +304,7 @@ def test_registered_worker_moves_contiguous_blocks_with_snapshot_and_dated_dupli
     ]
     # Each scan has 20 item pages and 2 metadata reads. Include the access check, the
     # paired snapshot checks and the actual write, independent of the planner's estimate.
-    assert len(queued.world.reads) + len(queued.world.requests) == (293 if amount == 50 else 316)
+    assert len(queued.world.reads) + len(queued.world.requests) == (249 if amount == 50 else 272)
 
 
 @pytest.mark.usefixtures("fixed_lease_clock")
@@ -330,12 +330,14 @@ def test_registered_worker_verifies_one_move_within_the_request_budget(queued, r
         ("PUT", expected_write),
     ]
     assert queued.world.rows() == desired
-    assert len(queued.world.reads) + len(queued.world.requests) == 696
+    assert len(queued.world.reads) + len(queued.world.requests) == 590
     assert request_trace == [
         (1, "access check", "metadata", "playlist"),
         *_expected_scan("prepare", 2_550),
-        *_expected_pair("freeze"),
-        *_expected_pair("open dispatch"),
+        *_expected_scan("freeze", 2_550),
+        (1, "freeze", "metadata", "playlist"),
+        *_expected_scan("open dispatch", 2_550),
+        (1, "open dispatch", "metadata", "playlist"),
         *_expected_scan("before move", 2_550),
         (1, "dispatch", "PUT", expected_write),
         *_expected_pair("close dispatch"),
@@ -345,11 +347,8 @@ def test_registered_worker_verifies_one_move_within_the_request_budget(queued, r
     ]
 
 
-@pytest.mark.parametrize("lag_at", ["journal", "workshop"])
-@pytest.mark.parametrize("mode", ["previous", "mixed", "missing"])
-def test_worker_waits_for_final_revision_without_resending_either_move(queued, monkeypatch, lag_at, mode):
-    # Spotify serves the new rows immediately. Only one of the verification
-    # reads lags, even as the worker reclaims and reconciles the same save.
+@pytest.fixture
+def worker_clock(queued, monkeypatch):
     class Clock(datetime):
         instant = datetime.now(timezone.utc)
 
@@ -360,7 +359,49 @@ def test_worker_waits_for_final_revision_without_resending_either_move(queued, m
     monkeypatch.setattr("raccoon.worker.datetime", Clock)
     monkeypatch.setattr("raccoon.services.operations.journal.datetime", Clock)
     monkeypatch.setattr(queued.repository, "_now", lambda session: Clock.instant)
-    visible_at = Clock.instant + timedelta(seconds=130)
+    return Clock
+
+
+@pytest.mark.parametrize("stage", ["freeze", "open dispatch"])
+def test_prewrite_copy_disagreement_defers_and_the_next_attempt_scans_twice(queued, request_trace, worker_clock, stage):
+    # The same URI and revision can hide a different copy. Change just the
+    # dates in one read, and let the next attempt see the original order.
+    queued.world.uris[:] = [X, X]
+    queued.world.stamps[:] = [STAMPS["O"], STAMPS["N"]]
+    operation, _ = queued.accept([X, X], [1, 0], added_at=list(queued.world.stamps), claim=False)
+    stamped = queued.world.page_transform
+
+    def stale_page(page):
+        page = stamped(page)
+        if request_trace[-1][:2] == (1, stage):
+            page["items"].reverse()
+        return page
+
+    queued.world.page_transform = stale_page
+    worker = OperationWorker(
+        queued.app, repository=queued.repository, handlers=COMMAND_HANDLERS,
+        api_factory=lambda _: queued.api, heartbeat_interval=0,
+    )
+    assert not worker.run_once(operation.id)
+    assert queued.world.requests == []
+    deferred = queued.repository.get(operation.id)
+    assert deferred.lease_owner is None
+    worker_clock.instant = deferred.lease_expires_at
+    assert worker.run_once(operation.id)
+    assert queued.repository.get(operation.id).state == "succeeded"
+    assert request_trace.count((2, stage, "items", 0)) == 2
+    assert queued.world.requests == [
+        ("PUT", {"range_start": 1, "insert_before": 0, "range_length": 1, "snapshot_id": "1"}),
+    ]
+    assert queued.world.stamps == [STAMPS["N"], STAMPS["O"]]
+
+
+@pytest.mark.parametrize("lag_at", ["journal", "workshop"])
+@pytest.mark.parametrize("mode", ["previous", "mixed", "missing"])
+def test_worker_waits_for_final_revision_without_resending_either_move(queued, monkeypatch, worker_clock, lag_at, mode):
+    # Spotify serves the new rows immediately. Only one of the verification
+    # reads lags, even as the worker reclaims and reconciles the same save.
+    visible_at = worker_clock.instant + timedelta(seconds=130)
     read_resource = OperationRuntime.read_resource
     reading_journal = False
     metadata_reads = 0
@@ -377,7 +418,7 @@ def test_worker_waits_for_final_revision_without_resending_either_move(queued, m
 
     def delayed_revision(metadata):
         nonlocal metadata_reads
-        if (len(queued.world.requests) == 2 and Clock.instant < visible_at
+        if (len(queued.world.requests) == 2 and worker_clock.instant < visible_at
                 and reading_journal == (lag_at == "journal")):
             metadata_reads += 1
             if mode == "missing":
@@ -398,13 +439,13 @@ def test_worker_waits_for_final_revision_without_resending_either_move(queued, m
             break
         row = queued.repository.get(operation.id)
         assert row.lease_owner is None
-        assert row.lease_expires_at > Clock.instant
+        assert row.lease_expires_at > worker_clock.instant
         assert len(queued.world.requests) == 2
-        Clock.instant = row.lease_expires_at
+        worker_clock.instant = row.lease_expires_at
 
     row = queued.repository.get(operation.id)
     assert row.state == "succeeded"
-    assert Clock.instant >= visible_at
+    assert worker_clock.instant >= visible_at
     result = row.journal["result"]
     assert result["target_status"] == "saved"
     assert result["confirmed_batches"] == result["total_batches"] == 2
