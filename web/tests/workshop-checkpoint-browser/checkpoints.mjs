@@ -917,3 +917,25 @@ test("a suspended write over a kept draft resumes only the latest order of dupli
   assert.deepEqual((await page.evaluate(() => inspect())).sources, [1, 0, 2]);
   assert.equal(await page.evaluate(() => editor.canLeave(3)), true);
 });
+
+test("only an explicitly resumed earlier order can be replaced after an interruption", async t => {
+  for (const resume of [false, true]) {
+    const page = await tab(await isolated(t), {}, 3);
+    const version = await optIn(page);
+    const saved = await page.evaluate(v => write(v), version);
+    const marker = await page.evaluate(v => store.markIncomplete("fixture-target", v), saved.version);
+    await page.evaluate(() => connectEditor());
+    await page.waitForFunction(() => editor.getSnapshot().mode === "offer");
+    const order = await page.evaluate(async confirmed => {
+      if (confirmed) editor.adopt(editor.getSnapshot().entry, 0);
+      edit();
+      closeEditor();
+      openEditor();
+      await editor.recheck();
+      return inspect();
+    }, resume);
+    assert.equal(order.coverage, resume ? "complete" : "incomplete");
+    assert.deepEqual(order.sources, resume ? [2, 0, 1] : [1, 0, 2]);
+    assert.equal(order.version.revision, marker.version.revision + Number(resume));
+  }
+});

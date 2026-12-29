@@ -183,9 +183,12 @@ export function createCheckpointSession(
       // Finish inside this queue turn, before a waiting Save can inspect the slot.
       // A suspended transaction may already have committed. Never retry across
       // a version change, even if the other order looks identical.
-      if (pending && ownsVersion && version && sameCheckpoint(version, pending.expected) &&
-          sameCheckpoint(entry.version, pending.expected) &&
-          (entry.kind === "empty" || (entry.kind === "order" && entry.coverage === "complete"))) {
+      // Only explicit resumption authorizes replacing an earlier, incomplete order.
+      const eligible = replaceEarlier
+        ? entry.kind === "order" && entry.coverage === "incomplete"
+        : entry.kind === "empty" || (entry.kind === "order" && entry.coverage === "complete");
+      if (pending && eligible && ownsVersion && version &&
+          sameCheckpoint(version, pending.expected) && sameCheckpoint(entry.version, pending.expected)) {
         if (stillCurrent(pending.edit)) await persistEdit(active, pending.edit, editTicket, true);
         else warn("This edit could not be kept on this browser. Check the current draft before leaving.");
       } else observe(entry);
@@ -264,7 +267,7 @@ export function createCheckpointSession(
           ...(focusSlot >= 0 && { focusSlot }),
         }, replaceEarlier, edit.editedAt);
     if (result.kind === "off" && store !== active) {
-      if (ticket === editTicket && !clean && !mixed && !incomplete) {
+      if (ticket === editTicket && !clean && !mixed) {
         interrupted = { edit, expected: version };
       } else if (ticket === editTicket && view.mode === "saving") {
         set(checking);
