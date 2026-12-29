@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 import pytest
 
 from raccoon.services.operations.journal import NeedsAttention, OperationDeferred
-from raccoon.services.source_resolver.base import ResolveResult
+from raccoon.services.source_resolver.base import ResolveResult, song_details
 from raccoon.spotify.api import SpotifyAPI
 from raccoon.spotify.exceptions import SpotifyAPIError
 from raccoon.spotify.http_client import SpotifyHTTPClient
@@ -186,10 +186,10 @@ def test_collect_allows_a_collection_archive_alias_without_losing_its_exclusion(
     assert world.playlists['collection']['track_uris'] == [uri(2), uri(5)]
 
 
-def staged_by_collect(raid, world, monkeypatch, values, get_tracks):
+def staged_by_collect(raid, world, monkeypatch, values, get_tracks, details=None):
     """The tracks a Collect stages for `values`, with the metadata lookup replaced by `get_tracks`."""
     monkeypatch.setattr(raid, 'SourceResolver', lambda **kwargs: SimpleNamespace(
-        resolve=lambda source, api: ResolveResult(values, 'fixture', True),
+        resolve=lambda source, api: ResolveResult(values, 'fixture', True, details=details or {}),
     ))
     config = raid.RaidConfig(1, 'target', 'collection',
                              sources=(raid.RaidSource(1, 'own', 'first', 'First', raid_count=100),))
@@ -216,6 +216,63 @@ def test_collect_looks_up_metadata_for_only_the_first_cap_and_stages_the_rest_by
     assert all(track['name'] == 'Looked up' for track in staged[:cap])
     assert all('name' not in track for track in staged[cap:])
     assert all(track['source_name'] == 'First' for track in staged)
+
+
+def test_collect_names_every_song_from_what_its_source_said_and_asks_only_for_the_others(world, monkeypatch):
+    raid, _ = modules()
+    values = [uri(100 + index) for index in range(raid.MAX_METADATA_LOOKUPS + 10)]
+    tracks = [{'uri': value, 'name': f'Song {value}', 'artists': [{'name': 'First'}, {'name': 'Second'}],
+               'album': {'name': 'Album', 'images': [{'url': 'https://i.example/1'}], 'label': 'not stored'},
+               'duration_ms': 1000, 'popularity': 7} for value in values]
+    asked = []
+
+    def get_tracks(batch):
+        asked.append(list(batch))
+        return [{'uri': value, 'name': 'Looked up', 'artists': []} for value in batch]
+
+    staged = staged_by_collect(raid, world, monkeypatch, values, get_tracks, song_details(tracks))
+    assert not asked and [track['name'] for track in staged] == [f'Song {value}' for value in values]
+    assert staged[-1] == {
+        'uri': values[-1], 'name': f'Song {values[-1]}', 'artists': ['First', 'Second'], 'album_name': 'Album',
+        'album_image_url': 'https://i.example/1', 'duration_ms': 1000,
+        'source_playlist_id': 'first', 'source_name': 'First',
+    }
+    # One song without a name (a local file, a song that is gone) is the only one asked for.
+    tracks[3]['name'], world.saved = '', None
+    staged = staged_by_collect(raid, world, monkeypatch, values, get_tracks, song_details(tracks))
+    assert asked == [[values[3]]] and staged[3]['name'] == 'Looked up'
+
+
+def test_a_saved_run_has_no_character_that_the_database_cannot_read_back(world, monkeypatch):
+    raid, _ = modules()
+    read, asked = [{'uri': uri(n), 'name': f'Song\0 {n}\ud83d', 'artists': [{'name': '\0Artist\ud83d'}],
+                    'album': {'name': 'Al\0bum\ud83d', 'images': [{'url': 'https://i.example/\0\ud83d1'}]},
+                    } for n in (100, 101)]
+    empty = {'uri': uri(102), 'name': '\0\ud83d', 'artists': []}
+    staged = staged_by_collect(raid, world, monkeypatch, [uri(100), uri(101), uri(102)],
+                               lambda values: [asked, empty], song_details([read, empty]))
+    assert [(song['name'], song['artists'], song['album_name'], song['album_image_url']) for song in staged] == [
+        *((f'Song {n}', ['Artist'], 'Album', 'https://i.example/1') for n in (100, 101)), ('Unknown', [], '', '')]
+    saved = json.dumps(world.saved)
+    assert 'Song 100' in saved and 'Song 101' in saved
+    assert '\\u0000' not in saved and '\\ud83d' not in saved
+
+
+def test_a_song_that_two_sources_share_takes_its_name_from_either(world, monkeypatch):
+    raid, _ = modules()
+    named = song_details([{'uri': uri(100), 'name': 'Shared', 'artists': [{'name': 'Artist'}]}])
+    results = {'page': ResolveResult([uri(100)], 'public_scraper', True),
+               'list': ResolveResult([uri(100)], 'direct_api', True, details=named)}
+    monkeypatch.setattr(raid, 'SourceResolver', lambda **kwargs: SimpleNamespace(
+        resolve=lambda source, api: results[source.source_playlist_id],
+    ))
+    runtime = Runtime(world)
+    runtime.api.get_tracks = lambda values: pytest.fail('The run has already read this name')
+    config = raid.RaidConfig(1, 'target', 'collection', sources=(
+        raid.RaidSource(1, 'external', 'page', 'Page'), raid.RaidSource(2, 'own', 'list', 'List')))
+    with runtime.journal.observe():
+        song, = raid.prepare_raid(runtime, config, prepare_key='raid.v1')['local_actions']['pending_stage']['tracks']
+    assert (song['name'], song['artists'], song['source_name']) == ('Shared', ['Artist'], 'Page')
 
 
 def test_collect_stages_every_track_by_uri_when_the_metadata_lookup_fails(world, monkeypatch):

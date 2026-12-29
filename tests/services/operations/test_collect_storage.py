@@ -11,7 +11,8 @@ from raccoon.enums import PendingRaidStatus
 from raccoon.models.db import PendingRaidTrack, ScrapedPlaylistCache, UpstreamSource, db
 from raccoon.services.pending_raid_service import PendingRaidSelectionError
 from tests.services.operations.test_crash_recovery import uri
-from tests.workspaces import new_workspace
+from tests.services.operations.test_repository import postgres_repository as postgres_repository
+from tests.workspaces import add_owners, new_workspace
 
 
 def helpers():
@@ -26,9 +27,9 @@ def owner(db_app):
     return workspace.id
 
 
-def pending(workspace_id, value, status=PendingRaidStatus.PENDING):
-    return PendingRaidTrack(workspace_id=workspace_id, target_playlist_id='target', track_uri=value,
-                            track_name='Track', status=status)
+def pending(workspace_id, value, status=PendingRaidStatus.PENDING, **fields):
+    return PendingRaidTrack(**{'workspace_id': workspace_id, 'target_playlist_id': 'target', 'track_uri': value,
+                               'track_name': 'Track', 'status': status, **fields})
 
 
 def test_captures_exclude_all_historical_statuses_but_only_freeze_pending_promotion_rows(owner):
@@ -41,6 +42,77 @@ def test_captures_exclude_all_historical_statuses_but_only_freeze_pending_promot
         rows = store.capture_pending_rows(storage, owner, 'target')
         assert [row.track_uri for row in rows] == [uri(1)]
         assert rows[0].status == 'pending'
+
+
+def test_only_waiting_rows_without_a_name_get_one(owner):
+    store = helpers()
+    other = new_workspace(spotify_id='other')
+    db.session.add(other)
+    db.session.flush()
+    bare = {'track_name': 'Unknown', 'track_artists': ''}
+    db.session.add_all([
+        pending(owner, uri(1), **bare), pending(owner, uri(2)),
+        pending(owner, uri(3), track_name='Unknown', track_artists='A real artist'),
+        pending(owner, uri(4), PendingRaidStatus.PROMOTED, **bare),
+        pending(owner, uri(5), PendingRaidStatus.DISMISSED, **bare),
+        pending(owner, uri(6), target_playlist_id='elsewhere', **bare), pending(other.id, uri(7), **bare),
+        pending(owner, uri(8), track_name='Unknown', track_artists=None),
+    ])
+    db.session.commit()
+    songs = [{'uri': uri(n), 'name': f'Song {n}', 'artists': ['First', 'Second'], 'album_name': 'Album',
+              'album_image_url': 'https://i.example/1', 'duration_ms': 9} for n in range(1, 8)]
+    with Session(db.engine) as storage:
+        assert store.read_nameless_uris(storage, owner, 'target') == {uri(1), uri(8)}
+        named, = store.name_waiting_rows(storage, owner, 'target', songs)
+        storage.commit()
+        # The second time there is nothing left to name.
+        assert store.name_waiting_rows(storage, owner, 'target', songs) == []
+    rows = {row.track_uri: row for row in PendingRaidTrack.query.all()}
+    first = rows[uri(1)]
+    assert first.id == named and (first.track_name, first.track_artists, first.track_artist_names) == (
+        'Song 1', 'First, Second', ['First', 'Second'])
+    assert (first.track_album, first.track_image_url, first.track_duration_ms) == ('Album', 'https://i.example/1', 9)
+    assert first.status == PendingRaidStatus.PENDING and first.resolved_at is None
+    assert [rows[uri(n)].track_name for n in range(2, 9)] == ['Track'] + ['Unknown'] * 6
+
+
+@pytest.mark.integration
+def test_a_row_that_is_being_written_right_now_is_not_named(postgres_repository):
+    engine = postgres_repository.engine
+    add_owners(engine, [1])
+    with Session(engine) as storage, storage.begin():
+        storage.add_all(pending(1, uri(n), track_name='Unknown', track_artists='') for n in (1, 2))
+    songs = [{'uri': uri(n), 'name': f'Song {n}', 'artists': ['Artist']} for n in (1, 2)]
+    with Session(engine) as held, held.begin():
+        held.scalar(select(PendingRaidTrack).where(PendingRaidTrack.track_uri == uri(1)).with_for_update())
+        with Session(engine) as storage, storage.begin():
+            assert len(helpers().name_waiting_rows(storage, 1, 'target', songs)) == 1
+    with Session(engine) as storage:
+        assert {row.track_uri: row.track_name for row in storage.scalars(select(PendingRaidTrack))} == {
+            uri(1): 'Unknown', uri(2): 'Song 2'}
+
+
+def test_a_stored_song_fits_its_columns(owner):
+    with Session(db.engine) as storage:
+        row_id, = helpers().stage_pending(storage, owner, 'target', [{
+            'uri': uri(1), 'name': 'n' * 900, 'artists': ['a' * 300] * 5, 'album_name': 'b' * 900,
+            'album_image_url': 'https://i.example/' + 'c' * 1100, 'duration_ms': 5,
+        }])
+        row = storage.get(PendingRaidTrack, row_id)
+        assert [len(row.track_name), len(row.track_artists), len(row.track_album)] == [500, 1000, 500]
+        # A cut address leads nowhere, so a too long one is left out. The list of artists has no limit.
+        assert row.track_image_url == '' and row.track_artist_names == ['a' * 300] * 5
+
+
+def test_a_stored_song_leaves_out_characters_that_the_database_refuses(owner):
+    with Session(db.engine) as storage:
+        row_id, = helpers().stage_pending(storage, owner, 'target', [{
+            'uri': uri(1), 'name': 'Night\0 \ud83dDrive \U0001f99d', 'artists': ['A\ud83d', 'B\0'],
+            'album_name': '\0Al\ud83dbum', 'album_image_url': 'https://i.example/\0',
+        }])
+        row = storage.get(PendingRaidTrack, row_id)
+        assert (row.track_name, row.track_artists, row.track_album) == ('Night Drive \U0001f99d', 'A, B', 'Album')
+        assert row.track_artist_names == ['A', 'B'] and row.track_image_url == ''
 
 
 def test_stage_returns_new_exact_ids_without_commit_or_reintroducing_historical_rows(owner):

@@ -1,5 +1,6 @@
 """Freeze independent discovery results before applying retained Collect contributions."""
 
+import logging
 import random
 from copy import deepcopy
 from dataclasses import asdict, dataclass
@@ -12,14 +13,18 @@ from raccoon.schemas.playlist_setup_requests import RAID_COUNT_RANGE
 from raccoon.services.executors.base_executor import JobExecutionError
 from raccoon.services.operations.control import propagate_control
 from raccoon.services.source_resolver import SourceResolver
-from raccoon.services.source_resolver.base import ResolveResult
+from raccoon.services.source_resolver.base import ResolveResult, storable
 from raccoon.services.source_resolver.direct_api_pathway import DirectAPIPathway
 from raccoon.services.source_resolver.public_scraper_pathway import CACHE_TTL, PublicScraperPathway
 from raccoon.services.source_resolver.search_pathway import SearchPathway
 
 from .collect_common import apply, validate
 
+logger = logging.getLogger(__name__)
+
 MAX_METADATA_LOOKUPS = 50
+# Waiting songs that one run names, so that its journal stays small. The next run names more.
+MAX_WAITING_NAMED = 200
 
 
 @dataclass(frozen=True)
@@ -117,24 +122,47 @@ def _resolver(runtime, sources):
     return resolver, scraper
 
 
-def _metadata(runtime, values, provenance):
+def _nameless(runtime, config):
+    """The songs that wait in the Inbox without a name. Not part of the configuration, which a resumed run compares."""
+    repository = getattr(runtime, 'repository', None)
+    if repository is None:
+        return set()
+    from .collect_storage import read_nameless_uris
+
     try:
-        raw = runtime.api.get_tracks(values[:MAX_METADATA_LOOKUPS]) if values else []
+        with Session(repository.engine) as storage:
+            return read_nameless_uris(storage, config.workspace_id, config.target_playlist_id)
+    except Exception as error:
+        propagate_control(error)
+        return set()
+
+
+def _metadata(runtime, values, provenance, details):
+    """The rows to stage. Spotify is asked only for songs that no source of the run has named, one request each."""
+    missing = [value for value in values if value not in details]
+    try:
+        raw = runtime.api.get_tracks(missing[:MAX_METADATA_LOOKUPS]) if missing else []
     except Exception as error:
         propagate_control(error)
         raw = []
-    metadata = {}
+    metadata = dict(details)
     for track in raw:
         if not track.get('uri'):
             continue
         album = track.get('album') or {}
         images = album.get('images') or []
+        name = track.get('name', 'Unknown')
         metadata[track['uri']] = {
-            'uri': track['uri'], 'name': track.get('name', 'Unknown'),
-            'artists': [artist.get('name', '') for artist in track.get('artists', [])],
-            'album_name': album.get('name', ''), 'album_image_url': images[0].get('url', '') if images else '',
+            # A name of which nothing is left counts as none, so that a later run can still give the song its name.
+            'uri': track['uri'], 'name': storable(name) or (name and 'Unknown'),
+            'artists': [storable(artist.get('name', '')) for artist in track.get('artists', [])],
+            'album_name': storable(album.get('name', '')),
+            'album_image_url': storable(images[0].get('url', '')) if images else '',
             'duration_ms': track.get('duration_ms'),
         }
+    unnamed = sum(value not in metadata for value in values)
+    if unnamed:
+        logger.info("Collect stages %d of %d songs without a name", unnamed, len(values))
     return [{**metadata.get(value, {'uri': value}), **provenance[value]} for value in values]
 
 
@@ -149,7 +177,8 @@ def _prepare(runtime, config):
                 before[resource] = runtime.read_resource(resource)
                 exclusions.update(before[resource]['track_uris'])
     resolver, scraper = _resolver(runtime, sources)
-    seen, failed = set(), []
+    seen, failed, details = set(), [], {}
+    nameless, waiting = _nameless(runtime, config) if sources else set(), {}
     for source in sources:
         runtime.check_pending_control()
         try:
@@ -159,6 +188,8 @@ def _prepare(runtime, config):
             resolution = ResolveResult([], 'unavailable', False, error_message='Source resolution failed')
         runtime.check_pending_control()
         resolution = resolution or ResolveResult([], 'unavailable', False)
+        details.update(resolution.details)  # Also for a song that an earlier source without names has chosen.
+        waiting.update((value, resolution.details[value]) for value in sorted(nameless & resolution.details.keys()))
         candidates = [value for value in resolution.track_uris if isinstance(value, str) and value not in exclusions]
         chosen = candidates if len(candidates) <= source.raid_count else random.sample(candidates, source.raid_count)
         status = 'success' if resolution.success else 'partial' if resolution.partial else 'failed'
@@ -200,8 +231,9 @@ def _prepare(runtime, config):
     return {'version': 1, 'config': config.document(), 'before': before, 'desired': desired, 'actions': actions,
             'choices': {'selected_uris': selected, 'source_resolutions': resolved}, 'result': result,
             'local_actions': {'pending_stage': {'target_playlist_id': target,
-                                                 'tracks': _metadata(runtime, selected, provenance)},
-                              'source_tracking': tracking, 'activities': activities, 'scraper_cache': scraper.updates}}
+                                                 'tracks': _metadata(runtime, selected, provenance, details)},
+                              'source_tracking': tracking, 'activities': activities, 'scraper_cache': scraper.updates,
+                              **({'waiting_songs': list(waiting.values())[:MAX_WAITING_NAMED]} if waiting else {})}}
 
 
 def prepare_raid(runtime, config, *, prepare_key):
