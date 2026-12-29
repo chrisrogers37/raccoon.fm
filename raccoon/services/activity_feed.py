@@ -344,7 +344,12 @@ def list_entries(storage, workspace_id, *, show_spotify, activity_type=None, sta
         query = query.where(recorded.is_(None) if origin == "unknown" else recorded == origin)
     if cursor is not None:
         query = query.where(tuple_(Event.occurred_at, Event.id) < _cursor(cursor))
-    rows = storage.execute(query.order_by(Event.occurred_at.desc(), Event.id.desc()).limit(limit + 1)).all()
+    # Choose the entries of the page first, then open only their sources: a run's journal can hold megabytes.
+    newest = (Event.occurred_at.desc(), Event.id.desc())
+    chosen = query.with_only_columns(Event.id).order_by(*newest).limit(limit + 1).correlate(None)
+    rows = storage.execute(
+        _event_rows(workspace_id, show_spotify).where(Event.id.in_(chosen)).order_by(*newest)
+    ).all()
     entries = [_entry(row, show_spotify, queue_refs=queue_refs) for row in rows[:limit]]
     next_cursor = None
     if len(rows) > limit:
