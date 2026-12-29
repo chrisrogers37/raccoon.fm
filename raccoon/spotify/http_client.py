@@ -27,6 +27,7 @@ from .dispatch_guard import (
     guard_spotify_wire,
     is_dispatch_database_error,
     raised_by_dispatch_guard,
+    spotify_wire_is_guarded,
 )
 from .endpoints import API_BASE_URL
 from .exceptions import (
@@ -325,8 +326,12 @@ class SpotifyHTTPClient:
             nullcontext() if self._reserve_dispatch is None else guard_spotify_wire(self._reserve_dispatch)
         )
 
-        with before_spotify_send():
-            check_spotify_dispatch(self._before_dispatch)
+        # The reservation asks the same under the workspace lock, right before the bytes leave. A read needs no question
+        # before that. A write is asked here as well, so that a refused one never enters the journal as an attempt.
+        reserved = self._reserve_dispatch is not None or self._before_dispatch is None and spotify_wire_is_guarded()
+        if method != "GET" or not reserved:
+            with before_spotify_send():
+                check_spotify_dispatch(self._before_dispatch)
         observer = current_observer() if method != "GET" else None
         if observer is None:
             with wire_scope, current_meter().request():
@@ -338,8 +343,9 @@ class SpotifyHTTPClient:
         with before_spotify_send():
             ticket = observer.before_http(method, path, kwargs.get("json"))
         try:
-            with before_spotify_send():
-                check_spotify_dispatch(self._before_dispatch)
+            if not reserved:
+                with before_spotify_send():
+                    check_spotify_dispatch(self._before_dispatch)
             with wire_scope, current_meter().request():
                 response = self._session.request(method, url, **kwargs)
         except Exception as error:

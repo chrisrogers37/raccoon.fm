@@ -12,7 +12,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import JSON, Text, and_, case, cast, event, func, or_, select, text, type_coerce, update
+from sqlalchemy import JSON, Text, and_, case, cast, event, func, null, or_, select, text, type_coerce, update
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.exc import NoResultFound
 from sqlalchemy.orm import Session, aliased, with_expression
@@ -41,7 +41,6 @@ from raccoon.services.workspace_control import (
     lock_claim_control,
     lock_control,
     pause_cancellation,
-    read_control,
 )
 
 logger = logging.getLogger(__name__)
@@ -816,17 +815,21 @@ class OperationRepository:
         from raccoon.spotify.dispatch_guard import SpotifyDispatchBlocked
 
         with (self._transaction() if storage is None else nullcontext(storage)) as storage:
+            clock = func.clock_timestamp() if self._postgres else null()
             current = storage.execute(
-                select(JobExecution.lease_expires_at, Workspace.id)
+                select(JobExecution.lease_expires_at, Workspace.id, clock.label("now"),
+                       WorkspaceControl.state, WorkspaceControl.generation)
                 .outerjoin(Workspace, Workspace.id == JobExecution.workspace_id)
+                .outerjoin(WorkspaceControl, WorkspaceControl.workspace_id == JobExecution.workspace_id)
                 .where(
                     JobExecution.id == lease.operation_id, JobExecution.workspace_id == operation.workspace_id,
                     JobExecution.lease_owner == lease.owner, JobExecution.state.in_(LEASED_STATES),
                 )
             ).one_or_none()
-            if current is None or current.lease_expires_at is None or current.lease_expires_at <= self._now(storage):
+            now = current and _utc(current.now) or self._now(storage)
+            if current is None or current.lease_expires_at is None or current.lease_expires_at <= now:
                 raise LeaseLost("This operation's execution lease is no longer owned.")
-            control = read_control(storage, operation.workspace_id)
+            control = ControlStatus(current.state or "active", current.generation or 0)
             if current.id is None or control.blocks_spotify or control.generation != operation.control_generation:
                 raise SpotifyDispatchBlocked()
 
