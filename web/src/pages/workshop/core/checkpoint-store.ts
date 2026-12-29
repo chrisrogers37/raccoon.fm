@@ -340,10 +340,9 @@ export function checkpointStore(
     }
   }
 
-  async function write(playlistId: string, version: Version, edit: CheckpointEdit, replaceIncomplete = false): Promise<WriteResult> {
+  async function write(playlistId: string, version: Version, edit: CheckpointEdit, replaceIncomplete = false, editedAt = now()): Promise<WriteResult> {
     try {
       if (!owner || !current()) return { kind: "off" };
-      const editedAt = now();
       const expected = { ...version };
       const order = await encodeStoredOrder({ ...owner, playlistId }, expected.revision + 1, edit);
       if (!order) return { kind: "invalid" };
