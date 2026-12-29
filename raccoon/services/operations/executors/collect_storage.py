@@ -9,7 +9,6 @@ from raccoon.enums import PendingRaidStatus
 from raccoon.models.db import PendingRaidTrack, ScrapedPlaylistCache, UpstreamSource
 from raccoon.services.operations.control import propagate_control
 from raccoon.services.pending_raid_service import PendingRaidSelectionError
-from raccoon.services.source_resolver.base import storable
 
 from .drip import PendingRow
 
@@ -58,12 +57,11 @@ def name_waiting_rows(storage, workspace_id, target_id, songs):
 
 
 def _song_columns(track):
-    """What a row shows of its song, cut to the columns' lengths. A run saved earlier can still have a raw name."""
+    """What a row shows of its song, cut to the columns' lengths."""
     def fits(column, value):
-        return storable(value)[:getattr(PendingRaidTrack, column).type.length] if isinstance(value, str) else value
+        return value[:getattr(PendingRaidTrack, column).type.length] if isinstance(value, str) else value
 
     artists = track.get('artists', [])
-    artists = [storable(name) for name in artists] if isinstance(artists, list) else artists
     image = track.get('album_image_url', '')
     return {
         'track_name': fits('track_name', track.get('name', 'Unknown')),

@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.exc import SQLAlchemyError
 
+from raccoon.spotify.answers import read_answer
 from raccoon.spotify.api import MAX_PLAYLIST_TRACKS
 from raccoon.spotify.deadline import SpotifyDeadlineError, check_deadline
 from raccoon.spotify.dispatch_guard import (
@@ -1359,7 +1360,7 @@ class DurableJournal:
         item["last_http_status"] = response.status_code
         if 200 <= response.status_code < 300:
             try:
-                body = response.json() if response.content else None
+                body = read_answer(response) if response.content else None
             except (ValueError, AttributeError):
                 body = None
             self._ack(step, item, body, direct=True)

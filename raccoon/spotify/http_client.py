@@ -18,6 +18,7 @@ import requests
 from requests.adapters import HTTPAdapter
 from requests.exceptions import ConnectionError, RequestException, Timeout
 
+from .answers import read_answer
 from .deadline import SpotifyDeadlineError, bounded_sleep, check_deadline, remaining_timeout
 from .dispatch_guard import (
     SpotifyDispatchBlocked,
@@ -389,7 +390,7 @@ class SpotifyHTTPClient:
                     if status == 204 or (method != "GET" and not response.content):
                         return None
                     try:
-                        data = response.json()
+                        data = read_answer(response)
                         if method == "GET":
                             check_deadline()
                         return data
