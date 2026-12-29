@@ -42,7 +42,8 @@ def activity_email_settings():
         except consent.ConsentError as error:
             db.session.rollback()
             return json_error(str(error), error.status)
-        except SQLAlchemyError:
+        except SQLAlchemyError as error:
             db.session.rollback()
+            current_app.logger.warning("Activity email change failed (%s)", type(error).__name__)
             return json_error("The change could not be confirmed. Reload Settings.", 503)
     return jsonify(consent.settings(db.session, workspace, available))

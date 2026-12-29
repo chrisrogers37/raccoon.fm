@@ -5,6 +5,7 @@ owner's browser session, which holds each pending request until it is decided or
 Discovery requires a canonical public origin.
 """
 
+import logging
 from datetime import datetime, timezone
 from urllib.parse import parse_qs, urlencode
 
@@ -18,6 +19,7 @@ from raccoon.routes.agent_auth import INVALID_LIMIT, _hit, _limited
 from raccoon.routes.waitlist import public_json
 from raccoon.services import agent_grants, agent_oauth
 
+logger = logging.getLogger(__name__)
 _REF_KEY = agent_oauth.PENDING_KEY
 
 
@@ -149,7 +151,8 @@ def agent_oauth_consent():
             return _expired()
         audience = agent_oauth.audience_for(info["client_id"])
         replaceable = agent_oauth.replaceable(db.session, workspace.id) if audience == agent_grants.MCP else []
-    except SQLAlchemyError:
+    except SQLAlchemyError as error:
+        logger.warning("Agent consent read failed (%s)", type(error).__name__)
         return json_error("Agent connections are unavailable. Try again.", 503)
     return jsonify({
         "client_name": agent_oauth.client_name(info["client_id"]),
@@ -207,8 +210,9 @@ def agent_oauth_decision():
     except errors.OAuth2Error:
         db.session.rollback()
         return json_error("This connection request is not valid.", 400)
-    except SQLAlchemyError:
+    except SQLAlchemyError as error:
         db.session.rollback()
+        logger.warning("Agent consent save failed (%s)", type(error).__name__)
         return json_error("The connection could not be confirmed. Try again.", 503)
     _forget(ref)
     return jsonify({"redirect_url": redirect_url})
@@ -240,8 +244,9 @@ def agent_oauth_token():
             {"Content-Type": "application/x-www-form-urlencoded"},
         )
         db.session.commit()  # also keeps a burnt code and a revoked family when the answer is a refusal
-    except SQLAlchemyError:
+    except SQLAlchemyError as error:
         db.session.rollback()
+        logger.warning("Agent token exchange failed (%s)", type(error).__name__)
         return _token_response({"error": "temporarily_unavailable"}, 503)
     return _token_response(body, status, headers)
 

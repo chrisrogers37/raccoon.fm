@@ -18,7 +18,7 @@ from raccoon.services.routine_graph_activation import (
     review_graph,
     validate_members,
 )
-from raccoon.services.routine_graph_creation import TransientGraphError
+from raccoon.services.routine_graph_creation import TransientGraphError, _failed_read
 from raccoon.spotify.exceptions import SpotifyForbiddenError, SpotifyGrantRevoked, SpotifyReadTransientError
 from tests.playlist_setup_fixtures import SetupSpotify, add_link, add_pair, add_source
 from tests.workspaces import new_workspace
@@ -323,7 +323,7 @@ def test_archive_unchecked_without_archive_or_collect(ws, api):
     (SpotifyReadTransientError("secret detail"), True),
     (SpotifyGrantRevoked("secret detail"), False),
 ])
-def test_archive_review_tells_transient_from_revoked(ws, api, failure, transient):
+def test_archive_review_tells_transient_from_revoked(ws, api, raccoon_logs, failure, transient):
     args, bindings = collect_graph(ws)
     api.read_failures["arc1"] = failure
     with pytest.raises(GraphError) as caught:
@@ -331,6 +331,13 @@ def test_archive_review_tells_transient_from_revoked(ws, api, failure, transient
     assert caught.value.code == "archive_unavailable"
     assert isinstance(caught.value, TransientGraphError) is transient
     assert "secret" not in str(caught.value) and caught.value.__cause__ is None
+    line = "Linked routine review failed (SpotifyReadTransientError)"
+    assert raccoon_logs.messages.count(line) == int(transient) and "secret" not in raccoon_logs.text
+
+
+def test_a_review_that_changed_since_is_not_reported_as_a_failure(raccoon_logs):
+    assert isinstance(_failed_read(GraphError("review_changed"), "archive_unavailable"), TransientGraphError)
+    assert "Linked routine review failed" not in raccoon_logs.text
 
 
 def test_archive_timeout_is_transient(ws, api):

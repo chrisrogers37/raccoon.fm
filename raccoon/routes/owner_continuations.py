@@ -1,5 +1,7 @@
 """Read an owner-only settings handoff. Opening it performs no account or provider change."""
 
+import logging
+
 from flask import request
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -10,6 +12,8 @@ from raccoon.routes.proof_scope import proof_read_scope_changed, proof_read_scop
 from raccoon.routes.waitlist import public_json
 from raccoon.services import agent_oauth
 from raccoon.services.owner import continuations
+
+logger = logging.getLogger(__name__)
 
 
 @api_bp.post("/owner/web/v1/continuations/resolve")
@@ -29,8 +33,9 @@ def resolve_owner_continuation():
             ref = review["options"]["request_ref"]
             if not _pending(ref) or agent_oauth.decision_recorded(db.session, ref):
                 review = None
-    except SQLAlchemyError:
+    except SQLAlchemyError as error:
         db.session.rollback()
+        logger.warning("Settings request read failed (%s)", type(error).__name__)
         return json_error("Settings are unavailable. Try again later.", 503)
     if review is None:
         return json_error("This review is unavailable. Start again from the original connection.", 404)

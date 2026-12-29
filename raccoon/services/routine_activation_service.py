@@ -1,5 +1,6 @@
 """Reviewed, exact-ID routine activation and desired-state changes."""
 
+import logging
 from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -73,6 +74,8 @@ from raccoon.spotify.exceptions import (
     spotify_failure_of,
 )
 
+logger = logging.getLogger(__name__)
+
 INTENT_PURPOSE = "shuffify.routine.activation.v1"
 INTENT_AGE_S = 24 * 60 * 60
 RECEIPT_RETENTION = timedelta(days=7)
@@ -105,6 +108,7 @@ def _prerequisite_failure(error):
         SpotifyReadRejectedError, SpotifyRefreshUnavailable, SpotifyDispatchBusy,
     )):
         raise error
+    logger.warning("Routine playlist check failed (%s)", type(error).__name__)
     report_blocking_incident(BlockingIncident.SPOTIFY_UNAVAILABLE)
     return _error("prerequisites_unavailable", 503, "Playlist settings could not be checked. Try again.")
 
@@ -711,7 +715,8 @@ class RoutineActivationService:
                 else _normalize(api, workspace, target_id, request["definition"], existing, state, name)
             )
             starter = _starter_intent(api, workspace, target_id, definition, existing, request)
-        except IncompletePlaylistRead:
+        except IncompletePlaylistRead as error:
+            logger.warning("Routine playlist check failed (%s)", type(error).__name__)
             return _error("starter_playlist_unavailable", 503, "The playlist could not be read completely. Try again.")
         except RoutinePolicyError as exc:
             return _error(exc.code, exc.status, str(exc))
@@ -810,14 +815,16 @@ class RoutineActivationService:
         except SpotifyDispatchBlocked:
             db.session.rollback()
             return _error("spotify_not_connected", 409, "Reload the current Spotify connection.")
-        except IntegrityError:
+        except IntegrityError as exc:
             db.session.rollback()
             winner = _receipt(workspace.id, request["request_key"])
             if winner is None:
+                logger.warning("Routine save failed (%s)", type(exc).__name__)
                 return _error("activation_failed", 503, "Activation could not be saved. Try the same request key.")
             return _replay_receipt(workspace.id, target_id, winner, payload_hash)
-        except Exception:
+        except Exception as exc:
             db.session.rollback()
+            logger.warning("Routine save failed (%s)", type(exc).__name__)
             return _error("activation_failed", 503, "Activation could not be saved. Try the same request key.")
         if receipt.rejection_code:
             return _starter_due_elapsed()
@@ -885,7 +892,8 @@ class RoutineActivationService:
                 if candidates and not request.get("create_another", False):
                     return _error("existing_candidates", 409, "Choose an exact routine or Create another routine.",
                                   "create_another", candidate_schedule_ids=candidates)
-        except IncompletePlaylistRead:
+        except IncompletePlaylistRead as error:
+            logger.warning("Routine playlist check failed (%s)", type(error).__name__)
             return _error("starter_playlist_unavailable", 503, "The playlist could not be read completely. Try again.")
         except DefinitionError as exc:
             return _error("invalid_definition", 422, str(exc), exc.path)
@@ -1048,8 +1056,9 @@ class RoutineActivationService:
                 except SpotifyDispatchBlocked:
                     db.session.rollback()
                     return _error("spotify_not_connected", 409, "Reload the current Spotify connection.")
-                except Exception:
+                except Exception as exc:
                     db.session.rollback()
+                    logger.warning("Routine state save failed (%s)", type(exc).__name__)
                     return _error("state_failed", 503, "The routine state could not be saved.")
             from raccoon.scheduler import sync_schedule_registration
 

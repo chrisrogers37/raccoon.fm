@@ -1,5 +1,6 @@
 """Talk with the raccoon. Browser session only, and only for the people the settings name."""
 
+import logging
 import select
 import socket
 
@@ -17,6 +18,8 @@ from raccoon.services import agent_grants, chat
 from raccoon.services.agent_grants import AgentAuthError
 from raccoon.services.agent_read import ToolError
 from raccoon.services.chat_model import ModelUnavailable
+
+logger = logging.getLogger(__name__)
 
 # Why a change did not start. Without a line of its own, a reason counts as "review_changed".
 NOT_STARTED = {
@@ -99,7 +102,9 @@ def chat_message():
         return json_error_response("That was too much for me. Try a shorter message.", 400, error_code="invalid_input")
     try:
         answer = chat.reply(setup, workspace, said, _still_there)
-    except (ModelUnavailable, SQLAlchemyError):
+    except (ModelUnavailable, SQLAlchemyError) as error:
+        if isinstance(error, SQLAlchemyError):
+            logger.warning("Chat answer failed (%s)", type(error).__name__)
         return json_error_response(
             "I can't think right now. Try again in a minute.", 503, error_code="chat_unavailable", retryable=True,
         )
@@ -125,8 +130,9 @@ def _decide(start):
         return _not_started("switched_off")
     except ToolError as error:
         return _not_started(error.code)
-    except SQLAlchemyError:
+    except SQLAlchemyError as error:
         db.session.rollback()
+        logger.warning("Chat decision failed (%s)", type(error).__name__)
         return json_error_response(unclear, 503, error_code="unavailable")
     if envelope["ok"]:
         return json_success("Done.", **chat.outcome(envelope["data"]))
