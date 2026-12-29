@@ -8,6 +8,7 @@ from sqlalchemy import event
 
 from raccoon.models.db import ActivityLog, JobExecution, Schedule, UpstreamSource, db
 from raccoon.models.playlist import Playlist
+from raccoon.routes import contexts
 from raccoon.services import ActivityLogService, DashboardService, PlaylistPairService, UpstreamSourceService
 from raccoon.services.playlist_service import PlaylistService
 from tests.services.operations.test_repository import postgres_repository as postgres_repository
@@ -93,6 +94,7 @@ WORKSHOP = ("/api/workshop/target", ["source"], lambda page: [
         (ACTIVITY, DashboardService, "get_recent_executions"),
         (FEED, DashboardService, "get_quick_stats"),
         (LIBRARY, DashboardService, "count_activity_since"),
+        (LIBRARY, contexts, "problem_routines"),
         (WORKSHOP, UpstreamSourceService, "list_all_sources_for_workspace"),
     ]
 ])

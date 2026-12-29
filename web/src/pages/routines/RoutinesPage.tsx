@@ -38,7 +38,7 @@ import { useTasks, Workspace } from "../../components/tasks/TaskPanel";
 import { useNavigationBlocker } from "../../navigation/NavigationGuard";
 import { ExecutionDetails } from "../../components/results/ExecutionDetails";
 import { getOperationStore } from "../../operations/store";
-import { activityRunHref, originLabel, starterStatus } from "../activity/model";
+import { activityRunHref, originLabel, playlistHoldHref, starterStatus } from "../activity/model";
 import { GraphEditor } from "./GraphEditor";
 import { GraphHistoryPanel } from "./GraphHistoryPanel";
 import { createRoutineClient } from "./client";
@@ -1183,6 +1183,13 @@ export function RoutinesPage({ authority, owner }: {
                                   <p>
                                     Step details unavailable. No verified result
                                     is inferred.
+                                  </p>
+                                )}
+                                {run.held_playlist_id && (
+                                  <p>
+                                    <Link className="sh-routine-proof-link" to={playlistHoldHref(run.held_playlist_id)}>
+                                      Review playlist hold
+                                    </Link>
                                   </p>
                                 )}
                                 {canOpenOperation(run) && (

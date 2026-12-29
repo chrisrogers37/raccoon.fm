@@ -135,6 +135,19 @@ const commands = (calls: Call[]) =>
       (/^\/api\/(shuffle|undo)\//u.test(c.path) ||
         c.path.endsWith("/toggle-visibility")),
   );
+for (const [ids, count, sentence, href] of [
+  [[12], 1, "One of your routines didn’t run as planned.", "/routines?routine_id=12&view=history"],
+  [[12, 15], 0, "2 of your routines didn’t run as planned.", "/routines"],
+] as const) {
+  test(`the greeting says that ${ids.length} went wrong and leads there`, async ({ page }) => {
+    await setup(page, "happy", { ...initial, greeting: {
+      ...initial.greeting, activity_since_last_login_count: count, problem_routine_ids: ids,
+    } });
+    await expect(page.getByRole("link", { name: sentence, exact: true })).toHaveAttribute("href", href);
+    await expect(page.getByRole("link", { name: "1 thing happened since your last visit." })).toHaveCount(count);
+    await expect(page.getByText("Everything is up to date.")).toHaveCount(0);
+  });
+}
 test("ordered sections, returning greeting, Spotify links, responsive intact artwork, 44px controls and strict CSP", async ({
   page,
 }) => {

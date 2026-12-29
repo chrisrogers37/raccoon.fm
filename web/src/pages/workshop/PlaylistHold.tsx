@@ -7,6 +7,17 @@ type Review = { version: number; issued_at: number; signature: string };
 
 type Details = { name?: string | null; description?: string | null; public?: boolean | null };
 
+/** A page of its own for one held playlist, reached with a short-lived ticket or with the playlist itself. */
+export function HoldPage({ target, status }: { target: string | undefined; status?: string }) {
+  return <div className="sh-container sh-foundation-page">
+    <h1 className="sh-heading">Playlist hold</h1>
+    {target ? <>
+      <PlaylistHold playlistId={target} />
+      <Link className="sh-button-secondary" to={"/workshop/" + encodeURIComponent(target)}>Open Workshop</Link>
+    </> : <p role="status">{status}</p>}
+  </div>;
+}
+
 export function HoldReviewLink({ ticket }: { ticket: string }) {
   const { api } = useServices();
   const [target, setTarget] = useState<string>();
@@ -28,13 +39,8 @@ export function HoldReviewLink({ ticket }: { ticket: string }) {
     });
     return () => controller.abort();
   }, [api, ticket]);
-  return <div className="sh-container sh-foundation-page">
-    <h1 className="sh-heading">Playlist hold</h1>
-    {target ? <>
-      <PlaylistHold playlistId={target} />
-      <Link className="sh-button-secondary" to={"/workshop/" + encodeURIComponent(target)}>Open Workshop</Link>
-    </> : <p role="status">{failed ? "This link is unavailable. Request a fresh review." : "Checking this link…"}</p>}
-  </div>;
+  return <HoldPage target={target}
+    status={failed ? "This link is unavailable. Request a fresh review." : "Checking this link…"} />;
 }
 
 type Evidence = {

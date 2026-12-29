@@ -529,6 +529,7 @@ export function parseHistory(value: unknown): RoutineHistoryEntry[] {
       (row.scheduled_skip !== undefined &&
         (!record(row.scheduled_skip) || typeof row.scheduled_skip.reason !== "string" ||
           typeof row.scheduled_skip.scheduled_for !== "string")) ||
+      (row.held_playlist_id !== undefined && typeof row.held_playlist_id !== "string") ||
       typeof row.result_detail.detail_status !== "string"
     )
       throw new ProtocolError("This run detail is incomplete.");

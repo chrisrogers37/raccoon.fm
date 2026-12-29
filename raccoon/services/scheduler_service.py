@@ -485,6 +485,9 @@ class SchedulerService:
         schedule_id: int, workspace_id: int, limit: int = 10
     ) -> List[Dict[str, Any]]:
         """Get recent execution history for a schedule."""
+        from raccoon.services.operations.commands.routine_capture import CaptureNotFound
+        from raccoon.services.routine_problems import held_playlist, waits_for_review
+
         # Verify ownership
         SchedulerService.get_schedule(schedule_id, workspace_id)
 
@@ -497,7 +500,16 @@ class SchedulerService:
             .all()
         )
 
-        return [_web_history_item(ex) for ex in executions]
+        history = [_web_history_item(ex) for ex in executions]
+        waiting = next((item for item, ex in zip(history, executions, strict=True) if waits_for_review(ex)), None)
+        if waiting is not None:
+            try:
+                held = held_playlist(db.session, workspace_id, schedule_id)
+            except (CaptureNotFound, ValueError):  # the routine's saved settings cannot be read
+                held = None
+            if held is not None:
+                waiting["held_playlist_id"] = held
+        return history
 
     @staticmethod
     def get_latest_executions(

@@ -285,6 +285,9 @@ export function routineHref(id: number | null): string | null {
 export function playlistHref(id: string | null): string | null {
   return id ? `/workshop/${encodeURIComponent(id)}` : null;
 }
+/** The page where a person decides about a playlist that waits after a change could not be verified. */
+export const playlistHoldHref = (id: string) => `/workshop#hold-playlist=${encodeURIComponent(id)}`;
+export const heldPlaylist = (hash: string) => /^#hold-playlist=([A-Za-z0-9]+)$/u.exec(hash)?.[1] ?? null;
 const text = (v: unknown) => typeof v === "string";
 const optionalText = (v: unknown) => v === undefined || text(v);
 const nullableText = (v: unknown) => v === null || text(v);

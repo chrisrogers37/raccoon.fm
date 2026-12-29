@@ -1338,6 +1338,25 @@ test("reload reads the last results again and does not keep an old one that it c
   await expect(routine).toContainText("Latest result unavailable.");
 });
 
+test("the newest run that waits for a held playlist leads to the page where that is decided", async ({ page }) => {
+  await setup(page);
+  const reason = "An earlier operation on this playlist needs review.";
+  const run = (id: number, more = {}) => ({
+    id, status: "skipped", operation_available: false, triggered_by: "scheduler", ...more,
+    result_detail: { detail_status: "unavailable", version: null, steps: null },
+    scheduled_skip: { scheduled_for: "2026-11-24T13:00:00+00:00", reason },
+  });
+  await page.route("**/api/schedules/2/history", (route) => route.fulfill({
+    json: { success: true, history: [run(17, { held_playlist_id: "arc1" }), run(16)] },
+  }));
+  await page.goto("/routines?routine_id=2&view=history");
+  const rows = card(page, 2).locator(".sh-routine-history-row");
+  await expect(rows.first()).toContainText(reason);
+  await expect(rows.getByRole("link", { name: "Review playlist hold", exact: true })).toHaveCount(1);
+  await expect(rows.first().getByRole("link", { name: "Review playlist hold", exact: true }))
+    .toHaveAttribute("href", "/workshop#hold-playlist=arc1");
+});
+
 test("history shows the reason and original time of a skipped fire", async ({ page }) => {
   await setup(page);
   const scheduled = "2026-11-24T13:00:00+00:00";
