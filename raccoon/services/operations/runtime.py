@@ -55,6 +55,9 @@ def spotify_client(workspace, api_factory=None):
 class OperationRuntime:
     """Keep randomized choices and step results durable before later effects."""
 
+    # Absent until this instance prepares a fresh positional move.
+    _move_read = None
+
     def __init__(self, repository, lease, *, api_factory=None, lease_lost=None):
         self.repository = repository
         self.lease = lease
@@ -67,7 +70,6 @@ class OperationRuntime:
         self._api_factory = api_factory
         self._api = None
         self._journal = None
-        self._move_read = None
         self._lease_lost = lease_lost
         self._history = None
         self._history_loaded = False
@@ -453,8 +455,11 @@ class OperationRuntime:
 
     def start_move_checks(self, playlist_id, before):
         """Use the current attempt's preparation scan to start the pre-write checks."""
-        self._move_read = (playlist_id, before["snapshot_id"], tuple(before["track_uris"]),
-                           [track.get("added_at") for track in before["tracks"]])
+        from raccoon.services.workshop_commit_service import ObservedPlaylist
+
+        self._move_read = (playlist_id, ObservedPlaylist(
+            **{**before, "track_uris": tuple(before["track_uris"]), "tracks": tuple(before["tracks"])},
+        ))
 
     def read_once(self, playlist_id):
         """Authorize one complete uncached read. None means that the playlist changed while it was being read."""
@@ -486,21 +491,19 @@ class OperationRuntime:
         previous, self._move_read = self._move_read, None
         sharing = previous is not None and previous[0] == playlist_id
         try:
-            if not sharing:
-                first = reader.read_complete(playlist_id, account)
-                previous = (playlist_id, first.snapshot_id, first.track_uris, first.track_added_at)
+            first = previous[1] if sharing else reader.read_complete(playlist_id, account)
             self.read_lag.between_halves(playlist_id)
             second = reader.read_complete(playlist_id, account)
         except PlaylistChangedDuringRead as error:
             raise SpotifyPlaylistReadUnsettled("The playlist changed while it was being read") from error
-        current = (playlist_id, second.snapshot_id, second.track_uris, second.track_added_at)
-        if previous != current:
+        if (first.snapshot_id != second.snapshot_id or first.track_uris != second.track_uris
+                or first.track_added_at != second.track_added_at):
             raise SpotifyPlaylistReadUnsettled("The playlist changed while it was being read")
         metadata = self.api.get_playlist(playlist_id, skip_cache=True)
         if metadata.get("snapshot_id") != second.snapshot_id:
             raise SpotifyPlaylistReadUnsettled("The playlist changed while it was being read")
         if sharing:
-            self._move_read = current
+            self._move_read = (playlist_id, second)
         return {
             "track_uris": list(second.track_uris), "snapshot_id": second.snapshot_id,
             "track_added_at": second.track_added_at,
