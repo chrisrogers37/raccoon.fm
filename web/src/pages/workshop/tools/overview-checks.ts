@@ -1,3 +1,4 @@
+import { uris } from "../core/occurrences.ts";
 import { ambiguousGroups } from "../core/save-plan.ts";
 import type { CommitPreflight } from "../core/save-plan.ts";
 import type { WorkshopState } from "../core/types.ts";
@@ -20,7 +21,7 @@ export function overviewChecks(
     if (group) group.push(i + 1);
     else copies.set(uri, [i + 1]);
   });
-  const ambiguous = ambiguousGroups(baseline.map(row => row.uri), baseline.map(row => row.track.added_at));
+  const ambiguous = ambiguousGroups(uris(baseline), baseline.map(row => row.track.added_at));
   const checks = Array.from(ambiguous, ([uri, affected]) => {
     const indices = [...affected].sort((a, b) => a - b);
     const name = baseline[indices[0]!]!.track.name;
