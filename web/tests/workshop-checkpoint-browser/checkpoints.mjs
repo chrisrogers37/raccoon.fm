@@ -61,17 +61,17 @@ async function tab(context, changes = {}, size = 555) {
     window.connectEditor = async (connect = true) => {
       const { createCheckpointSession } = await import("/src/pages/workshop/core/checkpoint-session.ts");
       const state = { baseline, working: baseline, baselineSnapshotId: "fixture-snapshot",
-        staging: [], sourceError: "", revision: 0 };
+        staging: [], sourceError: "", retainedSourceWork: [], receipt: null, revision: 0 };
       Date.now = () => time;
       const editor = createCheckpointSession("fixture-target", () => state, () => state.working !== baseline);
       window.openEditor = () => { window.closeEditor = editor.connect(proof, () => active); };
       if (connect) window.openEditor();
       window.editor = editor;
       window.cleanEditor = () => { state.working = baseline; };
-      window.edit = () => {
-        state.working = moveOccurrence(baseline, baseline[2].key, 1);
+      window.edit = (index = 2) => {
+        state.working = moveOccurrence(baseline, baseline[index].key, 1);
         state.revision++;
-        editor.capture(false, baseline[2].key);
+        editor.capture(false, baseline[index].key);
       };
       window.fenceEditor = (key, independent = async () => false) => {
         const desired = state.working.map(row => row.uri);
@@ -835,4 +835,107 @@ test("sign-out clears every sign-in's orders and an open tab cannot write one ba
   const raw = await open.evaluate(() => dump());
   assert.deepEqual(raw.orders, []);
   assert.deepEqual(raw.consent.filter(row => row.activation), []);
+});
+
+test("an interrupted order keeps its original edit time and reaches the next Save fence first", async t => {
+  const page = await tab(await isolated(t), {}, 3);
+  await optIn(page);
+  await page.evaluate(() => connectEditor());
+  await page.waitForFunction(() => editor.getSnapshot().mode === "ready");
+  const result = await page.evaluate(async () => {
+    edit();
+    const pending = editor.getSnapshot().message;
+    closeEditor();
+    time += 12345;
+    openEditor();
+    const admitted = await fenceEditor("after-reconnect");
+    const { orders } = await dump();
+    return { pending, admitted, slot: orders[0] };
+  });
+  assert.match(result.pending, /Wait before reloading/);
+  assert.equal(result.admitted, true);
+  assert.equal(result.slot.submission.key, "after-reconnect");
+  assert.equal(result.slot.editedAt, start);
+  assert.deepEqual(result.slot.order.sources, [2, 0, 1]);
+});
+
+test("an interrupted order cannot revive expired work or replace another tab's order", async t => {
+  for (const scenario of ["expired", "newer", "revoked", "mixed"]) {
+    const context = await isolated(t);
+    const a = await tab(context, {}, 3);
+    const version = await optIn(a);
+    await a.evaluate(() => connectEditor());
+    await a.waitForFunction(() => editor.getSnapshot().mode === "ready");
+    await a.evaluate(mixed => {
+      edit();
+      if (mixed) editor.capture(false, undefined, true);
+      closeEditor();
+    }, scenario === "mixed");
+    if (scenario === "newer") {
+      const b = await tab(context, {}, 3);
+      assert.equal((await b.evaluate(v => write(v), version)).kind, "committed");
+    } else if (scenario === "expired") {
+      await a.evaluate(offset => { time += offset; }, week);
+    } else if (scenario === "revoked") {
+      await a.evaluate(() => store.signOut());
+    }
+    const before = await a.evaluate(() => dump());
+    await a.evaluate(() => { openEditor(); return editor.recheck(); });
+    assert.deepEqual(await a.evaluate(() => dump()), before);
+    assert.notEqual(await a.evaluate(() => editor.getSnapshot().mode), "kept");
+  }
+});
+
+test("a suspended write over a kept draft resumes only the latest order of duplicate copies", async t => {
+  const page = await tab(await isolated(t), {}, 3);
+  await optIn(page);
+  await page.evaluate(() => connectEditor());
+  await page.waitForFunction(() => editor.getSnapshot().mode === "ready");
+  await page.evaluate(() => edit());
+  await page.waitForFunction(() => editor.getSnapshot().mode === "kept");
+  const lock = "raccoon.fm.workshop.checkpoints";
+  await page.evaluate(name => new Promise(held => {
+    navigator.locks.request(name, () => new Promise(release => {
+      window.release = release;
+      held();
+    }));
+  }), lock);
+  await page.evaluate(() => { edit(); edit(1); });
+  await page.waitForFunction(async name => (await navigator.locks.query()).pending.some(l => l.name === name), lock);
+  assert.equal(await page.evaluate(() => editor.getSnapshot().mode), "saving");
+  await page.evaluate(async name => {
+    const proof = active;
+    closeEditor();
+    active = null;
+    release();
+    // Let the interrupted transaction recheck the suspended proof.
+    await navigator.locks.request(name, () => {});
+    active = proof;
+    openEditor();
+    await editor.recheck();
+  }, lock);
+  assert.deepEqual((await page.evaluate(() => inspect())).sources, [1, 0, 2]);
+  assert.equal(await page.evaluate(() => editor.canLeave(3)), true);
+});
+
+test("only an explicitly resumed earlier order can be replaced after an interruption", async t => {
+  for (const resume of [false, true]) {
+    const page = await tab(await isolated(t), {}, 3);
+    const version = await optIn(page);
+    const saved = await page.evaluate(v => write(v), version);
+    const marker = await page.evaluate(v => store.markIncomplete("fixture-target", v), saved.version);
+    await page.evaluate(() => connectEditor());
+    await page.waitForFunction(() => editor.getSnapshot().mode === "offer");
+    const order = await page.evaluate(async confirmed => {
+      if (confirmed) editor.adopt(editor.getSnapshot().entry, 0);
+      edit();
+      closeEditor();
+      openEditor();
+      await editor.recheck();
+      return inspect();
+    }, resume);
+    assert.equal(order.coverage, resume ? "complete" : "incomplete");
+    assert.deepEqual(order.sources, resume ? [2, 0, 1] : [1, 0, 2]);
+    assert.equal(order.version.revision, marker.version.revision + Number(resume));
+  }
 });
