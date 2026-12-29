@@ -43,15 +43,6 @@ class ResolveResult:
     details: Dict[str, Dict[str, Any]] = field(default_factory=dict)
 
 
-def storable(value: Any) -> Any:
-    """A text from Spotify without half an emoji and without a NUL.
-
-    PostgreSQL refuses both in a text column. It also refuses every read inside a saved JSON
-    document that contains one of them, whichever part of the document is asked for.
-    """
-    return value.encode("utf-8", "ignore").decode().replace("\0", "") if isinstance(value, str) else value
-
-
 def song_details(tracks: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
     """The fields that the Inbox stores, by URI, for each of these Spotify tracks that has a name.
 
@@ -59,7 +50,7 @@ def song_details(tracks: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
     field that does not have the expected shape. Never raises for what Spotify sends.
     """
     def text(value):
-        return storable(value) if isinstance(value, str) else ""
+        return value if isinstance(value, str) else ""
 
     def record(value):
         return value if isinstance(value, dict) else {}

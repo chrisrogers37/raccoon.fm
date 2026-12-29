@@ -120,7 +120,7 @@ class PrivatePlaylistFixture:
                 "public": False,
                 "tracks": {"total": len(self.uris)},
             }
-        response = Mock(status_code=status, ok=status < 400)
+        response = Mock(status_code=status, ok=status < 400, content=json.dumps(body).encode())
         response.json.return_value = copy.deepcopy(body)
         return response
 

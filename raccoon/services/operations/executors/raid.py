@@ -13,7 +13,7 @@ from raccoon.schemas.playlist_setup_requests import RAID_COUNT_RANGE
 from raccoon.services.executors.base_executor import JobExecutionError
 from raccoon.services.operations.control import propagate_control
 from raccoon.services.source_resolver import SourceResolver
-from raccoon.services.source_resolver.base import ResolveResult, storable
+from raccoon.services.source_resolver.base import ResolveResult
 from raccoon.services.source_resolver.direct_api_pathway import DirectAPIPathway
 from raccoon.services.source_resolver.public_scraper_pathway import CACHE_TTL, PublicScraperPathway
 from raccoon.services.source_resolver.search_pathway import SearchPathway
@@ -151,13 +151,11 @@ def _metadata(runtime, values, provenance, details):
             continue
         album = track.get('album') or {}
         images = album.get('images') or []
-        name = track.get('name', 'Unknown')
         metadata[track['uri']] = {
-            # A name of which nothing is left counts as none, so that a later run can still give the song its name.
-            'uri': track['uri'], 'name': storable(name) or (name and 'Unknown'),
-            'artists': [storable(artist.get('name', '')) for artist in track.get('artists', [])],
-            'album_name': storable(album.get('name', '')),
-            'album_image_url': storable(images[0].get('url', '')) if images else '',
+            'uri': track['uri'], 'name': track.get('name', 'Unknown'),
+            'artists': [artist.get('name', '') for artist in track.get('artists', [])],
+            'album_name': album.get('name', ''),
+            'album_image_url': images[0].get('url', '') if images else '',
             'duration_ms': track.get('duration_ms'),
         }
     unnamed = sum(value not in metadata for value in values)

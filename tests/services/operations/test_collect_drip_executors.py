@@ -7,9 +7,11 @@ from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import pytest
+import requests
 
 from raccoon.services.operations.journal import NeedsAttention, OperationDeferred
 from raccoon.services.source_resolver.base import ResolveResult, song_details
+from raccoon.spotify.answers import read_answer
 from raccoon.spotify.api import SpotifyAPI
 from raccoon.spotify.exceptions import SpotifyAPIError
 from raccoon.spotify.http_client import SpotifyHTTPClient
@@ -245,14 +247,20 @@ def test_collect_names_every_song_from_what_its_source_said_and_asks_only_for_th
 
 def test_a_saved_run_has_no_character_that_the_database_cannot_read_back(world, monkeypatch):
     raid, _ = modules()
+
+    def answered(tracks):
+        response = requests.Response()
+        response._content = json.dumps(tracks).encode()
+        return read_answer(response)
+
     read, asked = [{'uri': uri(n), 'name': f'Song\0 {n}\ud83d', 'artists': [{'name': '\0Artist\ud83d'}],
                     'album': {'name': 'Al\0bum\ud83d', 'images': [{'url': 'https://i.example/\0\ud83d1'}]},
                     } for n in (100, 101)]
     empty = {'uri': uri(102), 'name': '\0\ud83d', 'artists': []}
     staged = staged_by_collect(raid, world, monkeypatch, [uri(100), uri(101), uri(102)],
-                               lambda values: [asked, empty], song_details([read, empty]))
+                               lambda values: answered([asked, empty]), song_details(answered([read, empty])))
     assert [(song['name'], song['artists'], song['album_name'], song['album_image_url']) for song in staged] == [
-        *((f'Song {n}', ['Artist'], 'Album', 'https://i.example/1') for n in (100, 101)), ('Unknown', [], '', '')]
+        *((f'Song {n}', ['Artist'], 'Album', 'https://i.example/1') for n in (100, 101)), ('', [], '', '')]
     saved = json.dumps(world.saved)
     assert 'Song 100' in saved and 'Song 101' in saved
     assert '\\u0000' not in saved and '\\ud83d' not in saved
