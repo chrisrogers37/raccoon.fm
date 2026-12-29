@@ -356,6 +356,43 @@ def test_a_move_and_its_review_keep_the_place(listener, place, start, end):
     listener.session.assert_clean()
 
 
+@journey("Preview removing the second copy of the opening song, undo, redo and review without saving")
+def test_overview_removes_only_the_inspected_copy_from_the_draft(listener):
+    page = listener.page
+    shown = listener.open_long()
+    copies = [i for i, (_, uri) in enumerate(shown) if uri == shown[0][1]]
+    second = copies[1]
+    draft = shown[:second] + shown[second + 1:]
+    open_tool(page, "Playlist overview")
+    panel = active_panel(page)
+    panel.get_by_role("button", name=re.compile(r"^Repeated songs · ")).click()
+    panel.get_by_role("button", name=re.compile(r" · First at #1$")).click()
+    panel.get_by_role("button", name="Next track", exact=True).click()
+    expect(panel.get_by_role("button", name=f"Show track #{second + 1} in draft")).to_be_visible()
+    panel.get_by_role("button", name="Preview removal", exact=True).click()
+    dialog = page.get_by_role("dialog", name="Remove 1 track?", exact=True)
+    expect(dialog.get_by_role("listitem")).to_contain_text(f"#{second + 1} ·")
+    expect(dialog).to_contain_text(f"reset added dates for all {SONGS - 1} remaining tracks")
+    assert _shown(page) == shown
+    dialog.get_by_role("button", name="Remove from draft", exact=True).click()
+    expect(draft_rows(page)).to_have_count(SONGS - 1)
+    first = draft_rows(page).first.locator("[data-row-actions]")
+    expect(first).to_be_focused()
+    listener.place(first)
+    assert _shown(page) == draft
+    page.get_by_role("button", name="Undo removal", exact=True).click()
+    assert _shown(page) == shown
+    page.get_by_role("button", name="Redo removal", exact=True).click()
+    assert _shown(page) == draft
+    review = listener.review()
+    expect(review.get_by_text("1 removed", exact=True)).to_be_visible()
+    expect(review.get_by_text(f"Removed from #{second + 1}")).to_be_visible()
+    expect(review.get_by_text(f"new added dates to all {SONGS - 1} entries")).to_be_visible()
+    listener.ready_to_save(review)
+    assert listener.writes() == []
+    listener.session.assert_clean()
+
+
 # Saving a large edit
 
 

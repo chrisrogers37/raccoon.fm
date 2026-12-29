@@ -1419,6 +1419,27 @@ test("a baseline snapshot invalidation removes a newly held copy from the group"
   assert.equal(c.canUndoOrder(), false);
 });
 
+test("an inspected move leaves checks alone and refuses a crossing or a blocked order", async () => {
+  const { c } = await harness();
+  const [a, b, twin] = c.getSnapshot().working;
+  c.beginSelection(twin.key);
+  const move = c.previewMove(2, a.key);
+  assert.equal(c.moveSelection(move), true);
+  assert.deepEqual(c.getSnapshot().working, [b, a, twin]);
+  assert.deepEqual(c.getSnapshot().selection.keys, [twin.key]);
+  assert.equal(c.undoOrder(), true);
+  assert.equal(c.moveSelection(move), false);
+  c.setLocks({ [b.key]: true });
+  assert.match(c.previewMove(3, a.key).error, /shift a held/);
+  assert.match(c.previewMove(3, b.key).error, /held/);
+  const ambiguous = await harness(path => path === "/api/workshop/target"
+    ? json({ ...context(), tracks: [track(1), track(2), track(1)] }) : null);
+  const [first, other] = ambiguous.c.getSnapshot().working;
+  assert.match(ambiguous.c.previewMove(2, first.key).error, /matching or missing/);
+  assert.match(ambiguous.c.previewMove(3, other.key).error, /version/);
+  assert.equal(ambiguous.c.canUndoOrder(), false);
+});
+
 test("group placement rejects stale checks, drafts, permissions, holds and source work without a partial edit", async () => {
   for (const change of [
     (c) => c.clearSelection(),
@@ -1442,9 +1463,12 @@ test("group placement rejects stale checks, drafts, permissions, holds and sourc
     const [a, b] = c.getSnapshot().working;
     c.beginSelection(a.key);
     const plan = c.previewMove(2);
+    const inspected = c.previewMove(1, b.key);
+    assert.equal(inspected.changed, true);
     assert.equal(plan.changed, true);
     await change(c, b.key, changeActor);
     const before = c.getSnapshot(), size = calls.length;
+    assert.equal(c.moveSelection(inspected), false);
     assert.equal(c.isMoveCurrent(plan), false);
     assert.equal(c.moveSelection(plan), false);
     assert.equal(c.getSnapshot(), before);

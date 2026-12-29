@@ -1925,6 +1925,205 @@ test("Playlist overview finds exact copies, preserves Find and selection, and ma
   expect(calls).toEqual(initialCalls);
 });
 
+test("Playlist overview separates ambiguous observations from a blocked swap", async ({ page }) => {
+  const calls = await start(page, "workshop-section");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const panel = page.getByRole("region", { name: "Playlist overview" });
+  await button("Playlist tools").click();
+  await button("Playlist overview").click();
+  await expect(panel).not.toContainText("Save blocked");
+  await button("Locks and copy identity · 1").click();
+  await button("Example Track 5 · Copies to check").click();
+  await expect(panel).toContainText("Saved #5, #24");
+  await button("Repeated songs · 1").click();
+  await button("Example Track 5 · 2 copies · First at #5").click();
+  await expect(panel).toContainText("No fix suggested");
+  await expect(button("Preview removal")).toHaveCount(0);
+  await button("Show track #5 in draft").click();
+  const row = page.locator("[data-occurrence]").nth(4);
+  await row.locator("[data-row-actions]").click();
+  await page.getByRole("spinbutton", { name: "Move to position" }).fill("24");
+  await button("Move").click();
+  await button("Back to overview").click();
+  await expect(panel).toContainText("Save blocked");
+  await expect(panel).toContainText("Spotify cannot verify a swap");
+  await expect(button("Show track #24 in draft")).toBeFocused();
+  expect(calls.filter(call => call.method !== "GET")).toEqual([]);
+});
+
+test("Playlist overview forgets ignored suggestions and return keys on baseline replacement", async ({ page }) => {
+  await start(page);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const rows = page.locator("[data-occurrence]");
+  const first = await rows.first().getAttribute("data-occurrence");
+  await button("Playlist tools").click();
+  await button("Playlist overview").click();
+  await button("Repeated songs · 1").click();
+  await button("First Light · 2 copies · First at #1").click();
+  await button("Ignore suggestion").click();
+  await button("Show track #1 in draft").click();
+  await expect(button("Back to overview")).toBeVisible();
+  const tracks = workshopContext().tracks.reverse();
+  await page.route("**/api/workshop/target/current-state", route => route.fulfill({ json: {
+    success: true, representable: true, current_track_uris: tracks.map(row => row.uri),
+    current_tracks: tracks.map(({ artist_urls: _, ...row }) => row), loaded_at: "2026-04-01T10:00:00Z",
+  } }));
+  await button("Playlist tools").click();
+  await button("Compare draft with Spotify").click();
+  await button("Check current Spotify").click();
+  await button("Reload from Spotify").click();
+  await button("Discard edits and reload").click();
+  while (await page.locator("section.sh-task-panel").count()) await button("Close").click();
+  await expect(rows.first()).toHaveAttribute("data-occurrence", first!);
+  await expect(button("Back to overview")).toHaveCount(0);
+  await button("Playlist tools").click();
+  await button("Playlist overview").click();
+  await button("Repeated songs · 1").click();
+  await button("First Light · 2 copies · First at #1").click();
+  await expect(page.getByText(/Added 2026-02-01/)).toBeVisible();
+  await expect(button("Ignore suggestion")).toBeVisible();
+});
+
+async function overviewDraft(page: Page) {
+  const calls = await start(page, "workshop-overview");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const panel = page.getByRole("region", { name: "Playlist overview", exact: true });
+  const rows = page.locator("[data-occurrence]");
+  const keys = () => rows.evaluateAll((list) => list.map((row) => row.getAttribute("data-occurrence")!));
+  await expect(rows).toHaveCount(555);
+  await expect(button("Select tracks")).toBeEnabled();
+  const before = await keys();
+
+  async function compareCopies() {
+    await button("Playlist overview").click();
+    await button("Repeated songs · 1").click();
+    await button("First Light · 2 copies · First at #41").click();
+    await expect(panel).toContainText("After Dawn");
+    await expect(panel).toContainText("Added 2026-01-01");
+    await button("Next track").click();
+    await expect(panel).toContainText("After Reprise");
+    await expect(panel).toContainText("Added 2026-02-01");
+    await expect(button("Show track #418 in draft")).toBeVisible();
+  }
+
+  async function review(expected: string[]) {
+    await button("Review changes").click();
+    const review = page.getByRole("region", { name: "Review changes", exact: true });
+    await expect(button("Save to Spotify")).toBeEnabled();
+    await review.getByText("View full orders").click();
+    const tracks = workshopContext("target", "workshop-overview").tracks;
+    const byKey = new Map(before.map((key, i) => [key, tracks[i]!]));
+    const desired = expected.map((key) => byKey.get(key)!);
+    const entries = review.locator(".sh-workshop-order li");
+    await expect(entries.locator("span")).toHaveText(desired.map((track, i) => `${i + 1}. ${track.name}`));
+    await expect(entries.locator("small")).toHaveText(desired.map((track) =>
+      `${track.artists.filter(Boolean).join(", ") || "Artist unavailable"} · Added ${track.added_at}`,
+    ));
+    expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
+    return review;
+  }
+  return { calls, rows, keys, before, button, panel, compareCopies, review };
+}
+
+test("Playlist overview keeps an intentional repeat and previews one move out of a run", async ({ page }) => {
+  const { calls, rows, keys, before, button, panel, compareCopies, review } = await overviewDraft(page);
+  const initialCalls = [...calls];
+  await button("Playlist tools").click();
+  await compareCopies();
+  await button("Ignore suggestion").click();
+  await expect(button("Show suggestion")).toBeVisible();
+  await button("Consecutive tracks · 1").click();
+  await button("Lumen · Tracks 248–250").click();
+  await expect(button("Show track #248 in draft")).toBeVisible();
+  await button("Preview move").click();
+  await expect(panel).toContainText("#251");
+  expect(await keys()).toEqual(before);
+  await button("Apply to draft").click();
+
+  const moved = [...before];
+  moved.splice(250, 0, ...moved.splice(247, 1));
+  const actions = rows.nth(250).locator("[data-row-actions]");
+  await expect(panel).toBeHidden();
+  await expect(actions).toBeFocused();
+  await expect(actions).toBeInViewport({ ratio: 1 });
+  expect(await keys()).toEqual(moved);
+  await button("Undo move").click();
+  expect(await keys()).toEqual(before);
+  await button("Redo move").click();
+  expect(await keys()).toEqual(moved);
+  await button("Back to overview").click();
+  await expect(button("Consecutive tracks · 0")).toBeVisible();
+  const jump = button("Show track #251 in draft");
+  await expect(jump).toBeFocused();
+  await expect(jump).toBeInViewport({ ratio: 1 });
+  await jump.press("Enter");
+  await expect(actions).toBeFocused();
+  expect(calls).toEqual(initialCalls);
+
+  const result = await review(moved);
+  await expect(result.getByText("1 song moved", { exact: true })).toBeVisible();
+  await expect(result.locator(".sh-workshop-edits li")).toHaveText(["Lost Gardens by Lumen · #248 → #251"]);
+  await expect(result).toContainText("Move tracks in place to keep their Spotify add dates");
+});
+
+test("Playlist overview removes only the inspected copy, preserves checks and resumes the kept draft", async ({ page }) => {
+  const { calls, rows, keys, before, button, panel, compareCopies, review } = await overviewDraft(page);
+  await button("Select tracks").click();
+  await rows.nth(40).getByRole("checkbox").check();
+  await rows.nth(418).getByRole("checkbox").check();
+  const checks = () => page.locator("[data-marked]").evaluateAll((list) =>
+    list.map((row) => row.getAttribute("data-occurrence")),
+  );
+  const checked = [before[40], before[418]];
+  await button("Playlist tools").click();
+  await button("Keep drafts here").click();
+  await expect(page.getByText("Browser recovery is on for this sign-in.")).toBeVisible();
+  const initialCalls = [...calls];
+  await compareCopies();
+  const preview = button("Preview removal");
+  await preview.click();
+  const dialog = page.getByRole("dialog", { name: "Remove 1 track?", exact: true });
+  await expect(dialog.getByRole("listitem")).toHaveText(["#418 · First Light copy 2 of 2 · Still Harbor"]);
+  await expect(dialog).toContainText("reset added dates for all 554 remaining tracks");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(preview).toBeVisible();
+  expect(await keys()).toEqual(before);
+  expect(await checks()).toEqual(checked);
+  await preview.click();
+  await expect(dialog).toBeVisible();
+  expect(calls).toEqual(initialCalls);
+  await dialog.getByRole("button", { name: "Remove from draft", exact: true }).click();
+
+  const remaining = before.filter((_, i) => i !== 417);
+  await expect(panel).toBeHidden();
+  await expect(rows.nth(40).locator("[data-row-actions]")).toBeFocused();
+  expect(await keys()).toEqual(remaining);
+  expect(await checks()).toEqual(checked);
+  await button("Clear selection").click();
+  await button("Undo removal").click();
+  expect(await keys()).toEqual(before);
+  expect(await checks()).toEqual(checked);
+  await button("Clear selection").click();
+  await button("Redo removal").click();
+  expect(await keys()).toEqual(remaining);
+  expect(await checks()).toEqual(checked);
+  await button("Clear selection").click();
+
+  await expect(page.getByText("Draft kept on this browser for 7 days.", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(button("Resume draft")).toBeEnabled();
+  await expect(rows).toHaveCount(555);
+  const reloaded = await keys();
+  await button("Resume draft").click();
+  await expect(rows).toHaveCount(554);
+  expect(await keys()).toEqual(reloaded.filter((_, i) => i !== 417));
+  expect(calls.filter((call) => call.path.endsWith("/current-state"))).toHaveLength(1);
+  const result = await review(remaining);
+  await expect(result.getByText("1 removed", { exact: true })).toBeVisible();
+  await expect(result.locator(".sh-workshop-edits li")).toHaveText(["First Light by Still Harbor · Removed from #418"]);
+  await expect(result).toContainText("new added dates to all 554 entries");
+});
+
 test("Playlist overview follows a run through a local move and Undo", async ({ page }) => {
   const calls: string[] = [];
   page.on("request", (request) => {

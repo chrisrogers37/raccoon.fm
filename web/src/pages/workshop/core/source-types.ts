@@ -163,6 +163,7 @@ export interface RemovalChoice {
   readonly detail: string;
 }
 export interface GroupRemovalChoice {
+  readonly resetDates?: number;
   readonly archiveName: string;
   readonly automatic: boolean;
   readonly archiveKeys: readonly string[];

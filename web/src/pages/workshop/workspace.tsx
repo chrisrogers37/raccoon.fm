@@ -15,6 +15,8 @@ export interface WorkshopToolContext {
   ) => void;
   fallback: HTMLElement | null;
   overview?: {
+    baseline: readonly Occurrence[];
+    ignored: Set<string>;
     resume: OverviewView | null;
     showOccurrence: (key: string, view: OverviewView) => Promise<void>;
   };

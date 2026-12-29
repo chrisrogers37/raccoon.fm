@@ -31,8 +31,7 @@ export function checkRemovalSource(
 
 // Count copies once across the entire edit. A newly added copy is never sent to
 // the Archive, and an earlier staged removal already accounts for its own copy.
-export function groupRemoval(draft: WorkshopState, state: SourceState) {
-  const keys = new Set(draft.selection?.keys);
+export function groupRemoval(draft: WorkshopState, state: SourceState, keys: ReadonlySet<string>) {
   const removed = draft.working.filter(row => keys.has(row.key));
   const saved = new Set(draft.baseline.map(row => row.key));
   const remaining = new Map<string, number>(), available = new Map<string, number>();

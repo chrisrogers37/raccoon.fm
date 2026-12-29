@@ -18,7 +18,7 @@ import {
   rememberDraftWrite,
   restoreDraft,
 } from "./draft-identity.ts";
-import { commitPreflight, type LockedSlots } from "./save-plan.ts";
+import { ambiguousGroups, commitPreflight, type LockedSlots } from "./save-plan.ts";
 import { validateSourceReview, continuationRequests } from "./source-review.ts";
 import type {
   ManualDraftMutation,
@@ -559,16 +559,37 @@ export function createWorkshopController(
         !state.working.some((row) => row.key === key)) return;
     update({ selection: { ...state.selection, active: key } });
   }
-  function previewMove(start: number) {
+  // Overview edits only the inspected occurrence. The editor's checks remain
+  // part of the stale-preview guard and of Undo, never implicit edit targets.
+  function cleanupRefusal(key: string) {
+    const permissionCheck = permission("preview");
+    if (!permissionCheck.allowed) return permissionCheck.reason;
+    const row = state.working.find(item => item.key === key);
+    if (!row) return "This copy is no longer in the draft.";
+    if (state.locks[key]) return "This track is held in place.";
+    if (lockedSlots().includes(null)) return "Check unresolved holds in Track locks first.";
+    if (ambiguousGroups(uris(state.baseline), state.baseline.map(r => r.track.added_at)).has(row.uri))
+      return "The saved copies have matching or missing added dates. Keep them in their original order.";
+    return null;
+  }
+  function previewMove(start: number, key?: string) {
     const selection = state.selection;
-    if (!selection || !canStep()) return { error: "The draft is not ready to move tracks." };
-    const plan = planMove(state.working, selection.keys, start, state.locks);
+    const keys = key === undefined ? selection?.keys : [key];
+    if (!keys || !canStep()) return { error: "The draft is not ready to move tracks." };
+    const refusal = key === undefined ? null : cleanupRefusal(key);
+    if (refusal) return { error: refusal };
+    const plan = planMove(state.working, keys, start, state.locks);
     if ("error" in plan) return plan;
+    if (key !== undefined && plan.shiftedHolds)
+      return { error: "This move would shift a held track. Keep the run or choose another track." };
+    const preflight = commitPreflight(commitBody(plan.rows), lockedSlots());
+    if (key !== undefined && "error" in preflight) return { error: preflight.message };
     Object.freeze(plan.rows);
     Object.freeze(plan.moved);
     return Object.freeze({
       ...plan,
-      preflight: commitPreflight(commitBody(plan.rows), lockedSlots()),
+      preflight,
+      key,
       selection,
       generation: previewGeneration,
       revision: state.revision,
@@ -583,13 +604,15 @@ export function createWorkshopController(
   }
   function moveSelection(expected: ReturnType<typeof previewMove>) {
     if (publishing || !canStep() || "error" in expected || !isMoveCurrent(expected)) return false;
-    const plan = planMove(state.working, expected.selection.keys, expected.start, state.locks);
+    const plan = previewMove(expected.start, expected.key);
     if ("error" in plan || !plan.changed || !sameRows(plan.rows, expected.rows)) return false;
+    if (expected.key !== undefined && ("error" in expected.preflight ||
+        "error" in plan.preflight || expected.preflight.mode !== plan.preflight.mode)) return false;
     const first = plan.moved[0]!.key;
     const label = plan.moved.length === 1
       ? `Moved “${plan.moved[0]!.track.name}” to #${plan.start}`
       : `Moved ${plan.moved.length} tracks to #${plan.start}–#${plan.end}`;
-    publish("move", () => changed(plan.rows, { kind: "move", label }, {
+    publish("move", () => changed(plan.rows, { kind: "move", label }, expected.key !== undefined ? state.selection : {
       keys: plan.moved.map((row) => row.key), active: first, anchor: first,
     }));
     captureOrder(first);
@@ -736,27 +759,38 @@ export function createWorkshopController(
     }
     return true;
   }
-  async function removeSelection(ask: GroupRemovalPrompt, signal?: AbortSignal) {
+  async function removeSelection(ask: GroupRemovalPrompt, signal?: AbortSignal, key?: string) {
     const before = state, owner = source, selection = before.selection;
-    if (!selection?.keys.length || publishing || !canStep() || signal?.aborted) return false;
+    const targets = key === undefined ? selection?.keys : [key];
+    if (!targets?.length || publishing || !canStep() || signal?.aborted) return false;
+    const refusal = key === undefined ? null : cleanupRefusal(key);
+    if (refusal) throw Error(refusal);
     if (!owner?.requestGroupRemoval)
       throw Error("Check Archive settings before removing selected tracks.");
-    const keys = new Set(selection.keys);
+    const keys = new Set(targets);
     const rows = before.working.filter(row => !keys.has(row.key));
-    if (rows.length + keys.size !== before.working.length || selection.keys.some(key => before.locks[key]))
+    if (rows.length + keys.size !== before.working.length || targets.some(key => before.locks[key]))
       throw Error("The selection changed. Check the held tracks and select again.");
+    if (key !== undefined && rows.some((row, i) => before.locks[row.key] && before.working[i] !== row))
+      throw Error("Removing this copy would shift a held track.");
     const preflight = commitPreflight(commitBody(rows), lockedSlots());
     if ("error" in preflight) throw Error(preflight.message);
     const slot = before.working.findIndex(row => keys.has(row.key));
-    return owner.requestGroupRemoval(ask, (stage, archiveCount) => {
+    return owner.requestGroupRemoval(keys, choice => ask(preflight.mode === "replace"
+      ? { ...choice, resetDates: rows.length } : choice), (stage, archiveCount) => {
       if (signal?.aborted) return false;
       if (publishing || !canStep() || owner !== source || state.selection !== selection ||
-          state.working !== before.working || !reviewMatches(state, before))
+          state.working !== before.working || state.baseline !== before.baseline ||
+          state.baselineSnapshotId !== before.baselineSnapshotId || !reviewMatches(state, before))
         throw Error("The selection or draft changed. Review the tracks again.");
+      const current = commitPreflight(commitBody(rows), lockedSlots());
+      if ("error" in current || current.mode !== preflight.mode ||
+          (key !== undefined && cleanupRefusal(key)))
+        throw Error("This edit can no longer be saved as shown. Review the tracks again.");
       const label = `Removed ${trackCount(keys.size)}` +
         (archiveCount ? ` and set ${archiveCount} to archive on save` : "");
       publish("Inbox", () => recordStep("remove", label, () => {
-        changed(rows, undefined, null);
+        changed(rows, undefined, key === undefined ? null : selection);
         stage.install();
         refreshStaging();
         stage.notify();
