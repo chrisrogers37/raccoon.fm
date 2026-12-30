@@ -56,14 +56,12 @@ function createPeer(c: WorkshopController) {
       id,
     );
   });
-  async function run(retry = false) {
+  async function run() {
     if (!handoff || !c.permission("pause").allowed) return;
     const key = handoff.sourceReview.tasks[0]!.key;
     update("submitting");
     try {
-      const reply = retry
-        ? await registry.retry(key, c.actor)
-        : await registry.submitContinuation(key, c.actor);
+      const reply = await registry.submitContinuation(key, c.actor);
       if (reply.status !== "accepted") return;
       update("accepted", reply.operation.id);
       c.operations.accept(reply.operation);
@@ -121,7 +119,7 @@ function createPeer(c: WorkshopController) {
       handoff = proof;
       staging = [];
       update("ready");
-      queueMicrotask(() => {
+      if (!proof.recovered) queueMicrotask(() => {
         void run();
       });
     },
@@ -140,7 +138,6 @@ function createPeer(c: WorkshopController) {
       ];
       notify();
     },
-    retry: () => run(true),
   };
 }
 function ChildContextProof() {
@@ -179,9 +176,6 @@ export function WorkshopSourceHarness() {
             <div className="sh-workshop-panel-stack">
               <Button onClick={() => peer!.stage()}>
                 Stage pending fixture track
-              </Button>
-              <Button variant="secondary" onClick={() => void peer!.retry()}>
-                Retry exact source fixture request
               </Button>
             </div>
           ),

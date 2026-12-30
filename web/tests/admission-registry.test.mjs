@@ -78,7 +78,7 @@ test("lost no-ID admission freezes visible body/key, blocks another feature, and
     if (++n === 1) throw Error("lost");
     return accepted();
   });
-  const spec = request();
+  const spec = { ...request(), feature: "library" };
   await assert.rejects(t.r.submit(spec, "alice"));
   spec.body.value.track_uris.reverse();
   const retained = t.r.getSnapshot().get("key");
@@ -100,6 +100,13 @@ test("lost no-ID admission freezes visible body/key, blocks another feature, and
   );
   assert.equal(t.r.getSnapshot().get("key").operationId, 1);
   assert.equal(t.r.getSnapshot().get("key").status, "accepted");
+});
+test("an unknown Workshop commit cannot be resent through the admission registry", async () => {
+  const t = harness(() => Promise.reject(Error("lost")));
+  await assert.rejects(t.r.submit(request(), "alice"));
+  await assert.rejects(t.r.retry("key", "alice"), /original Workshop save/);
+  assert.equal(t.calls.length, 1);
+  assert.equal(t.r.getSnapshot().get("key").status, "unknown");
 });
 for (const status of [500, 502, 503, 599])
   test(`HTTP${status} remains unknown and blocks another resource intent`, async () => {
@@ -305,7 +312,7 @@ test("a full Retry-After on unknown replay prevents another POST while preservin
           },
         ),
   );
-  await assert.rejects(t.r.submit(request(), "alice"));
+  await assert.rejects(t.r.submit({ ...request(), feature: "library" }, "alice"));
   await assert.rejects(t.r.retry("key", "alice"));
   await assert.rejects(t.r.retry("key", "alice"), /Wait .* seconds/);
   assert.equal(t.calls.length, 2);

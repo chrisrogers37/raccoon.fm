@@ -10,7 +10,7 @@ import { selectedStep, stepEffect } from "../src/pages/workshop/sources/linked-r
 import { context, json, operation, signed, track, uri } from "./workshop-data.mjs";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
-const REASON = "Finish or reconcile the retained source work before another Spotify change.";
+const REASON = "Check the earlier linked update before saving another change to Spotify.";
 const SAVED = [uri(1), uri(2), uri(3)];
 const PROOF = { actor: "alice", workspaceId: 1, grantScope: "grant", consentEpoch: 1 };
 const kinds = {
@@ -227,12 +227,40 @@ test("a step that can still run keeps the next save waiting", async () => {
   free(await open(save([step(kind)], { step: child(kind, "failed", quota) }), { order: SAVED.toReversed() }));
 });
 
+test("a changed order needs explicit confirmation of the exact reservation and a worker refusal frees the next save", async () => {
+  const page = await open(save([step("archive_append")]), {
+    order: SAVED.toReversed(),
+    handle: path => path.endsWith("/pair/archive") ? json({
+      success: true, operation_id: 301, operation: child("archive_append", "failed", {
+        error_code: "target_changed", message: "The saved playlist changed.",
+      }),
+    }, 202, { Location: "/api/operations/301" }) : null,
+  });
+  const [item] = page.t.getSnapshot().retained;
+  assert.equal(item.superseded, true);
+  assert.equal(page.t.canRunTask({ ...item, targetOperationId: 99 }), false);
+  assert.equal(await page.t.runTask("step"), false);
+  assert.equal(await page.t.runTask("step", { ...item }), false);
+  assert.equal(page.posts.length, 0);
+  waits(page);
+  await page.t.runTask("step", item);
+  assert.deepEqual(page.posts, [{ path: "/api/playlist/target/pair/archive", body: item.task.body }]);
+  assert.equal(await page.t.runTask("step", item), false);
+  free(page);
+  await page.removeFirstAndSave();
+  assert.equal(page.live.saves, 1);
+});
+
 test("a step without an answer reads as uncertain, never as failed, and keeps the next save waiting", async () => {
   for (const kind of Object.keys(kinds)) {
     const unclear = child(kind, "needs_attention", { status: "unknown", affected_count: null, [kinds[kind].count]: null });
     for (const order of [SAVED, SAVED.toReversed()]) {
       const page = await open(save([step(kind)], { step: unclear }), { order });
       assert.deepEqual(page.listed(), [["step", "unknown"]]);
+      assert.equal(await page.t.runTask("step"), false);
+      assert.equal(await page.t.submit("step", true), false);
+      assert.equal(await page.t.reviewRetry("step"), false);
+      assert.equal(page.posts.length, 0);
       waits(page);
     }
   }

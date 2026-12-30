@@ -438,13 +438,45 @@ function outcome(r: Receipt) {
       history.history === "failed"
     )
       return "Spotify saved the playlist, but history could not be confirmed.";
-    return "The outcome needs attention. Check Spotify and inspect the operation before trying again.";
+    return "We couldn’t verify the result. Check the original operation before making another change.";
   }
+  if (r.review.kind === "commit" && r.result?.target_status === "already_applied")
+    return "Spotify already matched the reviewed order.";
   return r.review.kind === "privacy"
     ? "Visibility updated"
     : r.review.kind === "snapshot_restore"
       ? "Snapshot restored"
       : "Saved to Spotify";
+}
+
+function CheckSaveStatus({ controller: c, reviewId, disabled }: {
+  controller: WorkshopController;
+  reviewId: number;
+  disabled: boolean;
+}) {
+  const pending = useRef<AbortController | null>(null);
+  const [status, setStatus] = useState<"idle" | "reading" | "uncertain">("idle");
+  useEffect(() => () => pending.current?.abort(), []);
+  async function check() {
+    if (pending.current) return;
+    const request = new AbortController();
+    pending.current = request;
+    setStatus("reading");
+    const result = await c.checkSaveStatus(reviewId, request.signal);
+    pending.current = null;
+    if (!request.signal.aborted) setStatus(result ? "idle" : "uncertain");
+  }
+  return (
+    <>
+      <p>Don’t save again. Checking looks up this save without sending any changes.</p>
+      <Button variant="secondary" busy={status === "reading"} disabled={disabled} onClick={check}>
+        Check save status
+      </Button>
+      {status === "uncertain" && (
+        <p role="status">We still can’t confirm this save. Wait and check again later.</p>
+      )}
+    </>
+  );
 }
 
 export function ReviewPanel({
@@ -509,7 +541,7 @@ export function ReviewPanel({
   const staleResult =
     intent.mode === "result" &&
     intent.reviewId !== (s.receipt?.review.id ?? null);
-  const destination =
+  const saved =
     relevant?.review.kind === "commit" &&
     relevant.status === "settled" &&
     relevant.operation?.state === "succeeded" &&
@@ -517,9 +549,12 @@ export function ReviewPanel({
       relevant.result?.target_status === "already_applied") &&
     !relevant.restoredBy &&
     !relevant.holdAcknowledged &&
-    !c.hasRetainedWork()
-      ? intent.destination
-      : undefined;
+    !receiptNeedsAttention(relevant);
+  // Keep additional information such as a failed snapshot visible below the outcome.
+  const note = saved
+    ? relevant.message.replace(/^(?:Playlist saved to Spotify[!.]|This order is already on Spotify\.)\s*/u, "")
+    : relevant?.message;
+  const destination = saved && !c.hasRetainedWork() ? intent.destination : undefined;
   return (
     <ActorTask actor={c.actor}>
       <div className="sh-workshop-panel-stack">
@@ -704,8 +739,15 @@ export function ReviewPanel({
                 }}
               >
                 <h3>{relevant.review.target.name}</h3>
-                <strong>{outcome(relevant)}</strong>
-                <p role="status">{relevant.message}</p>
+                <strong role="status">{outcome(relevant)}</strong>
+                {relevant.review.kind === "commit" && relevant.status === "unknown" ? (
+                  <CheckSaveStatus
+                    controller={c}
+                    reviewId={relevant.review.id}
+                    disabled={now < Math.max(s.retryUntil, relevant.retryUntil) || !c.permission("pause").allowed}
+                  />
+                ) : note && <p>{note}</p>}
+                {saved && c.hasDraft() && <p>Your current draft has edits that weren’t part of this save.</p>}
                 <LinkedUpdates controller={c} />
                 {saveLink}
                 {relevant.review.kind === "commit" && relevant.busyId && (
@@ -723,6 +765,7 @@ export function ReviewPanel({
                 )}
                 <details className="sh-workshop-details">
                   <summary>Operation details</summary>
+                  {relevant.review.kind === "commit" && relevant.status === "unknown" && <p>{relevant.message}</p>}
                   <dl>
                     <div>
                       <dt>Request status</dt>
@@ -788,18 +831,17 @@ export function ReviewPanel({
                     />
                   </>
                 )}
-                {now < relevant.retryUntil && (
+                {now < Math.max(s.retryUntil, relevant.retryUntil) && (
                   <p>
-                    Try again in {Math.ceil((relevant.retryUntil - now) / 1000)}
+                    Try again in {Math.ceil((Math.max(s.retryUntil, relevant.retryUntil) - now) / 1000)}
                     s.
                   </p>
                 )}
-                {relevant.status === "unknown" && (
+                {relevant.status === "unknown" && relevant.review.kind !== "commit" && (
                   <>
                     <p>
-                      No new target save is safe until this receipt is
-                      reconciled. Retrying this exact request checks or reuses
-                      its accepted operation. It never selects a fresh action.
+                      This request may already have started. Sending it again can start
+                      the original action if it wasn’t received.
                     </p>
                     <Button
                       variant="secondary"
@@ -812,7 +854,7 @@ export function ReviewPanel({
                           await confirm({
                             title: "Retry this exact request?",
                             message:
-                              "Send the identical frozen request with its original key to check or reuse its accepted operation. No new shuffle or draft is selected.",
+                              "This sends the same request again. If it wasn’t received, this can start the original action.",
                             confirmLabel: "Retry exact request",
                           })
                         )

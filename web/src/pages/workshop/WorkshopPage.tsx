@@ -773,9 +773,9 @@ export function WorkshopPage({
                           ? "Attention"
                           : busy
                             ? "Busy"
-                            : c.hasDraft()
-                              ? "Draft changes"
-                              : "No unsaved changes"}
+                            : c.hasRetainedSourceWork()
+                              ? c.hasDraft() ? "Draft changes · Linked update pending" : "Linked update pending"
+                              : c.hasDraft() ? "Draft changes" : "No unsaved changes"}
                       </strong>
                     </p>
                     {s.editHistory.labels.length > 0 && (

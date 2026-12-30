@@ -390,7 +390,7 @@ test("Workshop unknown admission blocks Library after Leave page without repeati
     .getByRole("button", { name: "Save to Spotify", exact: true })
     .click();
   await expect(
-    page.getByRole("button", { name: "Retry this exact request", exact: true }),
+    page.getByRole("button", { name: "Check save status", exact: true }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await nav(page, "Library");

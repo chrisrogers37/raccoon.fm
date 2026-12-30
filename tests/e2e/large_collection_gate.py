@@ -120,7 +120,7 @@ class Journey:
         button.click()
         panel = active_panel(self.page)
         try:
-            expect(panel.get_by_text(re.compile(r"^Playlist saved to Spotify!"))).to_be_visible(timeout=SAVE_TIMEOUT)
+            expect(panel.get_by_text("Saved to Spotify", exact=True)).to_be_visible(timeout=SAVE_TIMEOUT)
         except AssertionError as error:
             if self.spotify_has(playlist_id, rows):
                 raise  # saved, and the listener was not told

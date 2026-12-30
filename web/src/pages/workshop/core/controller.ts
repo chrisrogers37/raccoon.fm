@@ -1,4 +1,4 @@
-import { createCheckpointSession } from "./checkpoint-session.ts";
+import { checkpointDigest, createCheckpointSession } from "./checkpoint-session.ts";
 import type { CheckpointSubmission, CheckpointVersion } from "./checkpoint-store.ts";
 import { pendingSave, sourcePlan } from "./recovery.ts";
 import {
@@ -317,7 +317,7 @@ export function createWorkshopController(
         allowed: false,
         reason:
           state.sourceError ||
-          "Finish or reconcile the retained source work before another Spotify change.",
+          "Check the earlier linked update before saving another change to Spotify.",
       };
     const p = workshopPermission(
       state,
@@ -1445,6 +1445,7 @@ export function createWorkshopController(
     if (
       !r ||
       r.status !== "unknown" ||
+      r.review.kind === "commit" ||
       !accessConfirmed() ||
       Date.now() < r.retryUntil
     )
@@ -1514,7 +1515,7 @@ export function createWorkshopController(
     )
       return;
     const terminal = terminalOperationStates.has(op.state);
-    // An exact replay may already be terminal at admission. Object identity
+    // A recovered operation may already be terminal at admission. Object identity
     // only deduplicates a result after its effects have been applied.
     if (receipt.operation === op && (!terminal || receipt.status === "settled"))
       return;
@@ -1741,13 +1742,31 @@ export function createWorkshopController(
       return { message: "Spotify’s current order or access could not be verified. Try again." };
     }
   }
-  async function checkCheckpointSubmission(submission: CheckpointSubmission, signal: AbortSignal) {
+  async function checkSaveStatus(reviewId: number, signal: AbortSignal) {
+    const receipt = state.receipt;
+    if (!grant || !accessConfirmed() || signal.aborted || cooling() ||
+        receipt?.review.kind !== "commit" || receipt.review.id !== reviewId ||
+        receipt.status !== "unknown" || Date.now() < receipt.retryUntil) return null;
+    // The registered body includes the exact linked plan. Never rebuild it from a later draft.
+    const key = receipt.review.key;
+    const claim = admissions.getSnapshot().get(key);
+    if (claim?.status !== "unknown" || claim.request.workshopGrant !== grant ||
+        claim.request.body.encoding !== "json") return null;
+    try {
+      const digest = await checkpointDigest(claim.request.body.value);
+      if (state.receipt !== receipt) return null;
+      return await lookupSubmission({ key, digest }, signal);
+    } catch {
+      return null;
+    }
+  }
+  async function lookupSubmission(submission: CheckpointSubmission, signal: AbortSignal) {
     if (!grant || !accessConfirmed() || signal.aborted || cooling()) return null;
     try {
       const id = await client.requestStatus(grant, submission, signal);
       if (!id || signal.aborted || !accessConfirmed()) return null;
-      const operation = await api.getOperation(id);
-      if (signal.aborted || !accessConfirmed() || operation.kind !== "workshop_commit" ||
+      const operation = await api.getOperation(id, { signal });
+      if (signal.aborted || !accessConfirmed() || operation.id !== id || operation.kind !== "workshop_commit" ||
           !operation.targets.includes(playlistId)) return null;
       const original = state.receipt;
       if (original?.status === "unknown" && original.review.kind === "commit" &&
@@ -1757,11 +1776,24 @@ export function createWorkshopController(
         // dispatching another target request or starting new source writes.
         recovered.set(operation.id, { watchingBaseline: true });
         atomic(() => {
-          update({ receipt: { ...original, status: "accepted", operationId: operation.id, operation } });
+          update({ receipt: {
+            ...original, status: "accepted", operationId: operation.id, operation,
+            message: "We found the original save. You can close this panel while it finishes.",
+          } });
           admissions.accept(submission.key, operation);
           reconcileReceipt();
         });
       }
+      return operation;
+    } catch (error) {
+      if (!signal.aborted) update({ retryUntil: retryHint(error) });
+      return null;
+    }
+  }
+  async function checkCheckpointSubmission(submission: CheckpointSubmission, signal: AbortSignal) {
+    const operation = await lookupSubmission(submission, signal);
+    if (!operation || !grant || signal.aborted || !accessConfirmed()) return null;
+    try {
       if (verifiedNoWrite(operation)) {
         checkpoints.resolve(submission.key, false);
       } else if (operation.state === "succeeded" && operation.result?.success === true) {
@@ -2177,6 +2209,7 @@ export function createWorkshopController(
     prepareVisibility,
     submitReviewed,
     retryExactRequest,
+    checkSaveStatus,
     observeReceipt,
     checkCurrent,
     invalidateBaselineSnapshot,

@@ -31,6 +31,7 @@ import type {
   ManualDraftMutation,
 } from "../core/source-types.ts";
 import { notifyInboxListeners } from "../core/draft-history.ts";
+import { stepSummary } from "./linked-review.ts";
 import { reviewSourceRemoval } from "../core/source-review.ts";
 import { collection, inboxEdit, mismatches, pendingAfterRemoval, projection } from "./inbox-edit.ts";
 import { checkRemovalSource, groupRemoval } from "./group-removal.ts";
@@ -1039,8 +1040,11 @@ export function createSourcesController(
   }
   async function submit(id: string, retry = false) {
     const action = actionFor(id);
+    const linked = state.retained.some((item) => item.task.id === id);
     if (
       !action ||
+      (linked && (retry || action.phase !== "ready" ||
+        admissions.getSnapshot().get(action.key)?.status !== "reserved")) ||
       !active() ||
       Date.now() < action.retryUntil ||
       cooling() ||
@@ -1447,31 +1451,20 @@ export function createSourcesController(
     for (const x of state.retained)
       if (x.phase !== "complete" && !stepOpen(x)) admissions.refuseDependents(x.task.key);
   }
-  async function runTask(id: string) {
+  function canRunTask(t: RetainedTask) {
+    if (t.phase !== "ready" || waitingForRemoval(t.task) || actionFor(t.task.id))
+      return false;
+    const claims = admissions.getSnapshot();
+    const claim = claims.get(t.task.key);
+    return claim?.status === "reserved" && claim.continuation?.activated === true &&
+      claims.get(claim.continuation.parentKey)?.operationId === t.targetOperationId;
+  }
+  async function runTask(id: string, confirmed?: RetainedTask) {
     const t = state.retained.find((x) => x.task.id === id);
-    if (!t || !active() || cooling() || !["ready", "failed"].includes(t.phase))
-      return false;
-    if (waitingForRemoval(t.task)) {
-      update({
-        error: "Finish the earlier removal on this source before appending.",
-      });
-      return false;
-    }
-    const old = actionFor(id);
-    if (old) {
-      if (old.phase === "unknown") return false;
-      if (old.phase === "accepted") {
-        operations.observe(old.operationId!);
-        return false;
-      }
-      if (old.phase === "failed" || old.phase === "refused") {
-        update({
-          error:
-            "This exact operation already finished. Inspect it or prepare a fresh explicit source review before another mutation.",
-        });
-        return false;
-      }
-    }
+    if (!t || !active() || cooling() || !canRunTask(t)) return false;
+    // An unsent step stays reserved until the worker checks the original order.
+    // Only explicit confirmation of this exact step can request that check after a change.
+    if ((t.superseded || confirmed) && t !== confirmed) return false;
     retain(taskAction(t.task));
     patchTask(id, { phase: "submitting" });
     const accepted = await submit(id);
@@ -1587,7 +1580,7 @@ export function createSourcesController(
       action = actionFor(id),
       admission = action ? admissions.getSnapshot().get(action.key) : null;
     return (
-      !!retained &&
+      !!retained && ["failed", "refused"].includes(retainedOutcome(retained)) &&
       (retained.result?.retryable === true ||
         (admission?.status === "refused" &&
           admission.operationId === null &&
@@ -1731,6 +1724,7 @@ export function createSourcesController(
           id: x.task.id,
           targetOperationId: x.targetOperationId,
           waitingForRemoval: waitingForRemoval(x.task),
+          summary: stepSummary(x, waitingForRemoval(x.task), canRunTask(x)),
           open: stepOpen(x),
           kind: x.task.kind,
           label: x.task.label,
@@ -2451,6 +2445,7 @@ export function createSourcesController(
     createAsset,
     waitingForRemoval,
     runTask,
+    canRunTask,
     reviewRetry,
     canReviewRetry,
     inspect,

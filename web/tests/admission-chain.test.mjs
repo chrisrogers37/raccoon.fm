@@ -194,7 +194,7 @@ test("only matching original proved saved target activates children; actor, bloc
   assert.equal(h.r.getSnapshot().get("source-key").status, "reserved");
   assert.equal(h.calls.length, 1);
 });
-test("activated source dispatch preserves frozen body/key and unknown replay without admitting unrelated same-family changes", async () => {
+test("an unknown linked write keeps its frozen request and refuses replay or replacement", async () => {
   let n = 0;
   const h = harness((path) =>
     path.endsWith("/commit")
@@ -223,11 +223,12 @@ test("activated source dispatch preserves frozen body/key and unknown replay wit
   );
   await assert.rejects(h.r.submitContinuation("source-key", "alice"));
   await assert.rejects(h.r.submit({ ...parent(), key: "intruder" }, "alice"));
-  await h.r.retry("source-key", "alice");
-  assert.equal(h.calls.length, 3);
-  assert.equal(h.calls[1].init.body, h.calls[2].init.body);
+  await assert.rejects(h.r.retry("source-key", "alice"), /original Workshop save/);
+  await assert.rejects(h.r.submitContinuation("source-key", "alice"));
+  assert.equal(h.calls.length, 2);
+  assert.equal(h.r.getSnapshot().get("source-key").status, "unknown");
   assert.deepEqual(JSON.parse(h.calls[1].init.body).track_uris, [uri(1)]);
-  assert.equal(h.calls[2].init.headers.get("Idempotency-Key"), "source-key");
+  assert.equal(h.calls[1].init.headers.get("Idempotency-Key"), "source-key");
 });
 const retrySourceContext = () => ({
   target: { id: "target", name: "Evening Collection" },

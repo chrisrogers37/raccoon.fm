@@ -119,6 +119,8 @@ async function backend(
         );
       }
     }
+    if (path.endsWith("/request-status") && mode === "target-503")
+      return send({ success: true, status: "accepted", operation_id: 801 });
     if (path === "/api/session") return send(session);
     if (path === "/api/workshop/target") return send(workshopContext());
     if (path.endsWith("/source-context"))
@@ -235,7 +237,7 @@ test("common keyboard Save names source work and continues only its original aut
   await expect(page.getByText("Source work verified.")).toHaveCount(0);
   await expect.poll(() => calls.length).toBe(2);
   await expect(
-    page.getByText("Target order verified.", { exact: true }),
+    page.getByText("Saved to Spotify", { exact: true }),
   ).toBeVisible();
   expect(calls.map((x) => x.path)).toEqual([
     "/api/workshop/target/commit",
@@ -248,29 +250,16 @@ test("common keyboard Save names source work and continues only its original aut
     track_ids: [11],
   });
 });
-test("target503 retains all reviewed source claims and exact original target retry is the only continuation trigger", async ({
-  page,
-}) => {
+test("a lost save reply can reattach the original target without dispatching its linked step", async ({ page }) => {
   const calls = await backend(page, "target-503");
   await start(page);
-  await page
-    .getByRole("button", { name: "Save to Spotify", exact: true })
-    .click();
-  await expect(
-    page.getByRole("button", { name: "Retry this exact request", exact: true }),
-  ).toBeVisible();
+  await page.getByRole("button", { name: "Save to Spotify", exact: true }).click();
+  await page.getByRole("button", { name: "Check save status", exact: true }).click();
+  await expect(page.getByText("Saved to Spotify", { exact: true })).toBeVisible();
+  await expect(page.getByText("Finish pending tracks · Holding room · ready")).toBeVisible();
   expect(calls).toHaveLength(1);
-  await page
-    .getByRole("button", { name: "Retry this exact request", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Retry exact request", exact: true })
-    .click();
-  await expect.poll(() => calls.length).toBe(3);
-  expect(calls[0]).toEqual(calls[1]);
-  expect(calls[2]!.key).toBe("source-fixture-key-0");
 });
-test("unknown saved source work survives local discard/navigation and blocks Library until explicit exact source retry", async ({
+test("unknown saved source work survives local discard/navigation and blocks Library without allowing a replay", async ({
   page,
 }) => {
   const calls = await backend(page, "source-503");
@@ -297,16 +286,7 @@ test("unknown saved source work survives local discard/navigation and blocks Lib
   await expect(
     page.getByRole("heading", { name: "Evening Collection", exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Playlist tools", exact: true }).click();
-  await page
-    .getByRole("button", { name: "Source fixture", exact: true })
-    .click();
-  await page
-    .getByRole("button", {
-      name: "Retry exact source fixture request",
-      exact: true,
-    })
-    .click();
-  await expect.poll(() => calls.length).toBe(3);
-  expect(calls[1]).toEqual(calls[2]);
+  await page.getByRole("button", { name: "Review save results" }).click();
+  await expect(page.getByText("Finish pending tracks · Holding room · unknown")).toBeVisible();
+  expect(calls).toHaveLength(2);
 });

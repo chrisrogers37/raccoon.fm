@@ -24,7 +24,7 @@ type CompletedEdit = Pick<WorkshopState, "baseline" | "working" | "baselineSnaps
 };
 const checking: View = { mode: "checking" };
 
-async function digest(value: unknown) {
+export async function checkpointDigest(value: unknown) {
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(value)));
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -393,7 +393,7 @@ export function createCheckpointSession(
         if (!valid() || active !== store) return false;
         if (latest.kind === "submission") {
           const { orderDigest } = latest.submission;
-          if (orderDigest === undefined || orderDigest === await digest(desired) || !await verifySave("independent-order"))
+          if (orderDigest === undefined || orderDigest === await checkpointDigest(desired) || !await verifySave("independent-order"))
             return false;
           const confirmed = await read(active);
           return valid() && active === store && confirmed.kind === "submission" &&
@@ -406,7 +406,7 @@ export function createCheckpointSession(
         warn("Browser storage could not verify the kept draft. Restore storage access and check it again.");
         return false;
       }
-      const [requestDigest, orderDigest] = await Promise.all([digest(body), digest(desired)]);
+      const [requestDigest, orderDigest] = await Promise.all([checkpointDigest(body), checkpointDigest(desired)]);
       if (!valid() || active !== store) return false;
       const request = { key, digest: requestDigest, orderDigest };
       const previous = view;

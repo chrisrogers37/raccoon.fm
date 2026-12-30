@@ -369,8 +369,8 @@ test("a refused Workshop handoff hides a retained receipt and allows leaving unt
   await button(page, "Move up").click();
   await button(page, "Review changes").click();
   await button(page, "Save to Spotify").click();
-  const retry = button(page, "Retry this exact request");
-  await expect(retry).toBeVisible();
+  const checkSave = button(page, "Check save status");
+  await expect(checkSave).toBeVisible();
   await page.goBack({ waitUntil: "commit" });
   await page.getByRole("dialog").getByRole("button", { name: "Leave page" }).click();
   await expect(handoff).toBeVisible();
@@ -379,7 +379,7 @@ test("a refused Workshop handoff hides a retained receipt and allows leaving unt
   await page.route(contextPath, route => fulfill(route, error(403, "Access withdrawn.")));
   await activate(handoff);
   await expect(page.getByText("Access withdrawn.", { exact: true })).toBeVisible();
-  await expect(retry).toHaveCount(0);
+  await expect(checkSave).toHaveCount(0);
   await expect(button(page, "Review save results")).toHaveCount(0);
   await activate(page.getByRole("link", { name: "Back to New finds" }));
   await expect(handoff).toBeVisible();
@@ -391,7 +391,7 @@ test("a refused Workshop handoff hides a retained receipt and allows leaving unt
   await page.keyboard.press("Escape");
   await expect(draft.getByRole("listitem").first()).toContainText("Night Drive");
   await button(page, "Review save results").click();
-  await expect(retry).toBeVisible();
+  await expect(checkSave).toBeVisible();
   expect(backend.unexpected).toEqual([]);
 });
 

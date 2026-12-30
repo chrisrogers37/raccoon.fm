@@ -140,6 +140,7 @@ export interface SourceRetainedWork {
   /** Original Workshop save, absent for standalone actions. */
   readonly targetOperationId?: number;
   readonly waitingForRemoval?: boolean;
+  readonly summary?: string;
   /** False once the step is over: it stays listed, but no later save has to wait for it. */
   readonly open?: boolean;
   /** Presentation only: this never selects an endpoint or permission. */

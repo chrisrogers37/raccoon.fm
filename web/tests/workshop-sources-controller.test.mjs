@@ -488,6 +488,13 @@ function operationStore() {
   };
 }
 const tick = () => new Promise((r) => setTimeout(r, 0));
+// Exercise the same parent reservation and activation as the Workshop Save button.
+function verifiedSave(init, id) {
+  return json({ success: true, operation_id: id, operation: operation(id, "succeeded", {
+    success: true, target_status: "saved", saved_track_uris: JSON.parse(init.body).track_uris,
+    confirmed_batches: 1, total_batches: 1,
+  }) }, 202, { Location: "/api/operations/" + id });
+}
 test("an authorized source chain dispatches once, and unrelated operation observations do not revise the source review", async () => {
   const store = operationStore();
   const op = {
@@ -502,7 +509,9 @@ test("an authorized source chain dispatches once, and unrelated operation observ
     recovery: { available: false, action: null, reason: null },
   };
   const h = await harness(
-    (path) =>
+    (path, init) =>
+      path.endsWith("/commit") ? verifiedSave(init, 2001) :
+      path.includes("/source-context") ? json({ success: true, target: context().playlist, raid: null, archive: null }) :
       path.endsWith("/finalize")
         ? json({ success: true, operation_id: 501, operation: op }, 202, {
             Location: "/api/operations/501",
@@ -514,21 +523,8 @@ test("an authorized source chain dispatches once, and unrelated operation observ
   await h.t.stagePending([7]);
   const staging = h.t.snapshot(),
     desired = h.c.getSnapshot().working.map((x) => x.uri);
-  const sourceReview = await h.t.prepareReview({
-    staging,
-    desired,
-    sourceContext: {
-      target: { id: "target", name: "Target" },
-      raid: null,
-      archive: null,
-    },
-  });
-  h.t.targetConfirmed({
-    operationId: 2001,
-    sourceReview,
-    staging,
-    savedTrackUris: desired,
-  });
+  const { id, sourceReview } = await h.c.prepareReview();
+  await h.c.submitReviewed(id);
   await tick();
   store.accept({
     ...op,
@@ -1062,7 +1058,12 @@ test("confirmed archive cleanup invalidates its cache and a later fresh occurren
     recovery: { available: false, action: null, reason: null },
   };
   const h = await harness(
-    (path) =>
+    (path, init) =>
+      path.endsWith("/commit") ? verifiedSave(init, 123) :
+      path.includes("/source-context") ? json({
+        success: true, target: context().playlist, raid: null,
+        archive: { id: "archive", name: "Archive", snapshot_id: "archive-1", baseline_track_uris: [uri(6)] },
+      }) :
       path.endsWith("/archive-tracks")
         ? json({ success: true, tracks: archive, total: archive.length })
         : path.endsWith("/finalize-restore")
@@ -1075,28 +1076,7 @@ test("confirmed archive cleanup invalidates its cache and a later fresh occurren
   await h.t.initialize();
   await h.t.loadArchive();
   await h.t.stageArchive(true);
-  const staging = h.t.snapshot(),
-    desired = h.c.getSnapshot().working.map((x) => x.uri),
-    sourceReview = await h.t.prepareReview({
-      staging,
-      desired,
-      sourceContext: {
-        target: { id: "target", name: "Target" },
-        raid: null,
-        archive: {
-          id: "archive",
-          name: "Archive",
-          snapshot_id: "archive-1",
-          baseline_track_uris: [uri(6)],
-        },
-      },
-    });
-  h.t.targetConfirmed({
-    operationId: 123,
-    sourceReview,
-    staging,
-    savedTrackUris: desired,
-  });
+  await h.c.submitReviewed((await h.c.prepareReview()).id);
   await tick();
   archive = [];
   store.accept({
@@ -1294,7 +1274,7 @@ for (const [state, result] of [
     assert.equal(h.c.getSnapshot().retainedSourceWork[0].status, "failed");
     assert.equal(h.c.getSnapshot().retainedSourceWork[0].operationId, h.op.id);
     assert.equal(h.c.permission("review").allowed, false);
-    await assert.rejects(h.c.prepareReview(), /retained source work/);
+    await assert.rejects(h.c.prepareReview(), /Check the earlier linked update before saving/);
     assert.deepEqual(h.c.getSnapshot().working.map((row) => row.uri), h.draft);
     assert.equal(h.calls.filter((call) => call.path.endsWith("/raid-now")).length, 1);
     assert.equal(h.calls.filter((call) => call.path.includes("/source-context?")).length, 0);

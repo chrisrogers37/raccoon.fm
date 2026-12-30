@@ -670,7 +670,7 @@ test("Reload and Newest First keep the pinned dated copy through save in the sam
   await page.getByRole("button", { name: "Review changes", exact: true }).click();
   await panel(page).getByRole("button", { name: "Save to Spotify", exact: true }).click();
   await expect(panel(page).getByRole("region", { name: "Retained operation" }))
-    .toContainText("Playlist saved to Spotify.");
+    .toContainText("Saved to Spotify");
   const commit = JSON.parse(calls.find((call) => call.path.endsWith("/commit"))!.body!);
   expect(commit.sources).toEqual([2, 1, 0]);
   expect(commit.baseline_added_at).toEqual(reloaded.map((t) => t.added_at));

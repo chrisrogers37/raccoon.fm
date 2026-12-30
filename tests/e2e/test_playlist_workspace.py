@@ -75,7 +75,7 @@ def _save_to_spotify(page, playlist_id=MORNING_MIX):
     accepted = response.json()
     assert accepted["operation"]["id"] == accepted["operation_id"]
     expect(
-        page.get_by_role("region", name="Retained operation").get_by_text("Playlist saved to Spotify!", exact=True)
+        page.get_by_role("region", name="Retained operation").get_by_text("Saved to Spotify", exact=True)
     ).to_be_visible(timeout=45000)
     return accepted
 
