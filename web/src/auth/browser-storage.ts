@@ -1,6 +1,7 @@
 /** Actor-bound routine choices retained for a same-tab setup handoff. */
 // Use the same keys as rollback bundles so any version can update or clear this tab's choices.
 export const ROUTINE_CONTINUATION_KEY = "shuffify:react-routine-continuation:v1";
+export const EDIT_PENDING_PREFIX = "shuffify:pending-routine-edit:v1:";
 export const STARTER_DRAFT_KEY = "shuffify:starter-draft:v1";
 export const STARTER_PENDING_KEY = "shuffify:starter-pending:v1";
 export const SAVED_DRAFT_KEY = "workshop.saved-draft.v1";
@@ -10,6 +11,7 @@ export const starterStorageFallback = new Map<string, string | null>();
 
 export function clearRoutineContinuation() {
   starterStorageFallback.clear();
+  clearKeys(EDIT_PENDING_PREFIX);
   try {
     for (const key of [ROUTINE_CONTINUATION_KEY, STARTER_DRAFT_KEY, STARTER_PENDING_KEY]) {
       window.sessionStorage.removeItem(key);

@@ -39,6 +39,7 @@ import { useNavigationBlocker } from "../../navigation/NavigationGuard";
 import { ExecutionDetails } from "../../components/results/ExecutionDetails";
 import { getOperationStore } from "../../operations/store";
 import { activityRunHref, originLabel, playlistHoldHref, starterStatus } from "../activity/model";
+import { savedShuffle } from "./futureRuns";
 import { GraphEditor } from "./GraphEditor";
 import { GraphHistoryPanel } from "./GraphHistoryPanel";
 import { createRoutineClient } from "./client";
@@ -828,6 +829,7 @@ export function RoutinesPage({ authority, owner }: {
               <div className="sh-routine-list">
                 {rows.map((row) => {
                   const starterTiming = row.registration.starter_timing;
+                  const shuffle = savedShuffle(row);
                   const starterProgress = grant ? row.starter_progress : undefined;
                   const zone = starterTiming ? row.timing.effective_timezone ?? undefined : undefined;
                   const bound = Boolean(row.schedule.target_playlist_id),
@@ -895,6 +897,7 @@ export function RoutinesPage({ authority, owner }: {
                         {operationLabel(row.definition.job_type)} · Routine #
                         {row.schedule_id}
                       </p>
+                      {shuffle && <p>{shuffle} Locked songs stay in place.</p>}
                       {row.graph?.role !== "linked" && (
                         <>
                           <p className="sh-text-muted">{timingLine(row.timing, "Timezone unavailable")}</p>
@@ -931,6 +934,9 @@ export function RoutinesPage({ authority, owner }: {
                       ) : bound && row.graph?.role !== "linked" && !row.graph?.reason &&
                         (!starterProgress || row.registration.next_run_at || row.state === "paused") && (
                         <NextRunTime row={row} stale={!!read?.stale} className="sh-caption" />
+                      )}
+                      {shuffle && row.state === "active" && (
+                        <p className="sh-caption">A busy playlist can delay or skip a run.</p>
                       )}
                       {row.state !== "paused" && row.state !== "workspace_paused" && starterTiming?.state === "missed" && (
                         <p className="sh-caption">

@@ -19,6 +19,7 @@ import {
   newRoutineDraft,
 } from "../src/pages/routines/model.ts";
 import { deviceTimeZone, formatNextRun, nextRunDisplay, runTime } from "../src/pages/routines/timingDisplay.ts";
+import { basicShuffle, scheduleLabel, sameRules } from "../src/pages/routines/futureRuns.ts";
 import { createRoutinesFixtures } from "../src/fixtures/routines.ts";
 import { createLibraryFixtures } from "../src/fixtures/library.ts";
 import signedIn from "../fixtures/valid/session-signed-in.json" with { type: "json" };
@@ -230,6 +231,26 @@ test("starter pending and due states keep their own explanations when there is n
   assert.equal(nextRunDisplay(row, fridayNow).expiresAt, Date.parse(fridaySlot));
   row.state = "workspace_paused";
   assert.equal(nextRunLabel(row, fridayNow, losAngeles), "Workspace paused");
+});
+
+test("future rules count unlocked songs, distinguish defaults and never invent a scheduled slot", () => {
+  const rule = routinesSeed.list.routines[0].definition;
+  assert.match(basicShuffle(rule), /first unlocked song in place/);
+  assert.equal(basicShuffle({...rule, job_type: "raid_and_shuffle"}), null);
+  const inherited = {...rule, algorithm_params: {}};
+  const explicit = {...rule, algorithm_params: {keep_first: 0}};
+  assert.match(basicShuffle(inherited), /Default/);
+  assert.doesNotMatch(basicShuffle(explicit), /Default/);
+  assert.equal(sameRules(inherited, explicit), false);
+  assert.equal(sameRules(rule, structuredClone(rule)), true);
+  const weekly = {...rule, schedule_type: "cron", schedule_value: "0 9 * * fri", timezone: "America/New_York"};
+  assert.equal(scheduleLabel(weekly), "Every Friday at 09:00 · America/New_York");
+  assert.equal(scheduleLabel({...weekly, advanced_cron: true}), "Custom schedule · 0 9 * * fri · America/New_York");
+  assert.equal(scheduleLabel({...weekly, timezone: null}), "Every Friday at 09:00 · Scheduler time zone");
+  assert.equal(scheduleLabel({...weekly, timezone: null}, { timing: { legacy: true, effective_timezone: "UTC" } }),
+    "Every Friday at 09:00 · Scheduler time zone (UTC)");
+  assert.equal(sameRules(weekly, {...weekly, timezone: "UTC"}), false);
+  assert.match(scheduleLabel({...weekly, schedule_value: "0 9 * * mon-fri"}), /0 9 \* \* mon-fri/);
 });
 
 test("the routines client prioritizes only a requested exact card and validates its proof", async () => {

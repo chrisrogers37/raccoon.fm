@@ -56,11 +56,12 @@ def _begin(page, operation="shuffle"):
     expect(page.get_by_role("heading", name="Connections", exact=True)).to_be_visible()
 
 
-def _review(page):
+def _review(page, *, edit=False):
     with page.expect_response(APP + REVIEW) as response:
         page.get_by_role("button", name="Review routine", exact=True).click()
     assert response.value.status == 200, response.value.text()
-    expect(page.get_by_role("heading", name="Review and activate", exact=True)).to_be_visible()
+    heading = "Review future runs" if edit else "Review and activate"
+    expect(page.get_by_role("heading", name=heading, exact=True)).to_be_visible()
     return response.value.json()
 
 
@@ -206,7 +207,9 @@ def test_guided_duplicate_choice_edits_exact_paused_routine_without_resuming(
     assert session.writes("POST", ACTIVATE) == []
     page.get_by_role("button", name=re.compile(rf"^Edit routine #{second} ·")).click()
     page.get_by_label("keep first", exact=True).fill("3")
-    _review(page)
+    _review(page, edit=True)
+    expect(page.get_by_text("This routine stays paused.", exact=False)).to_be_visible()
+    assert session.writes("POST", ACTIVATE) == []
     request = json.loads(session.writes("POST", REVIEW)[-1])
     assert request["schedule_id"] == second
     assert "desired_enabled" not in request and "timing" not in request["definition"]

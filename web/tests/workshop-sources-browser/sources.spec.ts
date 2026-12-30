@@ -993,6 +993,7 @@ test.describe("weekly Basic shuffle in Workshop", () => {
     }
     const row = panel(page).locator('[data-routine-id="1"]');
     await expect(row).toContainText("Time passed.");
+    await expect(row).toContainText("Locked songs stay in place.");
     const child = panel(page).locator('[data-routine-id="2"]');
     await expect(child).toContainText("Waits for Routine #3");
     await expect(child).not.toContainText(/Planned:|Next run:/);
