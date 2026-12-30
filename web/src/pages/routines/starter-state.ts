@@ -1,20 +1,14 @@
 import { record } from "../../api/guards";
 import {
+  EDIT_PENDING_PREFIX,
   STARTER_DRAFT_KEY,
   STARTER_PENDING_KEY,
   starterStorageFallback,
 } from "../../auth/browser-storage";
 import { deviceTimeZone } from "./timingDisplay";
 
-export const weekdays = [
-  ["sun", "Sunday"],
-  ["mon", "Monday"],
-  ["tue", "Tuesday"],
-  ["wed", "Wednesday"],
-  ["thu", "Thursday"],
-  ["fri", "Friday"],
-  ["sat", "Saturday"],
-] as const;
+import { weekdays } from "./futureRuns";
+export { weekdays };
 const validZones = new Set<string>();
 type Weekday = (typeof weekdays)[number][0];
 export type StarterSchedule = {
@@ -98,7 +92,7 @@ function read(key: string): unknown {
   }
 }
 
-function write(key: string, value: StarterDraft | PendingStarter | null) {
+function write(key: string, value: StarterDraft | PendingStarter | string | null) {
   const raw = value === null ? null : JSON.stringify(value);
   try {
     if (raw === null) window.sessionStorage.removeItem(key);
@@ -110,6 +104,14 @@ function write(key: string, value: StarterDraft | PendingStarter | null) {
     return false;
   }
 }
+
+// A lost edit response must survive reload without retaining the signed request.
+export function pendingEdit(scope: string) {
+  const key = read(EDIT_PENDING_PREFIX + scope);
+  return typeof key === "string" && /^[A-Za-z0-9_-]{1,128}$/u.test(key) ? key : null;
+}
+export const rememberEdit = (scope: string, key: string | null) =>
+  write(EDIT_PENDING_PREFIX + scope, key);
 
 export const writeStarterDraft = (draft: StarterDraft | null) =>
   write(STARTER_DRAFT_KEY, draft);

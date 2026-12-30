@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
-import type { IntervalTiming, JobType, RoutineRow } from "../../api/contracts";
+import type { JobType, RoutineDefinition, RoutineRow } from "../../api/contracts";
 import { useServices, useSession } from "../../auth/SessionProvider";
-import { isOutcomeUnknown } from "../../api/errors";
+import { ConflictError, isOutcomeUnknown, ProtocolError } from "../../api/errors";
 import { useAnnouncer } from "../../a11y/Announcer";
 import { ROUTINE_CONTINUATION_KEY as CONTINUATION_KEY } from "../../auth/browser-storage";
 import {
@@ -15,11 +15,11 @@ import {
 import { State } from "../../components/ui/States";
 import { useNavigationBlocker } from "../../navigation/NavigationGuard";
 import { CheckRuns } from "./CheckRuns";
-import { countInputs } from "./model";
 import { createRoutineClient } from "./client";
 import {
   activationBody,
   changeTimingKind,
+  countInputs,
   draftFromRow,
   graphEditMessage,
   labels,
@@ -38,17 +38,42 @@ import type {
   RoutineDraft,
   RoutineReview,
 } from "./model";
+import { basicShuffle, intervals, sameRules, scheduleLabel, weekdays } from "./futureRuns";
+import { NextRunTime, scheduledShufflesPaused } from "./timingDisplay";
+import { readStarterReceipt } from "./starter-client";
+import { pendingEdit, rememberEdit } from "./starter-state";
 import "./routines.css";
 export { CONTINUATION_KEY };
-// Every interval the routine contract allows, in menu order, with its label.
-const intervals: Record<IntervalTiming["interval"], string> = {
-  every_6h: "Every 6 hours",
-  every_12h: "Every 12 hours",
-  daily: "Every day",
-  every_3d: "Every 3 days",
-  weekly: "Every week",
-};
+
+function routineChanged(problem: unknown) {
+  return problem instanceof ConflictError && problem.error.error_code === "routine_changed";
+}
+
+function RunRules({ saved, proposed }: { saved: RoutineRow; proposed?: RoutineDefinition }) {
+  const definition = proposed ?? saved.definition;
+  const shuffle = basicShuffle(definition);
+  return (
+    <div className="sh-routine-rule">
+      <h3>{proposed ? "After saving" : "Currently saved"}</h3>
+      <p>{scheduleLabel(definition, saved)}</p>
+      {shuffle ? <p>{shuffle}</p> : (
+        <>
+          <p>{operationLabel(definition.job_type)}{definition.algorithm_name && " · " + definition.algorithm_name}</p>
+          {Object.entries(definition.algorithm_params).map(([name, value]) => (
+            <p key={name}>{name.replaceAll("_", " ")} · {String(value)}</p>
+          ))}
+        </>
+      )}
+    </div>
+  );
+}
+
 export function RoutineSetupPage() {
+  const location = useLocation();
+  return <RoutineEditor key={location.pathname + location.search} />;
+}
+
+function RoutineEditor() {
   const { playlistId = "" } = useParams(),
     location = useLocation(),
     navigate = useNavigate(),
@@ -56,11 +81,15 @@ export function RoutineSetupPage() {
     session = useSession(),
     announce = useAnnouncer(),
     client = useMemo(() => createRoutineClient(api), [api]);
-  const actor =
-    session.status === "ready" && session.session.signed_in
-      ? session.session.user.id
-      : "";
-  const loadedActor = useRef(actor);
+  const owner = session.status === "ready" && session.session.signed_in ? session.session : null;
+  const actor = owner?.user.id ?? "";
+  const identity = JSON.stringify([actor, owner?.workspace.id, owner?.setup.spotify_grant_scope]);
+  const loadedIdentity = useRef(identity);
+  const editScope = (id: number) => JSON.stringify([actor, owner?.workspace.id, playlistId, id]);
+  const [receipt, setReceipt] = useState<"accepted_current" | "accepted_deleted" | null>(null);
+  const [unresolvedKey, setUnresolvedKey] = useState<string | null>(null);
+  const [temporary, setTemporary] = useState(false);
+  const reviewHeading = useRef<HTMLHeadingElement>(null);
   const navigation = useMemo(() => {
     try {
       return parseNavigation(location.search);
@@ -82,7 +111,7 @@ export function RoutineSetupPage() {
     [accepted, setAccepted] = useState<ActivationReply | null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
-    [unknown, setUnknown] = useState(false),
+    [unknown, setUnknown] = useState(() => !!navigation?.scheduleId && !!pendingEdit(editScope(navigation.scheduleId))),
     [stale, setStale] = useState(false),
     [handoff, setHandoff] = useState("");
   const request = useRef<ReturnType<typeof activationBody> | null>(null),
@@ -93,31 +122,37 @@ export function RoutineSetupPage() {
   useNavigationBlocker(
     `routine-${playlistId}`,
     dirty,
-    "Your unsaved routine changes will be lost.",
+    unknown && selected
+      ? "This save is still unconfirmed. Leaving won’t cancel it."
+      : "Your unsaved routine changes will be lost.",
   );
   const query = navigation
     ? `?origin=${navigation.origin}${navigation.scheduleId ? `&schedule_id=${navigation.scheduleId}` : ""}`
     : "";
   const choose = (row: RoutineRow) => {
+    const pending = pendingEdit(editScope(row.schedule_id));
+    setUnknown(!!pending);
+    setUnresolvedKey(null);
+    setError("");
     setSelected(row.schedule_id);
     setRevision(row.schedule_revision);
     setDraft(draftFromRow(row));
     setCreateAnother(false);
     setTimingDirty(false);
     setReview(null);
+    setReviewRequest(null);
     setStale(false);
     setDirty(false);
     request.current = null;
     requestKey.current = crypto.randomUUID();
   };
   useEffect(() => {
-    if (!navigation || !playlistId) return;
+    if (!navigation || !playlistId || identity !== loadedIdentity.current) return;
     let active = true;
-    read.current ??= client.guided(playlistId, query);
-    void read.current.then(
+    const initial = read.current ??= client.guided(playlistId, query);
+    void initial.then(
       (value) => {
-        if (!active) return;
-        setContext(value);
+        if (!active || read.current !== initial) return;
         let continuation = null;
         try {
           continuation = readContinuation(
@@ -128,18 +163,21 @@ export function RoutineSetupPage() {
         } catch {
           /* Storage is optional. */
         }
-        const wanted = continuation?.scheduleId ?? navigation.scheduleId,
-          row = wanted
-            ? value.routines.find((item) => item.schedule_id === wanted)
-            : undefined;
-        if (wanted && !row) {
+        // An old playlist-setup return must never replace an explicitly requested sibling.
+        const wanted = navigation.scheduleId;
+        const row = value.routines.find((item) => item.schedule_id === wanted);
+        if (wanted && (!row || row.definition.target_playlist_id !== playlistId)) {
           setError("This exact routine is unavailable.");
           return;
         }
-        if (continuation) {
+        setContext(value);
+        if (row && pendingEdit(editScope(row.schedule_id))) {
+          choose(row);
+        } else if (continuation && continuation.scheduleId === wanted) {
           setSelected(continuation.scheduleId);
           setRevision(continuation.revision);
           setDraft(continuation.draft);
+          setTimingDirty(continuation.timingDirty === true);
           setDirty(true);
           setStale(!!row && row.schedule_revision !== continuation.revision);
           setCreateAnother(continuation.scheduleId === null);
@@ -154,13 +192,13 @@ export function RoutineSetupPage() {
         } else if (row) choose(row);
       },
       (problem) => {
-        if (active) setError(problem.message);
+        if (active && read.current === initial) setError(problem.message);
       },
     );
     return () => {
       active = false;
     };
-  }, [client, playlistId, query, actor, navigation]);
+  }, [client, playlistId, query, actor, identity, navigation]);
   useEffect(() => {
     document.title = selected
       ? `Edit routine #${selected} · raccoon.fm`
@@ -171,6 +209,12 @@ export function RoutineSetupPage() {
     if (!handoff) return;
     void navigate(handoff, { state: location.state });
   }, [handoff, location.state, navigate]);
+  useEffect(() => {
+    if (review && selected) {
+      reviewHeading.current?.focus({ preventScroll: true });
+      reviewHeading.current?.scrollIntoView({ block: "start" });
+    }
+  }, [review, selected]);
   function edit(next: Partial<RoutineDraft>) {
     setDraft((old) => ({ ...old, ...next }));
     setDirty(true);
@@ -184,7 +228,9 @@ export function RoutineSetupPage() {
     edit({ algorithm_params: { ...draft.algorithm_params, [name]: value } });
   }
   async function doReview() {
-    if (inflight.current || !context || stale || unknown) return;
+    if (inflight.current || !context || stale || unknown || (selected && !saved)) return;
+    request.current = null;
+    setReview(null);
     inflight.current = true;
     setBusy(true);
     setError("");
@@ -222,26 +268,32 @@ export function RoutineSetupPage() {
     try {
       const answer = await client.review(playlistId, body);
       const fresh = await client.guided(playlistId, query);
+      if (answer.definition.target_playlist_id !== playlistId ||
+          answer.resource_scope?.target_id !== playlistId ||
+          answer.definition.job_type !== draft.job_type)
+        throw Error("This review belongs to a different playlist. Reload the routine.");
+      if (selected && fresh.routines.some(row => row.schedule_id === selected && row.definition.target_playlist_id !== playlistId)) {
+        setStale(true);
+        throw Error("This routine now belongs to another playlist. Reload Routines.");
+      }
       setContext(fresh);
       if (answer.dependency_revision !== fresh.dependency_revision)
         throw Error(
           "Playlist settings changed after review. Check connections and review again.",
         );
-      if (
-        selected &&
-        fresh.routines.find((row) => row.schedule_id === selected)
-          ?.schedule_revision !== revision
-      ) {
+      const current = fresh.routines.find((row) => row.schedule_id === selected);
+      if (selected && (!current || current.graph || current.schedule_revision !== revision)) {
         setStale(true);
         throw Error(
           "This exact routine changed. Use its current definition before reviewing.",
         );
       }
+      request.current = activationBody(body, answer);
       setReview(answer);
       setReviewRequest(structuredClone(body));
-      request.current = activationBody(body, answer);
       announce("Routine reviewed. Nothing is saved yet.", crypto.randomUUID());
     } catch (problem) {
+      if (selected && routineChanged(problem)) setStale(true);
       setError(
         problem instanceof Error
           ? problem.message
@@ -253,35 +305,108 @@ export function RoutineSetupPage() {
       setBusy(false);
     }
   }
+  async function startOver(id: number, unresolved: string | null = null) {
+    if (inflight.current || identity !== loadedIdentity.current) return;
+    inflight.current = true;
+    setBusy(true);
+    const scope = editScope(id);
+    try {
+      // Read the exact routine again. Never resubmit the earlier signed edit.
+      const fresh = await client.guided(playlistId, query);
+      const row = fresh.routines.find(item => item.schedule_id === id);
+      if (!row || row.definition.target_playlist_id !== playlistId || pendingEdit(scope) !== unresolved)
+        throw Error();
+      read.current = null;
+      if (unresolved) rememberEdit(scope, null);
+      setContext(fresh);
+      choose(row);
+      heading.current?.focus();
+    } catch {
+      setError("Couldn’t load this routine’s current settings. Check again before editing.");
+    } finally {
+      inflight.current = false;
+      setBusy(false);
+    }
+  }
+  async function checkEdit(id: number) {
+    if (inflight.current || identity !== loadedIdentity.current) return;
+    inflight.current = true;
+    setBusy(true);
+    setError("");
+    const scope = editScope(id);
+    setUnresolvedKey(null);
+    try {
+      const key = pendingEdit(scope);
+      if (!key) throw Error();
+      const found = await readStarterReceipt(api, playlistId, key);
+      if (pendingEdit(scope) !== key) throw Error();
+      if (found.status === "unresolved") {
+        setUnresolvedKey(key);
+        setError("This save is still unconfirmed. Wait and check again.");
+        return;
+      }
+      if (found.status === "rejected") {
+        rememberEdit(scope, null);
+        setUnknown(false);
+        setReview(null);
+        setReviewRequest(null);
+        setError("This edit was declined. Review your changes again before saving.");
+        requestKey.current = crypto.randomUUID();
+        return;
+      }
+      if (found.schedule_id !== id) throw Error();
+      rememberEdit(scope, null);
+      setDirty(false);
+      setReceipt(found.status);
+    } catch {
+      setError("This save is still unconfirmed. Wait and check again.");
+    } finally {
+      inflight.current = false;
+      setBusy(false);
+    }
+  }
   async function activate() {
     if (
       inflight.current ||
       !request.current ||
       session.status !== "ready" ||
       !session.session.signed_in ||
-      session.session.user.id !== loadedActor.current
+      identity !== loadedIdentity.current || (selected && (unknown || !saved || unchanged))
     )
       return;
+    const scope = selected ? editScope(selected) : null;
+    const key = request.current.request_key;
+    if (scope && pendingEdit(scope)) {
+      setUnknown(true);
+      return;
+    }
+    if (scope) setTemporary(!rememberEdit(scope, key));
     inflight.current = true;
     setBusy(true);
     setError("");
     try {
       const result = await client.activate(playlistId, request.current);
+      if (selected && result.state !== "deleted" && result.schedule?.target_playlist_id !== playlistId)
+        throw new ProtocolError("The save did not identify this playlist.");
+      if (scope && pendingEdit(scope) === key) rememberEdit(scope, null);
       setAccepted(result);
       setDirty(false);
       setUnknown(false);
       announce(`Routine #${result.schedule_id} saved.`, crypto.randomUUID());
     } catch (problem) {
+      if (selected && routineChanged(problem)) setStale(true);
       const unresolved = isOutcomeUnknown(problem);
       setUnknown(unresolved);
+      if (scope) request.current = null;
       if (!unresolved) {
+        if (scope && pendingEdit(scope) === key) rememberEdit(scope, null);
         setReview(null);
         setReviewRequest(null);
         request.current = null;
         requestKey.current = crypto.randomUUID();
       }
       setError(
-        problem instanceof Error
+        selected && unresolved ? "" : problem instanceof Error
           ? problem.message
           : "Activation could not be confirmed.",
       );
@@ -296,14 +421,7 @@ export function RoutineSetupPage() {
       sessionStorage.setItem(
         CONTINUATION_KEY,
         JSON.stringify(
-          makeContinuation(
-            actor,
-            playlistId,
-            selected,
-            revision,
-            navigation.origin,
-            draft,
-          ),
+          { ...makeContinuation(actor, playlistId, selected, revision, navigation.origin, draft), timingDirty },
         ),
       );
     } catch {
@@ -318,7 +436,7 @@ export function RoutineSetupPage() {
   useEffect(() => {
     if (error) announce(error, crypto.randomUUID());
   }, [error, announce]);
-  if (actor !== loadedActor.current)
+  if (identity !== loadedIdentity.current)
     return (
       <State kind="error" title="Your account changed">
         <a href={location.pathname + location.search}>
@@ -343,8 +461,10 @@ export function RoutineSetupPage() {
     capability = context?.capabilities[draft.job_type],
     saved = context?.routines.find((row) => row.schedule_id === selected),
     graphEditBlocked = !!saved?.graph,
+    unchanged = !!saved && !!review && sameRules(saved.definition, review.definition),
     canReview =
       !!context &&
+      (!selected || !!saved) &&
       !busy &&
       !unknown &&
       !stale &&
@@ -356,16 +476,20 @@ export function RoutineSetupPage() {
       context && typeof detail === "string" && detail
         ? `${context.target.name} · ${detail}`
         : context?.target.name;
+  const back = navigation.origin === "routines"
+    ? (selected ? "/routines#routine-" + selected : "/routines")
+    : "/workshop/" + encodeURIComponent(playlistId);
+  const cancelEdit = selected && !busy && !unknown && (
+    <Link className="sh-button-secondary" to={back}>Cancel edit</Link>
+  );
+  const starterPaused = saved?.registration.starter_timing && saved.schedule.is_enabled &&
+    owner?.setup.routine_starter_enabled === false;
   return (
     <div className="sh-container sh-routine-task">
       <header className="sh-routine-task-header">
         <Link
           className="sh-button-secondary"
-          to={
-            navigation.origin === "routines"
-              ? "/routines"
-              : `/workshop/${encodeURIComponent(playlistId)}`
-          }
+          to={back}
         >
           Back to {navigation.origin === "routines" ? "routines" : "playlist"}
         </Link>
@@ -378,18 +502,46 @@ export function RoutineSetupPage() {
       {error && (
         <State
           kind="error"
-          title={unknown ? "Activation is not confirmed" : "Check this routine"}
+          title={unknown ? (selected ? "Save not confirmed" : "Activation is not confirmed") : "Check this routine"}
         >
           {error}
         </State>
       )}
-      {accepted ? (
+      {receipt ? (
+        <section className="sh-routine-step sh-surface">
+          <h2>Routine #{selected} edit confirmed</h2>
+          <p>{receipt === "accepted_deleted"
+            ? "The edit was saved before this routine was deleted."
+            : "The edit was saved. Open the routine to see its current settings and next run."}</p>
+          <Link className="sh-button" to={receipt === "accepted_deleted" ? "/routines" : "/routines#routine-" + selected}>
+            View routines
+          </Link>
+        </section>
+      ) : selected && unknown ? (
+        <section className="sh-routine-step sh-surface">
+          <h2>Did the edit save?</h2>
+          <p>We couldn’t confirm the change to routine #{selected}. Check the original save before editing again.</p>
+          <p>Checking only looks up the result. It won’t submit another edit or start a run.</p>
+          {temporary && <p>Keep this page open. This browser couldn’t store the check for a reload.</p>}
+          <Button busy={busy} onClick={() => void checkEdit(selected)}>Check save status</Button>
+          {unresolvedKey && (
+            <>
+              <p>Starting over discards this draft and its status check. The earlier save could still finish.</p>
+              <Button variant="secondary" busy={busy} onClick={() => void startOver(selected, unresolvedKey)}>
+                Start over from saved settings
+              </Button>
+            </>
+          )}
+        </section>
+      ) : accepted ? (
         <section className="sh-routine-step sh-surface">
           <h2>Routine #{accepted.schedule_id} saved</h2>
           <p>{stateLabels[accepted.state]}</p>
           <p>
             {accepted.state === "deleted"
               ? "This accepted routine was subsequently deleted. It will not be recreated."
+              : accepted.state === "paused"
+                ? "This routine will stay paused until you resume it."
               : accepted.registration?.status === "registered"
                 ? "Scheduling is registered."
                 : "The definition is saved. Check its scheduling status in Routines."}
@@ -402,6 +554,8 @@ export function RoutineSetupPage() {
             View exact routine
           </Link>
         </section>
+      ) : context && selected && !saved ? (
+        <Link to={back}>Return without changes</Link>
       ) : graphEditBlocked ? (
         <section className="sh-routine-step sh-surface">
           <h2>Routine definition is locked</h2>
@@ -412,12 +566,15 @@ export function RoutineSetupPage() {
           <div className="sh-routine-layout">
             <div className="sh-routine-main">
               <fieldset
-                disabled={busy || unknown}
+                disabled={busy || unknown || stale}
                 className="sh-routine-step sh-surface"
               >
                 <legend className="sh-routine-title">
-                  Choose what happens
+                  {saved ? "Change future runs" : "Choose what happens"}
                 </legend>
+                {saved && (
+                  <p>Saving changes future runs. To pause the schedule or run it once now, go back to Routines.</p>
+                )}
                 <Field id="routine-operation" label="Operation">
                   {(props) => (
                     <Select
@@ -484,6 +641,7 @@ export function RoutineSetupPage() {
                 )}
                 <section className="sh-routine-group">
                   <h2>Connections</h2>
+                  {saved && draft.job_type === "shuffle" && <p>Only this playlist will be shuffled. Linked playlists stay as they are.</p>}
                   <p>
                     {context.prerequisites.sources.length} saved source
                     {context.prerequisites.sources.length === 1 ? "" : "s"}
@@ -547,7 +705,9 @@ export function RoutineSetupPage() {
                             key={name}
                             id={`routine-param-${name}`}
                             label={name.replaceAll("_", " ")}
-                            help={parameter.description}
+                            help={draft.job_type === "shuffle" && draft.algorithm_name === "BasicShuffle" && name === "keep_first"
+                              ? "How many unlocked songs to leave in place at the start. Locked songs don’t count."
+                              : parameter.description}
                           >
                             {(props) =>
                               parameter.type === "string" ? (
@@ -673,8 +833,7 @@ export function RoutineSetupPage() {
                   <h2>Timing</h2>
                   {selected && !timingDirty && (
                     <p>
-                      The saved timing is preserved until you change it:{" "}
-                      {saved?.timing.text}
+                      {saved && scheduleLabel(saved.definition, saved)}
                     </p>
                   )}
                   <Field id="routine-timing-kind" label="Timing type">
@@ -758,16 +917,8 @@ export function RoutineSetupPage() {
                                 timing("weekday", event.currentTarget.value)
                               }
                             >
-                              {[
-                                "mon",
-                                "tue",
-                                "wed",
-                                "thu",
-                                "fri",
-                                "sat",
-                                "sun",
-                              ].map((value) => (
-                                <option key={value}>{value}</option>
+                              {weekdays.map(([value, name]) => (
+                                <option key={value} value={value}>{name}</option>
                               ))}
                             </Select>
                           )}
@@ -780,6 +931,7 @@ export function RoutineSetupPage() {
                     label="Time zone"
                     help={draft.timing.kind === "interval"
                       ? "An interval has no time of day. It counts from when the routine was first activated."
+                      : saved ? "The routine follows this time zone, even when you travel."
                       : "9:00 means 9:00 in this time zone."}
                   >
                     {(props) => (
@@ -794,15 +946,13 @@ export function RoutineSetupPage() {
                   </Field>
                 </section>
               </fieldset>
-              {stale && (
-                <Button
-                  variant="secondary"
-                  onClick={() => {
-                    if (saved) choose(saved);
-                  }}
-                >
-                  Use current routine definition
-                </Button>
+              {stale && selected && (
+                <div>
+                  <p>This routine changed. Loading its saved settings will discard your draft.</p>
+                  <Button variant="secondary" busy={busy} onClick={() => void startOver(selected)}>
+                    Use current routine definition
+                  </Button>
+                </div>
               )}
               <div className="sh-routine-actions">
                 <Button
@@ -812,6 +962,7 @@ export function RoutineSetupPage() {
                 >
                   Review routine
                 </Button>
+                {!review && cancelEdit}
                 {unknown && (
                   <Button
                     variant="secondary"
@@ -826,52 +977,81 @@ export function RoutineSetupPage() {
                 <section
                   className="sh-routine-step sh-surface"
                   aria-labelledby="routine-review-heading"
+                  data-edit={saved ? "" : undefined}
                 >
-                  <h2 id="routine-review-heading">Review and activate</h2>
-                  <p>
-                    {operationLabel(review.definition.job_type)} ·{" "}
-                    {review.definition.target_playlist_name}
-                  </p>
-                  <p>
-                    {review.definition.schedule_type === "interval"
-                      ? review.definition.schedule_value
-                      : review.definition.schedule_value}{" "}
-                    · {review.definition.timezone ?? "Scheduler timezone"}
-                  </p>
-                  <p>
-                    {selected
-                      ? `Update exact routine #${selected}.`
-                      : "Create a new enabled routine."}{" "}
-                    Only the server-reviewed definition and signed intent will
-                    be saved.
-                  </p>
+                  <h2 className="sh-routine-title" id="routine-review-heading" tabIndex={-1} ref={reviewHeading}>
+                    {saved ? "Review future runs" : "Review and activate"}
+                  </h2>
+                  {saved ? (
+                    <>
+                      <p><strong>{playlistName}</strong> · Routine #{selected}</p>
+                      <div className="sh-routine-field-grid">
+                        <RunRules saved={saved} />
+                        {!unchanged && <RunRules saved={saved} proposed={review.definition} />}
+                      </div>
+                      {unchanged ? <p role="status">No changes to save.</p> : (
+                        <>
+                          {basicShuffle(review.definition) && (
+                            <p>Locked songs keep their positions. No copies are removed. The order may stay the same, and Spotify may reset added dates.</p>
+                          )}
+                          <p className="sh-routine-shared-note">
+                            {!saved.schedule.is_enabled ? "This routine stays paused."
+                              : saved.state === "workspace_paused" ? "The workspace stays paused."
+                              : starterPaused ? scheduledShufflesPaused
+                              : "This routine stays enabled."}{" "}
+                            Saving won’t start a run.
+                          </p>
+                        </>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <p>{operationLabel(review.definition.job_type)} · {review.definition.target_playlist_name}</p>
+                      <p>{review.definition.schedule_value} · {review.definition.timezone ?? "Scheduler timezone"}</p>
+                      <p>Create a new enabled routine. Only the server-reviewed definition and signed intent will be saved.</p>
+                    </>
+                  )}
                   {review.warnings.map((value) => (
                     <p key={value}>{value}</p>
                   ))}
-                  <Button
-                    busy={busy}
-                    disabled={unknown}
-                    onClick={() => void activate()}
-                  >
-                    {selected ? "Save routine" : "Activate routine"}
-                  </Button>
+                  <div className="sh-routine-footer">
+                    {cancelEdit}
+                    {!unchanged && (
+                      <Button busy={busy} disabled={unknown} onClick={() => void activate()}>
+                        {selected ? "Save routine" : "Activate routine"}
+                      </Button>
+                    )}
+                  </div>
                 </section>
               )}
             </div>
             <aside className="sh-routine-summary sh-surface">
-              <h2 className="sh-routine-title">Your routine</h2>
-              <dl>
-                <dt>Playlist</dt>
-                <dd>{playlistName}</dd>
-                <dt>Operation</dt>
-                <dd>{operationLabel(draft.job_type)}</dd>
-                <dt>Identity</dt>
-                <dd>{selected ? `Routine #${selected}` : "New routine"}</dd>
-              </dl>
-              <p>
-                Nothing is saved until you activate. Playlist setup changes are
-                saved separately.
-              </p>
+              {saved ? (
+                <>
+                  <h2 className="sh-routine-title">Current schedule</h2>
+                  <p>{playlistName} · #{saved.schedule_id}</p>
+                  <p>{scheduleLabel(saved.definition, saved)}</p>
+                  <p>{basicShuffle(saved.definition) ?? operationLabel(saved.definition.job_type)}</p>
+                  {starterPaused && saved.state !== "workspace_paused"
+                    ? <p>{scheduledShufflesPaused}</p>
+                    : <NextRunTime row={saved} stale={stale} />}
+                  <p className="sh-caption">A busy playlist can delay or skip a run.
+                    {saved.state === "active" && !starterPaused && " The current schedule can still run while you edit."}</p>
+                </>
+              ) : (
+                <>
+                  <h2 className="sh-routine-title">Your routine</h2>
+                  <dl>
+                    <dt>Playlist</dt>
+                    <dd>{playlistName}</dd>
+                    <dt>Operation</dt>
+                    <dd>{operationLabel(draft.job_type)}</dd>
+                    <dt>Identity</dt>
+                    <dd>New routine</dd>
+                  </dl>
+                  <p>Nothing is saved until you activate. Playlist setup changes are saved separately.</p>
+                </>
+              )}
             </aside>
           </div>
         )

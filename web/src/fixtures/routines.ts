@@ -2,9 +2,11 @@ import initial from "../../fixtures/routines/initial.json" with { type: "json" }
 import activity from "../../fixtures/activity/initial.json" with { type: "json" };
 import type { Operation, RoutineDefinition, RoutineTiming } from "../api/contracts.ts";
 import type { ActivationReply } from "../pages/routines/model.ts";
+import { calendarTime, scheduleLabel, weekdays } from "../pages/routines/futureRuns.ts";
 import { parseRoutines, parseSetup } from "../pages/routines/model.ts";
 export const routinesScenarios = [
   "routines-happy",
+  "routines-weekly",
   "routines-empty",
   "routines-failure",
   "routines-partial",
@@ -88,6 +90,19 @@ export function createRoutinesFixtures(scenario: string) {
   const existingStarter = scenario === "starter-existing" || scenario === "starter-existing-unviable";
   if (scenario === "routines-empty" || (starter && !existingStarter && scenario !== "starter-proof")) list.routines = [];
   if (existingStarter) list.routines = list.routines.slice(0, 1);
+  if (scenario === "routines-weekly") {
+    const row = list.routines[0]!;
+    const friday = { schedule_type: "cron" as const, schedule_value: "0 9 * * fri", timezone: "America/New_York" };
+    Object.assign(row.schedule, friday);
+    Object.assign(row.definition, friday);
+    row.weekdays = ["fri"];
+    list.routines[1]!.timing.text = "Every day at 09:30 UTC";
+    row.timing = {
+      ...friday, kind: "weekly", weekday: "fri", time: "09:00", effective_timezone: friday.timezone,
+      text: "Every Friday at 09:00 America/New_York", legacy: false, explanation: null,
+    };
+    row.registration = { status: "registered", next_run_at: "2027-01-08T14:00:00Z", effective_timezone: friday.timezone };
+  }
   if (scenario === "starter-proof") {
     const states = ["verified", "skipped", "unchanged"] as const;
     list.routines.forEach((row, index) => {
@@ -338,6 +353,11 @@ export function createRoutinesFixtures(scenario: string) {
         typeof body.schedule_id === "number"
           ? list.routines.find((row) => row.schedule_id === body.schedule_id)
           : null;
+      const key = String(body.request_key);
+      if (routine[2] === "activate" && receipts.has(key))
+        return json({ ...(receipts.get(key) as object), replayed: true });
+      if (selected && body.expected_revision !== selected.schedule_revision)
+        return error("This routine changed. Review it again.", "routine_changed");
       if (routine[2] === "review") {
         const supplied = body.definition as Partial<RoutineDefinition> & {
             timing?: Record<string, string>;
@@ -357,14 +377,13 @@ export function createRoutinesFixtures(scenario: string) {
             source_playlist_ids: selected?.definition.source_playlist_ids ?? [],
             algorithm_name: supplied.algorithm_name ?? null,
             algorithm_params: supplied.algorithm_params ?? {},
-            schedule_type: local ? "cron" : selected?.definition.schedule_type ?? "interval",
+            schedule_type: clock ? (clock.kind === "interval" ? "interval" : "cron")
+              : selected?.definition.schedule_type ?? "interval",
             schedule_value: local
               ? `${minute} ${hour} * * ${clock?.kind === "weekly" ? clock.weekday : "*"}`
-              : clock?.interval ?? selected?.definition.schedule_value ?? "daily",
-            timezone:
-              supplied.timing?.timezone ??
-              selected?.definition.timezone ??
-              "UTC",
+              : clock?.expression ?? clock?.interval ?? selected?.definition.schedule_value ?? "daily",
+            timezone: clock?.timezone ?? (selected ? selected.definition.timezone : "UTC"),
+            ...((clock ? clock.kind === "advanced" : selected?.definition.advanced_cron) ? { advanced_cron: true } : {}),
           };
         return json({
           success: true,
@@ -388,9 +407,6 @@ export function createRoutinesFixtures(scenario: string) {
           resource_scope: { target_id: routine[1] },
         });
       }
-      const key = String(body.request_key),
-        prior = receipts.get(key);
-      if (prior) return json({ ...(prior as object), replayed: true });
       if (scenario === "routines-conflict")
         return error(
           "Playlist settings changed. Review again.",
@@ -401,10 +417,26 @@ export function createRoutinesFixtures(scenario: string) {
           selected?.schedule_id ??
           Math.max(0, ...list.routines.map((row) => row.schedule_id)) + 1,
         template = selected ?? parseRoutines(seed.list).routines[0]!;
-      const enabled = body.rebind_target !== true;
+      const enabled = !body.rebind_target && (selected?.schedule.is_enabled ?? true);
       const starterSaved = body.starter_policy_version === 1;
+      const calendar = calendarTime(definition);
+      const changedClock = selected && (definition.schedule_value !== selected.definition.schedule_value ||
+        definition.timezone !== selected.definition.timezone || definition.schedule_type !== selected.definition.schedule_type ||
+        definition.advanced_cron !== selected.definition.advanced_cron);
       const row = {
         ...structuredClone(template),
+        ...(changedClock ? {
+          timing: {
+            ...(calendar ?? (definition.schedule_type === "interval"
+              ? { kind: "interval", interval: definition.schedule_value }
+              : { kind: "advanced", expression: definition.schedule_value })),
+            schedule_type: definition.schedule_type, schedule_value: definition.schedule_value,
+            timezone: definition.timezone, effective_timezone: definition.timezone, legacy: !definition.timezone,
+            text: scheduleLabel(definition), explanation: null,
+          } as RoutineTiming,
+          weekdays: calendar?.kind === "weekly" ? [calendar.weekday] : weekdays.map(([day]) => day),
+          registration: { ...template.registration, next_run_at: null, effective_timezone: definition.timezone },
+        } : {}),
         ...(starterSaved ? {
           timing: {
             ...template.timing,

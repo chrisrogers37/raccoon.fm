@@ -27,6 +27,8 @@ npm run dev -- --mode fixture
 
 Open `/__foundation/app`. The signed-in review renders from the same recorded JSON used by the Python and TypeScript contract checks. `/__foundation/public` and `/__foundation/errors/404`, `/500`, `/503` exercise the other shells. Select a scenario in the review or use `?scenario=empty`, `error`, `partial`, `recovery`, `rollback`, `busy`, `rate-limit`, `signed-out`, `signed-out-notice`, or `session-error`.
 
+To compare future runs, open `/routines?scenario=routines-weekly&routine_id=1`. Choose **Edit this routine**, change Friday from 09:00 to 10:00 and keep the first three unlocked songs instead of one. **Review routine** shows both rules. Cancel to keep the saved rule, or save to change future runs without starting a shuffle. The sample next run is January 8, 2027. Once it passes, the app stops showing it as upcoming.
+
 Open any page of the app with `?scenario=raccoon` for the raccoon with invented answers. Send it `choose`, `link`, `review`, `changed`, `unclear`, `old`, `nothing`, `busy`, `month`, `off`, `slow` or `markup` for the other outcomes.
 
 The fixture transport fails closed for unknown endpoints and scenarios; it never falls through to a live API. The fixture build flag is a build-time constant. `npm run build` excludes the fixture router, transport and recorded data; `npm run build:fixtures` includes them for review and browser tests. No runtime flag or query parameter enables fixtures in a production build.

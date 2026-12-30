@@ -15,6 +15,7 @@ import {
   timingLine,
 } from "../../routines/timingDisplay";
 import { SourceFeedback, readMessage, useRowReturn, useSources } from "./hooks";
+import { savedShuffle } from "../../routines/futureRuns";
 import { useOpenRun } from "./RunReview";
 function Execution({ execution }: { execution: JobExecution }) {
   const detail = safeAvailableDetail(execution.result_detail, execution.id);
@@ -104,6 +105,7 @@ export function RoutinesPanel(context: WorkshopToolContext) {
       )}
       {state.routines.value.map((row) => {
         const permission = c.permission("routine", String(row.schedule_id)),
+          shuffle = savedShuffle(row),
           latest = state.latest[row.schedule_id],
           history = state.histories[row.schedule_id],
           graphRestrictions = `source-routine-${row.schedule_id}-graph-restrictions`,
@@ -123,6 +125,7 @@ export function RoutinesPanel(context: WorkshopToolContext) {
               {row.schedule.target_playlist_name ?? "Playlist"} ·{" "}
               {row.state_label}
             </p>
+            {shuffle && <p>{shuffle} Locked songs stay in place.</p>}
             {row.graph?.role !== "linked" && (
               <>
                 <p>Planned: {timingLine(row.timing, "Timezone unavailable")}</p>

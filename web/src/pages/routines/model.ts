@@ -449,6 +449,7 @@ export interface Continuation {
   revision: string | null;
   origin: "playlist" | "routines";
   draft: RoutineDraft;
+  timingDirty?: boolean;
   expiresAt: number;
 }
 export function makeContinuation(
@@ -497,6 +498,7 @@ export function readContinuation(
       !Object.hasOwn(labels, String(value.draft.job_type)) ||
       !record(value.draft.algorithm_params) ||
       !record(value.draft.timing) ||
+      (value.timingDirty !== undefined && typeof value.timingDirty !== "boolean") ||
       Object.keys(value).some(
         (key) =>
           ![
@@ -507,6 +509,7 @@ export function readContinuation(
             "revision",
             "origin",
             "draft",
+            "timingDirty",
             "expiresAt",
           ].includes(key),
       )

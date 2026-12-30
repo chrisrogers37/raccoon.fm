@@ -114,6 +114,48 @@
   .sh-setup-sections:disabled {
     opacity: 0.7;
   }
+  .sh-routine-rule {
+    display: grid;
+    align-content: start;
+    gap: var(--sh-space-2);
+    padding: var(--sh-space-3);
+    border: 1px solid var(--sh-border);
+    border-radius: var(--sh-radius-control);
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .sh-routine-rule h3 {
+    color: var(--sh-muted);
+    font-weight: var(--sh-weight-semibold);
+  }
+  .sh-routine-rule + .sh-routine-rule {
+    border-color: var(--sh-accent);
+  }
+  .sh-routine-rule + .sh-routine-rule h3 {
+    color: var(--sh-accent);
+  }
+  .sh-routine-step[data-edit] {
+    gap: var(--sh-space-3);
+  }
+  #routine-review-heading {
+    scroll-margin-top: calc(var(--sh-space-nav-wide) + var(--sh-space-6));
+  }
+  @media (min-width: 64rem) {
+    .sh-routine-task .sh-routine-summary {
+      top: calc(var(--sh-space-nav-wide) + var(--sh-space-4));
+    }
+  }
+  @media (max-width: 639px) {
+    .sh-routine-step[data-edit] {
+      padding: var(--sh-space-4);
+    }
+    .sh-routine-rule {
+      gap: var(--sh-space-1);
+    }
+    .sh-routine-step[data-edit] .sh-routine-footer > * {
+      flex: 1;
+    }
+  }
   .sh-routine-summary,
   .sh-setup-summary {
     display: grid;

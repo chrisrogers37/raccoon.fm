@@ -68,7 +68,7 @@ async function setup(
     }
   });
   await page.goto(path);
-  return { calls, unexpected };
+  return { calls, unexpected, backend };
 }
 const card = (page: Page, id: number) => page.locator(`#routine-${id}`);
 
@@ -397,9 +397,17 @@ test.describe("weekly Basic shuffle", () => {
     await page.getByLabel("Local time").fill("10:00");
     await page.getByLabel("keep first").fill("3");
     await page.getByRole("button", { name: "Review routine" }).click();
-    await expect(page.getByText(/Update exact routine #1/)).toBeVisible();
+    const review = page.getByRole("region", { name: "Review future runs" });
+    await expect(review.getByRole("heading", { name: "Review future runs" })).toBeFocused();
+    await expect(review).toContainText("Every Friday at 09:00 · America/New_York");
+    await expect(review).toContainText("Every Friday at 10:00 · America/New_York");
+    await expect(review).toContainText("Keep the first unlocked song in place");
+    await expect(review).toContainText("Keep the first 3 unlocked songs in place");
+    await expect(review).toContainText("This routine stays enabled.");
+    await expect(review).toContainText("Saving won’t start a run.");
+    await expect(review).not.toContainText("9:00 AM EST");
     await expect(page.getByRole("button", { name: "Save routine" })).toBeEnabled();
-    await page.getByRole("link", { name: "Back to routines" }).click();
+    await review.getByRole("link", { name: "Cancel edit" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Leave page" }).click();
     await expect(next).toContainText("9:00 AM EST");
     const requests = calls.filter((call) => call.method !== "GET");
@@ -641,12 +649,17 @@ test("exact edit preserves timing and submits reviewed normalized body rather th
   await expect(
     page.getByRole("heading", { name: "Edit routine #2", exact: true }),
   ).toBeVisible();
+  await page.getByLabel("keep first", { exact: true }).fill("4");
   await page
     .getByRole("button", { name: "Review routine", exact: true })
     .click();
   await expect(
-    page.getByRole("heading", { name: "Review and activate", exact: true }),
+    page.getByRole("heading", { name: "Review future runs", exact: true }),
   ).toBeVisible();
+  const reviewPanel = page.getByRole("region", { name: "Review future runs" });
+  await expect(reviewPanel).toContainText("This routine stays paused.");
+  await expect(reviewPanel).toContainText("Every day at 09:30 · UTC");
+  await expect(reviewPanel).toContainText("Keep the first 4 unlocked songs");
   expect(
     state.calls.filter((value) => value.path.endsWith("/routines/review")),
   ).toHaveLength(1);
@@ -662,7 +675,10 @@ test("exact edit preserves timing and submits reviewed normalized body rather th
       ?.body as Record<string, unknown>,
     review = state.calls.find((value) => value.path.endsWith("/review"))
       ?.body as Record<string, unknown>;
+  await expect(page.getByText("Paused", { exact: true })).toBeVisible();
   expect(body.schedule_id).toBe(2);
+  expect(body).not.toHaveProperty("desired_enabled");
+  expect(body.definition).toMatchObject({ algorithm_params: { keep_first: 4 } });
   expect(body.expected_revision).toBe("2".repeat(64));
   expect(body.request_key).toBe(review.request_key);
   expect(body.intent).toEqual({ signature: "fixture-reviewed-intent" });
@@ -674,35 +690,155 @@ test("exact edit preserves timing and submits reviewed normalized body rather th
     state.calls.filter((value) => value.path.endsWith("/activate")),
   ).toHaveLength(1);
 });
-test("lost activation response has no automatic replay and explicit Check reuses exact body", async ({
-  page,
-}) => {
-  const state = await setup(
-    page,
-    "/playlist/target1/routines/new?schedule_id=1&origin=routines",
-    "routines-activation-unknown",
-  );
-  await page
-    .getByRole("button", { name: "Review routine", exact: true })
-    .click();
+test("a lost edit uses its receipt after reload and never submits a second edit", async ({ page }) => {
+  const state = await setup(page, "/playlist/target1/routines/new?schedule_id=1&origin=routines", "routines-activation-unknown");
+  await page.getByLabel("keep first", { exact: true }).fill("5");
+  await page.getByRole("button", { name: "Review routine", exact: true }).click();
   await page.getByRole("button", { name: "Save routine", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "Activation is not confirmed" }),
-  ).toBeVisible();
-  await page.waitForTimeout(300);
-  expect(
-    state.calls.filter((value) => value.path.endsWith("/activate")),
-  ).toHaveLength(1);
-  await page
-    .getByRole("button", { name: "Check activation", exact: true })
-    .click();
-  await expect(
-    page.getByRole("heading", { name: "Routine #1 saved", exact: true }),
-  ).toBeVisible();
-  const calls = state.calls.filter((value) => value.path.endsWith("/activate"));
-  expect(calls).toHaveLength(2);
-  expect(calls[0]?.body).toEqual(calls[1]?.body);
+  const check = page.getByRole("button", { name: "Check save status" });
+  await expect(check).toBeVisible();
+  page.on("dialog", dialog => dialog.accept());
+  await page.reload();
+  await expect(check).toBeVisible();
+  await expect(page.getByRole("button", { name: "Review routine" })).toHaveCount(0);
+  const activations = () => state.calls.filter(c => c.path.endsWith("/activate"));
+  const key = (activations()[0]!.body as {request_key: string}).request_key;
+  const receipt = "/api/playlist/target1/routines/activation-receipt?request_key=" + key;
+  for (const reply of [{ status: "unresolved" },
+    { status: "accepted_current", schedule_id: 2, accepted_at: "2026-12-01T12:00:00Z" }]) {
+    await page.route("**" + receipt, route => route.fulfill({json: {success: true, ...reply}}), { times: 1 });
+    await check.click();
+    await expect(page.getByText(/This save is still unconfirmed/).first()).toBeVisible();
+    await expect(check).toBeVisible();
+  }
+  await check.click();
+  await expect(page.getByRole("heading", { name: "Routine #1 edit confirmed" })).toBeVisible();
+  expect(state.calls.find(c => c.path === receipt)?.method).toBe("GET");
+  expect(activations()).toHaveLength(1);
+  expect(state.unexpected).toEqual([]);
 });
+
+test("saving a weekly edit changes the chosen future rule once and never starts a run", async ({ page }) => {
+  const { calls, unexpected } = await setup(page, "/routines", "routines-weekly");
+  const filter = page.getByLabel("Weekday", { exact: true });
+  await filter.selectOption("mon");
+  await expect(card(page, 1)).toHaveCount(0);
+  await filter.selectOption("fri");
+  await card(page, 1).getByRole("link", {name: "Edit this routine"}).click();
+  await page.getByLabel("Local time").fill("10:00");
+  await page.getByLabel("keep first", { exact: true }).fill("3");
+  await page.getByRole("button", {name: "Review routine"}).click();
+  const panel = page.getByRole("region", {name: "Review future runs"});
+  await expect(panel.getByText("Every Friday at 10:00 · America/New_York")).toBeVisible();
+  await panel.getByRole("button", {name: "Save routine"}).dblclick();
+  await page.getByRole("link", {name: "View exact routine"}).click();
+  await expect(card(page, 1)).toContainText("Every Friday at 10:00");
+  await expect(card(page, 1)).toContainText("Keep the first 3 unlocked songs");
+  await expect(card(page, 2)).toContainText("Paused");
+  const sent = calls.filter(c => c.method !== "GET");
+  expect(sent.map(c => c.path)).toEqual(["/api/playlist/target1/routines/review", "/api/playlist/target1/routines/activate"]);
+  expect(sent[1]?.body).toMatchObject({ schedule_id: 1, definition: {
+    schedule_value: "0 10 * * fri", timezone: "America/New_York", algorithm_params: {keep_first: 3},
+  } });
+  expect(unexpected).toEqual([]);
+});
+
+test("an edit changed on another device invalidates review before confirmation", async ({ page }) => {
+  let reads = 0;
+  const { calls } = await setup(page, "/playlist/target1/routines/new?schedule_id=2&origin=routines",
+    "routines-happy", false, ({routines}) => {
+      if (++reads > 1) routines[1].schedule_revision = "e".repeat(64);
+    });
+  await page.getByLabel("keep first", {exact: true}).fill("3");
+  await page.getByRole("button", {name: "Review routine"}).click();
+  await expect(page.getByRole("button", { name: "Use current routine definition" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Save routine" })).toHaveCount(0);
+  expect(calls.filter(c => c.method !== "GET").map(c => c.path)).toEqual(["/api/playlist/target1/routines/review"]);
+});
+
+for (const phase of ["review", "save"]) {
+  test(`a pause before ${phase} requires explicit adoption of the current settings`, async ({ page }) => {
+    const { backend, calls } = await setup(page, "/playlist/target1/routines/new?schedule_id=1&origin=routines");
+    const count = page.getByLabel("keep first", { exact: true });
+    const review = page.getByRole("button", { name: "Review routine" });
+    const save = page.getByRole("button", { name: "Save routine" });
+    await count.fill("5");
+    if (phase === "save") {
+      await review.click();
+      await expect(save).toBeVisible();
+    }
+    const paused = await backend("/api/routines/1/state", "PUT", {
+      body: JSON.stringify({ expected_revision: "1".repeat(64), desired_enabled: false }),
+    });
+    expect(paused?.status).toBe(200);
+    await (phase === "save" ? save : review).click();
+    const reset = page.getByRole("button", { name: "Use current routine definition" });
+    await expect(reset).toBeVisible();
+    await expect(review).toBeDisabled();
+    await expect(save).toHaveCount(0);
+    await reset.click();
+    await expect(count).toHaveValue("1");
+    await count.fill("3");
+    await review.click();
+    await expect(page.getByRole("region", { name: "Review future runs" })).toContainText("This routine stays paused.");
+    expect(calls.filter(c => c.path.endsWith("/review")).at(-1)?.body).toMatchObject({
+      schedule_id: 1, expected_revision: "e".repeat(64),
+    });
+    expect(calls.filter(c => c.path.endsWith("/activate"))).toHaveLength(phase === "save" ? 1 : 0);
+  });
+}
+
+for (const outcome of ["never arrived", "wrong playlist"]) {
+  test(`unconfirmed edit (${outcome}) can start fresh without replaying the request`, async ({ page }) => {
+    const { calls } = await setup(page, "/playlist/target1/routines/new?schedule_id=1&origin=routines");
+    const count = page.getByLabel("keep first", { exact: true });
+    const review = page.getByRole("button", { name: "Review routine" });
+    await count.fill("5");
+    await review.click();
+    let attempted = "";
+    await page.route("**/routines/activate", route => {
+      attempted = route.request().postDataJSON().request_key;
+      if (outcome === "never arrived") return route.abort();
+      return route.fulfill({ json: {
+        success: true, accepted: true, replayed: false, schedule_id: 1,
+        accepted_at: "2026-12-01T12:00:00Z", state: "active", schedule: { id: 1, target_playlist_id: "other" },
+      } });
+    }, { times: 1 });
+    await page.getByRole("button", { name: "Save routine" }).click();
+    const restart = page.getByRole("button", { name: "Start over from saved settings" });
+    await expect(restart).toHaveCount(0);
+    await page.getByRole("button", { name: "Check save status" }).click();
+    await expect(restart).toBeVisible();
+    expect(calls.at(-1)).toMatchObject({
+      path: "/api/playlist/target1/routines/activation-receipt?request_key=" + attempted, method: "GET",
+    });
+    await expect(page.getByText(/The earlier save could still finish/)).toBeVisible();
+    await restart.click();
+    await expect(count).toHaveValue("1");
+    await expect(page.getByRole("button", { name: "Save routine" })).toHaveCount(0);
+    await count.fill("3");
+    await review.click();
+    await expect(page.getByRole("region", { name: "Review future runs" })).toContainText("Keep the first 3");
+    const posts = calls.filter(c => c.method !== "GET");
+    expect(posts.map(c => c.path)).toEqual(Array(2).fill("/api/playlist/target1/routines/review"));
+    expect(posts[1]?.body).not.toMatchObject({ request_key: attempted });
+  });
+}
+
+test("an unchanged edit cannot save and any further edit invalidates the review", async ({ page }) => {
+  const { calls } = await setup(page, "/playlist/target1/routines/new?schedule_id=2&origin=routines");
+  const save = page.getByRole("button", { name: "Save routine" });
+  await page.getByRole("button", {name: "Review routine"}).click();
+  await expect(page.getByText("No changes to save.")).toBeVisible();
+  await expect(save).toHaveCount(0);
+  await page.getByLabel("keep first", { exact: true }).fill("2");
+  await page.getByRole("button", {name: "Review routine"}).click();
+  await expect(save).toBeEnabled();
+  await page.getByLabel("keep first", { exact: true }).fill("3");
+  await expect(save).toHaveCount(0);
+  expect(calls.filter(c => c.method !== "GET").map(c => c.path)).toEqual(Array(2).fill("/api/playlist/target1/routines/review"));
+});
+
 test("setup toggles keep the checkbox and its text side by side", async ({
   page,
 }) => {
@@ -775,6 +911,9 @@ test("routine draft survives setup handoff without activation or an invented ret
     "/playlist/target1/routines/new?schedule_id=1&origin=routines",
   );
   await page.getByLabel("keep first", { exact: true }).fill("2");
+  await page.getByLabel("Timing type").selectOption("weekly");
+  await page.getByLabel("Weekday").selectOption("fri");
+  await page.getByLabel("Local time").fill("10:30");
   await page
     .getByRole("button", { name: "Open playlist setup", exact: true })
     .click();
@@ -790,7 +929,25 @@ test("routine draft survives setup handoff without activation or an invented ret
     sessionStorage.getItem("shuffify:react-routine-continuation:v1"),
   );
   expect(raw).toBeNull();
+  await page.getByRole("button", {name: "Review routine"}).click();
+  await expect(page.getByRole("region", {name: "Review future runs"})).toContainText("Every Friday at 10:30 · UTC");
 });
+test("a setup draft for one routine cannot replace an explicit sibling edit", async ({ page }) => {
+  const { calls } = await setup(page, "/playlist/target1/routines/new?schedule_id=1&origin=routines");
+  const count = page.getByLabel("keep first", { exact: true });
+  await count.fill("5");
+  await page.getByRole("button", { name: "Open playlist setup" }).click();
+  await expect(page.getByRole("link", { name: "Return to routine draft" })).toBeVisible();
+  await page.goto("/playlist/target1/routines/new?schedule_id=2&origin=routines");
+  await expect(count).toHaveValue("1");
+  await count.fill("3");
+  await page.getByRole("button", { name: "Review routine" }).click();
+  await expect(page.getByRole("region", { name: "Review future runs" })).toContainText("This routine stays paused.");
+  const posts = calls.filter(c => c.method !== "GET");
+  expect(posts).toHaveLength(1);
+  expect(posts[0]?.body).toMatchObject({ schedule_id: 2, expected_revision: "2".repeat(64) });
+});
+
 test("known creation remains separate from staged association and saving", async ({
   page,
 }) => {
