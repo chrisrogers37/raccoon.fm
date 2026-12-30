@@ -3,7 +3,7 @@ import { Button } from "../../../components/ui/controls";
 import type { WorkshopController } from "../core/controller";
 import { useWorkshop } from "../workspace";
 import { Continuations, SourceActor } from "./hooks";
-import { hasStepLabels, stepLabels, type StepSelection } from "./linked-review";
+import { hasStepLabels, stepEffect, stepLabels, type StepSelection } from "./linked-review";
 
 export function LinkedUpdates({ controller: c }: { controller: WorkshopController }) {
   const { retainedSourceWork, sourceError, sourceHandoff } = useWorkshop(c);
@@ -39,8 +39,7 @@ export function LinkedUpdates({ controller: c }: { controller: WorkshopControlle
           return (
             <li className="sh-sources-card" key={id}>
               <span>
-                {item.label} · {item.source?.name ?? "This playlist"} ·{" "}
-                {item.waitingForRemoval ? "waiting for removal" : item.status.replaceAll("_", " ")}
+                {item.summary ?? <>{item.label} · {item.source?.name ?? "This playlist"} · {item.status.replaceAll("_", " ")}</>}
               </span>
               {targetOperationId ? (
                 <small>
@@ -62,13 +61,19 @@ export function LinkedUpdates({ controller: c }: { controller: WorkshopControlle
       </ul>
       <p>Reviewing leaves your draft and Spotify unchanged. Discarding a draft cannot cancel a submitted update.</p>
       {sourceHandoff && (
-        <Button
-          variant="secondary"
-          disabled={!c.permission("pause").allowed}
-          onClick={() => c.retrySourceHandoff()}
-        >
-          Finish reviewed source changes
-        </Button>
+        <>
+          <p>Continue only the linked steps approved with save #{sourceHandoff.operationId}.</p>
+          <ul>
+            {sourceHandoff.sourceReview.tasks.map(task => <li key={task.id}>{stepEffect(task)}</li>)}
+          </ul>
+          <Button
+            variant="secondary"
+            disabled={!c.permission("pause").allowed}
+            onClick={() => c.retrySourceHandoff()}
+          >
+            {sourceHandoff.recovered ? "Reopen linked steps" : "Continue reviewed updates"}
+          </Button>
+        </>
       )}
     </section>
   );

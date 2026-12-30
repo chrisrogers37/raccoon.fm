@@ -229,8 +229,9 @@ def _save_review(page, *, already_applied=False):
     ) as reply:
         _ui()._panel(page).get_by_role("button", name="Save to Spotify", exact=True).click()
     assert reply.value.status == 202, reply.value.text()
-    expect(page.get_by_role("region", name="Retained operation")).to_contain_text(
-        "This order is already on Spotify." if already_applied else "Playlist saved to Spotify!", timeout=45000
+    message = "Spotify already matched the reviewed order." if already_applied else "Saved to Spotify"
+    expect(page.get_by_role("region", name="Retained operation").get_by_text(message, exact=True)).to_be_visible(
+        timeout=45000
     )
     _ui()._close_tool(page)
     return reply.value.json()
@@ -350,7 +351,7 @@ def test_unknown_archive_browser_result_only_inspects_actual_saved_occurrence(
             "This observation does not replace the saved operation receipt", timeout=15000
         )
         expect(card).to_contain_text("1 selected · unknown")
-        expect(card.get_by_role("button", name="Check the same request", exact=True)).to_be_visible()
+        expect(card.get_by_role("button", name="Check the same request", exact=True)).to_have_count(0)
         expect(card.get_by_role("button", name="Review failed cleanup again", exact=True)).to_have_count(0)
         assert len(dispatched) == 2 and dispatched[1]["inspect_only"] is True
         for playlist, unchanged in before.items():

@@ -10,7 +10,7 @@ import {
   operation,
   json,
 } from "./workshop-data.mjs";
-async function harness(handler = () => null) {
+async function harness(handler = () => null, checkpoint = false) {
   const calls = [];
   let actor = "alice";
   const api = createApiClient({
@@ -34,7 +34,11 @@ async function harness(handler = () => null) {
       );
     },
   });
-  const session = createSessionStore(async () => signed(actor));
+  const session = createSessionStore(async () => {
+    const value = signed(actor);
+    if (checkpoint) value.setup.spotify_grant_scope = "a".repeat(64);
+    return value;
+  });
   await session.load();
   const listeners = new Set();
   let snap = new Map();
@@ -56,7 +60,7 @@ async function harness(handler = () => null) {
     await import("../src/pages/workshop/core/controller.ts");
   const c = createWorkshopController(api, session, "alice", "target", {
     operations,
-    key: () => "frozen-key",
+    key: () => "frozen-key", checkpoint,
   });
   await c.load();
   return {
@@ -253,12 +257,13 @@ test("lost admission retains same frozen key/body, read match does not settle it
   assert.equal(c.getSnapshot().receipt.status, "unknown");
   await c.checkCurrent();
   assert.equal(c.adoptCurrent(c.getSnapshot().observation.id), false);
-  await c.retryExactRequest();
+  assert.equal(await c.retryExactRequest(), false);
   const sent = calls.filter((r) => r.path.endsWith("/commit"));
-  assert.equal(sent.length, 2);
-  assert.equal(sent[0].init.body, sent[1].init.body);
-  assert.equal(sent[1].init.headers.get("Idempotency-Key"), "frozen-key");
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].init.headers.get("Idempotency-Key"), "frozen-key");
   await changeActor("bob");
+  assert.equal(await c.retryExactRequest(), false);
+  assert.equal(await c.checkSaveStatus(c.getSnapshot().receipt.review.id, new AbortController().signal), null);
   assert.equal(c.permission("save").allowed, false);
 });
 test("verified target plus failed history preserves rich facts and blocks new writes", async () => {
@@ -1251,7 +1256,7 @@ test("submission clears both directions immediately, even on refusal or a lost r
   }
 });
 
-test("terminal admissions settle exactly once, including replay after loss", async () => {
+test("terminal admissions settle exactly once, including a read after loss", async (t) => {
   for (const state of ["succeeded", "failed", "needs_attention"]) {
     for (const lost of [true, false]) {
       let attempts = 0;
@@ -1262,15 +1267,33 @@ test("terminal admissions settle exactly once, including replay after loss", asy
         saved_track_uris: [uri(2), uri(1)],
       });
       const {c, finish, calls} = await harness(path => {
+        if (path.includes("/request-status?")) return json({success: true, status: "accepted", operation_id: op.id});
+        if (path.endsWith("/operations/301")) return json({success: true, operation: op});
+        if (path.endsWith("/current-state")) return json({
+          success: true, representable: true, recovery_blocked: false,
+          current_tracks: context().tracks, current_track_uris: context().tracks.map(row => row.uri),
+          loaded_at: "2026-01-01Z",
+        });
         if (!path.endsWith("/commit")) return null;
         if (++attempts === 1 && lost) throw Error("lost admission");
         return json({success: true, operation_id: op.id, operation: op}, 202);
-      });
-      c.removeOccurrence(c.getSnapshot().working[0].key);
+      }, lost);
+      if (lost) {
+        const proof = { actor: "alice", workspaceId: 1, grantScope: "a".repeat(64), consentEpoch: 1 };
+        t.after(c.checkpoints.connect(proof, () => proof));
+        await c.checkpoints.recheck();
+      }
+      assert.equal(c.removeOccurrence(c.getSnapshot().working[0].key), true);
       await c.submitReviewed((await c.prepareReview()).id);
       if (lost) {
         assert.equal(c.discardLocal(), false);
-        assert.equal(await c.retryExactRequest(), true);
+        const id = c.getSnapshot().receipt.review.id;
+        const { signal } = new AbortController();
+        assert.equal(await c.retryExactRequest(), false);
+        assert.equal(await c.checkSaveStatus(id + 1, signal), null);
+        assert.equal((await c.checkSaveStatus(id, signal))?.id, op.id);
+        assert.equal(await c.checkSaveStatus(id, signal), null);
+        assert.equal(calls.filter(x => x.path.includes("/request-status?")).length, 1);
       }
       const settled = c.getSnapshot();
       assert.equal(settled.receipt.status, "settled");
@@ -1278,8 +1301,8 @@ test("terminal admissions settle exactly once, including replay after loss", asy
       assert.equal(settled.baseline.length, state === "succeeded" ? 2 : 3);
       finish(settled.receipt.operation);
       assert.equal(c.getSnapshot().revision, settled.revision);
-      assert.equal(attempts, lost ? 2 : 1);
-      assert.equal(calls.filter(x => x.path.includes("/operations/")).length, 0);
+      assert.equal(attempts, 1);
+      assert.equal(calls.filter(x => x.path.includes("/operations/")).length, lost ? 1 : 0);
     }
   }
 });

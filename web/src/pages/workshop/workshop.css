@@ -660,7 +660,8 @@
   display: grid;
   gap: 6px;
 }
-.sh-workshop-panel-stack > section[aria-label="Retained operation"] {
+.sh-workshop-panel-stack > section[aria-label="Retained operation"],
+.sh-workshop-outcome {
   display: grid;
   gap: 10px;
 }

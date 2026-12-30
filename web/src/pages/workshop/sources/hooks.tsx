@@ -10,7 +10,7 @@ import { useAnnouncer } from "../../../a11y/Announcer";
 import type { WorkshopController } from "../core/controller";
 import { useWorkshop } from "../workspace";
 import { ResultActivityLink } from "../ResultActivityLink";
-import { selectedStep, stepEffect, stepLabels, type StepSelection } from "./linked-review";
+import { selectedStep, stepEffect, stepLabels, stepSummary, type StepSelection } from "./linked-review";
 import { getSourcesController } from "./controller";
 import type { QueuedAction } from "./types";
 import { OperationRestoration } from "../../../components/results/OperationRestoration";
@@ -148,11 +148,13 @@ function ReadFeedback({
 }
 export function ActionReceipt({
   focused = false,
+  linked = false,
   controller: c,
   action,
   outcome = action.phase,
 }: {
   focused?: boolean;
+  linked?: boolean;
   controller: WorkshopController;
   action: QueuedAction;
   outcome?: QueuedAction["phase"];
@@ -163,16 +165,18 @@ export function ActionReceipt({
     ack = t.creationAcknowledgement(action.id);
   return (
     <section className="sh-sources-receipt" aria-label={action.label}>
-      <h4>{action.label}</h4>
-      <p>{outcome.replaceAll("_", " ")}</p>
-      {action.error && <p className="sh-sources-error">{action.error}</p>}
-      {action.phase === "unknown" && focused && (
+      {!linked && <>
+        <h4>{action.label}</h4>
+        <p>{outcome.replaceAll("_", " ")}</p>
+      </>}
+      {action.error && !focused && <p className="sh-sources-error">{action.error}</p>}
+      {action.phase === "unknown" && linked && !focused && (
         <p>
           The original request may already have been accepted. You can inspect
           the source as it is now. That cannot tell you whether this request ran.
         </p>
       )}
-      {action.phase === "unknown" && !focused && (
+      {action.phase === "unknown" && !linked && (
         <>
           <p>
             The original request may already be accepted. Keep its identity;
@@ -224,8 +228,18 @@ export function ActionReceipt({
           </Button>
         </>
       )}
-      {action.operation && <OperationView operation={action.operation} />}
-      <ResultFacts facts={action.result} />
+      {focused ? (
+        <details className="sh-workshop-details">
+          <summary>Linked update details</summary>
+          {action.operation ? <OperationView operation={action.operation} /> : <p>{action.error}</p>}
+          <ResultFacts facts={action.result} />
+        </details>
+      ) : (
+        <>
+          {action.operation && <OperationView operation={action.operation} />}
+          <ResultFacts facts={action.result} />
+        </>
+      )}
       {action.operation && (
         <OperationRestoration
           operation={action.operation}
@@ -348,7 +362,8 @@ export function Continuations({
   controller: WorkshopController;
   selection?: StepSelection;
 }) {
-  const { t, state } = useSources(c);
+  const { t, state, workshop } = useSources(c);
+  const { confirm } = useConfirm();
   const [feedback, setFeedback] = useState<{
     taskId: string; pending: boolean; error: string;
   } | null>(null);
@@ -389,16 +404,15 @@ export function Continuations({
     );
   }
   const items = selected ? [selected] : state.retained;
-  const blocked = selected && t.waitingForRemoval(selected.task);
   if (!items.length) return null;
   return (
     <section
       className="sh-sources-stack"
       aria-labelledby="saved-source-heading"
     >
-      <h3 id="saved-source-heading">{selection ? "Linked playlist step" : "Saved source work"}</h3>
+      <h3 id="saved-source-heading">{selected ? selected.task.source?.name ?? "Inbox" : "Saved source work"}</h3>
       {selection ? (
-        <p>Reviewing this step leaves the saved playlist and your current draft unchanged.</p>
+        <p>Reviewing this update leaves your saved playlist and current draft unchanged.</p>
       ) : (
         <p>
           The target save remains recorded. These steps affect only their captured
@@ -415,21 +429,25 @@ export function Continuations({
       )}
       {items.map((item) => (
         <article key={item.task.id} className="sh-sources-card">
-          <h4>{item.task.label}</h4>
-          <p>
-            {item.task.source?.name ?? "Review inbox"} ·{" "}
-            {item.task.source?.id ?? "No linked collection"}
-          </p>
-          {blocked ? (
+          {!selection && <>
+            <h4>{item.task.label}</h4>
+            <p>{item.task.source?.name ?? "Review inbox"} · {item.task.source?.id ?? "No linked collection"}</p>
+          </>}
+          {t.waitingForRemoval(item.task) ? (
             <p>Finish the earlier removal first. Close this review to see the other updates.</p>
+          ) : selection && retainedOutcome(item) === "unknown" ? (
+            <>
+              <strong>{stepSummary(item, false, false)}</strong>
+              <p>Checking the playlist shows what’s there now. It can’t tell us whether this update went through.</p>
+            </>
+          ) : !selection || item.phase === "complete" ? (
+            <p>{item.task.selectedCount} selected · {retainedOutcome(item)}</p>
           ) : (
-            <p>
-              {item.task.selectedCount} selected · {retainedOutcome(item)}
-            </p>
+            <p>{t.canRunTask(item) && !item.superseded ? stepEffect(item.task) : "Original plan — " + stepEffect(item.task)}</p>
           )}
           {selection ? (
             <>
-              <p>{stepEffect(item.task)}</p>
+              {item.task.source && <small>Playlist ID · {item.task.source.id}</small>}
               <ResultActivityLink operationId={item.targetOperationId}>
                 View save #{item.targetOperationId} in Activity
               </ResultActivityLink>
@@ -439,25 +457,39 @@ export function Continuations({
               Target save #{item.targetOperationId}
             </Link>
           )}
-          {item.result && (
+          {!selection && (t.canRunTask(item) || t.canReviewRetry(item.task.id)) && <p>{stepEffect(item.task)}</p>}
+          {item.result && (!selection || retainedOutcome(item) !== "unknown") && (
             <>
               <p>{item.result.message}</p>
-              <ResultFacts facts={item.result.facts} />
+              {!selection && <ResultFacts facts={item.result.facts} />}
             </>
           )}
-          {item.phase === "ready" && !blocked && (
+          {item.superseded && t.canRunTask(item) && (
+            <p>The playlist changed. You can ask Workshop to finish this update only if
+              the original saved order is back. Otherwise, it will leave the playlists unchanged.</p>
+          )}
+          {t.canRunTask(item) && (
             <Button
               disabled={controlsDisabled}
-              onClick={(event) => {
+              onClick={async (event) => {
                 // A second click on Review can land on the newly opened action.
-                if (selection && event.detail > 1) return;
-                void t.runTask(item.task.id);
+                if (event.detail > 1) return;
+                if (item.superseded && !await confirm({
+                  title: "Finish only if the saved order matches?",
+                  message: "This sends the original update for save #" + item.targetOperationId +
+                    ". It can run only if " + (workshop.context?.playlist.name ?? "the playlist") +
+                    " matches the saved order and the linked checks pass. " + stepEffect(item.task) +
+                    " Your current draft stays unchanged.",
+                  confirmLabel: "Finish if it matches",
+                })) return;
+                void t.runTask(item.task.id, item);
               }}
             >
-              {selection ? stepLabels[item.task.kind].finish : "Run reviewed cleanup"}
+              {item.superseded ? "Review before continuing" :
+                selection ? stepLabels[item.task.kind].finish : "Run reviewed cleanup"}
             </Button>
           )}
-          {t.canReviewRetry(item.task.id) && (!selection || item.phase !== "unknown") && (
+          {t.canReviewRetry(item.task.id) && (
             <Button
               disabled={controlsDisabled}
               variant="secondary"
@@ -477,7 +509,7 @@ export function Continuations({
                 void readStep(item.task.id, t.inspect);
               }}
             >
-              Inspect captured source
+              {selection ? item.task.kind === "raid_promotion" ? "Check current Inbox" : "Check current Archive" : "Inspect captured source"}
             </Button>
           )}
           {item.inspection && (
@@ -486,7 +518,7 @@ export function Continuations({
               <p>{item.inspection.message}</p>
               <p>
                 This observation does not replace the saved operation receipt or
-                prove previous attribution.
+                confirm which update made a change.
               </p>
               <ResultFacts facts={item.inspection.facts} />
             </section>
@@ -498,6 +530,7 @@ export function Continuations({
                 key={action.id}
                 controller={c}
                 action={action}
+                linked
                 focused={!!selection}
                 outcome={retainedOutcome(item)}
               />

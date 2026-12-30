@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { test, expect } from "@playwright/test";
 import { workshopContext, workshopTrack } from "../../src/fixtures/workshop";
 import { createWorkshopFixtures } from "../../src/fixtures/workshop";
@@ -174,7 +175,7 @@ test("one duplicate occurrence moves/removes by keyboard, review sends one froze
   await expect(
     page
       .getByRole("region", { name: "Retained operation" })
-      .getByText("Playlist saved to Spotify.", { exact: true }),
+      .getByText("Saved to Spotify", { exact: true }),
   ).toBeVisible();
   expect(calls.filter((c) => c.path.endsWith("/commit"))).toHaveLength(1);
 });
@@ -252,7 +253,7 @@ test("lost admission retains exact request; inspection match cannot authorize a 
     .getByRole("button", { name: "Save to Spotify", exact: true })
     .click();
   await expect(
-    page.getByRole("button", { name: "Retry this exact request", exact: true }),
+    page.getByRole("button", { name: "Check save status", exact: true }),
   ).toBeVisible();
   await expect(page.getByRole("link", { name: /View this save in Activity/ })).toHaveCount(0);
   await page
@@ -351,7 +352,7 @@ test("comparison matches a newly added track despite its Spotify added date", as
     task.getByRole("button", { name: "Check current Spotify", exact: true }),
   ).toBeFocused();
   await expect(
-    task.getByRole("button", { name: "Retry this exact request", exact: true }),
+    task.getByRole("button", { name: "Check save status", exact: true }),
   ).toBeVisible();
   expect(calls.filter((c) => c.path.endsWith("/commit"))).toHaveLength(1);
 });
@@ -402,27 +403,33 @@ test("all duplicate occurrences can be removed and empty desired order is saved 
     JSON.parse(calls.find((c) => c.path.endsWith("/commit"))!.body!).track_uris,
   ).toEqual([]);
 });
-test("explicit exact request retry reuses the original body/key and queued ID", async ({
-  page,
-}) => {
+test("Check save status reads only the frozen request and never repeats a lost save", async ({ page }) => {
   const calls = await start(page, "workshop-lost");
   await edit(page);
   await reviewSave(page);
-  await page
-    .getByRole("button", { name: "Retry this exact request", exact: true })
-    .click();
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: "Retry exact request", exact: true })
-    .click();
-  await expect(
-    page.getByRole("region", { name: "Retained operation" }),
-  ).toContainText("2001");
-  const writes = calls.filter((c) => c.path.endsWith("/commit"));
-  expect(writes).toHaveLength(2);
-  expect(writes[0]!.key).toBeTruthy();
-  expect(writes[0]!.key).toBe(writes[1]!.key);
-  expect(writes[0]!.body).toBe(writes[1]!.body);
+  const check = page.getByRole("button", { name: "Check save status", exact: true });
+  await expect(check).toBeVisible();
+  const original = calls.find(call => call.path.endsWith("/commit"))!;
+  await expect(page.getByRole("button", { name: /Retry this exact request/ })).toHaveCount(0);
+  let reads = 0;
+  await page.route("**/api/workshop/target/request-status?kind=workshop_commit", route => {
+    const request = route.request();
+    expect(request.method()).toBe("GET");
+    expect(request.headers()["idempotency-key"]).toBe(original.key);
+    expect(request.headers()["x-workshop-request-digest"]).toBe(createHash("sha256").update(original.body!).digest("hex"));
+    expect(request.headers()["x-spotify-grant-scope"]).toBe(signedIn.setup.spotify_grant_scope);
+    return route.fulfill({ json: ++reads === 1
+      ? { success: true, status: "unresolved" }
+      : { success: true, status: "accepted", operation_id: 2001 } });
+  });
+  await check.click();
+  await expect(page.getByText(/still can’t confirm this save/)).toBeVisible();
+  await expect(page.getByRole("link", { name: /View this save in Activity/ })).toHaveCount(0);
+  await check.click();
+  await expect(page.getByRole("link", { name: /View this save in Activity/ })).toHaveAttribute("href", "/activity#run-2001");
+  await expect(page.getByText("Saved to Spotify", { exact: true })).toBeVisible();
+  expect(reads).toBe(2);
+  expect(calls.filter(call => call.method === "POST")).toEqual([original]);
 });
 test("history failure retains rich result without a fresh target write", async ({
   page,
@@ -695,7 +702,7 @@ for (const scenario of ["workshop-happy", "workshop-lost"] as const) {
     const next = result.getByRole("link", { name: "Continue to Morning Collection" });
     await expect(result).toContainText(
       scenario === "workshop-happy"
-        ? "Playlist saved to Spotify."
+        ? "Saved to Spotify"
         : "We couldn’t confirm whether saving started.",
     );
     await expect(page).toHaveURL(/\/workshop\/target$/);
@@ -707,7 +714,7 @@ for (const scenario of ["workshop-happy", "workshop-lost"] as const) {
       await expect(page).toHaveURL(/\/workshop\/morning$/);
     } else {
       await expect(next).toHaveCount(0);
-      await expect(result.getByRole("button", { name: "Retry this exact request" })).toBeVisible();
+      await expect(result.getByRole("button", { name: "Check save status" })).toBeVisible();
     }
     expect(calls.filter((call) => call.path.endsWith("/commit"))).toHaveLength(1);
   });
@@ -769,7 +776,7 @@ test("authentication loss hides retained task contents and disables original req
     page.getByText("Confirm the original account", { exact: true }),
   ).toBeHidden();
   await expect(
-    page.getByRole("button", { name: "Retry this exact request", exact: true }),
+    page.getByRole("button", { name: "Check save status", exact: true }),
   ).toHaveCount(0);
   expect(calls.filter((c) => c.path.endsWith("/commit"))).toHaveLength(1);
 });
@@ -885,7 +892,7 @@ test("an HTTP500 admission error preserves unknown intent and offers only exact-
     page.getByRole("region", { name: "Retained operation" }),
   ).toContainText("unknown");
   await expect(
-    page.getByRole("button", { name: "Retry this exact request", exact: true }),
+    page.getByRole("button", { name: "Check save status", exact: true }),
   ).toBeVisible();
   await expect(
     page.getByRole("button", {

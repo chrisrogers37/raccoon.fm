@@ -114,13 +114,13 @@ class Journey:
                 continue
             raise WrongTracks(f"{playlist['name']!r} ({playlist_id}) is not what the listener reviewed")
 
-    def confirm(self, button, playlist_id, rows):
+    def confirm(self, button, playlist_id, rows, *, confirmation=r"^Saved to Spotify$"):
         """Confirm a reviewed change once, and require Spotify to hold exactly these rows after it."""
         self.reviewed = (playlist_id, rows)
         button.click()
         panel = active_panel(self.page)
         try:
-            expect(panel.get_by_text(re.compile(r"^Playlist saved to Spotify!"))).to_be_visible(timeout=SAVE_TIMEOUT)
+            expect(panel.get_by_text(re.compile(confirmation))).to_be_visible(timeout=SAVE_TIMEOUT)
         except AssertionError as error:
             if self.spotify_has(playlist_id, rows):
                 raise  # saved, and the listener was not told
@@ -460,7 +460,7 @@ def test_a_library_shuffle_changes_only_the_reviewed_playlist(listener):
     order = [int(position) for position in panel.locator("details[open] > p").inner_text().split(", ")]
     was = rows_of(listener.before[OTHER])
     assert sorted(order) == list(range(1, len(was) + 1)) != order
-    listener.confirm(run, OTHER, [was[position - 1] for position in order])
+    listener.confirm(run, OTHER, [was[position - 1] for position in order], confirmation=r"^Playlist saved to Spotify!")
     close_tool(page)
     expect(shuffle).to_be_focused()
     listener.place(shuffle)

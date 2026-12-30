@@ -307,7 +307,7 @@ for (const [interrupted, linked] of [
     await page.getByRole("button", { name: "Review changes", exact: true }).click();
     await page.getByRole("button", { name: "Save to Spotify", exact: true }).click();
     const retained = page.getByRole("region", { name: "Linked updates" });
-    await expect(retained).toContainText("· unknown");
+    await expect(retained).toContainText("We couldn’t confirm the update for 1 Inbox find");
     await retained.getByRole("button", { name: "Review Inbox update", exact: true }).click();
     const step = page.getByRole("region", { name: "Review Inbox update", exact: true });
     await expect(step.getByRole("heading", { name: "Review Inbox update" })).toBeFocused();

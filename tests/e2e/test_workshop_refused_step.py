@@ -22,8 +22,10 @@ from tests.paths import api_path
 
 def _expect_listed(page):
     page.get_by_role("button", name="Review save results", exact=True).click()
-    step = _ui()._panel(page).get_by_role("listitem").filter(has_text="Finish archiving removed tracks")
-    expect(step).to_contain_text("Morning Mix [Archive] · failed", timeout=45000)
+    step = _ui()._panel(page).get_by_role("listitem").filter(has_text="Review Archive update")
+    expect(step).to_contain_text(
+        "Review the earlier attempt at adding 1 track to Morning Mix [Archive].", timeout=45000
+    )
     _ui()._close_tool(page)
 
 

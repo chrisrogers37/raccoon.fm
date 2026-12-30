@@ -1185,6 +1185,9 @@ export function createAdmissionRegistry(
         throw new TypeError(
           "Only an unknown original admission can be retried explicitly.",
         );
+      // Replaying a lost Workshop save or linked step can start a write that never ran.
+      if (a.continuation || (a.request.feature === "workshop" && a.request.expected.kind === "workshop_commit"))
+        throw new Error("Check the original Workshop save before making any changes.");
       if (
         a.restoration &&
         a.request.browserScope !== undefined &&

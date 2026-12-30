@@ -111,9 +111,9 @@ Select a song or choose Actions to use the shared editing bar. Move by one or en
 
 Use Add tracks and Preview shuffle directly in Workshop. Playlist tools groups shuffle options, track locks, imports, Inbox, Archive, routines, saved drafts, comparison, snapshots and playlist details. All draft changes return through the shared reviewed save pipeline.
 
-Spotify requests reserve shared actor and playlist claims before admission. Uncertain replies retain their exact request body and key across page navigation; only an explicit retry resends that request.
+Spotify requests reserve shared actor and playlist claims before admission. Uncertain replies retain their exact request body and key across page navigation. For a Workshop save, Check save status reads the original request using its key and digest. Neither this check nor an inspection of a linked playlist can resend an uncertain update.
 
-Review changes shows exact draft edits before saving. Compare draft with Spotify makes a fresh read and never submits a request. Review save results opens the original operation, even when another draft is in progress. A matching order alone cannot resolve an uncertain save.
+Review changes shows exact draft edits before saving. Compare draft with Spotify makes a fresh read and never submits a request. Review save results opens the original operation, even when another draft is in progress. A matching order alone cannot resolve an uncertain save. With the synthetic fixture at `/workshop/target?scenario=workshop-sources-append-unknown`, remove one track, choose Remove and archive, then review and save. Move a remaining track and reopen Review save results to see the earlier Archive update alongside your newer draft.
 
 Saved drafts store a versioned occurrence map alongside the URI list. The map binds positions to an ordered baseline and the intended order. Ambiguous dates require a snapshot observed with the same tracks. Added songs keep their stored titles and artist names. Updates and deletions require the displayed draft revision. A write receipt lets the browser check or retry the same request after a lost reply, including after reload in the same tab. Older drafts remain viewable. Loading an older order requires confirmation and refuses ambiguous copies. Drafts exclude locks and pending source changes.
 
