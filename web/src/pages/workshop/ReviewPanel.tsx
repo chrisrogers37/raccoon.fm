@@ -550,6 +550,7 @@ export function ReviewPanel({
     !relevant.restoredBy &&
     !relevant.holdAcknowledged &&
     !receiptNeedsAttention(relevant);
+  const unknownSave = relevant?.review.kind === "commit" && relevant.status === "unknown";
   // Keep additional information such as a failed snapshot visible below the outcome.
   const note = saved
     ? relevant.message.replace(/^(?:Playlist saved to Spotify[!.]|This order is already on Spotify\.)\s*/u, "")
@@ -739,14 +740,17 @@ export function ReviewPanel({
                 }}
               >
                 <h3>{relevant.review.target.name}</h3>
-                <strong role="status">{outcome(relevant)}</strong>
-                {relevant.review.kind === "commit" && relevant.status === "unknown" ? (
+                <div role="status" className="sh-workshop-outcome">
+                  <strong>{outcome(relevant)}</strong>
+                  {!unknownSave && note && <p>{note}</p>}
+                </div>
+                {unknownSave && (
                   <CheckSaveStatus
                     controller={c}
                     reviewId={relevant.review.id}
                     disabled={now < Math.max(s.retryUntil, relevant.retryUntil) || !c.permission("pause").allowed}
                   />
-                ) : note && <p>{note}</p>}
+                )}
                 {saved && c.hasDraft() && <p>Your current draft has edits that weren’t part of this save.</p>}
                 <LinkedUpdates controller={c} />
                 {saveLink}
@@ -765,7 +769,7 @@ export function ReviewPanel({
                 )}
                 <details className="sh-workshop-details">
                   <summary>Operation details</summary>
-                  {relevant.review.kind === "commit" && relevant.status === "unknown" && <p>{relevant.message}</p>}
+                  {unknownSave && <p>{relevant.message}</p>}
                   <dl>
                     <div>
                       <dt>Request status</dt>
