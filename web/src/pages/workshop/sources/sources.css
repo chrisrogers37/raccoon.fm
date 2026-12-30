@@ -199,6 +199,10 @@
   overflow-y: auto;
   max-height: 30dvh;
 }
+.sh-removal-impact {
+  margin-block: var(--sh-space-2);
+  color: var(--sh-warning);
+}
 @media (width < 600px) {
   .sh-archive-removal .sh-panel-footer button {
     flex-grow: 1;

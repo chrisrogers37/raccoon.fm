@@ -14,17 +14,19 @@ type Review = {
   | { kind: "lock"; confirm: () => Promise<void> }
 );
 
-export function GroupEdits({ controller: c, copies, focusRow }: {
+export function GroupEdits({ controller: c, copies, focusRow, inspected }: {
   controller: WorkshopController;
-  copies: readonly string[];
   focusRow: (key: string | null) => void;
-}) {
+} & (
+  | { copies: readonly string[]; inspected?: never }
+  | { inspected: { key: string; positions: number[]; index: number }; copies?: never }
+)) {
   const [review, setReview] = useState<Review | null>(null);
   const [error, setError] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
   const pending = useRef<AbortController | null>(null);
   const announce = useAnnouncer();
-  const count = c.getSnapshot().selection?.keys.length ?? 0;
+  const count = inspected ? 1 : c.getSnapshot().selection?.keys.length ?? 0;
   const disabled = !count || !c.canSelectTracks();
 
   useLayoutEffect(() => () => { pending.current?.abort(); }, [c]);
@@ -39,7 +41,7 @@ export function GroupEdits({ controller: c, copies, focusRow }: {
     setError(e instanceof Error ? e.message : "Review the selection again.");
   }
   async function open(kind: Review["kind"]) {
-    const view = c.getSnapshot(), keys = new Set(view.selection?.keys);
+    const view = c.getSnapshot(), keys = new Set(inspected ? [inspected.key] : view.selection?.keys);
     if (!keys.size || pending.current) return;
     setError("");
     const request = new AbortController();
@@ -48,11 +50,16 @@ export function GroupEdits({ controller: c, copies, focusRow }: {
       const lock = kind === "lock" ? getToolsController(c).reviewLocks() : null;
       const rows: Review["rows"] = [];
       const first = view.working.findIndex(row => keys.has(row.key));
+      const kept = inspected?.positions.filter((_, index) => index !== inspected.index);
+      const survivor = kept?.[0] && view.working[kept[0] - 1];
+      if (inspected && (inspected.positions[inspected.index] !== first + 1 || !survivor))
+        throw Error("The draft changed. Check these copies again.");
       view.working.forEach((row, i) => {
         if (!keys.has(row.key)) return;
         const position = lock ? lock.positionFor(row.key) : i;
         const saved = position === i ? "" : ` (draft #${i + 1})`;
-        rows.push({ key: row.key, text: `#${position + 1}${saved} · ${row.track.name} ${copies[i]} · ${artistLine(row.track)}` });
+        const copy = inspected ? `copy ${inspected.index + 1} of ${inspected.positions.length}` : copies[i];
+        rows.push({ key: row.key, text: `#${position + 1}${saved} · ${row.track.name} ${copy} · ${artistLine(row.track)}` });
       });
       const playlist = view.context!.playlist.name;
       if (lock) {
@@ -61,10 +68,10 @@ export function GroupEdits({ controller: c, copies, focusRow }: {
       }
       const removed = await c.removeSelection(choice => new Promise(resolve => {
         setReview({ kind: "remove", rows, playlist, choice, resolve, empty: rows.length === view.working.length });
-      }), request.signal);
+      }), request.signal, inspected?.key);
       if (removed) {
         const after = c.getSnapshot();
-        focusRow((after.working[first] ?? after.working.at(-1))?.key ?? null);
+        focusRow(survivor ? survivor.key : (after.working[first] ?? after.working.at(-1))?.key ?? null);
         announce(`Removed ${rows.length} from the draft. ${after.working.length} remaining.`, `remove-${after.revision}`);
       }
     } catch (e) {
@@ -82,8 +89,10 @@ export function GroupEdits({ controller: c, copies, focusRow }: {
   const archived = new Set(choice?.archiveKeys);
   return (
     <>
-      <Button variant="secondary" disabled={disabled} onClick={() => void open("remove")}>Remove…</Button>
-      <Button variant="secondary" disabled={disabled} onClick={() => void open("lock")}>Lock…</Button>
+      <Button variant={inspected ? "primary" : "secondary"} disabled={disabled} onClick={() => void open("remove")}>
+        {inspected ? "Preview removal" : "Remove…"}
+      </Button>
+      {!inspected && <Button variant="secondary" disabled={disabled} onClick={() => void open("lock")}>Lock…</Button>}
       {error && <span role="alert">{error}</span>}
       <dialog ref={dialog} className="sh-task-panel sh-panel-modal sh-confirm-dialog sh-archive-removal"
         aria-labelledby="group-title" aria-describedby="group-effects"
@@ -96,6 +105,14 @@ export function GroupEdits({ controller: c, copies, focusRow }: {
             <strong>{review.playlist}</strong>
             {choice ? <>
               <p>Remove the listed tracks from this draft. Spotify changes only after review and save.</p>
+              {inspected && <p>
+                Keep {inspected.positions.length - 1} other {inspected.positions.length === 2 ? "copy" : "copies"}.
+                {" "}Return to the copy now at #{inspected.positions[inspected.index === 0 ? 1 : 0]}.
+                {" "}Other selections stay untouched.
+              </p>}
+              {choice.resetDates !== undefined && <p className="sh-removal-impact">
+                Saving will replace the playlist and reset added dates for all {choice.resetDates} remaining tracks.
+              </p>}
               {review.kind === "remove" && review.empty && <p>Saving will empty this playlist.</p>}
               {archived.size > 0 && <p>{choice.automatic ? "Add" : "You can also add"} {archived.size} to <strong>{choice.archiveName}</strong> on save.</p>}
               {!!choice.released.length && <p>Release staged Inbox links for finds #{choice.released.join(", #")}. This does not dismiss them.</p>}

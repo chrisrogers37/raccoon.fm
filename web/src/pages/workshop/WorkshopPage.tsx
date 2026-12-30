@@ -135,9 +135,16 @@ export function WorkshopPage({
     decision = useDraftDecision(),
     notice = useRef(""),
     events = useRef(0);
-  const [overviewReturn, setOverviewReturn] = useState<{
+  // Reload may reuse an occurrence key for a different saved copy.
+  const ignored = useMemo(() => new Set<string>(), [s.baseline]);
+  const [lastInspection, setOverviewReturn] = useState<{
+    baseline: typeof s.baseline;
     view: OverviewView;
     rowKey: string | null;
+  } | null>(null);
+  const overviewReturn = lastInspection?.baseline === s.baseline ? lastInspection : null;
+  const [jump, setJump] = useState<{
+    key: string; view: OverviewView; baseline: typeof s.baseline; nearby: (string | undefined)[];
   } | null>(null);
   const taskId = (id: ToolId | "tools") => `workshop-${c.actor}-${c.playlistId}-${id}`;
   const panelStack = useRef<typeof tasks.stack | null>(tasks.stack);
@@ -429,7 +436,7 @@ export function WorkshopPage({
     const tool = tools.find((t) => t.id === id);
     if (!tool) return;
     const context = id === "overview"
-      ? { ...toolContext, overview: { resume, showOccurrence: showOverviewOccurrence } }
+      ? { ...toolContext, overview: { baseline: s.baseline, ignored, resume, showOccurrence: showOverviewOccurrence } }
       : toolContext;
     void tasks.openTask(
       {
@@ -455,7 +462,8 @@ export function WorkshopPage({
     if (!c.accessConfirmed() || entries?.at(-1)?.id !== taskId("overview")) return;
     const chooser = entries.length === 2 && entries[0]?.id === taskId("tools");
     if (!chooser && entries.length !== 1) return;
-    const { working } = c.getSnapshot();
+    const { working, baseline } = c.getSnapshot();
+    if (baseline !== s.baseline) return;
     const index = working.findIndex((row) => row.key === key);
     if (index < 0 || !(await tasks.closeTask())) return;
     if (chooser) {
@@ -463,8 +471,15 @@ export function WorkshopPage({
       if (parent !== taskId("overview") && parent !== taskId("tools")) return;
       if (!(await tasks.closeTask())) return;
     }
-    // The task host restores the trigger and primary scroll in its own frame.
-    requestAnimationFrame(() => {
+    setJump({ key, view, baseline, nearby: [working[index + 1]?.key, working[index - 1]?.key] });
+  }
+  // A removal finishes after an async source check. Wait for React to restore
+  // the editor before scheduling focus after the task host's scroll reset.
+  useLayoutEffect(() => {
+    if (!jump || tasks.active) return;
+    const { key, view, baseline, nearby } = jump;
+    const frame = requestAnimationFrame(() => {
+      setJump(null);
       const primary = toolsButton.current?.closest(".sh-workshop-content");
       if (
         !c.accessConfirmed() ||
@@ -473,7 +488,8 @@ export function WorkshopPage({
         primary.closest("[hidden],[inert]") ||
         document.querySelector("dialog:modal")
       ) return;
-      const candidates = [key, working[index + 1]?.key, working[index - 1]?.key];
+      if (baseline !== c.getSnapshot().baseline) return;
+      const candidates = [key, ...nearby];
       const row = candidates.map((candidate) => candidate && primary.querySelector(
         `[data-occurrence="${CSS.escape(candidate)}"]`,
       )).find(Boolean);
@@ -482,7 +498,7 @@ export function WorkshopPage({
       focus?.focus({ preventScroll: true });
       if (row) row.scrollIntoView({ block: "center", behavior: "instant" });
       const actualKey = row ? row.getAttribute("data-occurrence") : null;
-      setOverviewReturn({ view, rowKey: actualKey });
+      setOverviewReturn({ baseline, view, rowKey: actualKey });
       const actualPosition = c.getSnapshot().working.findIndex((item) => item.key === actualKey) + 1;
       if (actualKey !== key) {
         announce(
@@ -493,7 +509,8 @@ export function WorkshopPage({
         );
       }
     });
-  }
+    return () => cancelAnimationFrame(frame);
+  }, [jump, tasks.active, c, announce]);
   function returnToOverview(trigger: HTMLElement) {
     if (overviewReturn) openTool("overview", trigger, "replace", overviewReturn.view);
   }

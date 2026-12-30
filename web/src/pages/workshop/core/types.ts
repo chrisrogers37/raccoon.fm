@@ -68,6 +68,7 @@ export interface SourceCoordinator {
   listRefused?(saves: readonly RefusedSource[]): void;
   manualDraftMutation?(event: ManualDraftMutation): void;
   requestGroupRemoval?(
+    keys: ReadonlySet<string>,
     ask: GroupRemovalPrompt,
     apply: (stage: PreparedInbox, archiveCount: number) => boolean,
   ): Promise<boolean>;

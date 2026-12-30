@@ -834,11 +834,12 @@ export function createSourcesController(
     return { pair, ticket, inboxPhase, inboxEvidence, assertCurrent, recheck };
   }
   async function requestGroupRemoval(
+    keys: ReadonlySet<string>,
     ask: GroupRemovalPrompt,
     apply: (stage: PreparedInbox, archiveCount: number) => boolean,
   ) {
     const guard = removalGuard();
-    const plan = groupRemoval(c.getSnapshot(), state);
+    const plan = groupRemoval(c.getSnapshot(), state, keys);
     const checkUndo = () => {
       const refusal = checkRestaging(plan.stage(false), state);
       if (refusal) throw Error(refusal.refused + " Resolve that staging separately before removing the group.");

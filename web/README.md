@@ -83,6 +83,10 @@ Landing copy, five fictional sample tracks and the Raid/Drip/Rotate/Schedules wa
 
 Find in playlist matches song, artist or album. Use #555 for a position and Return to matches after a jump.
 
+In **Playlist tools → Playlist overview**, compare repeated songs by saved position, added date and neighbors. A run uses the first listed artist name. **Ignore suggestion** keeps that group as it is for this visit. **Show suggestion** brings the option back. Playback availability isn’t part of the Workshop data.
+
+Preview removing just the displayed copy or moving one track past a different artist. Other checked tracks stay checked. A preview can refuse a change that would shift a held track or depend on uncertain copy identity. Removing one saved copy while keeping another can require replacing the playlist and resetting added dates. Check the consequences before applying. Undo and Redo include any associated Inbox or Archive staging. **Review changes** still comes before any Spotify save. Try the 555-track fixture at `/workshop/target?scenario=workshop-overview`.
+
 Choose **Select tracks** or open one song’s Actions and choose **Select more**. Check the copies to move. Shift-click or Shift-Space adds a range. On touch, choose **Select through**, tap the other end and confirm the count. Find keeps all rows in playlist order and leaves the checks alone. Choose the count to see names, positions and copy numbers.
 
 Choose **Move** and enter the first position in the finished playlist. Twelve songs moved to 251 occupy 251–262 in their previous playlist order. Check the neighboring songs before applying. Held copies cannot be checked, and the destination cannot include a currently held position. A manual move can cross a held song and change its number. The preview flags this before you apply.

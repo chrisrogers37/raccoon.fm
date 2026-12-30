@@ -2887,6 +2887,52 @@ test("more than 200 checked finds are sent as reviewed batches of at most 200", 
   assert.deepEqual(posts()[1].reviewed_selection.track_uris, [uri(301)]);
 });
 
+test("inspected repeat removal stages just that copy, independent of checked songs", async () => {
+  for (const checked of [false, true]) {
+    const { c, t, calls } = await harness();
+    await t.initialize();
+    if (checked) assert.equal(await t.stagePending([7]), true);
+    const staged = t.snapshot();
+    const [, other, last] = c.getSnapshot().working;
+    if (checked) c.beginSelection(other.key);
+    const before = c.getSnapshot();
+    assert.equal(await c.removeSelection(async choice => {
+      assert.equal(choice.resetDates, before.working.length - 1);
+      assert.deepEqual(choice.released, []);
+      assert.deepEqual(choice.archiveKeys, [last.key]);
+      return "archive";
+    }, undefined, last.key), true);
+    const kept = before.working.filter(row => row !== last);
+    assert.deepEqual(c.getSnapshot().working, kept);
+    assert.deepEqual(c.getSnapshot().selection, before.selection);
+    assert.deepEqual(t.getSnapshot().archiveQueue, [last.uri]);
+    assert.equal(c.undoOrder(), true);
+    assert.deepEqual(c.getSnapshot().working, before.working);
+    assert.deepEqual(t.snapshot(), staged);
+    assert.equal(c.redoOrder(), true);
+    assert.deepEqual(c.getSnapshot().working, kept);
+    assert.deepEqual(t.getSnapshot().stagedPending.map(find => find.id), checked ? [7] : []);
+    assert.deepEqual(t.getSnapshot().archiveQueue, [last.uri]);
+    assert.ok(calls.every(({ init }) => init.method === "GET"));
+  }
+});
+
+test("a new snapshot or hold invalidates the inspected removal without staging anything", async () => {
+  const { c, t } = await harness(path => path === "/api/workshop/target"
+    ? json({ ...context(), snapshot_id: "old" }) : null);
+  await t.initialize();
+  const { working, baseline } = c.getSnapshot();
+  await assert.rejects(c.removeSelection(async () => {
+    c.invalidateBaselineSnapshot(baseline);
+    return "archive";
+  }, undefined, working[2].key), /changed/);
+  c.setLocks({ [working[1].key]: true });
+  await assert.rejects(c.removeSelection(() => assert.fail(), undefined, working[0].key), /held/);
+  assert.deepEqual(c.getSnapshot().working, working);
+  assert.deepEqual(t.snapshot(), []);
+  assert.equal(c.canUndoOrder(), false);
+});
+
 test("group removal stages exact copies in draft order as one undoable Archive edit", async () => {
   const h = await harness();
   await h.t.initialize();

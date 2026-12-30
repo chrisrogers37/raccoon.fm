@@ -34,21 +34,29 @@ function dateIdentity(date: string | null | undefined) {
   return date || null;
 }
 
-function ambiguousGroups(
+/** Saved copies that need a playlist version as well as their added dates. */
+export function ambiguousGroups(
   uris: readonly string[],
   dates: readonly (string | null)[],
 ) {
   const counts = new Map<string, number>();
   for (const uri of uris) counts.set(uri, (counts.get(uri) ?? 0) + 1);
-  const seen = new Set<string>();
-  return uris.some((uri, index) => {
-    if (counts.get(uri) === 1) return false;
+  const seen = new Map<string, number>();
+  const groups = new Map<string, Set<number>>();
+  uris.forEach((uri, index) => {
+    if (counts.get(uri) === 1) return;
     const date = dateIdentity(dates[index]);
     const fingerprint = JSON.stringify([uri, date]);
-    if (date === null || seen.has(fingerprint)) return true;
-    seen.add(fingerprint);
-    return false;
+    const first = seen.get(fingerprint);
+    if (date === null || first !== undefined) {
+      const slots = groups.get(uri) ?? new Set<number>();
+      if (first !== undefined) slots.add(first);
+      slots.add(index);
+      groups.set(uri, slots);
+    }
+    seen.set(fingerprint, index);
   });
+  return groups;
 }
 
 function crossesIdenticalRows(
@@ -122,11 +130,11 @@ export function commitPreflight(body: CommitBody, locked: LockedSlots = []): Com
     if (!fitsPositionalBudget(retained)) return blocked("positional_save_too_large");
     if (crossesIdenticalRows(baseline, dates, retained))
       return blocked("indistinguishable_occurrences");
-    if (!snapshot && ambiguousGroups(baseline, dates))
+    if (!snapshot && ambiguousGroups(baseline, dates).size)
       return blocked("occurrence_snapshot_required");
     return { mode: "move" };
   }
-  if (!snapshot && ambiguousGroups(baseline, dates))
+  if (!snapshot && ambiguousGroups(baseline, dates).size)
     return blocked("occurrence_snapshot_required");
 
   if (retained.length === baseline.length && inBaselineOrder(retained)) {

@@ -1,7 +1,8 @@
 .sh-overview,
 .sh-overview-section,
 .sh-overview-group,
-.sh-overview-detail {
+.sh-overview-detail,
+.sh-overview-proposal {
   display: grid;
   gap: .5rem;
   min-inline-size: 0;
@@ -10,6 +11,38 @@
 
 .sh-overview h3 {
   margin: 0;
+}
+
+.sh-overview-intro {
+  margin-block: .5rem;
+}
+
+.sh-overview p {
+  margin: 0;
+}
+
+.sh-overview .sh-archive-removal p {
+  margin-block: var(--sh-space-2);
+}
+
+.sh-overview-warning,
+.sh-overview-proposal {
+  border-inline-start: 3px solid var(--sh-accent);
+  padding: .75rem;
+  background: var(--sh-surface);
+}
+
+.sh-overview-warning {
+  border-color: var(--sh-warning);
+}
+
+.sh-overview-warning strong {
+  color: var(--sh-warning);
+}
+
+.sh-overview-detail {
+  background: var(--sh-raised);
+  border-radius: .75rem;
 }
 
 .sh-overview .sh-overview-section-toggle {
