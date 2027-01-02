@@ -392,6 +392,7 @@ export function TrackList({
     focusCheck(c.getSnapshot().selection!.active);
   }
   function clearGroup() {
+    if (c.getSnapshot().removing) return;
     c.clearSelection();
     focus(group?.active ?? null);
   }

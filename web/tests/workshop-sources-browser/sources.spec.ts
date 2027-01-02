@@ -141,9 +141,21 @@ async function slowSettings(page: Page, reply = (route: Route) => route.fallback
   });
   return answer;
 }
+const unreadable = (route: Route) => route.fulfill({ status: 500, json: {
+  success: false, category: "error", error_code: "fixture_error", message: "The settings could not be read.",
+} });
 async function removeFirst(page: Page) {
   await page.locator("[data-occurrence]").first().locator("[data-row-actions]").click();
   await page.getByRole("button", { name: "Remove from draft", exact: true }).click();
+}
+async function removeTwo(page: Page, first: number) {
+  const rows = page.locator("[data-occurrence]");
+  await page.getByRole("button", { name: "Select tracks", exact: true }).click();
+  await rows.nth(first).getByRole("checkbox").check();
+  await rows.nth(first + 1).getByRole("checkbox").check();
+  await page.getByRole("button", { name: "Remove…", exact: true }).click();
+  await page.getByRole("dialog", { name: "Remove 2 tracks?" })
+    .getByRole("button", { name: "Remove from draft", exact: true }).click();
 }
 async function toLibrary(page: Page) {
   // The menu stays open when leaving was stopped.
@@ -167,14 +179,7 @@ for (const [name, tracks, earlier] of [
     await expect(rows).toHaveCount(3 - earlier);
     const settings = await slowSettings(page);
     if (tracks === 1) await removeFirst(page);
-    else {
-      await button("Select tracks").click();
-      await rows.nth(0).getByRole("checkbox").check();
-      await rows.nth(1).getByRole("checkbox").check();
-      await button("Remove…").click();
-      await page.getByRole("dialog", { name: "Remove 2 tracks?" })
-        .getByRole("button", { name: "Remove from draft", exact: true }).click();
-    }
+    else await removeTwo(page, 0);
     await expect(removing(page, tracks === 1 ? "1 track" : "2 tracks")).toBeVisible();
     await expect(page.getByText(/Confirm archive settings before editing tracks/)).toHaveCount(0);
     if (tracks === 1) {
@@ -236,9 +241,7 @@ test("leaving after a removal that failed says so, and the draft keeps the remov
   const rows = page.locator("[data-occurrence]");
   await removeFirst(page);
   await expect(rows).toHaveCount(2);
-  const settings = await slowSettings(page, (route) => route.fulfill({ status: 500, json: {
-    success: false, category: "error", error_code: "fixture_error", message: "The settings could not be read.",
-  } }));
+  const settings = await slowSettings(page, unreadable);
   await removeFirst(page);
   await toLibrary(page);
   await leavingWaits(page);
@@ -256,6 +259,45 @@ test("leaving after a removal that failed says so, and the draft keeps the remov
   await expect(removal).toHaveCount(0);
   await expect(rows).toHaveCount(2);
 });
+
+test("nothing in the list or the bar stops the removal of several tracks", async ({ page }) => {
+  await start(page, "workshop-sources-unlinked");
+  const rows = page.locator("[data-occurrence]");
+  const bar = page.getByRole("region", { name: "Selected tracks" });
+  const settings = await slowSettings(page);
+  await removeTwo(page, 0);
+  await expect(bar.getByText("Removing 2 tracks from your draft…", { exact: true })).toBeVisible();
+  await expect(bar.getByRole("button", { name: "Show 2 selected tracks" })).toBeDisabled();
+  await expect(bar.getByRole("button", { name: "Clear selection" })).toBeDisabled();
+  await rows.last().locator("[data-row-actions]").press("Escape");
+  await rows.last().locator("[data-row-actions]").click();
+  await expect(bar.getByText("Removing 2 tracks from your draft…", { exact: true })).toBeVisible();
+  settings.resolve();
+  await expect(rows).toHaveCount(1);
+  await expect(bar).toHaveCount(0);
+});
+
+for (const scrolled of [false, true])
+  test(`after a failed check of several tracks the bar says so and works again${scrolled ? ", also scrolled down" : ""}`, async ({ page }) => {
+    if (scrolled) await page.setViewportSize({ width: page.viewportSize()!.width, height: 480 });
+    await start(page, "workshop-sources-unlinked");
+    const rows = page.locator("[data-occurrence]");
+    const bar = page.getByRole("region", { name: "Selected tracks" });
+    const settings = await slowSettings(page, unreadable);
+    if (scrolled) await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await removeTwo(page, scrolled ? 1 : 0);
+    await expect(bar.getByText("Removing 2 tracks from your draft…", { exact: true })).toBeInViewport();
+    settings.resolve();
+    await expect(bar.getByRole("alert")).toBeInViewport();
+    await expect(bar.getByRole("alert")).toContainText("Check the Archive settings");
+    await expect(bar.getByRole("button", { name: "Show 2 selected tracks" })).toBeFocused();
+    await expect(bar.getByText("Removing 2 tracks from your draft…", { exact: true })).toHaveCount(0);
+    await expect(rows).toHaveCount(3);
+    await bar.getByRole("button", { name: "Show 2 selected tracks" }).click();
+    await bar.getByRole("button", { name: "Back to selection" }).click();
+    await bar.getByRole("button", { name: "Clear selection" }).click();
+    await expect(bar).toHaveCount(0);
+  });
 
 test("a playlist tapped while leaving waits for a removal does not come back with the next leave", async ({ page }) => {
   await start(page, "workshop-sources-unlinked");

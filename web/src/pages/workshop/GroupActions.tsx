@@ -43,6 +43,8 @@ export function GroupActions({
   const count = keys.size;
   const anchor = state.working.findIndex((row) => row.key === selection.anchor) + 1;
   const disabled = !c.canSelectTracks();
+  // The removal hangs on this bar. Whatever would take its button away waits until it has ended.
+  const removing = state.removing > 0;
   const range = typeof view === "object"
     ? view.selection === selection
       ? selectTrack(state, selection, view.end, true)
@@ -93,6 +95,15 @@ export function GroupActions({
     });
     return () => cancelAnimationFrame(frame);
   });
+  useLayoutEffect(() => {
+    if (!removing) return;
+    // Every button was off meanwhile, so the focus had no place here.
+    return () => {
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body) focus(bar.current?.querySelector("button:enabled"));
+      });
+    };
+  }, [removing, focus]);
   return (
     <div
       ref={bar}
@@ -151,7 +162,7 @@ export function GroupActions({
           <Button
             variant="secondary"
             aria-label={`Show ${count} selected tracks`}
-            disabled={!count}
+            disabled={!count || removing}
             onClick={() => setView("list")}
           >
             <span role="status">{count} selected</span>
@@ -163,7 +174,8 @@ export function GroupActions({
             Move
           </Button>
           <GroupEdits controller={c} copies={copies} focusRow={focusRow} />
-          <Button variant="secondary" aria-label="Clear selection" onClick={clear}>Clear</Button>
+          <Button variant="secondary" aria-label="Clear selection" disabled={removing} onClick={clear}>Clear</Button>
+          {removing && <span>{c.permission("draft").reason}</span>}
           {moved && (
             <>
               <span>{moved.text}</span>
