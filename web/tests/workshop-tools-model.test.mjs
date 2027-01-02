@@ -419,8 +419,8 @@ test("resolveLocks follows the pinned copy's added_at when Spotify swaps duplica
     { key: "o", uri: "u:dup", added_at: old },
   ];
   const pin = (extra) => ({
-    id: 1, track_uri: "u:dup", position: 1, lock_tier: "standard",
-    created_at: "2026-12-11T23:30:00Z", expires_at: "2027-01-10T23:30:00Z", ...extra,
+    id: 1, track_uri: "u:dup", position: 1, lock_tier: "super", expires_at: null,
+    created_at: "2026-12-11T23:30:00Z", ...extra,
   });
   const fp = resolveLocks(rows, rows, [pin({ added_at: old })], new Map([[1, "n"]]));
   assert.deepEqual(fp.held, { o: true });
