@@ -179,6 +179,8 @@ export function WorkshopPage({
     ask: typeof decision.ask;
   }>({ review: async () => {}, openResults: () => {}, ask: decision.ask });
   const accessConfirmed = c.accessConfirmed();
+  // A removal that is still being checked isn’t part of the draft yet, and would be lost by leaving.
+  const unsaved = () => c.hasDraft() || c.getSnapshot().removing > 0;
   const Layout = accessConfirmed ? Workspace : Fragment;
   useEffect(() => {
     if (c.getSnapshot().phase === "idle") void c.load();
@@ -367,7 +369,7 @@ export function WorkshopPage({
       event.shiftKey ||
       event.altKey ||
       !c.accessConfirmed() ||
-      !c.hasDraft() ||
+      !unsaved() ||
       c.hasUnresolvedReceipt() ||
       c.hasRetainedSourceWork()
     )
@@ -395,6 +397,20 @@ export function WorkshopPage({
     switchDestination.current = null;
     parkedRevision.current = null;
     if (!c.accessConfirmed()) return true;
+    const removal = await c.removalOutcome();
+    // Nothing covers the page during that wait, and a playlist tapped meanwhile doesn’t count.
+    switchDestination.current = null;
+    // Once a removal has landed it is part of the draft, which decides below.
+    if (removal !== "landed" && !(await confirm({
+      title: "Leave this page?",
+      message: removal === "failed"
+        ? "The last removal from your draft didn’t go through. The draft is as it was before."
+        : "The removal from your draft isn’t finished yet. If you leave now, it won’t happen.",
+      confirmLabel: "Leave page",
+      cancelLabel: "Stay",
+      danger: true,
+    }))) return false;
+    if (!c.accessConfirmed()) return true;
     if (c.hasUnresolvedReceipt() || c.hasRetainedSourceWork()) {
       const choice = await handlers.current.ask("leave this playlist", true);
       if (choice === "review") handlers.current.openResults();
@@ -406,10 +422,10 @@ export function WorkshopPage({
       return true;
     }
     return resolveDraft(destination ? "switch playlists" : "leave this playlist", destination);
-  }, [c, resolveDraft]);
+  }, [c, confirm, resolveDraft]);
   useNavigationBlocker(
     `workshop-${c.identityKey}`,
-    accessConfirmed && c.hasRetainedWork(),
+    accessConfirmed && (unsaved() || c.hasRetainedWork()),
     "This Workshop has a local draft or an operation needing review.",
     navigateDecision,
   );
@@ -774,8 +790,8 @@ export function WorkshopPage({
                           : busy
                             ? "Busy"
                             : c.hasRetainedSourceWork()
-                              ? c.hasDraft() ? "Draft changes · Linked update pending" : "Linked update pending"
-                              : c.hasDraft() ? "Draft changes" : "No unsaved changes"}
+                              ? unsaved() ? "Draft changes · Linked update pending" : "Linked update pending"
+                              : unsaved() ? "Draft changes" : "No unsaved changes"}
                       </strong>
                     </p>
                     {s.editHistory.labels.length > 0 && (

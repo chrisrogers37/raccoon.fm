@@ -4,6 +4,7 @@ import type { Page } from "@playwright/test";
 import { createLibraryFixtures } from "../../src/fixtures/library";
 import { createRoutinesFixtures } from "../../src/fixtures/routines";
 import { workshopContext } from "../../src/fixtures/workshop";
+import { deferred } from "../proof-visibility";
 import session from "../../fixtures/valid/session-signed-in.json" with { type: "json" };
 import type { Operation } from "../../src/api/contracts";
 type Mode = "library" | "workshop" | "routine" | "setup";
@@ -242,7 +243,8 @@ async function backend(
 }
 const row = (page: Page) => page.locator('[data-playlist-id="alice-mix"]');
 async function nav(page: Page, name: string) {
-  const menu = page.locator(".sh-app-menu");
+  // The menu stays open when leaving was stopped.
+  const menu = page.locator(".sh-app-menu:not([open])");
   if (await menu.isVisible()) await menu.locator("summary").click();
   await page
     .getByRole("navigation", { name: "Main navigation", exact: true })
@@ -347,6 +349,7 @@ for (const response of ["lost", 503] as const)
     await page
       .getByRole("button", { name: "Remove from draft", exact: true })
       .click();
+    await expect(page.locator("[data-occurrence]")).toHaveCount(2);
     await expect(
       page.getByRole("button", { name: "Review changes", exact: true }),
     ).toBeDisabled();
@@ -370,6 +373,33 @@ for (const response of ["lost", 503] as const)
     expect(state.calls[1]?.body).toEqual(state.calls[0]?.body);
     expect(state.receipts.size).toBe(1);
   });
+test("leaving during a removal that gets no answer asks after a moment and removes nothing", async ({ page }) => {
+  await backend(page, "workshop");
+  await page.goto("/workshop/alice-mix");
+  const rows = page.locator("[data-occurrence]");
+  await expect(rows).toHaveCount(3);
+  await rows.first().getByRole("button", { name: /^Actions/ }).click();
+  const settings = deferred();
+  await page.route("**/api/playlist/alice-mix/pair", async (route) => {
+    await settings.promise;
+    await route.fallback();
+  });
+  await page.getByRole("button", { name: "Remove from draft", exact: true }).click();
+  await nav(page, "Library");
+  const leave = page.getByRole("dialog", { name: "Leave this page?", exact: true });
+  await expect(leave).toContainText("The removal from your draft isn’t finished yet. If you leave now, it won’t happen.");
+  await leave.getByRole("button", { name: "Stay", exact: true }).click();
+  await expect(leave).toHaveCount(0);
+  await expect(page).toHaveURL(/\/workshop\/alice-mix$/);
+  await expect(rows).toHaveCount(3);
+  await nav(page, "Library");
+  await leave.getByRole("button", { name: "Leave page", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Your playlists", exact: true })).toBeVisible();
+  settings.resolve();
+  await row(page).getByRole("link", { name: "Open playlist Evening rotation", exact: true }).click();
+  await expect(rows).toHaveCount(3);
+  await expect(page.getByText("No unsaved changes", { exact: true })).toBeVisible();
+});
 test("Workshop unknown admission blocks Library after Leave page without repeating a target POST", async ({
   page,
 }) => {

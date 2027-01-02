@@ -1,5 +1,6 @@
 import { refusedBeforePlaylistWrite } from "../../../operations/admissions.ts";
 import { verifiedRestore } from "./client.ts";
+import { trackCount } from "./draft-history.ts";
 import type {
   Permission,
   PermissionGroup,
@@ -109,5 +110,7 @@ export function workshopPermission(
   const claim = state.claims.find(
     (c) => c.access === "write" && resources.includes(c.resource),
   );
-  return claim ? no(claim.reason) : { allowed: true, reason: "" };
+  if (!claim) return { allowed: true, reason: "" };
+  // A removal's last check closes the draft too. The claim's own words would read as if that check had failed.
+  return no(state.removing ? `Removing ${trackCount(state.removing)} from your draft…` : claim.reason);
 }

@@ -786,7 +786,7 @@ export function createSourcesController(
         : "",
     });
   }
-  function removalGuard() {
+  function removalGuard(checking: () => void) {
     const before = c.getSnapshot();
     const pair = state.pair.value;
     const inboxPhase = state.pending.phase;
@@ -813,6 +813,7 @@ export function createSourcesController(
       throw Error("The linked Archive changed. Review the existing Archive staging before removing this song.");
 
     async function recheck(changesFinds: boolean) {
+      checking();
       // Recheck even an absent link. Another tab may have linked or replaced the Archive.
       await loadPair();
       const fresh = state.pair.value;
@@ -837,9 +838,10 @@ export function createSourcesController(
   async function requestGroupRemoval(
     keys: ReadonlySet<string>,
     ask: GroupRemovalPrompt,
+    checking: () => void,
     apply: (stage: PreparedInbox, archiveCount: number) => boolean,
   ) {
-    const guard = removalGuard();
+    const guard = removalGuard(checking);
     const plan = groupRemoval(c.getSnapshot(), state, keys);
     const checkUndo = () => {
       const refusal = checkRestaging(plan.stage(false), state);
@@ -859,12 +861,13 @@ export function createSourcesController(
   async function requestRemoval(
     key: string,
     ask: RemovalPrompt,
+    checking: () => void,
     apply: (archive: boolean) => boolean,
   ): Promise<boolean> {
     const before = c.getSnapshot();
     const row = before.working.find((occurrence) => occurrence.key === key);
     if (!row) throw Error("This song is no longer in the draft. Review the draft again.");
-    const { pair, ticket, inboxPhase, inboxEvidence, assertCurrent, recheck } = removalGuard();
+    const { pair, ticket, inboxPhase, inboxEvidence, assertCurrent, recheck } = removalGuard(checking);
     const { stagedPending, stagedRestore, archiveQueue } = state;
     const copies = before.working.filter((copy) => copy.uri === row.uri);
     const baseline = before.baseline.filter((copy) => copy.uri === row.uri);
