@@ -1461,6 +1461,30 @@ for (const [name, tracks, remove, edit, reason, left] of [
     assert.equal(h.c.permission("draft").allowed, true);
   });
 
+test("looking at another track does not stop the removal of several", async () => {
+  const h = await slowRemoval();
+  const removal = removeTwo(h);
+  await tick();
+  h.c.focusTrack(h.rows[2].key);
+  assert.equal(h.c.getSnapshot().selection.active, h.rows[2].key);
+  h.gate.resolve();
+  assert.equal(await removal, true);
+  assert.deepEqual(h.c.getSnapshot().working, [h.rows[2]]);
+});
+
+test("removing one copy keeps the selection as it is when the removal lands", async () => {
+  const h = await slowRemoval();
+  h.c.beginSelection(h.rows[0].key);
+  h.c.toggleTrack(h.rows[1].key);
+  const removal = h.c.removeSelection(async () => "archive", undefined, h.rows[2].key);
+  await tick();
+  h.c.focusTrack(h.rows[0].key);
+  const { selection } = h.c.getSnapshot();
+  h.gate.resolve();
+  assert.equal(await removal, true);
+  assert.deepEqual(h.c.getSnapshot().selection, selection);
+});
+
 test("leaving waits three seconds for a removal, and giving it up removes nothing", async (t) => {
   for (const remove of [removeOne, removeTwo]) {
     const h = await slowRemoval();

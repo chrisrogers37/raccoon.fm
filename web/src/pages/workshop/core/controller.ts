@@ -791,7 +791,7 @@ export function createWorkshopController(
     return followRemoval(keys.size, signal, (checking, land) => owner.requestGroupRemoval!(keys, choice => ask(preflight.mode === "replace"
       ? { ...choice, resetDates: rows.length } : choice), checking, (stage, archiveCount) => {
       if (signal?.aborted) return false;
-      if (publishing || !canStep() || owner !== source || state.selection !== selection ||
+      if (publishing || !canStep() || owner !== source || state.selection?.keys !== selection?.keys ||
           state.working !== before.working || state.baseline !== before.baseline ||
           state.baselineSnapshotId !== before.baselineSnapshotId || !reviewMatches(state, before))
         throw Error("The selection or draft changed. Review the tracks again.");
@@ -802,7 +802,7 @@ export function createWorkshopController(
       const label = `Removed ${trackCount(keys.size)}` +
         (archiveCount ? ` and set ${archiveCount} to archive on save` : "");
       publish("Inbox", () => recordStep("remove", label, () => {
-        changed(rows, undefined, key === undefined ? null : selection);
+        changed(rows, undefined, key === undefined ? null : state.selection);
         stage.install();
         refreshStaging();
         stage.notify();
