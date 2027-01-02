@@ -1,8 +1,9 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page, type Route } from "@playwright/test";
 import { checks, start, open, close, panel } from "./helpers";
 import { workshopContext, workshopTrack } from "../../src/fixtures/workshop";
 import { createWorkshopSourcesFixtures } from "../../src/fixtures/workshop-sources";
 import signed from "../../fixtures/valid/session-signed-in.json" with { type: "json" };
+import { deferred } from "../proof-visibility";
 checks();
 async function confirmArchive(page: Page) {
   const dialog = page.getByRole("dialog", { name: /^Remove #/ });
@@ -129,6 +130,150 @@ test("unlinked removal skips the prompt and a newly linked Archive stops a stale
   await expect(page.getByRole("dialog")).toContainText("New archive");
   await page.keyboard.press("Escape");
   expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
+});
+
+/** From now on the Archive settings, read again before every removal, wait for the returned answer. */
+async function slowSettings(page: Page, reply = (route: Route) => route.fallback()) {
+  const answer = deferred();
+  await page.route("**/api/playlist/target/pair", async (route) => {
+    await answer.promise;
+    await reply(route);
+  });
+  return answer;
+}
+async function removeFirst(page: Page) {
+  await page.locator("[data-occurrence]").first().locator("[data-row-actions]").click();
+  await page.getByRole("button", { name: "Remove from draft", exact: true }).click();
+}
+async function toLibrary(page: Page) {
+  // The menu stays open when leaving was stopped.
+  const menu = page.locator(".sh-app-menu:not([open]) summary");
+  if (await menu.isVisible()) await menu.click();
+  await page.getByRole("link", { name: "Library", exact: true }).filter({ visible: true }).click();
+}
+/** Leaving begins to wait one render after the tap, and for three seconds. This is well inside, and nothing on the page shows it. */
+const leavingWaits = (page: Page) => page.waitForTimeout(1000);
+const removing = (page: Page, tracks: string) =>
+  page.getByRole("status").filter({ hasText: `Removing ${tracks} from your draft…` });
+
+for (const [name, tracks, earlier] of [
+  ["one track", 1, 0], ["several tracks", 2, 0], ["one track after an earlier edit", 1, 1],
+] as const)
+  test(`removing ${name} and leaving right away asks about the draft`, async ({ page }) => {
+    const calls = await start(page, "workshop-sources-unlinked");
+    const rows = page.locator("[data-occurrence]");
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    if (earlier) await removeFirst(page);
+    await expect(rows).toHaveCount(3 - earlier);
+    const settings = await slowSettings(page);
+    if (tracks === 1) await removeFirst(page);
+    else {
+      await button("Select tracks").click();
+      await rows.nth(0).getByRole("checkbox").check();
+      await rows.nth(1).getByRole("checkbox").check();
+      await button("Remove…").click();
+      await page.getByRole("dialog", { name: "Remove 2 tracks?" })
+        .getByRole("button", { name: "Remove from draft", exact: true }).click();
+    }
+    await expect(removing(page, tracks === 1 ? "1 track" : "2 tracks")).toBeVisible();
+    await expect(page.getByText(/Confirm archive settings before editing tracks/)).toHaveCount(0);
+    if (tracks === 1) {
+      // The actions of the song cover the line about the draft. Closing them doesn’t stop the removal.
+      await button("Close actions").click();
+      await expect(page.getByText("Draft changes", { exact: true })).toBeVisible();
+      await expect(removing(page, "1 track")).toBeVisible();
+    }
+    await expect(rows).toHaveCount(3 - earlier);
+    await toLibrary(page);
+    settings.resolve();
+    const draft = page.getByRole("dialog", { name: "Keep your local draft?" });
+    await expect(draft).toBeVisible();
+    await expect(rows).toHaveCount(3 - earlier - tracks);
+    await draft.getByRole("button", { name: "Stay", exact: true }).click();
+    await expect(draft).toHaveCount(0);
+    await expect(page).toHaveURL(/\/workshop\/target$/);
+    await expect(rows).toHaveCount(3 - earlier - tracks);
+    expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
+  });
+
+test("leaving an edited draft during a removal without an answer asks about the removal, then about the draft", async ({ page }) => {
+  const calls = await start(page, "workshop-sources-unlinked");
+  const rows = page.locator("[data-occurrence]");
+  await removeFirst(page);
+  await expect(rows).toHaveCount(2);
+  const settings = await slowSettings(page);
+  await removeFirst(page);
+  await toLibrary(page);
+  const removal = page.getByRole("dialog", { name: "Leave this page?" });
+  const draft = page.getByRole("dialog", { name: "Keep your local draft?" });
+  await expect(removal).toContainText("The removal from your draft isn’t finished yet. If you leave now, it won’t happen.");
+  await expect(draft).toHaveCount(0);
+  await removal.getByRole("button", { name: "Stay", exact: true }).click();
+  await expect(removal).toHaveCount(0);
+  await expect(draft).toHaveCount(0);
+  await expect(page).toHaveURL(/\/workshop\/target$/);
+  await expect(removing(page, "1 track")).toBeVisible();
+  await expect(rows).toHaveCount(2);
+
+  await toLibrary(page);
+  await removal.getByRole("button", { name: "Leave page", exact: true }).click();
+  // The draft as it is now: the earlier edit, without the removal.
+  await expect(draft).toContainText("Your draft has unsaved changes.");
+  await expect(removal).toHaveCount(0);
+  await expect(rows).toHaveCount(2);
+  await draft.getByRole("button", { name: "Stay", exact: true }).click();
+  await expect(draft).toHaveCount(0);
+  await expect(removing(page, "1 track")).toBeVisible();
+  // Nobody left, so the removal still happens.
+  settings.resolve();
+  await expect(rows).toHaveCount(1);
+  await expect(removing(page, "1 track")).toHaveCount(0);
+  expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
+});
+
+test("leaving after a removal that failed says so, and the draft keeps the removal before it", async ({ page }) => {
+  await start(page, "workshop-sources-unlinked");
+  const rows = page.locator("[data-occurrence]");
+  await removeFirst(page);
+  await expect(rows).toHaveCount(2);
+  const settings = await slowSettings(page, (route) => route.fulfill({ status: 500, json: {
+    success: false, category: "error", error_code: "fixture_error", message: "The settings could not be read.",
+  } }));
+  await removeFirst(page);
+  await toLibrary(page);
+  await leavingWaits(page);
+  settings.resolve();
+  const removal = page.getByRole("dialog", { name: "Leave this page?" });
+  await expect(removal).toContainText("The last removal from your draft didn’t go through. The draft is as it was before.");
+  await expect(rows).toHaveCount(2);
+  await removal.getByRole("button", { name: "Stay", exact: true }).click();
+  await expect(removal).toHaveCount(0);
+  await expect(page).toHaveURL(/\/workshop\/target$/);
+  await expect(rows).toHaveCount(2);
+  // Nothing is under way any more, so the next question is the one about the draft.
+  await toLibrary(page);
+  await expect(page.getByRole("dialog", { name: "Keep your local draft?" })).toBeVisible();
+  await expect(removal).toHaveCount(0);
+  await expect(rows).toHaveCount(2);
+});
+
+test("a playlist tapped while leaving waits for a removal does not come back with the next leave", async ({ page }) => {
+  await start(page, "workshop-sources-unlinked");
+  const settings = await slowSettings(page);
+  await removeFirst(page);
+  await page.getByRole("button", { name: "Switch playlist" }).click();
+  const other = page.locator('.sh-picker-choice a[href="/workshop/chooseA"]');
+  await expect(other).toBeVisible();
+  // The second tap comes while the first still waits, before anything covers the page.
+  await page.locator('.sh-app-links a[href="/library"]').first().dispatchEvent("click");
+  await leavingWaits(page);
+  await other.dispatchEvent("click");
+  await page.getByRole("dialog", { name: "Leave this page?" }).getByRole("button", { name: "Stay", exact: true }).click();
+  settings.resolve();
+  await expect(page.locator("[data-occurrence]")).toHaveCount(2);
+  await close(page);
+  await toLibrary(page);
+  await expect(page.getByRole("dialog", { name: "Keep your local draft?" })).toContainText("before you leave this playlist");
 });
 
 for (const unresolved of [true, false])

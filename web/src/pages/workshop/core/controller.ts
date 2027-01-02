@@ -167,6 +167,7 @@ export function createWorkshopController(
     locks: {},
     staging: [],
     claims: [],
+    removing: 0,
     retainedSourceWork: [],
     sourceHandoff: null,
     sourceError: "",
@@ -209,6 +210,7 @@ export function createWorkshopController(
   let history: DraftHistory = emptyHistory;
   let previewGeneration = 0;
   let publishing: "Inbox" | "move" | null = null;
+  let removal: Promise<"landed" | "failed"> | null = null;
   function notify() {
     if (publishing) notifyInboxListeners(listeners, publishing);
     else listeners.forEach((fn) => fn());
@@ -786,8 +788,8 @@ export function createWorkshopController(
     const preflight = commitPreflight(commitBody(rows), lockedSlots());
     if ("error" in preflight) throw Error(preflight.message);
     const slot = before.working.findIndex(row => keys.has(row.key));
-    return owner.requestGroupRemoval(keys, choice => ask(preflight.mode === "replace"
-      ? { ...choice, resetDates: rows.length } : choice), (stage, archiveCount) => {
+    return followRemoval(keys.size, signal, (checking, land) => owner.requestGroupRemoval!(keys, choice => ask(preflight.mode === "replace"
+      ? { ...choice, resetDates: rows.length } : choice), checking, (stage, archiveCount) => {
       if (signal?.aborted) return false;
       if (publishing || !canStep() || owner !== source || state.selection !== selection ||
           state.working !== before.working || state.baseline !== before.baseline ||
@@ -806,16 +808,59 @@ export function createWorkshopController(
         stage.notify();
       }));
       captureOrder((rows[slot] ?? rows.at(-1))?.key, archiveCount > 0);
-      return true;
-    });
+      return land(true);
+    }));
   }
   async function requestRemoval(key: string, ask: RemovalPrompt, signal?: AbortSignal) {
     if (signal?.aborted) return false;
     const owner = source;
     if (!owner?.requestRemoval) return remove(key);
-    return owner.requestRemoval(key, ask, (archive) =>
-      !signal?.aborted && source === owner && remove(key, archive),
-    );
+    return followRemoval(1, signal, (checking, land) => owner.requestRemoval!(key, ask, checking, (archive) =>
+      land(!signal?.aborted && source === owner && remove(key, archive)),
+    ));
+  }
+  /**
+   * Follows a removal from its last check until it lands, fails or is given up. It lands together with the change to
+   * the draft: what showed the removal can be gone right after that, and gives it up. The source refuses a second
+   * removal while it checks the first.
+   */
+  async function followRemoval(
+    tracks: number, signal: AbortSignal | undefined,
+    run: (checking: () => void, land: (done: boolean) => boolean) => Promise<boolean>,
+  ) {
+    let settle = (_outcome: "landed" | "failed") => {};
+    const outcome = new Promise<"landed" | "failed">((resolve) => { settle = resolve; });
+    function checking() {
+      if (signal?.aborted) return;
+      removal = outcome;
+      update({ removing: tracks });
+    }
+    function end(done: boolean) {
+      settle(done ? "landed" : "failed");
+      if (removal === outcome) {
+        removal = null;
+        update({ removing: 0 });
+      }
+      return done;
+    }
+    const giveUp = () => { end(false); };
+    signal?.addEventListener("abort", giveUp, { once: true });
+    try {
+      return await run(checking, end);
+    } finally {
+      signal?.removeEventListener("abort", giveUp);
+      end(false);
+    }
+  }
+  /** How the removal under way ends, or "landed" without one. Nobody who leaves waits longer than three seconds to know. */
+  async function removalOutcome() {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const waited = new Promise<"waiting">((resolve) => { timer = setTimeout(() => resolve("waiting"), 3000); });
+    try {
+      return await Promise.race([removal ?? "landed", waited]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
   function remove(key: string, archive = false) {
     if (refuse("draft") || !state.working.some((r) => r.key === key))
@@ -2193,6 +2238,7 @@ export function createWorkshopController(
     redoOrder: () => step("redo"),
     requestRemoval,
     removeSelection,
+    removalOutcome,
     removeOccurrence: (key: string) => !source?.requestRemoval && remove(key),
     appendTracks: append,
     commitInbox,

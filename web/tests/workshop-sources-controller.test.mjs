@@ -1408,6 +1408,123 @@ test("a pending recheck blocks a second removal and abandoning the view cancels 
   assert.deepEqual(h.t.snapshot(), []);
 });
 
+/** The Archive settings are read again before a removal. That read waits for `gate`, and `reply` answers it. */
+async function slowRemoval(reply = () => null) {
+  const gate = Promise.withResolvers();
+  let opened = false;
+  const h = await harness(async (path) => {
+    if (!opened || !path.endsWith("/pair")) return null;
+    await gate.promise;
+    return reply();
+  });
+  await h.t.initialize();
+  opened = true;
+  return { ...h, gate, rows: h.c.getSnapshot().working };
+}
+const removeOne = ({ c, rows }, signal) => c.requestRemoval(rows[0].key, async () => "archive", signal);
+const removeTwo = ({ c, rows }, signal) => {
+  c.beginSelection(rows[0].key);
+  c.toggleTrack(rows[1].key);
+  return c.removeSelection(async () => "archive", signal);
+};
+const settingsUnconfirmed = /^Confirm archive settings before editing tracks/;
+
+for (const [name, tracks, remove, edit, reason, left] of [
+  ["one track", 1, removeOne, () => {}, "Removing 1 track from your draft…", [1, 2]],
+  ["several tracks", 2, removeTwo, () => {}, "Removing 2 tracks from your draft…", [2]],
+  ["one track after an earlier edit", 1, removeOne, ({ c, rows }) => c.moveOccurrence(rows[2].key, 0),
+    "Removing 1 track from your draft…", [2, 1]],
+])
+  test(`removing ${name} is under way until the Archive settings are read, and leaving waits for it`, async () => {
+    const h = await slowRemoval();
+    edit(h);
+    const before = h.c.getSnapshot();
+    assert.equal(before.removing, 0);
+    assert.equal(await h.c.removalOutcome(), "landed");
+    // What showed the removal goes with the tracks, and gives up what it asked for.
+    const shown = new AbortController();
+    h.c.subscribe(() => {
+      if (h.c.getSnapshot().working !== before.working) queueMicrotask(() => shown.abort());
+    });
+    const removal = remove(h, shown.signal);
+    await tick();
+    assert.equal(h.c.getSnapshot().removing, tracks);
+    assert.deepEqual(h.c.getSnapshot().working, before.working);
+    assert.deepEqual(h.c.permission("draft"), { allowed: false, reason });
+    const leaving = h.c.removalOutcome();
+    h.gate.resolve();
+    assert.equal(await leaving, "landed");
+    assert.deepEqual(h.c.getSnapshot().working, left.map((index) => h.rows[index]));
+    assert.equal(h.c.hasDraft(), true);
+    assert.equal(await removal, true);
+    assert.equal(h.c.getSnapshot().removing, 0);
+    assert.equal(h.c.permission("draft").allowed, true);
+  });
+
+test("leaving waits three seconds for a removal, and giving it up removes nothing", async (t) => {
+  for (const remove of [removeOne, removeTwo]) {
+    const h = await slowRemoval();
+    const abort = new AbortController();
+    const removal = remove(h, abort.signal);
+    await tick();
+    const during = h.c.getSnapshot().removing;
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    let outcome;
+    const leaving = h.c.removalOutcome().then((value) => { outcome = value; });
+    t.mock.timers.tick(2999);
+    await Promise.resolve();
+    assert.equal(outcome, undefined);
+    t.mock.timers.tick(1);
+    await leaving;
+    t.mock.timers.reset();
+    assert.equal(outcome, "waiting");
+    // Whoever stays still has the removal under way.
+    assert.equal(h.c.getSnapshot().removing, during);
+    abort.abort();
+    assert.equal(h.c.getSnapshot().removing, 0);
+    assert.equal(await h.c.removalOutcome(), "landed");
+    assert.match(h.c.permission("draft").reason, settingsUnconfirmed);
+    h.gate.resolve();
+    assert.equal(await removal, false);
+    assert.deepEqual(h.c.getSnapshot().working, h.rows);
+    assert.deepEqual(h.t.snapshot(), []);
+  }
+});
+
+test("a removal whose check fails ends as failed, and the page says what to confirm", async () => {
+  for (const remove of [removeOne, removeTwo]) {
+    const h = await slowRemoval(() => Promise.reject(Error("offline")));
+    const removal = assert.rejects(remove(h), { message: "Check the Archive settings before removing this song." });
+    await tick();
+    const leaving = h.c.removalOutcome();
+    h.gate.resolve();
+    assert.equal(await leaving, "failed");
+    await removal;
+    assert.equal(h.c.getSnapshot().removing, 0);
+    assert.match(h.c.permission("draft").reason, settingsUnconfirmed);
+    assert.deepEqual(h.c.getSnapshot().working, h.rows);
+  }
+});
+
+test("an open removal question is not a removal under way", async () => {
+  const h = await slowRemoval();
+  const open = h.c.getSnapshot();
+  assert.equal(await h.c.requestRemoval(h.rows[0].key, async () => {
+    assert.equal(h.c.getSnapshot(), open);
+    assert.equal(await h.c.removalOutcome(), "landed");
+    return null;
+  }), false);
+  assert.equal(h.c.getSnapshot(), open);
+  // Nor does one begin when it is given up together with the answer.
+  const abort = new AbortController();
+  const removal = h.c.requestRemoval(h.rows[0].key, async () => { abort.abort(); return "archive"; }, abort.signal);
+  await tick();
+  assert.equal(h.c.getSnapshot().removing, 0);
+  h.gate.resolve();
+  assert.equal(await removal, false);
+  assert.deepEqual(h.c.getSnapshot().working, h.rows);
+});
+
 test("a local duplicate cannot queue a previously declined copy or a removal with no saved deficit", async () => {
   const h = await harness();
   await h.t.initialize();

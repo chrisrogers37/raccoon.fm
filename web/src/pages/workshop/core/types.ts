@@ -67,14 +67,17 @@ export interface SourceCoordinator {
   retainedWork?(): readonly SourceRetainedWork[];
   listRefused?(saves: readonly RefusedSource[]): void;
   manualDraftMutation?(event: ManualDraftMutation): void;
+  /** Both removals call `checking` once nothing is left to ask and the last check begins. */
   requestGroupRemoval?(
     keys: ReadonlySet<string>,
     ask: GroupRemovalPrompt,
+    checking: () => void,
     apply: (stage: PreparedInbox, archiveCount: number) => boolean,
   ): Promise<boolean>;
   requestRemoval?(
     key: string,
     ask: RemovalPrompt,
+    checking: () => void,
     apply: (archive: boolean) => boolean,
   ): Promise<boolean>;
   /** Start one draft edit. Call the result after it settles; null means staging did not change. */
@@ -329,6 +332,8 @@ export interface WorkshopState {
   readonly locks: Readonly<Record<string, boolean>>;
   readonly staging: readonly SourceStagingSnapshot[];
   readonly claims: readonly ResourceClaim[];
+  /** How many tracks are being removed: confirmed, still in the draft, and waiting for the last check. */
+  readonly removing: number;
   readonly retainedSourceWork: readonly SourceRetainedWork[];
   readonly sourceHandoff: SourceTargetConfirmation | null;
   readonly sourceError: string;
