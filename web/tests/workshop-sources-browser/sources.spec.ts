@@ -176,8 +176,13 @@ for (const [name, tracks, earlier] of [
         .getByRole("button", { name: "Remove from draft", exact: true }).click();
     }
     await expect(removing(page, tracks === 1 ? "1 track" : "2 tracks")).toBeVisible();
-    await expect(page.getByText("Draft changes", { exact: true })).toBeVisible();
     await expect(page.getByText(/Confirm archive settings before editing tracks/)).toHaveCount(0);
+    if (tracks === 1) {
+      // The actions of the song cover the line about the draft. Closing them doesn’t stop the removal.
+      await button("Close actions").click();
+      await expect(page.getByText("Draft changes", { exact: true })).toBeVisible();
+      await expect(removing(page, "1 track")).toBeVisible();
+    }
     await expect(rows).toHaveCount(3 - earlier);
     await toLibrary(page);
     settings.resolve();
@@ -257,7 +262,7 @@ test("a playlist tapped while leaving waits for a removal does not come back wit
   const settings = await slowSettings(page);
   await removeFirst(page);
   await page.getByRole("button", { name: "Switch playlist" }).click();
-  const other = page.locator(".sh-picker-choice").getByRole("link", { name: /^Morning Collection/ });
+  const other = page.locator('.sh-picker-choice a[href="/workshop/chooseA"]');
   await expect(other).toBeVisible();
   // The second tap comes while the first still waits, before anything covers the page.
   await page.locator('.sh-app-links a[href="/library"]').first().dispatchEvent("click");
